@@ -82,6 +82,7 @@ return [
     'profil_titre_nouveau' => 'New profile',
     'profil_titre_modifier' => 'Edit profile :nom',
     'profil_nom_exige' => 'The name is required.',
+    'profil_trop_long' => 'The name is limited to 100 characters and the description to 255: nothing was saved.',
     'profil_doublon' => 'A profile named ":nom" already exists for :plateforme.',
     'profil_introuvable' => 'This profile does not exist, or no longer does.',
     'profil_cree' => 'Profile ":nom" created.',

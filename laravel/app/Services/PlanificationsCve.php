@@ -171,7 +171,12 @@ class PlanificationsCve
 
         if ($creation || array_key_exists('cron_expression', $d)) {
             $expr = trim((string) ($d['cron_expression'] ?? ''));
-            if (! CronExpression::isValidExpression($expr)) {
+            if (mb_strlen($expr) > 50) {
+                // `cron_expression` est un VARCHAR(50) (migration 007) : une
+                // expression valide mais plus longue rendait une erreur 1406,
+                // donc un 500 et non un 400.
+                $refus['cron_expression'] = 'cron_trop_long';
+            } elseif (! CronExpression::isValidExpression($expr)) {
                 $refus['cron_expression'] = 'cron_invalide';
             } else {
                 $intervalle = $this->intervalle($expr);

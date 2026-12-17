@@ -75,7 +75,7 @@
                         <label class="rw-etiquette-champ">
                             <span class="rw-champ__etiquette">{{ __('planif.champ_cron') }}</span>
                             <input type="text" id="sched-cron" class="rw-saisie rw-saisie--compacte"
-                                   value="0 3 * * *" data-rw="planif-cron">
+                                   maxlength="50" value="0 3 * * *" data-rw="planif-cron">
                         </label>
                         <label class="rw-etiquette-champ">
                             <span class="rw-champ__etiquette">{{ __('planif.champ_seuil') }}</span>

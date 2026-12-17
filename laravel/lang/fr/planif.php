@@ -12,6 +12,7 @@ return [
     'err_nom_trop_long'       => 'Le nom ne peut pas depasser 100 caracteres.',
     'err_cron_requis'         => 'Une expression cron est requise.',
     'err_cron_invalide'       => 'Expression cron invalide.',
+    'err_cron_trop_long'      => 'L\'expression cron ne peut pas depasser 50 caracteres.',
     'err_cron_trop_frequent'  => 'Frequence trop elevee : au minimum 10 minutes entre deux executions.',
     'err_seuil_hors_bornes'   => 'Le seuil CVSS doit etre compris entre 0 et 10.',
     'err_source_inconnue'     => 'Source de scan inconnue.',

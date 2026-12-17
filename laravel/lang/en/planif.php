@@ -12,6 +12,7 @@ return [
     'err_nom_trop_long'       => 'The name cannot exceed 100 characters.',
     'err_cron_requis'         => 'A cron expression is required.',
     'err_cron_invalide'       => 'Invalid cron expression.',
+    'err_cron_trop_long'      => 'The cron expression cannot exceed 50 characters.',
     'err_cron_trop_frequent'  => 'Too frequent: at least 10 minutes between two runs.',
     'err_seuil_hors_bornes'   => 'The CVSS threshold must be between 0 and 10.',
     'err_source_inconnue'     => 'Unknown scan source.',
