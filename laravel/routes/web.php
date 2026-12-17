@@ -105,8 +105,10 @@ Route::get('/second-facteur/enrolement', [SecondFacteurController::class, 'enrol
    plus la preuve du code. */
 Route::post('/second-facteur/enrolement', [SecondFacteurController::class, 'activer'])->name('second-facteur.activer');
 
+/* POST SEULEMENT, jeton compris — audit du 2026-11-24, AUTH-11. Un
+   `GET /deconnexion` sans jeton laissait n'importe quelle page tierce
+   deconnecter son lecteur (`<img src=".../deconnexion">`). */
 Route::post('/deconnexion', [ConnexionController::class, 'deconnexion'])->name('deconnexion');
-Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
 
 // ── Authentifie ──────────────────────────────────────────────────────────────
 /*
@@ -118,10 +120,11 @@ Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
  * deja ce controle, le portage etait le chemin plus permissif des deux.
  *
  * POSE SUR CE GROUPE ET PAS SUR `web`, et c'est ce qui evite le piege : la
- * deconnexion (`web.php:70-71`) vit HORS du groupe, donc elle reste atteignable
- * **par construction**. Une pose sur `web` aurait exige de l'exempter — et
- * `GET /deconnexion` **n'a aucun nom de route**, donc une exemption par nom
- * l'aurait manquee et aurait enferme le compte.
+ * deconnexion vit HORS du groupe, donc elle reste atteignable **par
+ * construction**. Une pose sur `web` aurait exige de l'exempter — et le
+ * `GET /deconnexion` d'alors **n'avait aucun nom de route**, donc une exemption
+ * par nom l'aurait manque et aurait enferme le compte (il n'existe plus depuis
+ * l'audit du 2026-11-24, AUTH-11).
  *
  * Mesure du 2026-09-01 : huit comptes actifs portent le drapeau, dont TROIS
  * au-dessus du role 1 — `id 1` et `id 78` en role 3, `id 77` en role 2. Pour un

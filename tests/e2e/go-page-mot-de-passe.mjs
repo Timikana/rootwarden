@@ -43,17 +43,14 @@
  * middleware a laisse passer — une redirection vers le profil prouverait le
  * contraire. Les deux se distinguent par l'URL d'arrivee, pas par le message.
  *
- * ══ LE PIEGE DU `GET /deconnexion`, ET POURQUOI ON NE LE CLIQUE PAS ═══════
+ * ══ IL N'Y A PLUS DE `GET /deconnexion` — audit du 2026-11-24, AUTH-11 ═══
  *
- * `web.php:71` declare `Route::get('/deconnexion', …)` **sans `->name()`**, et
- * les deux routes de deconnexion vivent HORS du groupe protege. Une liste
- * d'exemptions par NOM aurait couvert le POST et manque le GET.
- *
- * Mais dans le portage **aucun lien ne pointe vers ce GET** : le bandeau porte
- * un `<form method="POST">`. Le clic naturel est donc un POST, et c'est celui
- * qu'on clique. Le GET est un chemin d'entree depuis l'ancien portail : il se
- * mesure par navigation directe, et **c'est dit** plutot que presente comme un
- * clic qu'il n'est pas.
+ * Le portage declarait aussi `Route::get('/deconnexion', …)`, sans nom ni
+ * jeton : n'importe quelle page tierce (`<img src=".../deconnexion">`)
+ * deconnectait la personne qui la lisait. Seul le POST, protege par le jeton,
+ * subsiste ; aucun lien du portage ne pointait vers le GET. L'etape 5 mesure
+ * donc l'INVERSE de ce qu'elle mesurait : une navigation directe vers
+ * `/deconnexion` ne ferme PAS la session.
  *
  * ══ CE QUI N'EST PAS ASSERTE, DELIBEREMENT ════════════════════════════════
  *
@@ -521,25 +518,26 @@ try {
             `arrive sur ${arrivee} — un compte marque doit pouvoir sortir`);
     });
 
-    // ══ 5. LE `GET /deconnexion` — navigation directe, et c'est dit ══════
-    await etape('le GET de deconnexion sort aussi', async () => {
+    // ══ 5. UN `GET /deconnexion` NE FERME RIEN (AUTH-11) ══════════════════
+    await etape('un GET de deconnexion ne ferme pas la session', async () => {
         const s2 = await connecte();
         try {
             if (s2.surConnexion) {
-                verifie('le GET de deconnexion sort aussi', false,
+                verifie('un GET de deconnexion ne ferme pas la session', false,
                     'la seconde session ne s\'est pas ouverte');
 
                 return;
             }
-            // AUCUN LIEN NE POINTE VERS CE GET dans le portage : ce n'est donc
-            // pas un clic, c'est un chemin d'entree depuis l'ancien portail. On
-            // le mesure comme tel plutot que de le presenter comme un clic.
-            await s2.page.goto(`${BASE}/deconnexion`, { waitUntil: 'networkidle2' });
+            // Navigation directe, comme le ferait une ressource d'une page
+            // tierce : ce n'est pas un clic, et aucun lien du portage n'y mene.
+            const reponse = await s2.page.goto(`${BASE}/deconnexion`, { waitUntil: 'networkidle2' });
+            constate('statut du GET /deconnexion', String(reponse ? reponse.status() : 0));
+            await s2.page.goto(`${BASE}/accueil`, { waitUntil: 'networkidle2' });
             const arrivee = s2.page.url().replace(BASE, '');
-            constate('arrivee apres GET /deconnexion', arrivee);
-            verifie('le GET de deconnexion sort aussi (route SANS nom, hors du groupe)',
-                /connexion|login/.test(arrivee) && ! /force_change=1/.test(arrivee),
-                `arrive sur ${arrivee} — une exemption par NOM aurait manque ce GET`);
+            constate('arrivee apres GET /deconnexion puis /accueil', arrivee);
+            verifie('un GET de deconnexion ne ferme pas la session (seul le POST a jeton la ferme)',
+                ! /connexion|login/.test(arrivee),
+                `arrive sur ${arrivee} — une requete GET sans jeton a deconnecte la session`);
         } finally {
             try { await s2.ctx.close(); } catch { /* deja ferme */ }
         }

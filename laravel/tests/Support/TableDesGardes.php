@@ -303,7 +303,6 @@ class TableDesGardes
             'GET second-facteur/enrolement'  => 'enrolement initial du second facteur',
             'POST second-facteur/enrolement' => 'activation du second facteur',
             'POST deconnexion'               => 'fermer une session ne demande pas de session valide',
-            'GET deconnexion'                => 'idem, par lien',
 
             // Redirections. Elles ne rendent aucun contenu : elles renvoient
             // vers une route qui, elle, est gardee.
