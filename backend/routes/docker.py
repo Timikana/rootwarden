@@ -26,7 +26,14 @@ bp = Blueprint('docker', __name__)
 
 
 def _scan_machine(m):
-    """Scanne une machine et persiste l'inventaire Docker. Retourne un resume."""
+    """Scanne une machine et persiste l'inventaire Docker. Retourne un resume.
+
+    Un scan qui n'a pas pu lire docker LEVE `docker_monitor.ScanDockerEchoue`
+    AVANT toute ecriture (BUG-PY-8, audit 2026-11-24) : avant, une elevation
+    root ratee ou un demon arrete rendaient zero conteneur, et `_persist`
+    EFFACAIT l'inventaire de la machine. Seul un docker ABSENT, constate, vide
+    l'inventaire.
+    """
     import docker_monitor
     import docker_registry
 
@@ -117,8 +124,13 @@ def docker_scan():
         m = cur.fetchone()
     if not m:
         return jsonify({'success': False, 'message': 'Machine introuvable'}), 404
+    import docker_monitor
     try:
         res = _scan_machine(m)
+    except docker_monitor.ScanDockerEchoue as e:
+        logger.warning("docker_scan machine_id=%s: %s", machine_id, e)
+        return jsonify({'success': False,
+                        'message': f"Scan Docker en echec, inventaire conserve : {e}"}), 502
     except Exception as e:
         logger.error("docker_scan machine_id=%s: %s", machine_id, e)
         return jsonify({'success': False, 'message': 'Erreur lors du scan Docker'}), 500

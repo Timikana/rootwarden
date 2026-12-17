@@ -9,8 +9,10 @@ cote backend par docker_registry.py (le serveur n'a pas forcement Internet).
 
 Les commandes docker sont lancees en root (un conteneur n'est pas listable par
 un user hors du groupe docker). git est lance SOUS L'IDENTITE du proprietaire du
-depot (voir `_GIT`).
-Best-effort : toute erreur -> le champ concerne reste vide, jamais d'exception.
+depot (voir `_GIT`). Le releve git est best-effort : toute erreur -> le champ
+concerne reste vide. La detection de docker et `docker ps`, eux, LEVENT
+`ScanDockerEchoue` : un scan qui n'a rien pu lire ne doit pas passer pour un
+serveur sans conteneur (voir `collect`).
 """
 import re
 import json
@@ -23,6 +25,10 @@ from identite_distante import en_tant_que
 _log = logging.getLogger(__name__)
 
 _DELIM = '|;|'
+
+
+class ScanDockerEchoue(Exception):
+    """Le scan n'a pas pu lire l'etat de docker : rien ne doit etre ecrit."""
 
 
 # ══ GIT SOUS L'IDENTITE DU PROPRIETAIRE (audit 2026-11-24, SEC-PY-3) ══════════
@@ -57,8 +63,25 @@ def _root(client, root_password, cmd, timeout=30):
 
 
 def docker_available(client, root_password):
-    out, _, code = _root(client, root_password, "command -v docker || true", timeout=10)
-    return bool(out.strip())
+    """True si docker est installe, False s'il est ABSENT ; leve si on ne sait pas.
+
+    BUG-PY-8 (audit 2026-11-24) : `command -v docker || true` rendait toujours
+    0, et une elevation root ratee rendait une sortie vide — lue « docker
+    absent », donc inventaire de la machine EFFACE. Le verdict exige desormais
+    un marqueur POSITIF dans les deux sens (assemble par concatenation : un
+    echo de terminal ne le porte pas).
+    """
+    out, err, code = _root(
+        client, root_password,
+        'if command -v docker >/dev/null 2>&1; then echo "__RW_DOCKER_""OUI__"; '
+        'else echo "__RW_DOCKER_""NON__"; fi', timeout=10)
+    lignes = {ligne.strip() for ligne in out.splitlines()}
+    if '__RW_DOCKER_OUI__' in lignes:
+        return True
+    if '__RW_DOCKER_NON__' in lignes:
+        return False
+    raise ScanDockerEchoue(
+        f"presence de docker non determinee (code {code}) : {err.strip()[:200]}")
 
 
 def _parse_image(ref):
@@ -78,8 +101,12 @@ def collect(client, root_password):
     if not docker_available(client, root_password):
         return {'docker': False, 'containers': []}
 
-    out, _, _ = _root(client, root_password,
-                      "docker ps --format '{{.Names}}\\t{{.Image}}\\t{{.Status}}'", timeout=30)
+    out, err, code = _root(client, root_password,
+                           "docker ps --format '{{.Names}}\\t{{.Image}}\\t{{.Status}}'", timeout=30)
+    if code != 0:
+        # Demon arrete, droits refuses... : ZERO conteneur lu n'est pas zero
+        # conteneur en marche. Ne rien rendre plutot qu'un inventaire vide.
+        raise ScanDockerEchoue(f"docker ps a echoue (code {code}) : {err.strip()[:200]}")
     containers = []
     names = []
     for line in out.strip().splitlines():

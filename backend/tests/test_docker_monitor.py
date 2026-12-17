@@ -107,3 +107,76 @@ def test_un_proprietaire_discordant_ou_douteux_ne_fait_lancer_aucun_git(monkeypa
 
     assert _commandes_git(distant) == []
     assert res['containers'][0]['git_dir'] is None
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# BUG-PY-8 — un scan en echec n'ecrit rien
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_une_elevation_ratee_leve_au_lieu_de_dire_docker_absent(monkeypatch):
+    with pytest.raises(dm.ScanDockerEchoue):
+        _collecte(monkeypatch, _Distant(docker='elevation_ratee'))
+
+
+def test_un_docker_ps_en_echec_leve(monkeypatch):
+    with pytest.raises(dm.ScanDockerEchoue):
+        _collecte(monkeypatch, _Distant(ps_code=1))
+
+
+def test_temoin_docker_absent_reste_un_resultat(monkeypatch):
+    assert _collecte(monkeypatch, _Distant(docker='absent')) == {'docker': False, 'containers': []}
+
+
+class _Session:
+    def __enter__(self):
+        return object()
+
+    def __exit__(self, *a):
+        return False
+
+
+@pytest.fixture
+def scan(monkeypatch):
+    import routes.docker as rd
+    ecritures = []
+    monkeypatch.setattr(rd, 'ssh_session', lambda *a, **k: _Session())
+    monkeypatch.setattr(rd, 'server_decrypt_password', lambda v: v)
+    monkeypatch.setattr(rd, '_persist', lambda mid, conteneurs: ecritures.append((mid, conteneurs)))
+    monkeypatch.setitem(sys.modules, 'docker_registry',
+                        type(sys)('docker_registry_factice'))
+    sys.modules['docker_registry'].check_update = lambda img, local: (False, None)
+
+    def joue(distant):
+        monkeypatch.setattr(dm, 'execute_as_root', distant)
+        m = {'id': 7, 'ip': '192.0.2.7', 'port': 22, 'user': 'u', 'password': '', 'root_password': ''}
+        return rd._scan_machine(m)
+
+    return joue, ecritures
+
+
+@pytest.mark.parametrize('distant', [_Distant(docker='elevation_ratee'), _Distant(ps_code=1)],
+                         ids=['elevation_ratee', 'demon_arrete'])
+def test_un_scan_en_echec_n_efface_pas_l_inventaire(scan, distant):
+    joue, ecritures = scan
+    with pytest.raises(dm.ScanDockerEchoue):
+        joue(distant)
+    assert ecritures == [], f"un scan en echec a ecrit l'inventaire : {ecritures}"
+
+
+def test_temoin_docker_absent_vide_l_inventaire(scan):
+    joue, ecritures = scan
+    joue(_Distant(docker='absent'))
+    assert ecritures == [(7, [])]
+
+
+def test_la_route_dit_l_echec_et_le_code_n_est_pas_200(monkeypatch, client, admin_headers, mock_db):
+    import routes.docker as rd
+    mock_db._cursor._results = [{'id': 7, 'name': 'm', 'ip': '192.0.2.7', 'port': 22, 'user': 'u',
+                                 'password': '', 'root_password': '', 'service_account_deployed': 0}]
+    monkeypatch.setattr(rd, '_scan_machine',
+                        lambda m: (_ for _ in ()).throw(dm.ScanDockerEchoue('docker ps a echoue')))
+
+    r = client.post('/docker/scan', headers=admin_headers, data=json.dumps({'machine_id': 7}))
+
+    assert r.status_code == 502, r.get_json()
+    assert 'inventaire conserve' in r.get_json()['message']
