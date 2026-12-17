@@ -670,7 +670,15 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
 
     try:
         # ── Etape 1 : ecrire le script temp (user normal, pas de PTY) ────────
-        script = f"export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\necho {_MARKER_BEGIN}\n{command}\n_rc=$?\necho {_MARKER_END}_$_rc\nexit $_rc\n"
+        #
+        # La commande tourne dans un SOUS-SHELL `( ... )` : un `exit N` ou un
+        # `set -e` qu'elle porte termine le sous-shell, pas le script, et le
+        # marqueur de fin est TOUJOURS ecrit avec le vrai code. Sans cela, un
+        # `exit 0` (l'attestation sshd en porte trois) sortait avant le
+        # marqueur, et l'absence de marqueur est desormais un echec (BUG-PY-4).
+        script = (f"export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+                  f"echo {_MARKER_BEGIN}\n(\n{command}\n)\n_rc=$?\n"
+                  f"echo {_MARKER_END}_$_rc\nexit $_rc\n")
         tmp_name, w_rc, w_err = _ecrire_script_distant(client, script)
         if w_rc != 0:
             _log.error("_su_exec: echec ecriture script temp: %s", w_err)

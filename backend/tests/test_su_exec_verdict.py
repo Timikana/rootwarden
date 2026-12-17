@@ -214,3 +214,46 @@ def test_l_attente_du_statut_est_bornee(rejoue):
     assert (out, code) == ('ok', 0)
     assert canal.ferme, "le canal qui ne rend pas son statut doit etre ferme"
     assert duree < 10
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Le script lui-meme : un `exit` de la commande n'emporte pas le marqueur
+# ═════════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.parametrize('commande, code', [
+    ('echo ok', 0),
+    ('exit 0', 0),
+    ('exit 4', 4),
+    ('set -e\nfalse\necho jamais', 1),
+    ('t=$(mktemp) || exit 4; echo x > "$t"; rm -f "$t"; exit 5', 5),
+])
+def test_le_marqueur_de_fin_porte_le_code_meme_apres_un_exit(rejoue, monkeypatch, tmp_path,
+                                                            commande, code):
+    """Le script ecrit par `_su_exec`, EXECUTE pour de vrai (sans root ni su).
+
+    Une commande qui porte un `exit` — l'attestation sshd en porte trois —
+    sortait avant `echo RW_END_...` : plus de marqueur, donc un echec depuis
+    BUG-PY-4, meme pour un `exit 0`. Le sous-shell rend le marqueur
+    systematique, avec le vrai code."""
+    import subprocess
+    ecrits = []
+
+    def capture(client, script, prefixe='rw_'):
+        ecrits.append(script)
+        return '/tmp/.rw_banc.sh', 0, ''
+
+    monkeypatch.setattr(su, '_ecrire_script_distant', capture)
+    monkeypatch.setattr(su, '_supprimer_script_distant', lambda *a, **k: None)
+    canal = _CanalSu(su.time, [PROMPT])
+    su._su_exec(_Client(canal), commande, MDP, timeout=5)
+    assert len(ecrits) == 1
+
+    script = tmp_path / 'script.sh'
+    script.write_text(ecrits[0])
+    r = subprocess.run(['sh', str(script)], capture_output=True, text=True, timeout=10)
+
+    lignes = r.stdout.splitlines()
+    assert lignes[0] == 'RW_BEGIN_d4e5f6'
+    assert lignes[-1] == f'RW_END_d4e5f6_{code}', r.stdout
+    assert r.returncode == code
+    assert 'jamais' not in r.stdout
