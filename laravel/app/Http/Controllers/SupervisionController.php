@@ -110,6 +110,32 @@ class SupervisionController extends Controller
         'TLSPSKIdentity' => ['cle' => 'override_psk_identite', 'nature' => 'texte'],
     ];
 
+    /**
+     * LA FORME DES VALEURS ECRITES DANS LE FICHIER DE L'AGENT — audit
+     * 2026-11-24, SEC-PY-2 / INJ-6.
+     *
+     * La garde E-85 (une valeur tient sur UNE ligne) n'etait posee que sur les
+     * reglages par machine. La configuration globale et les profils ecrivaient
+     * leurs valeurs telles quelles : le backend les recopie `cle=valeur` dans
+     * `zabbix_agent2.conf`, et un saut de ligne dans les metadonnees y produisait
+     * une directive autonome (`AllowKey=system.run[*]`). Le portail ecrit ces
+     * tables DIRECTEMENT : la garde du backend ne le couvre donc pas, elle est
+     * reprise ici, avec le meme motif de serveurs.
+     *
+     * Toute colonne hors `extra_config` tient sur une ligne ; celles-ci ont en
+     * plus une forme. `extra_config` reste libre : multiligne par conception.
+     */
+    private const FORME_PAR_COLONNE = [
+        'zabbix_server' => 'serveurs',
+        'zabbix_server_active' => 'serveurs',
+        'zabbix_proxy' => 'serveurs',
+    ];
+
+    private const COLONNES_LIBRES = ['extra_config', 'description', 'notes'];
+
+    private const MOTIF_SERVEURS =
+        '/^[A-Za-z0-9.:\[\]\/_{}-]+(?:\s*[,;]\s*[A-Za-z0-9.:\[\]\/_{}-]+)*$/D';
+
     private const CHAMPS_PAR_PLATEFORME = [
         'zabbix' => [
             'agent_type' => 'type_agent',
@@ -269,6 +295,19 @@ class SupervisionController extends Controller
                 unset($valeurs[$colonne]);
             }
         }
+        // SEC-PY-2 : rien n'est enregistre si une valeur ne tient pas sur une
+        // ligne ou n'a pas sa forme. Un refus partiel laisserait croire a un
+        // enregistrement complet.
+        $invalides = $this->colonnesInvalides($valeurs);
+        if ($invalides !== []) {
+            return redirect()->route('supervision')
+                ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
+                    'champs' => implode(', ', array_map(
+                        fn (string $c) => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$c]),
+                        $invalides)),
+                ]));
+        }
+
         // `listen_port` et `centreon_port` sont des entiers en base : une chaine
         // vide y deviendrait 0, un port qui n'existe pas.
         foreach (['listen_port', 'centreon_port'] as $entier) {
@@ -289,6 +328,40 @@ class SupervisionController extends Controller
             ->with('superv_message', __('superv.enregistrement_fait', [
                 'plateforme' => ucfirst($plateforme),
             ]));
+    }
+
+    /**
+     * Les colonnes dont la valeur ne peut pas aller dans le fichier de l'agent.
+     *
+     * @param  array<string, mixed>  $valeurs
+     * @return list<string>
+     */
+    private function colonnesInvalides(array $valeurs): array
+    {
+        $invalides = [];
+        foreach ($valeurs as $colonne => $valeur) {
+            if ($valeur === null || in_array($colonne, self::COLONNES_LIBRES, true)) {
+                continue;
+            }
+            if (! is_scalar($valeur)) {
+                $invalides[] = $colonne;
+
+                continue;
+            }
+            $texte = (string) $valeur;
+            $longueurMax = $colonne === 'tls_psk_identity' ? 128 : 255;
+            if (preg_match('/[\x00-\x1f\x7f]/', $texte) === 1 || mb_strlen($texte) > $longueurMax) {
+                $invalides[] = $colonne;
+
+                continue;
+            }
+            if ((self::FORME_PAR_COLONNE[$colonne] ?? null) === 'serveurs'
+                && preg_match(self::MOTIF_SERVEURS, $texte) !== 1) {
+                $invalides[] = $colonne;
+            }
+        }
+
+        return $invalides;
     }
 
     /**
@@ -341,6 +414,17 @@ class SupervisionController extends Controller
             $valeurs[$colonne] = ($brut === '' || $brut === null) ? null : $brut;
         }
         $valeurs['name'] = $nom;
+
+        // SEC-PY-2 : meme garde que la configuration globale.
+        $invalides = $this->colonnesInvalides($valeurs);
+        if ($invalides !== []) {
+            return redirect()->route('supervision')
+                ->with('superv_profil_erreur', __('superv.enregistrement_valeurs_invalides', [
+                    'champs' => implode(', ', array_map(
+                        fn (string $c) => __('superv.' . self::CHAMPS_PROFIL[$c]), $invalides)),
+                ]));
+        }
+
         // `listen_port` est un entier nullable : une chaine vide y deviendrait 0.
         $valeurs['listen_port'] = $valeurs['listen_port'] === null
             ? null : (int) $valeurs['listen_port'];

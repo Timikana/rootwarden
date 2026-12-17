@@ -67,6 +67,55 @@ _SAFE_PARAM_RE = re.compile(r'^[a-zA-Z0-9_.:-]+$')
 # chemin d'entree laisse le fichier a la merci de l'historique.
 _SAFE_VALUE_RE = re.compile(r'^[^\x00-\x1f\x7f]*$')
 _VALID_PLATFORMS = {'zabbix', 'centreon', 'prometheus', 'telegraf'}
+
+# ══ LA MEME GARDE SUR LA CONFIGURATION GLOBALE ET LES PROFILS ═══════════════
+#
+# Audit 2026-11-24, SEC-PY-2 / INJ-6. `_SAFE_VALUE_RE` n'etait posee que sur les
+# overrides PAR MACHINE. La configuration globale (`save_config`) et les profils
+# (`_profile_fields`) stockaient `zabbix_server`, `zabbix_server_active`,
+# `zabbix_proxy`, `host_metadata`, `host_metadata_template`, `hostname_pattern`,
+# `tls_connect`, `tls_accept` et `tls_psk_identity` SANS validation, et
+# `_build_config_lines` les ecrit `cle=valeur` dans `zabbix_agent2.conf` : un saut
+# de ligne dans `host_metadata` y produisait une directive autonome
+# (`AllowKey=system.run[*]`, donc l'execution de commandes par l'agent). Les
+# routes de profils n'exigent que `can_manage_supervision`, sans role 2.
+#
+# `extra_config` n'est PAS concerne : c'est un champ libre multiligne PAR
+# CONCEPTION, reserve au role 2, comme l'ecriture brute du fichier.
+#
+# Trois formes :
+#   ligne     une seule ligne, aucun caractere de controle (E-85) ;
+#   serveurs  liste d'hotes / IP / CIDR, separes par `,` (et `;` pour les
+#             grappes de ServerActive), port et crochets IPv6 admis ;
+#   tls       une valeur de l'`enum` de la colonne.
+_SERVEUR_ATOME = r'[A-Za-z0-9.:\[\]/_{}-]+'
+_SERVEURS_RE = re.compile(r'^' + _SERVEUR_ATOME + r'(?:\s*[,;]\s*' + _SERVEUR_ATOME + r')*$')
+_TLS_VALEURS = ('unencrypted', 'psk', 'cert')
+_LONGUEURS_MAX = {'tls_psk_identity': 128}
+
+
+def _champs_agent_invalides(data, formes):
+    """Rend la liste des champs de `data` dont la valeur ne respecte pas sa forme.
+
+    `formes` : {champ: 'ligne' | 'serveurs' | 'tls'}. Une valeur absente ou vide
+    est acceptee (la colonne prend alors son defaut ou NULL) ; une valeur non
+    textuelle est refusee.
+    """
+    invalides = []
+    for champ, forme in formes.items():
+        valeur = data.get(champ)
+        if valeur is None or valeur == '':
+            continue
+        if not isinstance(valeur, str) or not _SAFE_VALUE_RE.fullmatch(valeur) \
+                or len(valeur) > _LONGUEURS_MAX.get(champ, 255):
+            invalides.append(champ)
+            continue
+        valeur = valeur.strip()
+        if forme == 'serveurs' and not _SERVEURS_RE.fullmatch(valeur):
+            invalides.append(champ)
+        elif forme == 'tls' and valeur not in _TLS_VALEURS:
+            invalides.append(champ)
+    return invalides
 _SAFE_HOSTNAME_RE = re.compile(r'^[a-zA-Z0-9._-]+$')
 
 # CORRECTIF v1.37.44 - LA DESINSTALLATION NE POUVAIT PAS ECHOUER.
@@ -330,6 +379,9 @@ def _build_config_lines(global_cfg, machine_row, overrides=None, profile=None):
         'Hostname': hostname,
         'ListenPort': str(listen_port),
     }
+    # Les cles ci-dessus et les TLS ci-dessous sont soumises a la garde de
+    # RELECTURE en fin de fonction (SEC-PY-2) : la base peut contenir des
+    # valeurs posees avant la validation a l'ecriture.
 
     if host_metadata:
         lines['HostMetadata'] = host_metadata
@@ -367,6 +419,18 @@ def _build_config_lines(global_cfg, machine_row, overrides=None, profile=None):
                 machine_row.get('id'), key)
             continue
         lines[key] = valeur
+
+    # SEC-PY-2 : la meme garde a la RELECTURE, sur toutes les cles — y compris
+    # celles venues du profil et de la configuration globale. Une valeur
+    # multiligne y produirait une directive autonome ; elle est ecartee (le
+    # fichier garde alors sa valeur precedente pour cette cle).
+    for key in list(lines):
+        valeur = lines[key]
+        if not isinstance(valeur, str) or not _SAFE_VALUE_RE.fullmatch(valeur):
+            logger.warning(
+                "Valeur de configuration refusee a la relecture (non conforme) : "
+                "machine=%s cle=%s", machine_row.get('id'), key)
+            del lines[key]
 
     return lines
 
@@ -738,6 +802,16 @@ def save_config():
     zabbix_server = (data.get('zabbix_server') or '').strip()
     if not zabbix_server:
         return jsonify({'success': False, 'message': 'zabbix_server requis'}), 400
+    # SEC-PY-2 : chaque valeur ecrite dans le fichier de l'agent tient sur une
+    # ligne et a la forme attendue. `extra_config` reste libre (par conception).
+    invalides = _champs_agent_invalides(data, {
+        'zabbix_server': 'serveurs', 'zabbix_server_active': 'serveurs',
+        'hostname_pattern': 'ligne', 'tls_connect': 'tls', 'tls_accept': 'tls',
+        'tls_psk_identity': 'ligne', 'host_metadata_template': 'ligne',
+    })
+    if invalides:
+        return jsonify({'success': False, 'champs_refuses': invalides,
+                        'message': 'Valeur invalide : ' + ', '.join(invalides)}), 400
 
     agent_version = (data.get('agent_version') or '7.0').strip()
     if not _VERSION_RE.fullmatch(agent_version):
@@ -2569,6 +2643,15 @@ def _profile_fields(data):
     platform = (data.get('platform') or 'zabbix').strip()
     if platform not in _VALID_PLATFORMS:
         return None, f'Plateforme invalide : {platform}'
+    # SEC-PY-2 : ces champs finissent dans le fichier de l'agent
+    # (`_build_config_lines`). `description` et `notes` n'y vont pas.
+    invalides = _champs_agent_invalides(data, {
+        'host_metadata': 'ligne', 'zabbix_server': 'serveurs',
+        'zabbix_server_active': 'serveurs', 'zabbix_proxy': 'serveurs',
+        'tls_connect': 'tls', 'tls_accept': 'tls',
+    })
+    if invalides:
+        return None, 'Valeur invalide : ' + ', '.join(invalides)
     return {
         'platform': platform,
         'name': name,
