@@ -181,3 +181,20 @@ def test_seuil_absent_prend_le_defaut(sched, monkeypatch):
     monkeypatch.setattr(sched, '_get_db', parc.base)
     sched._run_scheduled_scan(_planif(min_cvss=None))
     assert parc.seuils == [7.0]
+
+
+def test_machine_a_cle_de_plateforme_seule_est_scannee(sched, monkeypatch):
+    """BUG-PY-14 : ni mot de passe ni compte de service, mais la cle de plateforme."""
+    parc = _Parc(monkeypatch, [_machine('cle', password=None, platform_key_deployed=1)], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    sched._run_scheduled_scan(_planif())
+    assert parc.sessions == ['cle']
+    sql = next(s for s, _ in parc.base.requetes if 'FROM machines' in s)
+    assert 'platform_key_deployed' in sql
+
+
+def test_machine_sans_aucun_moyen_reste_ignoree(sched, monkeypatch):
+    parc = _Parc(monkeypatch, [_machine('rien', password=None)], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    sched._run_scheduled_scan(_planif())
+    assert parc.sessions == []

@@ -185,8 +185,11 @@ def _run_scheduled_scan(schedule: dict):
         # Determine les machines cibles. Inclure service_account_deployed
         # pour supporter les machines en mode keypair (password peut etre
         # NULL apres avoir suivi l'onboarding "supprime les MDP de la BDD").
+        # Et platform_key_deployed (audit 2026-11-24, BUG-PY-14) : une machine
+        # qui n'a QUE la cle de plateforme etait ignoree par le scan planifie,
+        # alors que le scan manuel (routes/cve.py) l'accepte.
         base_cols = ("id, name, ip, port, user, password, root_password, "
-                     "service_account_deployed")
+                     "platform_key_deployed, service_account_deployed")
         # ══ E-388 : LE CHEMIN CVE N'AVAIT AUCUNE DES QUATRE PROTECTIONS ═════
         #
         # Miroir de ce que E-280 a tranche sur le chemin SSH (meme fichier,
@@ -276,8 +279,9 @@ def _run_scheduled_scan(schedule: dict):
     for m in machines:
         try:
             svc = bool(m.get('service_account_deployed'))
+            has_keypair = svc or bool(m.get('platform_key_deployed'))
             ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
-            if not ssh_pass and not svc:
+            if not ssh_pass and not has_keypair:
                 skipped.append(m['name'])
                 continue
             with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
