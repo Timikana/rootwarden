@@ -62,6 +62,10 @@ class JournalAuditController extends Controller
      * (E-24) : un avertissement PHP emis en cours d'ecriture s'inserait DANS le
      * fichier telecharge, et 1 458 vulnerabilites y sont devenues 4 374
      * enregistrements. Rien ne part avant que tout soit ecrit.
+     *
+     * Le tampon est `php://temp` : au-dela de 2 Mo PHP le deverse dans un
+     * fichier temporaire. Il est ensuite RECOPIE dans la sortie, jamais relu
+     * en une chaine : la memoire ne suit plus la taille du journal.
      */
     public function csv(Request $requete): StreamedResponse
     {
@@ -83,11 +87,14 @@ class JournalAuditController extends Controller
         }
 
         rewind($tampon);
-        $contenu = (string) stream_get_contents($tampon);
-        fclose($tampon);
 
         return response()->streamDownload(
-            static function () use ($contenu): void { echo $contenu; },
+            static function () use ($tampon): void {
+                $sortie = fopen('php://output', 'w');
+                stream_copy_to_stream($tampon, $sortie);
+                fclose($sortie);
+                fclose($tampon);
+            },
             $nom,
             ['Content-Type' => 'text/csv; charset=utf-8']
         );

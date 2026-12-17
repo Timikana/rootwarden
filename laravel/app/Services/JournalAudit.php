@@ -67,6 +67,14 @@ class JournalAudit
     /** Ce que le legacy pagine (`adm/audit_log.php:19`). */
     public const PAR_PAGE = 50;
 
+    /**
+     * Taille des lots des PARCOURS COMPLETS (chaine, export). `cursor()` ne
+     * borne rien sous MySQL : PDO bufferise par defaut tout le resultat cote
+     * client, donc la memoire suivait la taille de `user_logs` jusqu'a la
+     * limite de 128 Mo. Un parcours par lots d'`id` la borne a un lot.
+     */
+    public const LOT = 1000;
+
     private ?string $cleHmac = null;
 
     /* ═══ Lecture paginee ═══════════════════════════════════════════════════ */
@@ -118,14 +126,17 @@ class JournalAudit
      * Le legacy porte ici un defaut deja corrige chez lui, et le commentaire de
      * `audit_log.php:46` le dit : « l'export ne prenait que les 50 rows de la
      * page courante ». On garde la correction.
+     *
+     * Parcours PAR LOTS d'`id` decroissant (voir `LOT`) : la plus recente
+     * d'abord, comme la page — `id` suit l'ordre d'insertion, et c'est lui qui
+     * departage deja les lignes de la meme seconde a l'ecran.
      */
     public function toutesPourExport(array $filtres): \Generator
     {
         $requete = $this->requete($filtres)
-            ->select('l.id', 'l.action', 'l.created_at', 'u.name as utilisateur')
-            ->orderByDesc('l.created_at');
+            ->select('l.id', 'l.action', 'l.created_at', 'u.name as utilisateur');
 
-        foreach ($requete->cursor() as $ligne) {
+        foreach ($requete->lazyByIdDesc(self::LOT, 'l.id', 'id') as $ligne) {
             yield (array) $ligne;
         }
     }
@@ -180,9 +191,11 @@ class JournalAudit
         $erreur = null;
         $aSceller = [];
 
+        // Par lots d'`id` croissant (voir `LOT`) : l'ordre de la chaine, sans
+        // charger la table entiere en memoire.
         $lignes = DB::table('user_logs')
             ->selectRaw('id, user_id, action, UNIX_TIMESTAMP(created_at) as ts, prev_hash, self_hash')
-            ->orderBy('id')->cursor();
+            ->lazyById(self::LOT, 'id');
 
         foreach ($lignes as $l) {
             $total++;

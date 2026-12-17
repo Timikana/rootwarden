@@ -95,4 +95,82 @@ class JournalAuditLectureTest extends TestCase
 
         $this->assertSame([3, 2, 1], $vus, 'la plus recente d\'abord, chaque ligne une fois');
     }
+
+    // ── BUG-PHP-21 : les parcours complets procedent PAR LOTS ────────────────
+
+    /** Pose `$n` lignes d'audit (non scellees) pour le compte 1. */
+    private function peuple(int $n): void
+    {
+        DB::table('users')->insert([['id' => 1, 'name' => 'alice']]);
+        $lignes = [];
+        for ($i = 1; $i <= $n; $i++) {
+            $lignes[] = ['user_id' => 1, 'action' => "geste-$i", 'created_at' => '2026-01-01 10:00:00'];
+        }
+        foreach (array_chunk($lignes, 500) as $lot) {
+            DB::table('user_logs')->insert($lot);
+        }
+    }
+
+    /** Les requetes SQL portant sur `user_logs` emises par `$geste`. */
+    private function requetesDe(callable $geste): array
+    {
+        $vues = [];
+        DB::listen(static function ($q) use (&$vues): void {
+            if (str_contains($q->sql, 'user_logs')) {
+                $vues[] = strtolower($q->sql);
+            }
+        });
+        $geste();
+
+        return $vues;
+    }
+
+    public function test_le_parcours_de_la_chaine_lit_la_table_par_lots_bornes(): void
+    {
+        $n = 2 * JournalAudit::LOT + 1;
+        $this->peuple($n);
+
+        $total = null;
+        $requetes = $this->requetesDe(function () use (&$total): void {
+            $total = $this->journal()->parcourt()['total'];
+        });
+
+        $this->assertSame($n, $total, 'le parcours doit voir toutes les lignes');
+        $this->assertGreaterThanOrEqual(3, count($requetes), 'une requete par lot attendue');
+        foreach ($requetes as $sql) {
+            $this->assertStringContainsString('limit', $sql, "requete non bornee : $sql");
+        }
+    }
+
+    public function test_l_export_lit_la_table_par_lots_et_rend_tout_la_plus_recente_d_abord(): void
+    {
+        $n = JournalAudit::LOT + 5;
+        $this->peuple($n);
+
+        $ids = [];
+        $requetes = $this->requetesDe(function () use (&$ids): void {
+            foreach ($this->journal()->toutesPourExport($this->filtres([])) as $l) {
+                $ids[] = (int) $l['id'];
+            }
+        });
+
+        $this->assertSame(range($n, 1), $ids);
+        $this->assertGreaterThanOrEqual(2, count($requetes), 'une requete par lot attendue');
+        foreach ($requetes as $sql) {
+            $this->assertStringContainsString('limit', $sql, "requete non bornee : $sql");
+        }
+    }
+
+    public function test_le_csv_rend_toutes_les_lignes_filtrees(): void
+    {
+        $this->peuple(3);
+
+        $r = $this->connecte(3, ['can_admin_portal'])->get('/journal-audit/export?action=geste-2');
+
+        $r->assertOk();
+        $corps = $r->streamedContent();
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $corps, 'BOM UTF-8 en tete');
+        $this->assertStringContainsString('geste-2', $corps);
+        $this->assertStringNotContainsString('geste-3', $corps);
+    }
 }
