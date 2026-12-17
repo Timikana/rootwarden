@@ -134,7 +134,7 @@
         confirmer.className = 'rw-bouton rw-bouton--danger';
         confirmer.dataset.rw = 'rejet-confirmer';
         confirmer.textContent = libelles.confirmer;
-        confirmer.addEventListener('click', () => decide(demande.id, 'reject', champ.value));
+        confirmer.addEventListener('click', () => decide(demande.id, 'reject', champ.value, confirmer));
 
         actions.appendChild(annuler);
         actions.appendChild(confirmer);
@@ -188,7 +188,7 @@
                     approuver.title = libelles.own_hint;
                 } else {
                     approuver.title = libelles.tip_approve;
-                    approuver.addEventListener('click', () => decide(d.id, 'approve', ''));
+                    approuver.addEventListener('click', () => decide(d.id, 'approve', '', approuver));
                 }
 
                 const rejeter = document.createElement('button');
@@ -223,11 +223,30 @@
         rend(res.corps.approvals || []);
     }
 
-    async function decide(id, action, motif) {
-        const res = await appelle('/approvals/' + encodeURIComponent(id) + '/' + action, {
-            method: 'POST',
-            body: JSON.stringify({ reason: motif || '' }),
-        });
+    /*
+     * JS-12 : UNE DECISION A LA FOIS PAR DEMANDE. Rien ne verrouillait le
+     * bouton pendant la requete : un double clic sur « Approuver » envoyait
+     * deux POST — le second, refuse (« deja traitee »), remplacait le tableau
+     * par une erreur alors que la decision avait abouti. Le verrou est par
+     * DEMANDE, pas par bouton : approuver et rejeter la meme demande en
+     * parallele est le meme defaut.
+     */
+    const decisionsEnVol = new Set();
+
+    async function decide(id, action, motif, bouton) {
+        if (decisionsEnVol.has(id)) { return; }
+        decisionsEnVol.add(id);
+        if (bouton) { bouton.disabled = true; }
+        let res;
+        try {
+            res = await appelle('/approvals/' + encodeURIComponent(id) + '/' + action, {
+                method: 'POST',
+                body: JSON.stringify({ reason: motif || '' }),
+            });
+        } finally {
+            decisionsEnVol.delete(id);
+            if (bouton) { bouton.disabled = false; }
+        }
         if (!res.ok || !res.corps || !res.corps.success) {
             message((res.corps && res.corps.message) || libelles.err_decide);
             return;

@@ -749,7 +749,10 @@ function pagePolitiques() {
         <div data-rw="politique-panneau" hidden><h2 data-rw="politique-panneau-titre"></h2>
             <p data-rw="politique-panneau-texte"></p><p data-rw="politique-panneau-detail"></p>
             <button data-rw="politique-confirmer">ok</button><button data-rw="politique-annuler">non</button></div>
-        <div data-rw="politique-resultat" hidden><pre data-rw="politique-sortie"></pre></div>`, 'politiques.js');
+        <div data-rw="politique-resultat" hidden><pre data-rw="politique-sortie"></pre></div>
+        <div data-rw="politiques-panneau-stepup" hidden><input data-rw="politiques-stepup-code">
+            <button data-rw="politiques-stepup-valider">valider</button>
+            <button data-rw="politiques-stepup-annuler">annuler</button></div>`, ['step-up.js', 'politiques.js']);
 }
 
 scenario('JS-8', 'politiques : un prereglage change panneau ouvert ne part pas', async () => {
@@ -1068,6 +1071,66 @@ scenario('JS-11', 'docker : deux scans du parc laissent UN bilan, pas deux', asy
     const n = (a) => p.fenetre.document.querySelectorAll('[data-rw="' + a + '"]').length;
     verifie('une seule borne', n('docker-scan-sans-fin') === 1, n('docker-scan-sans-fin'));
     verifie('une seule liste d\'echecs', n('docker-scan-echecs') === 1, n('docker-scan-echecs'));
+});
+
+/* ═══ JS-12 — un geste en vol ne part pas deux fois ════════════════════════ */
+
+scenario('JS-12', 'approbations : un double clic sur « Approuver » n\'envoie qu\'une decision', async () => {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals').repond(reponse(200, { success: true,
+        approvals: [{ id: 7, status: 'pending', action_type: 'reboot', target: 'srv-a', is_own: false }] }));
+    await laisse();
+    const approuver = [...p.fenetre.document.querySelectorAll('#appr-tbody button')]
+        .find((b) => b.textContent === 'approve');
+    verifie('temoin : la demande porte son bouton', !! approuver);
+    if (! approuver) { return; }
+    approuver.click();
+    approuver.disabled = false;      // le clic suivant ne doit pas dependre du seul bouton
+    approuver.click();
+    await laisse();
+    verifie('une seule decision part', p.enAttente('/approvals/7/approve').length === 1,
+        p.enAttente('/approvals/7/approve').length);
+});
+
+scenario('JS-12', 'liste blanche : un double clic sur « Poser » n\'envoie qu\'une entree', async () => {
+    const p = pageListeBlanche();
+    p.dernier('/scan-cve/liste-blanche').repond(reponse(200, { success: true, entrees: [] }));
+    await laisse();
+    p.rw('lb-cve').value = 'CVE-2024-0001';
+    p.rw('lb-motif').value = 'motif suffisamment long';
+    p.rw('lb-poser').click();
+    p.rw('lb-poser').disabled = false;
+    p.rw('lb-poser').click();
+    await laisse();
+    const posts = p.enAttente('/scan-cve/liste-blanche').filter((a) => a.methode === 'POST');
+    verifie('un seul POST', posts.length === 1, posts.length);
+});
+
+scenario('JS-12', 'step-up : annuler pendant la verification ne leve rien et ne rejoue rien', async () => {
+    const echappees = [];
+    const ecoute = (raison) => { echappees.push(String(raison && raison.message || raison)); };
+    process.on('unhandledRejection', ecoute);
+    try {
+        const p = pagePolitiques();
+        p.rw('politique-deployer').click();
+        p.rw('politique-confirmer').click();
+        p.dernier('/policy/sudo/deploy').repond(reponse(403, { success: false, step_up_required: true,
+            action: 'policy_sudo_deploy' }));
+        await laisse();
+        verifie('temoin : le defi est ouvert', ! p.rw('politiques-panneau-stepup').hidden);
+        p.rw('politiques-stepup-code').value = '123456';
+        p.rw('politiques-stepup-valider').click();
+        p.rw('politiques-stepup-annuler').click();
+        p.dernier('/profil/step-up').repond(reponse(200, { success: true }));
+        await laisse(20);
+        await new Promise((r) => setTimeout(r, 5));
+        const deploiements = p.fenetre.document && p.enAttente('/policy/sudo/deploy').length;
+        verifie('aucune erreur n\'echappe', echappees.length === 0, JSON.stringify(echappees));
+        verifie('le geste annule n\'est pas rejoue', deploiements === 0, deploiements);
+        verifie('« Valider » est rendu', ! p.rw('politiques-stepup-valider').disabled);
+    } finally {
+        process.off('unhandledRejection', ecoute);
+    }
 });
 
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */

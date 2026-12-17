@@ -164,7 +164,26 @@
         rend(Array.isArray(r.d.entrees) ? r.d.entrees : []);
     }
 
+    /*
+     * JS-12 : une pose a la fois. Rien ne verrouillait « Poser » pendant la
+     * requete : un double clic envoyait deux POST pour la meme entree.
+     */
+    let poseEnVol = false;
+
     async function pose() {
+        if (poseEnVol) { return; }
+        poseEnVol = true;
+        const boutonPoser = q('lb-poser');
+        if (boutonPoser) { boutonPoser.disabled = true; }
+        try {
+            await poseUneFois();
+        } finally {
+            poseEnVol = false;
+            if (boutonPoser) { boutonPoser.disabled = false; }
+        }
+    }
+
+    async function poseUneFois() {
         const corps = {
             cve_id: (q('lb-cve').value || '').trim(),
             reason: (q('lb-motif').value || '').trim(),
