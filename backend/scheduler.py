@@ -275,6 +275,10 @@ def _run_scheduled_scan(schedule: dict):
     scanned = 0
     total_findings = 0
     skipped = []
+    # BUG-PY-15 : les echecs par machine etaient avales — la tache finissait
+    # `success` meme a 0/N. Ils sont comptes, et la tache echoue s'il y en a.
+    echecs = []
+    incomplets = []
 
     for m in machines:
         try:
@@ -286,12 +290,22 @@ def _run_scheduled_scan(schedule: dict):
                 continue
             with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
                              logger=_log, service_account=svc) as client:
+                termine = False
                 for event in scan_server(client, m['id'], m['name'], min_cvss, scan_source=scan_source):
                     if event.get('type') == 'done':
-                        scanned += 1
+                        termine = True
                         total_findings += event.get('total_findings', 0)
+                        if event.get('incomplete'):
+                            incomplets.append(m['name'])
+                        else:
+                            scanned += 1
+                    elif event.get('type') == 'error':
+                        echecs.append(f"{m['name']} ({str(event.get('message', ''))[:120]})")
+                if not termine and not any(e.startswith(f"{m['name']} (") for e in echecs):
+                    echecs.append(f"{m['name']} (scan interrompu)")
         except Exception as e:
             _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
+            echecs.append(f"{m['name']} ({str(e)[:120]})")
 
     if skipped:
         _log.warning(
@@ -299,14 +313,23 @@ def _run_scheduled_scan(schedule: dict):
             "ni keypair deployee) : %s",
             schedule['name'], len(skipped), ', '.join(skipped))
 
-    _log.info("Scheduler: scan '%s' termine - %d serveurs, %d CVE", schedule['name'], scanned, total_findings)
+    _log.info("Scheduler: scan '%s' termine - %d/%d serveur(s) complet(s), %d CVE",
+              schedule['name'], scanned, len(machines), total_findings)
 
-    # Webhook notification
-    try:
-        from webhooks import notify_cve_scan
-        notify_cve_scan(f"Scan planifie: {schedule['name']}", total_findings, 0, 0, 0, scanned)
-    except Exception:
-        pass
+    # PAS de notification agregee ici (BUG-PY-15). Elle partait toujours en
+    # `cve_medium` (critical/high/medium passes a 0), comptait les CVE de la
+    # liste blanche, et doublait celles que scan_server emet deja, machine par
+    # machine, avec les bons compteurs.
+
+    if echecs or incomplets:
+        morceaux = []
+        if echecs:
+            morceaux.append(f"echec sur {len(echecs)} : " + ', '.join(echecs))
+        if incomplets:
+            morceaux.append(f"incomplet sur {len(incomplets)} : " + ', '.join(incomplets))
+        raise RuntimeError(
+            f"Scan planifie '{schedule['name']}' : {scanned}/{len(machines)} machine(s) "
+            f"scannee(s) completement ; " + ' ; '.join(morceaux))
 
 
 def _run_scheduled_ssh_audit(schedule: dict):

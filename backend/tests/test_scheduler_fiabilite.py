@@ -198,3 +198,31 @@ def test_machine_sans_aucun_moyen_reste_ignoree(sched, monkeypatch):
     monkeypatch.setattr(sched, '_get_db', parc.base)
     sched._run_scheduled_scan(_planif())
     assert parc.sessions == []
+
+
+def test_echec_par_machine_fait_echouer_la_tache(sched, monkeypatch):
+    """BUG-PY-15 : 1/2 en echec -> la tache ne doit pas finir `success`."""
+    parc = _Parc(monkeypatch, [_machine('ok'), _machine('ko', ip='panne')], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    with pytest.raises(RuntimeError, match=r'1/2 .*ko'):
+        sched._run_scheduled_scan(_planif())
+
+
+def test_scan_incomplet_ou_en_erreur_fait_echouer_la_tache(sched, monkeypatch):
+    evts = {'inc': [{'type': 'done', 'total_findings': 3, 'incomplete': True}],
+            'err': [{'type': 'error', 'message': 'dpkg-query a echoue'}]}
+    parc = _Parc(monkeypatch, [_machine('inc'), _machine('err')], evts)
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    with pytest.raises(RuntimeError) as exc:
+        sched._run_scheduled_scan(_planif())
+    assert '0/2' in str(exc.value) and 'inc' in str(exc.value) and 'dpkg' in str(exc.value)
+
+
+def test_pas_de_notification_agregee(sched, monkeypatch):
+    """BUG-PY-15 : notify_cve_scan(..., 0, 0, 0, ...) partait toujours en
+    cve_medium et doublait les notifications de scan_server."""
+    evts = {'a': [{'type': 'done', 'total_findings': 12}]}
+    parc = _Parc(monkeypatch, [_machine('a')], evts)
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    sched._run_scheduled_scan(_planif())
+    assert parc.notifs == []
