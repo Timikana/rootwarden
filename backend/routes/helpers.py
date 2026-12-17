@@ -167,12 +167,33 @@ def require_api_key(func):
     return decorated
 
 
+# L'IDENTITE RESOLUE TRAVERSE LE THREAD — audit 2026-11-24, FRT-8.
+#
+# `copy_current_request_context` recopie la REQUETE, pas le contexte
+# d'application : le thread recoit un `g` NEUF. Or `require_api_key` y avait
+# depose `_rw_cle_api` (qui fait agir une cle d'ecran au nom de son createur,
+# audit 2026-10-13 B-1). Dans le corps d'une route `@threaded_route`,
+# `get_current_user` ne le trouvait plus et retombait sur l'en-tete
+# `X-User-ID` : les gardes de role (executees AVANT le thread) voyaient le
+# createur, et l'attribution des gestes — `reviewed_by`, `requested_by` d'une
+# approbation, la regle « on n'approuve pas sa propre demande » — voyait
+# l'identite ANNONCEE. Mesure par test_attribution_identite_resolue.py.
+_IDENTITE_DE_REQUETE = ('_rw_cle_api', '_rw_user_cache', '_rw_user_perms',
+                        '_rw_user_perms_temp')
+
+
 def threaded_route(func):
     """Execute la route dans un thread separe (ThreadPoolExecutor)."""
     @wraps(func)
     def wrapper(*args, **kwargs):
+        from flask import g
+        identite = {k: getattr(g, k) for k in _IDENTITE_DE_REQUETE if hasattr(g, k)}
+
         @copy_current_request_context
         def run():
+            for cle, valeur in identite.items():
+                if not hasattr(g, cle):
+                    setattr(g, cle, valeur)
             return func(*args, **kwargs)
         future = executor.submit(run)
         return future.result()

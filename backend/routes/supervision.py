@@ -1972,7 +1972,7 @@ def supervision_scan_all():
 
     from task_tracker import create_task
     try:
-        cree_par = int(request.headers.get('X-User-ID', 0)) or None
+        cree_par = get_current_user()[0] or None   # FRT-8 : identite resolue
     except (TypeError, ValueError):
         cree_par = None
     task_id = create_task(
