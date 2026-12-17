@@ -26,7 +26,7 @@ from services_manager import (
     list_services, get_service_status,
     start_service, stop_service, restart_service,
     enable_service, disable_service, get_service_logs,
-    PROTECTED_SERVICES,
+    motif_refus_unite,
 )
 
 bp = Blueprint('services', __name__)
@@ -156,9 +156,9 @@ def services_start():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -193,9 +193,9 @@ def services_stop():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -230,9 +230,9 @@ def services_restart():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -267,9 +267,9 @@ def services_enable():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -304,9 +304,9 @@ def services_disable():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
