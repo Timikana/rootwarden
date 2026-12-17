@@ -140,7 +140,7 @@ utilisable existe déjà : elle ne sert qu'à amorcer une installation.
 |--------|------------------|---------------|
 | `./start.sh [-d]` | Démarrage / redémarrage | fusion de l'env, `chmod 600`, alerte sur les secrets par défaut, `docker compose up` |
 | `./stop.sh [-v]` | Arrêt | `docker compose down` (confirmation demandée avec `-v`, qui supprime les volumes) |
-| `./maj.sh` | Mise à jour | `git pull` → fusion de l'env → build → migrations → `up -d` → redémarrage du backend |
+| `./maj.sh` | Mise à jour | dernière version **étiquetée par la CI** → fusion de l'env → build → migrations → `up -d` → redémarrage du backend |
 
 `./maj.sh --check` montre ce qui serait fait sans rien exécuter.
 

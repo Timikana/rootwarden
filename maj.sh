@@ -4,7 +4,7 @@
 # =============================================================================
 #
 # Pipeline standard pour appliquer les nouveautes du repo amont :
-#   1. git pull origin main
+#   1. avance jusqu'a la derniere ETIQUETTE posee par la CI (job auto-tag)
 #   2. env-merge.sh    : ajoute les nouvelles cles a srv-docker.env
 #   3. docker compose build (si Dockerfile modifie)
 #   4. db_migrate.py   : applique les migrations en attente
@@ -17,6 +17,17 @@
 #   ./maj.sh --no-pull   # skip git pull (deja fait)
 #   ./maj.sh --no-build  # skip docker build
 #   ./maj.sh --check     # dry-run : verifie sans rien executer
+#   ./maj.sh --sans-etiquette   # deploie la TETE de la branche, validee ou non
+#                               # (aussi : MAJ_SANS_ETIQUETTE=1)
+#
+# Ce qui est deploye (audit 2026-11-24, INF-2) :
+#   Par defaut, la derniere etiquette `vX.Y.Z` contenue dans origin/<branche> —
+#   celles que le job `auto-tag` de la CI pose APRES toutes les portes (tests,
+#   SAST, SCA, Trivy, chart). La tete de la branche n'est PAS tiree tant que la
+#   CI ne l'a pas etiquetee, et maj.sh REFUSE de continuer si le commit en place
+#   ne porte aucune etiquette (en avance sur la derniere version validee).
+#   `--sans-etiquette` leve ce controle, sciemment : c'est le seul moyen de
+#   suivre le canal beta, qu'auto-tag n'etiquette pas.
 #
 # Canal de mise a jour :
 #   - release (main) : version stable.
@@ -47,6 +58,8 @@ ECHECS_MAJ=()
 DO_PULL=1
 DO_BUILD=1
 DRY_RUN=0
+SANS_ETIQUETTE=0
+[ "${MAJ_SANS_ETIQUETTE:-0}" = "1" ] && SANS_ETIQUETTE=1
 CHANNEL_ARG=""        # vide = a determiner (env / fichier / prompt)
 CHANNEL_FILE="${SCRIPT_DIR}/.update_channel"
 for arg in "$@"; do
@@ -54,6 +67,7 @@ for arg in "$@"; do
         --no-pull) DO_PULL=0 ;;
         --no-build) DO_BUILD=0 ;;
         --check|--dry-run) DRY_RUN=1 ;;
+        --sans-etiquette) SANS_ETIQUETTE=1 ;;
         --beta) CHANNEL_ARG="beta" ;;
         --release|--main|--stable) CHANNEL_ARG="release" ;;
         --channel=*) CHANNEL_ARG="${arg#*=}" ;;
@@ -134,7 +148,8 @@ run() {
 if [ "$DO_PULL" -eq 1 ]; then
     echo -e "${GREEN}[maj 1/5]${NC} git pull (canal ${CHANNEL} -> ${TARGET_BRANCH})..."
     current=$(git rev-parse --abbrev-ref HEAD)
-    run git fetch origin "${TARGET_BRANCH}"
+    # `--tags` : les etiquettes de la CI decident de ce qui est deploye.
+    run git fetch --tags origin "${TARGET_BRANCH}"
     # Bascule sur la branche du canal choisi si on n'y est pas deja.
     if [ "$current" != "$TARGET_BRANCH" ]; then
         echo -e "  ${YELLOW}!${NC} Bascule ${current} -> ${TARGET_BRANCH}"
@@ -153,7 +168,24 @@ if [ "$DO_PULL" -eq 1 ]; then
         fi
     fi
     SELF_AVANT=$(sha256sum "${SCRIPT_DIR}/maj.sh" | cut -d' ' -f1)
-    run git pull --ff-only origin "${TARGET_BRANCH}"
+    if [ "$SANS_ETIQUETTE" -eq 1 ]; then
+        echo -e "  ${YELLOW}!${NC} --sans-etiquette : la TETE de ${TARGET_BRANCH} est tiree, que la CI l'ait validee ou non"
+        run git pull --ff-only origin "${TARGET_BRANCH}"
+    else
+        # ⚠ CE PAS TIRAIT LA TETE DE LA BRANCHE, VALIDEE OU NON (audit 2026-11-24,
+        # INF-2). Un commit pousse dont la CI etait rouge — ou pas encore finie —
+        # partait en production au `maj.sh` suivant. On avance desormais jusqu'a
+        # la derniere etiquette que `auto-tag` a posee, et seulement elle.
+        ETIQUETTE=$(git for-each-ref --merged "origin/${TARGET_BRANCH}" --sort=-v:refname \
+                        --count=1 --format='%(refname:short)' 'refs/tags/v[0-9]*' 2>/dev/null || true)
+        if [ -z "$ETIQUETTE" ]; then
+            echo -e "${RED}[maj]${NC} aucune etiquette vX.Y.Z de la CI dans origin/${TARGET_BRANCH} : rien de valide a deployer." >&2
+            echo -e "  La CI n'etiquette que main (job auto-tag). Pour deployer quand meme la tete : --sans-etiquette." >&2
+            exit 1
+        fi
+        echo -e "  derniere version validee par la CI : ${CYAN}${ETIQUETTE}${NC}"
+        run git merge --ff-only "${ETIQUETTE}^{commit}"
+    fi
 
     # Patch A08-NEW-01 (OWASP A08 Data Integrity) : verification signature GPG
     # du commit HEAD apres git pull. Empeche le deploiement de code non signe
@@ -192,6 +224,23 @@ if [ "$DO_PULL" -eq 1 ]; then
     fi
 else
     echo -e "${GREEN}[maj 1/5]${NC} git pull SKIP (--no-pull)"
+fi
+
+# ── Le commit EN PLACE porte-t-il une etiquette de la CI ? ──────────────────
+# VERIFIER apres le geste, pas croire la commande : un `merge --ff-only` vers
+# une etiquette ANTERIEURE ne recule pas, il laisse HEAD ou il etait — par
+# exemple sur une tete tiree avant ce controle, ou sur des commits locaux. Et
+# `--no-pull` deploie HEAD tel quel. Dans les deux cas, on ne construit ni ne
+# redemarre un commit que la CI n'a pas valide.
+if [ "$SANS_ETIQUETTE" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    ETIQUETTE_HEAD=$(git tag --points-at HEAD --list 'v[0-9]*' 2>/dev/null || true)
+    if [ -z "$ETIQUETTE_HEAD" ]; then
+        echo -e "${RED}[maj]${NC} le commit en place ($(git rev-parse --short HEAD)) ne porte AUCUNE etiquette de la CI." >&2
+        echo -e "  Il n'a pas (encore) passe toutes les portes, ou il est en avance sur la derniere version validee." >&2
+        echo -e "  Rien n'a ete construit ni redemarre. Pour le deployer sciemment : ./maj.sh --sans-etiquette" >&2
+        exit 1
+    fi
+    echo -e "  ${GREEN}OK${NC} commit en place etiquete par la CI : $(echo "$ETIQUETTE_HEAD" | tr '\n' ' ')"
 fi
 
 # ── Etape 2 : env-merge ──────────────────────────────────────────────────────

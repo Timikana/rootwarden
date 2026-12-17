@@ -150,3 +150,45 @@ reponse_mysql() { printf '%s\t%s\n' "$1" "$2" >> "$T/mysql.reponses"; }
 mot_de_passe_piege() {
     printf "%s" "p'a ss\$(touch $T/INJECTE)'x"
 }
+
+# ── Un depot amont et une installation, pour jouer maj.sh ────────────────────
+#
+# prepare_depot_maj : $T/amont.git (nu, branche main) et $T/install (clone),
+# portant maj.sh et les scripts qu'il appelle, tels qu'ils sont dans CE depot.
+# Le commit initial est etiquete v9.0.1 comme le ferait auto-tag.
+# srv-docker.env est cree dans l'installation (non suivi, comme en vrai).
+prepare_depot_maj() {
+    local src="$T/source"
+    rm -rf -- "$src" "$T/amont.git" "$T/install"
+    mkdir -p "$src/scripts" "$src/laravel"
+    cp "$RACINE/maj.sh" "$RACINE/start.sh" "$RACINE/stop.sh" "$RACINE/docker-compose.yml" \
+       "$RACINE/srv-docker.env.example" "$RACINE/VERSION-JALON" "$src/"
+    for f in compose-durci.sh env-merge.sh sauvegarde-avant-changement-db.sh \
+             compte-operations-composer.sh ecrire-version.sh version.sh; do
+        cp "$RACINE/scripts/$f" "$src/scripts/"
+    done
+    printf 'srv-docker.env\nsrv-docker.env.bak.*\n.update_channel\nlaravel/version.txt\nbackups/\n' > "$src/.gitignore"
+    git -C "$src" init -q -b main
+    git -C "$src" -c user.name=e -c user.email=e@example.invalid add -A
+    git -C "$src" -c user.name=e -c user.email=e@example.invalid commit -q -m "version initiale"
+    git -C "$src" -c user.name=e -c user.email=e@example.invalid tag -a v9.0.1 -m v9.0.1
+    git clone -q --bare "$src" "$T/amont.git"
+    git clone -q "$T/amont.git" "$T/install"
+    cp "$RACINE/srv-docker.env.example" "$T/install/srv-docker.env"
+    chmod 644 "$T/install/srv-docker.env"
+}
+
+# commit_amont "<message>" [etiquette] : un commit de plus sur l'amont.
+commit_amont() {
+    local src="$T/source"
+    echo "$1" >> "$src/journal.txt"
+    git -C "$src" -c user.name=e -c user.email=e@example.invalid add journal.txt
+    git -C "$src" -c user.name=e -c user.email=e@example.invalid commit -q -m "$1"
+    [ -z "${2:-}" ] || git -C "$src" -c user.name=e -c user.email=e@example.invalid tag -a "$2" -m "$2"
+    git -C "$src" push -q --tags "$T/amont.git" main
+}
+
+# joue_maj [options...] : lance maj.sh de l'installation, non interactif.
+joue_maj() {
+    ( cd "$T/install" && bash ./maj.sh --release "$@" < /dev/null ) > "$T/maj.sortie" 2>&1
+}

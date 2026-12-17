@@ -63,7 +63,7 @@ Tout est automatisé en 5 étapes :
 
 | Étape | Action | Patch sécu associé |
 |---|---|---|
-| 1 | `git pull --ff-only` + verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01 |
+| 1 | avance (`merge --ff-only`) jusqu'à la dernière étiquette `vX.Y.Z` posée par la CI (`auto-tag`), refuse un commit sans étiquette ; verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01, INF-2 |
 | 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto | A02-NEW-03 |
 | 3 | `docker compose build` + entrypoint PHP fait `composer install` si vendor manquant | composer.lock |
 | 4 | `db_migrate.py` joue les migrations en attente | migration runner |
@@ -75,12 +75,19 @@ Tout est automatisé en 5 étapes :
 **beta** (branche `beta`, nouveautés en avant-première). Choix mémorisé dans
 `.update_channel`.
 
+**Seul un commit étiqueté par la CI est déployé** (audit 2026-11-24, INF-2). Le job `auto-tag`
+pose `vX.Y.Z` sur `main` après toutes les portes ; `maj.sh` avance jusqu'à la dernière de ces
+étiquettes et refuse de construire un commit qui n'en porte pas. La CI tourne aussi sur `beta`,
+mais `auto-tag` ne l'étiquette pas : suivre le canal beta demande `--sans-etiquette`
+(ou `MAJ_SANS_ETIQUETTE=1`).
+
 ```bash
 ./maj.sh                                # mode normal (propose le canal si interactif)
 ./maj.sh --beta                         # force le canal beta (branche beta)
 ./maj.sh --release                      # force le canal release (branche main)
-./maj.sh --no-pull                      # skip git pull (deploy local)
+./maj.sh --no-pull                      # skip git pull (deploy local, HEAD doit etre etiquete)
 ./maj.sh --dry-run                      # affiche sans exécuter
+./maj.sh --sans-etiquette               # deploie la TETE de la branche, validee par la CI ou non
 MAJ_REQUIRE_SIGNED=1 ./maj.sh           # strict : refuse les commits non-signés GPG
 ```
 

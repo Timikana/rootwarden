@@ -134,7 +134,7 @@ meant to bootstrap an installation.
 |--------|----------------|--------------|
 | `./start.sh [-d]` | Start / restart | env merge, `chmod 600`, warning on default secrets, `docker compose up` |
 | `./stop.sh [-v]` | Stop | `docker compose down` (asks for confirmation with `-v`, which deletes volumes) |
-| `./maj.sh` | Update | `git pull` → env merge → build → migrations → `up -d` → backend restart |
+| `./maj.sh` | Update | latest **CI-tagged** version (`--sans-etiquette` for the branch head) → env merge → build → migrations → `up -d` → backend restart |
 
 `./maj.sh --check` shows what would be done without running anything.
 

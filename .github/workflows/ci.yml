@@ -1,17 +1,21 @@
 # ================================================================
 # RootWarden CI/CD Pipeline
 # ================================================================
-# Declencheurs : push sur main, pull requests vers main
+# Declencheurs : push sur main et beta, pull requests vers main et beta
 # Etapes : lint Python + PHP, tests pytest, build Docker images
 # ================================================================
 
 name: RootWarden CI
 
+# `beta` ajoutee (audit 2026-11-24, INF-2) : maj.sh propose ce canal, et rien
+# n'y faisait tourner la moindre porte. auto-tag reste reserve a main : une
+# etiquette vX.Y.Z est une version publiable, et maj.sh n'en deploie pas d'autre
+# sans `--sans-etiquette`.
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   pull_request:
-    branches: [main]
+    branches: [main, beta]
 
 # Patch A08 : least-privilege par defaut pour GITHUB_TOKEN. Sans bloc global,
 # le token herite des permissions par defaut du repo (potentiellement write) ->
@@ -999,8 +1003,12 @@ jobs:
     name: Auto tag version
     runs-on: ubuntu-latest
     # ⚠ `test-php` et `test-python` ajoutes le 2026-09-04 (E-381). Sans eux, un ROUGE des
-    # suites de tests N'EMPECHAIT RIEN : ce job pose une etiquette (`contents: write`), et
-    # `maj.sh` TIRE une etiquette -> une compilation cassee devenait publiable en production.
+    # suites de tests N'EMPECHAIT RIEN : ce job pose une etiquette (`contents: write`).
+    # ⚠ La suite de ce commentaire disait « `maj.sh` TIRE une etiquette » : c'etait FAUX
+    # jusqu'au 2026-12-17 (audit 2026-11-24, INF-2), maj.sh tirait la TETE de la branche,
+    # etiquetee ou non. C'est vrai depuis : maj.sh avance jusqu'a la derniere etiquette
+    # posee ici et refuse un commit sans etiquette (sauf `--sans-etiquette`) -> ce job est
+    # bien la porte de la production.
     # C'est le seul point de passage AUTOMATIQUE vers la prod, et rien ne le gardait.
     # Mesure : run 33792110538 a conclu SUCCESS sur ce job alors que « Tests PHPUnit » etait
     # rouge. Un job vert de plus n'est pas une garde de plus ; ici c'est un ROUGE qui bloque
