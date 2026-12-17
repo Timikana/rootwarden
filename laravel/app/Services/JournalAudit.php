@@ -131,11 +131,14 @@ class JournalAudit
     {
         $q = DB::table('user_logs as l')->join('users as u', 'l.user_id', '=', 'u.id');
 
+        // `%` et `_` sont des JOKERS de LIKE : sans echappement, chercher « a_b »
+        // trouve aussi « axb », et « % » trouve tout. La saisie est cherchee
+        // TELLE QUELLE, `!` servant de caractere d'echappement.
         if ($filtres['utilisateur'] !== '') {
-            $q->where('u.name', 'like', '%' . $filtres['utilisateur'] . '%');
+            $q->whereRaw("u.name LIKE ? ESCAPE '!'", ['%' . self::litteral($filtres['utilisateur']) . '%']);
         }
         if ($filtres['action'] !== '') {
-            $q->where('l.action', 'like', '%' . $filtres['action'] . '%');
+            $q->whereRaw("l.action LIKE ? ESCAPE '!'", ['%' . self::litteral($filtres['action']) . '%']);
         }
         if ($filtres['du'] !== '') {
             $q->where('l.created_at', '>=', $filtres['du'] . ' 00:00:00');
@@ -145,6 +148,12 @@ class JournalAudit
         }
 
         return $q;
+    }
+
+    /** Neutralise les jokers de LIKE (`%`, `_`) et le caractere d'echappement `!`. */
+    private static function litteral(string $saisie): string
+    {
+        return strtr($saisie, ['!' => '!!', '%' => '!%', '_' => '!_']);
     }
 
     /* ═══ La chaine — UN SEUL parcours ══════════════════════════════════════ */
