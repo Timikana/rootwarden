@@ -107,3 +107,77 @@ def test_courriel_d_expiration_envoye_une_fois_par_jour(sched, monkeypatch):
 
     assert [d for d, _ in envoyes] == [['alice@example.com']], envoyes
     assert 'expire dans 3 jour' in envoyes[0][1]
+
+
+# ── BUG-PY-13 / 14 / 15 : le scan CVE planifie ──────────────────────────────
+
+class _Parc:
+    """Doublures de ssh_utils, cve_scanner, encryption et webhooks."""
+
+    def __init__(self, monkeypatch, machines, evenements):
+        import contextlib
+        self.sessions, self.seuils, self.notifs = [], [], []
+        parc = self
+
+        @contextlib.contextmanager
+        def ssh_session(ip, port, user, pwd, logger=None, service_account=False, **k):
+            parc.sessions.append(ip)
+            if ip == 'panne':
+                raise OSError('connexion refusee')
+            yield object()
+
+        def scan_server(client, mid, name, min_cvss, scan_source='hybrid'):
+            parc.seuils.append(min_cvss)
+            yield from evenements.get(name, [{'type': 'done', 'total_findings': 0}])
+
+        class Encryption:
+            def decrypt_password(self, v):
+                return 'mdp' if v else ''
+
+        for nom, attrs in {
+            'ssh_utils': {'ssh_session': ssh_session, 'db_config': {}, 'connect_ssh': None},
+            'cve_scanner': {'scan_server': scan_server, 'get_opencve_client': None},
+            'encryption': {'Encryption': Encryption},
+            'webhooks': {'notify_cve_scan': lambda *a, **k: parc.notifs.append(a),
+                         'send_webhook': lambda *a, **k: parc.notifs.append(a)},
+        }.items():
+            mod = types.ModuleType(nom)
+            for k, v in attrs.items():
+                setattr(mod, k, v)
+            monkeypatch.setitem(sys.modules, nom, mod)
+
+        def repond(sql, params):
+            if 'FROM machines' in sql:
+                return machines
+            return []
+        self.base = _Base(repond)
+
+
+def _planif(**k):
+    p = {'id': 1, 'name': 'nuit', 'target_type': 'all', 'target_value': None,
+         'min_cvss': 7.0, 'scan_source': 'fast'}
+    p.update(k)
+    return p
+
+
+def _machine(nom, ip=None, **k):
+    m = {'id': hash(nom) % 1000, 'name': nom, 'ip': ip or nom, 'port': 22, 'user': 'u',
+         'password': 'chiffre', 'root_password': None, 'service_account_deployed': 0,
+         'platform_key_deployed': 0}
+    m.update(k)
+    return m
+
+
+def test_seuil_zero_reste_zero(sched, monkeypatch):
+    """BUG-PY-13 : `float(0 or 7.0)` valait 7.0."""
+    parc = _Parc(monkeypatch, [_machine('a')], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    sched._run_scheduled_scan(_planif(min_cvss=0))
+    assert parc.seuils == [0.0]
+
+
+def test_seuil_absent_prend_le_defaut(sched, monkeypatch):
+    parc = _Parc(monkeypatch, [_machine('a')], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    sched._run_scheduled_scan(_planif(min_cvss=None))
+    assert parc.seuils == [7.0]

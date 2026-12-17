@@ -258,7 +258,14 @@ def _run_scheduled_scan(schedule: dict):
     finally:
         conn.close()
 
-    min_cvss = float(schedule.get('min_cvss') or 7.0)
+    # BUG-PY-13 : `float(... or 7.0)` changeait un seuil 0 (accepte par
+    # routes/cve.py) en 7.0. Seule une valeur ABSENTE prend le defaut.
+    seuil = schedule.get('min_cvss')
+    try:
+        min_cvss = 7.0 if seuil is None or seuil == '' else float(seuil)
+    except (TypeError, ValueError):
+        min_cvss = 7.0
+    min_cvss = max(0.0, min(10.0, min_cvss))
     scan_source = (schedule.get('scan_source') or 'hybrid').lower()
     if scan_source not in ('fast', 'hybrid', 'precise'):
         scan_source = 'hybrid'
