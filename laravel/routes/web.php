@@ -136,8 +136,12 @@ Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
  * atteint. Place avant, il ne fait que POSER `compte_temporaire` et rediriger
  * vers le second facteur ou l'enrolement — **il n'ouvre aucune session**, donc
  * il ne court-circuite pas le garde qu'il precede.
+ *
+ * `compte.en.vigueur` vient JUSTE APRES `session.authentifiee` (audit du
+ * 2026-11-24, AUTH-1) : il relit `users.active` et `users.role_id` et doit
+ * avoir agi avant toute garde `role:` ou `perm:` de route.
  */
-Route::middleware(['memorisation', 'session.authentifiee', 'session.revoquee', 'mot.de.passe.a.changer'])->group(function () {
+Route::middleware(['memorisation', 'session.authentifiee', 'compte.en.vigueur', 'session.revoquee', 'mot.de.passe.a.changer'])->group(function () {
     Route::get('/cgu', [PortailController::class, 'cgu'])->name('cgu');
     Route::post('/cgu', [PortailController::class, 'accepterCgu'])->name('cgu.accepter');
     Route::get('/accueil', [PortailController::class, 'accueil'])->name('accueil');
