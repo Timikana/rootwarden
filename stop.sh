@@ -11,7 +11,8 @@
 # Pour redemarrer ensuite : ./start.sh -d
 # =============================================================================
 
-set -e
+# `-u` et `pipefail` : voir start.sh (audit 2026-11-24, INF-17).
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/srv-docker.env"
@@ -36,20 +37,22 @@ cd "${SCRIPT_DIR}"
 # ── Detection profile preprod si actif ───────────────────────────────────────
 PROFILE_FLAG=""
 if [ -f "${ENV_FILE}" ]; then
-    DEBUG_MODE=$(grep "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
+    DEBUG_MODE=$(grep -m1 "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
     if [ "${DEBUG_MODE}" = "true" ]; then
         PROFILE_FLAG="--profile preprod"
     fi
 fi
 
 # ── Garde-fou : -v supprime les donnees BDD ──────────────────────────────────
-case "$1" in
+case "${1:-}" in
     -v|--volumes)
         echo -e "${RED}[ATTENTION]${NC} L'option -v supprime les volumes nommes."
         echo -e "  Vous allez perdre : ${YELLOW}base de donnees, sessions PHP, keypair plateforme${NC}."
-        read -p "Continuer ? (o/N) " -n 1 -r
+        # Entree fermee : `read` echoue -> REPLY vide -> annule (rien de supprime).
+        REPLY=""
+        read -p "Continuer ? (o/N) " -n 1 -r || true
         echo
-        if [[ ! $REPLY =~ ^[OoYy]$ ]]; then
+        if [[ ! ${REPLY:-} =~ ^[OoYy]$ ]]; then
             echo -e "${YELLOW}[stop]${NC} Annule."
             exit 0
         fi

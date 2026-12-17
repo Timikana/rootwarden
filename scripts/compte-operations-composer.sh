@@ -23,14 +23,16 @@
 compte_operations_composer() {
     local sortie="$1" ligne
 
-    ligne=$(printf '%s\n' "$sortie" \
-        | grep -oE 'Package operations: [0-9]+ installs?, [0-9]+ updates?, [0-9]+ removals?' \
-        | head -1)
+    # Chaine en entree et `grep -m1` plutot que `printf | grep | head` : sous
+    # `pipefail` (maj.sh), un ecrivain tue par SIGPIPE ou un grep sans
+    # correspondance ferait echouer le releve. `|| true` : zero ligne = vide.
+    ligne=$(grep -m1 -oE 'Package operations: [0-9]+ installs?, [0-9]+ updates?, [0-9]+ removals?' \
+        <<< "$sortie" || true)
     if [ -n "$ligne" ]; then
-        printf '%s\n' "$ligne" | grep -oE '[0-9]+' | awk '{ s += $1 } END { print s }'
+        grep -oE '[0-9]+' <<< "$ligne" | awk '{ s += $1 } END { print s }'
         return 0
     fi
-    if printf '%s\n' "$sortie" | grep -q 'Nothing to install, update or remove'; then
+    if grep -q 'Nothing to install, update or remove' <<< "$sortie"; then
         echo 0
         return 0
     fi

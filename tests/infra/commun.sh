@@ -163,9 +163,11 @@ prepare_depot_maj() {
     mkdir -p "$src/scripts" "$src/laravel"
     cp "$RACINE/maj.sh" "$RACINE/start.sh" "$RACINE/stop.sh" "$RACINE/docker-compose.yml" \
        "$RACINE/srv-docker.env.example" "$RACINE/VERSION-JALON" "$src/"
+    # Un script absent de CE depot (version anterieure) n'est pas copie : maj.sh
+    # le dira lui-meme en echouant, ce qui est une mesure.
     for f in compose-durci.sh env-merge.sh sauvegarde-avant-changement-db.sh \
-             compte-operations-composer.sh ecrire-version.sh version.sh; do
-        cp "$RACINE/scripts/$f" "$src/scripts/"
+             compte-operations-composer.sh ecrire-version.sh version.sh secrets-par-defaut.sh; do
+        [ ! -f "$RACINE/scripts/$f" ] || cp "$RACINE/scripts/$f" "$src/scripts/"
     done
     printf 'srv-docker.env\nsrv-docker.env.bak.*\n.update_channel\nlaravel/version.txt\nbackups/\n' > "$src/.gitignore"
     git -C "$src" init -q -b main

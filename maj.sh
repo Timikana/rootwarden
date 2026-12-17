@@ -38,7 +38,12 @@
 # Idempotent : peut etre rejoue sans casse.
 # =============================================================================
 
-set -e
+# `-u` : une variable non definie est une faute, pas une chaine vide.
+# `pipefail` : un tube echoue si l'un de ses membres echoue. Chaque tube dont
+# l'echec est ATTENDU (grep sans correspondance) porte son `|| true`, et aucun
+# `cmd | grep -q` ne subsiste : grep -q qui s'arrete tot tue l'ecrivain
+# (SIGPIPE) et ferait echouer le tube a tort (audit 2026-11-24, INF-17).
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/srv-docker.env"
@@ -134,6 +139,14 @@ if [ -n "$_DURCI" ]; then
     DC="${DC} ${_DURCI}"
     echo -e "${GREEN}[maj]${NC} Durcissement des conteneurs ACTIF (docker-compose.prod.yml)"
 fi
+
+# conteneur_en_marche NOM : le releve de `docker ps` est lu EN ENTIER avant
+# d'etre filtre (voir l'en-tete : pas de `docker ps | grep -q` sous pipefail).
+conteneur_en_marche() {
+    local noms
+    noms=$(docker ps --format '{{.Names}}' 2>/dev/null) || return 1
+    grep -qx -- "$1" <<< "$noms"
+}
 
 run() {
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -258,6 +271,27 @@ else
     bash "${SCRIPT_DIR}/scripts/env-merge.sh"
 fi
 
+# ── Etape 2b : le fichier des secrets, comme start.sh le laisse ──────────────
+# (audit 2026-11-24, INF-17) start.sh remettait srv-docker.env en 600 et
+# signalait les secrets laisses a leur valeur d'exemple ; maj.sh — le geste de
+# toutes les mises a jour — ne faisait ni l'un ni l'autre. Un fichier recopie
+# ou restaure en 644 le restait. Les secrets par defaut sont SIGNALES sans
+# bloquer : maj.sh tourne sans terminal, et refuser ici laisserait une mise a
+# jour a moitie faite.
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo -e "${CYAN}  [dry-run]${NC} chmod 600 ${ENV_FILE}"
+elif chmod 600 "${ENV_FILE}" 2>/dev/null; then
+    echo -e "  ${GREEN}OK${NC} srv-docker.env -> chmod 600 (proprietaire uniquement)"
+else
+    echo -e "  ${YELLOW}!${NC} srv-docker.env -> chmod 600 impossible (systeme de fichiers ?)"
+fi
+source "${SCRIPT_DIR}/scripts/secrets-par-defaut.sh"
+SECRETS_DEFAUT=$(secrets_par_defaut "${ENV_FILE}")
+if [ -n "$SECRETS_DEFAUT" ]; then
+    echo -e "  ${RED}✗ DANGER${NC} secrets encore a leur valeur d'exemple : ${SECRETS_DEFAUT//$'\n'/ }"
+    echo -e "    → les remplacer dans ${YELLOW}srv-docker.env${NC} (openssl rand -hex 32), puis relancer ./maj.sh"
+fi
+
 # ── Etape 3 : rebuild Docker ─────────────────────────────────────────────────
 if [ "$DO_BUILD" -eq 1 ]; then
     echo -e "${GREEN}[maj 3/5]${NC} docker compose build..."
@@ -280,7 +314,7 @@ fi
 # puis, si elle differe de celle en service, on fait un dump COMPLET et on le
 # verifie. S'il echoue, la mise a jour S'ARRETE ici, avant que la base ne change.
 echo -e "${GREEN}[maj 3b]${NC} Image de la base de donnees..."
-IMG_DB=$(grep -E '^[[:space:]]+image:[[:space:]]*mysql:' "${SCRIPT_DIR}/docker-compose.yml" | head -1 | awk '{print $2}')
+IMG_DB=$(grep -m1 -E '^[[:space:]]+image:[[:space:]]*mysql:' "${SCRIPT_DIR}/docker-compose.yml" | awk '{print $2}' || true)
 if [ -z "$IMG_DB" ]; then
     echo -e "${RED}[maj]${NC} image de la base introuvable dans docker-compose.yml : arret par precaution." >&2
     exit 1
@@ -297,7 +331,7 @@ fi
 echo -e "${GREEN}[maj 4/5]${NC} Migrations DB..."
 # Si le container python tourne deja, on lance le script dedans. Sinon il
 # tournera au prochain demarrage via l'entrypoint.
-if docker ps --format '{{.Names}}' | grep -q '^rootwarden_python$'; then
+if conteneur_en_marche rootwarden_python; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo -e "${CYAN}  [dry-run]${NC} docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py'"
     else
@@ -312,7 +346,7 @@ fi
 # ── Etape 5 : up -d (recree avec nouveau code/env/migrations) ────────────────
 echo -e "${GREEN}[maj 5/5]${NC} docker compose up -d..."
 PROFILE_FLAG=""
-DEBUG_MODE=$(grep "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
+DEBUG_MODE=$(grep -m1 "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
 if [ "${DEBUG_MODE}" = "true" ]; then
     PROFILE_FLAG="--profile preprod"
     echo -e "  ${YELLOW}DEBUG_MODE=true${NC} -> profile preprod active"
@@ -344,7 +378,7 @@ run ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} up -d
 # remet storage/ et bootstrap/cache/ a www-data. Sans lui, les fichiers que
 # `composer` vient d'ecrire en root (package:discover) resteraient en root.
 source "${SCRIPT_DIR}/scripts/compte-operations-composer.sh"
-if docker ps --format '{{.Names}}' | grep -q '^rootwarden_laravel$'; then
+if conteneur_en_marche rootwarden_laravel; then
     echo -e "${GREEN}[maj 5a]${NC} Paquets PHP (composer.lock)..."
     COMPOSER_OPTS="--no-interaction --prefer-dist --no-progress"
     PREVU=$(docker exec -w /var/www/html rootwarden_laravel \
@@ -453,7 +487,7 @@ mysql_racine() {
     docker exec -i rootwarden_db sh -c \
         'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$@" "$MYSQL_DATABASE"' mysql_racine "$@"
 }
-if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
+if [ "$DRY_RUN" -eq 0 ] && conteneur_en_marche rootwarden_db; then
     API_KEY_ENV=$(grep -m1 "^API_KEY=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
     if [ -n "$API_KEY_ENV" ]; then
         # SHA256 de la cle env : sert au test ET a l'insertion
@@ -488,7 +522,7 @@ fi
 # cles API non-auto-generees datent depuis longtemps. Seuils : 90j (warning),
 # 180j (alerte). Base sur created_at, pas last_used_at - une cle compromise
 # reste compromise meme si elle est utilisee tous les jours.
-if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
+if [ "$DRY_RUN" -eq 0 ] && conteneur_en_marche rootwarden_db; then
     # silent on errors : si la table/colonne n'existe pas (boot initial), skip
     AGE_REPORT=$(mysql_racine -N -B 2>/dev/null <<'SQL' || true
 SELECT

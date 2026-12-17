@@ -65,6 +65,7 @@ Tout est automatisé en 5 étapes :
 |---|---|---|
 | 1 | avance (`merge --ff-only`) jusqu'à la dernière étiquette `vX.Y.Z` posée par la CI (`auto-tag`), refuse un commit sans étiquette ; verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01, INF-2 |
 | 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto | A02-NEW-03 |
+| 2b | `srv-docker.env` remis en 600 ; les secrets restés à leur valeur d'exemple sont signalés (sans bloquer, comme le fait `start.sh` qui, lui, demande confirmation) | INF-17 |
 | 3 | `docker compose build` + entrypoint PHP fait `composer install` si vendor manquant | composer.lock |
 | 4 | `db_migrate.py` joue les migrations en attente | migration runner |
 | 5 | `docker compose up -d --force-recreate` + clear OPcache | UX |
