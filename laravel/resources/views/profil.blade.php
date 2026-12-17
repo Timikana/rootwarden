@@ -129,7 +129,7 @@
                          compteur qui ment qu'on corrige partout ailleurs. --}}
                     <p class="rw-tuile__texte" data-rw="profil-sessions-bornee">{{ __('profil.sessions_bornee', ['n' => count($sessions), 'total' => $sessionsTotal]) }}</p>
                 @endif
-                <p class="rw-tuile__texte" data-rw="profil-sessions-vestiges">{{ __('profil.sessions_vestiges') }}</p>
+                <p class="rw-tuile__texte" data-rw="profil-sessions-expiration">{{ __('profil.sessions_expiration', ['minutes' => (int) config('session.lifetime', 120)]) }}</p>
                 <div class="rw-liste-etats" data-rw="profil-sessions">
                     @foreach ($sessions as $s)
                         <div class="rw-liste-etats__ligne" data-rw="profil-session">
