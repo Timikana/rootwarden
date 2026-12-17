@@ -119,6 +119,7 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
 
 @bp.route('/cve_scan', methods=['POST'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_scan():
@@ -212,6 +213,7 @@ def cve_scan_all():
 
 @bp.route('/cve_results', methods=['GET'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_results():
@@ -340,6 +342,7 @@ def cve_reprioritize():
 
 @bp.route('/cve_history', methods=['GET'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_history():
@@ -359,6 +362,7 @@ def cve_history():
 
 @bp.route('/cve_compare', methods=['GET'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_compare():

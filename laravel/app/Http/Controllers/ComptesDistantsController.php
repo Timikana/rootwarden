@@ -28,7 +28,9 @@ use Illuminate\View\View;
  * bornee par `@require_machine_access` a ses propres machines. Mesure du
  * 2026-08-26 : **aucun compte de role 1 ne porte cette permission**, un seul
  * compte du parc l'a et c'est `superadmin`. Rien n'est donc retire a personne
- * aujourd'hui. Voir PARITE, sous-lot D8.
+ * aujourd'hui. Voir PARITE, sous-lot D8. Depuis l'audit du 2026-11-24 (FRT-4),
+ * le backend aligne `/server_user_keys` sur cette page : `@require_role(2)` et
+ * `can_manage_remote_users`. Les sept routes exigent desormais le role 2.
  *
  * ══ AUCUN SCAN AU CHARGEMENT ══════════════════════════════════════════════
  *

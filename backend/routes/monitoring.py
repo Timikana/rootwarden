@@ -126,6 +126,7 @@ def server_status():
 
 @bp.route('/linux_version', methods=['POST'])
 @require_api_key
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def check_linux_version():
@@ -191,6 +192,7 @@ def check_linux_version():
 
 @bp.route('/last_reboot', methods=['POST'])
 @require_api_key
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def last_reboot():

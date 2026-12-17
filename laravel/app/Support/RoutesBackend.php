@@ -82,7 +82,10 @@ class RoutesBackend
          * d'acces deguise en incapacite de lecture. La borne juste est celle que
          * la route porte deja : `check_machine_access` DANS LE CORPS, machine
          * par machine, comme `/list_machines`. Elle ne joint aucune machine et
-         * ne rend JAMAIS un secret, seulement un predicat sur lui.
+         * ne rend JAMAIS un secret, seulement un predicat sur lui. Depuis
+         * l'audit du 2026-11-24 (FRT-4), le backend exige AUSSI la permission
+         * de la page, `can_manage_platform_key`, sans relever le role : un
+         * role 1 porteur reste admis, un compte sans elle est refuse en amont.
          *
          * ET CETTE BOUCLE N'EST PAS UN CLOISONNEMENT DE FLOTTE — a ne pas
          * relire comme tel. `check_machine_access` rend `True` SANS CONDITION

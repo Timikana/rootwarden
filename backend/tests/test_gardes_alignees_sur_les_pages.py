@@ -98,6 +98,26 @@ FRT_1 = [
     ('GET',    '/supervision/profiles/assignments',  'can_manage_supervision',  2, 'supervision'),
 ]
 
+# FRT-4 : routes qui n'avaient QUE `@require_machine_access`. Le role 1 est
+# GARDE la ou la page l'admet (scan-cve, cles-ssh, cle-plateforme,
+# mises-a-jour) : la borne par machine continue de le limiter a SES machines.
+FRT_4 = [
+    ('POST',   '/docker/scan',                       None,                      2, 'docker'),
+    ('GET',    '/docker/results',                    None,                      2, 'docker'),
+    ('POST',   '/cve_scan',                          'can_scan_cve',            1, 'scan-cve'),
+    ('GET',    '/cve_results',                       'can_scan_cve',            1, 'scan-cve'),
+    ('GET',    '/cve_history',                       'can_scan_cve',            1, 'scan-cve'),
+    ('GET',    '/cve_compare',                       'can_scan_cve',            1, 'scan-cve'),
+    ('POST',   '/preflight_check',                   'can_deploy_keys',         1, 'cles-ssh'),
+    ('POST',   '/test_platform_key',                 'can_manage_platform_key', 1, 'cle-plateforme'),
+    ('GET',    '/machines/credential-status',        'can_manage_platform_key', 1, 'cle-plateforme'),
+    ('GET',    '/server_user_keys',                  'can_manage_remote_users', 2, 'comptes-distants'),
+    ('POST',   '/linux_version',                     'can_update_linux',        1, 'mises-a-jour'),
+    ('POST',   '/last_reboot',                       'can_update_linux',        1, 'mises-a-jour'),
+]
+
+TOUTES = FRT_1 + FRT_4
+
 ENTETES = {
     1: {'X-User-ID': '10', 'X-User-Role': '1'},
     2: {'X-User-ID': '1', 'X-User-Role': '2'},
@@ -163,21 +183,32 @@ def _ident(ligne):
     return f'{ligne[0]} {ligne[1]}'
 
 
-@pytest.mark.parametrize('ligne', FRT_1, ids=_ident)
-def test_il_manque_ce_qu_exige_la_page_refuse(appelle, mock_db, ligne):
-    methode, chemin, permission, role, page = ligne
-    if permission is None:
-        # Garde de ROLE : le role juste en dessous, avec TOUTES les permissions.
-        statut, message = appelle(methode, chemin, role - 1)
-    else:
-        # Garde de PERMISSION : le role exige, sans la (ou les) permission(s).
+def _cas_de_refus(lignes):
+    """Une ligne de table -> les comptes qui doivent etre refuses.
+
+    Garde de ROLE : le role juste en dessous, avec TOUTES les permissions.
+    Garde de PERMISSION : le role 2 sans la (ou les) permission(s) ; et, si la
+    page admet le role 1, le role 1 sans elle aussi.
+    """
+    for l in lignes:
+        if l[2] is None:
+            yield pytest.param(l, l[3] - 1, id=f'{_ident(l)} role {l[3] - 1}')
+        else:
+            for role in sorted({2, l[3]}):
+                yield pytest.param(l, role, id=f'{_ident(l)} role {role} sans permission')
+
+
+@pytest.mark.parametrize('ligne, role_eprouve', list(_cas_de_refus(TOUTES)))
+def test_il_manque_ce_qu_exige_la_page_refuse(appelle, mock_db, ligne, role_eprouve):
+    methode, chemin, permission, _role, page = ligne
+    if permission is not None:
         _retire(mock_db, _noms(permission))
-        statut, message = appelle(methode, chemin, max(role, 2))
+    statut, message = appelle(methode, chemin, role_eprouve)
     assert statut == 403 and message == REFUS_DE_GARDE, (
         f'{methode} {chemin} (page {page}) : {statut} {message!r} — attendu le refus de la garde')
 
 
-@pytest.mark.parametrize('ligne', FRT_1, ids=_ident)
+@pytest.mark.parametrize('ligne', TOUTES, ids=_ident)
 def test_avec_ce_qu_exige_la_page_la_garde_ne_refuse_pas(appelle, mock_db, ligne):
     methode, chemin, permission, role, page = ligne
     statut, message = appelle(methode, chemin, role)
@@ -186,7 +217,7 @@ def test_avec_ce_qu_exige_la_page_la_garde_ne_refuse_pas(appelle, mock_db, ligne
         'pour un compte qui a ce qu exige la page')
 
 
-@pytest.mark.parametrize('ligne', [l for l in FRT_1 if l[3] == 2 and l[2] is not None], ids=_ident)
+@pytest.mark.parametrize('ligne', [l for l in TOUTES if l[3] == 2 and l[2] is not None], ids=_ident)
 def test_un_role_1_porteur_de_la_permission_reste_refuse(appelle, mock_db, ligne):
     """Le role exige par la route ne baisse pas en posant la permission."""
     methode, chemin, _permission, _role, _page = ligne

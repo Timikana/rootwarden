@@ -730,6 +730,7 @@ def _audit_impact(machine_id):
 
 @bp.route('/preflight_check', methods=['POST'])
 @require_api_key
+@require_permission('can_deploy_keys')  # Audit 2026-11-24, FRT-4
 @threaded_route
 def preflight_check():
     """
@@ -1586,6 +1587,7 @@ def deploy_service_account():
 
 @bp.route('/test_platform_key', methods=['POST'])
 @require_api_key
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def test_platform_key():
@@ -2451,6 +2453,8 @@ def sshd_allow_user():
 
 @bp.route('/server_user_keys', methods=['GET'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-4
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def server_user_keys():
@@ -3104,6 +3108,7 @@ def _cleanup_user_inventory(machine_id, username):
 
 @bp.route('/machines/credential-status', methods=['GET'])
 @require_api_key
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-4
 @threaded_route
 def machines_credential_status():
     """Dit, par machine, si le secret stocke DECHIFFRE EN VIDE — sans jamais le rendre.
