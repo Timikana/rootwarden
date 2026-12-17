@@ -44,8 +44,8 @@ jobs:
       - name: Install ruff
         # Version FIXEE (audit 2026-11-24, INF-9) : un nouveau ruff ajoute des
         # regles, et la CI rougissait sans qu'une ligne du depot ait change.
-        # Monter la version est un geste explicite, ici.
-        run: pip install ruff==0.17.5
+        # La version vit dans backend/requirements-dev.txt (INF-14), seul endroit.
+        run: pip install -r backend/requirements-dev.txt
 
       - name: Ruff check
         working-directory: backend
@@ -147,9 +147,9 @@ jobs:
       - name: Install dependencies
         working-directory: backend
         run: |
-          pip install -r requirements.txt
-          # Versions FIXEES (INF-9) ; ruff sert aussi a test_patchs_geles.py.
-          pip install pytest==9.0.3 pytest-cov==7.1.0 ruff==0.17.5
+          # requirements-dev.txt : pytest, pytest-cov, ruff — versions fixees,
+          # hors de l'image de production (INF-9, INF-14).
+          pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run tests
         working-directory: backend

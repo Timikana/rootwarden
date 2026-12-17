@@ -15,9 +15,13 @@ cd /var/www/html
 
 # Dependances : installees si vendor/ est absent (premier demarrage, ou volume
 # neuf). On ne met pas a jour automatiquement pour garder composer.lock maitre.
+# Options : options-composer.sh, partage avec maj.sh (5a) — `--no-dev` en
+# production (audit 2026-11-24, INF-14).
 if [ ! -f vendor/autoload.php ]; then
-    echo "[laravel] vendor/ absent, installation des dependances..."
-    composer install --no-interaction --prefer-dist --no-progress
+    OPTIONS_COMPOSER=$(sh ./options-composer.sh 2>/dev/null || echo "--no-interaction --prefer-dist --no-progress")
+    echo "[laravel] vendor/ absent, installation des dependances (${OPTIONS_COMPOSER})..."
+    # shellcheck disable=SC2086 # options separees par des espaces, voulues
+    composer install ${OPTIONS_COMPOSER}
 fi
 
 # Repertoires inscriptibles par Apache (www-data).

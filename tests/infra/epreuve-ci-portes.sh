@@ -5,9 +5,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/commun.sh"
 node "$RACINE/tests/infra/lit-yaml.js" "$RACINE/.github/workflows/ci.yml" > "$T/ci.json"
 
 # Toutes les mesures en un passage : chaque ligne « OK|ECHEC<TAB>libelle ».
-python3 - "$T/ci.json" > "$T/verdicts" <<'PY'
-import json, re, sys
+python3 - "$T/ci.json" "$RACINE" > "$T/verdicts" <<'PY'
+import json, os, re, sys
 ci = json.load(open(sys.argv[1]))
+racine = sys.argv[2]
 jobs = ci['jobs']
 def dit(ok, libelle): print(('OK' if ok else 'ECHEC') + '\t' + libelle)
 
@@ -51,6 +52,16 @@ for nom, job in jobs.items():
             while i < len(jetons):
                 t = jetons[i]
                 if t in ('-r', '--requirement'):
+                    # Le fichier est lu : chacune de ses lignes doit etre fixee.
+                    chemin = os.path.join(racine, p.get('working-directory', ''), jetons[i + 1])
+                    dit(os.path.isfile(chemin), f'{nom} : {jetons[i + 1]} existe')
+                    if os.path.isfile(chemin):
+                        for l in open(chemin):
+                            l = l.split('#')[0].strip()
+                            if not l:
+                                continue
+                            vus.add(l)
+                            dit('==' in l, f'{nom} : {jetons[i + 1]} : {l} en version fixe')
                     i += 2; continue
                 if t.startswith('-'):
                     i += 1; continue

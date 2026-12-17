@@ -169,6 +169,7 @@ prepare_depot_maj() {
              compte-operations-composer.sh ecrire-version.sh version.sh secrets-par-defaut.sh; do
         [ ! -f "$RACINE/scripts/$f" ] || cp "$RACINE/scripts/$f" "$src/scripts/"
     done
+    [ ! -f "$RACINE/laravel/options-composer.sh" ] || cp "$RACINE/laravel/options-composer.sh" "$src/laravel/"
     printf 'srv-docker.env\nsrv-docker.env.bak.*\n.update_channel\nlaravel/version.txt\nbackups/\n' > "$src/.gitignore"
     git -C "$src" init -q -b main
     git -C "$src" -c user.name=e -c user.email=e@example.invalid add -A

@@ -380,7 +380,18 @@ run ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} up -d
 source "${SCRIPT_DIR}/scripts/compte-operations-composer.sh"
 if conteneur_en_marche rootwarden_laravel; then
     echo -e "${GREEN}[maj 5a]${NC} Paquets PHP (composer.lock)..."
-    COMPOSER_OPTS="--no-interaction --prefer-dist --no-progress"
+    # Les options viennent de laravel/options-composer.sh, execute DANS le
+    # conteneur (son APP_ENV, son .env) : le meme predicat que l'entrypoint.
+    # `--no-dev` en production (audit 2026-11-24, INF-14). Le script est lu
+    # sur l'HOTE et passe par l'entree standard : il marche aussi avec un
+    # conteneur demarre avant son arrivee.
+    COMPOSER_OPTS=$(docker exec -i -w /var/www/html rootwarden_laravel sh -s \
+                        < "${SCRIPT_DIR}/laravel/options-composer.sh" 2>/dev/null || true)
+    if [ -z "$COMPOSER_OPTS" ]; then
+        COMPOSER_OPTS="--no-interaction --prefer-dist --no-progress"
+        echo -e "  ${YELLOW}!${NC} options composer illisibles dans le conteneur : options par defaut"
+    fi
+    echo -e "  options : ${COMPOSER_OPTS}"
     PREVU=$(docker exec -w /var/www/html rootwarden_laravel \
                 composer install --dry-run ${COMPOSER_OPTS} 2>&1 || true)
     N_OPS=$(compte_operations_composer "$PREVU")

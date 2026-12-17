@@ -66,7 +66,7 @@ Tout est automatisé en 5 étapes :
 | 1 | avance (`merge --ff-only`) jusqu'à la dernière étiquette `vX.Y.Z` posée par la CI (`auto-tag`), refuse un commit sans étiquette ; verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01, INF-2 |
 | 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto | A02-NEW-03 |
 | 2b | `srv-docker.env` remis en 600 ; les secrets restés à leur valeur d'exemple sont signalés (sans bloquer, comme le fait `start.sh` qui, lui, demande confirmation) | INF-17 |
-| 3 | `docker compose build` + entrypoint PHP fait `composer install` si vendor manquant | composer.lock |
+| 3 | `docker compose build` (outils de test du backend seulement si `OUTILS_TEST=1`) + entrypoint PHP fait `composer install` si vendor manquant — `--no-dev` en production (`laravel/options-composer.sh`, partagé avec l'étape 5a) | composer.lock, INF-14 |
 | 4 | `db_migrate.py` joue les migrations en attente | migration runner |
 | 5 | `docker compose up -d --force-recreate` + clear OPcache | UX |
 
@@ -265,8 +265,9 @@ Centraliser hors container vers Graylog :
 GRAYLOG_HOST=graylog.lan
 GRAYLOG_PORT=12201
 
-# Et installer graypy dans le backend (déjà dans requirements.in) :
-pip install graypy
+# graypy n'est PAS dans l'image (pip non plus : retiré du runtime) :
+# l'ajouter à backend/requirements.txt, en version fixe, puis
+./maj.sh                       # reconstruit l'image du backend
 ```
 
 ---

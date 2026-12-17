@@ -37,10 +37,16 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 # Installer les dependances Python dans le venv
-COPY requirements.txt .
+COPY requirements.txt requirements-dev.txt ./
 # `gunicorn` n'est plus installe : le backend tourne sous hypercorn, et gunicorn
 # n'etait reference NULLE PART (mesure du 2026-10-21) — de la surface inutile.
 RUN pip install --no-cache-dir -r requirements.txt
+# OUTILS DE TEST : HORS de l'image de production (audit 2026-11-24, INF-14).
+# pytest et pytest-cov etaient dans requirements.txt, donc dans chaque image
+# deployee. Une image de DEVELOPPEMENT les recoit avec OUTILS_TEST=1
+# (docker-compose.yml le lit dans srv-docker.env).
+ARG OUTILS_TEST=0
+RUN if [ "$OUTILS_TEST" = "1" ]; then pip install --no-cache-dir -r requirements-dev.txt; fi
 
 
 # ── Stage 2 : Runtime ────────────────────────────────────────

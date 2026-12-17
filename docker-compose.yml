@@ -172,7 +172,12 @@ services:
   # Pour déboguer en local, ajoutez : ports: ["5000:5000"]
   # ─────────────────────────────────────────────────────────────
   python:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        # 1 = image de DEVELOPPEMENT : pytest, pytest-cov et ruff installes
+        # (backend/requirements-dev.txt). Defaut 0 : image de production.
+        OUTILS_TEST: ${OUTILS_TEST:-0}
     container_name: rootwarden_python
     restart: unless-stopped
     security_opt:
