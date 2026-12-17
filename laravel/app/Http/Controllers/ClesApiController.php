@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ClesApi;
+use App\Support\Saisie;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -32,9 +33,9 @@ class ClesApiController extends Controller
     {
         $modules = $requete->input('modules', []);
         $resultat = $this->cles->cree(
-            (string) $requete->input('nom', ''),
+            Saisie::texte($requete->input('nom', '')),
             is_array($modules) ? array_map('strval', $modules) : [],
-            $requete->input('indice') === null ? null : (string) $requete->input('indice'),
+            $requete->input('indice') === null ? null : Saisie::texte($requete->input('indice')),
             (int) $requete->session()->get('utilisateur_id', 0),
         );
 
