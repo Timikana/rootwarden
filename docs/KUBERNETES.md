@@ -78,8 +78,13 @@ et où le trafic interne au cluster est considéré comme sûr.
 
 - Le backend ouvre des sessions SSH vers les machines du parc : ses pods doivent les joindre
   (port 22, ou le port de chaque machine). Ne pas lui imposer de règle de sortie qui le bloque.
-- `networkPolicy.enabled=true` limite la base au portail et au backend, et le backend au portail,
-  comme le réseau `internal` de Docker Compose.
+- `networkPolicy.enabled` (**actif par défaut**) limite la base au portail et au backend, et le
+  backend au portail, comme le réseau `internal` de Docker Compose. La base ne sort que vers le DNS.
+  Le portail et le backend gardent leur sortie libre (SSH vers le parc, OpenCVE, NVD, SMTP,
+  webhooks, ticketing, HIBP : adresses et ports configurables). Sans greffon réseau qui applique
+  les NetworkPolicy, elles sont créées et restent sans effet.
+- Les pods ne montent pas le jeton du compte de service (`automountServiceAccountToken: false`) et
+  tournent sous le profil seccomp `RuntimeDefault`.
 
 ## Plusieurs replicas
 

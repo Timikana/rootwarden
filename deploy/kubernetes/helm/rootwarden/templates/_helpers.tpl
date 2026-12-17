@@ -45,3 +45,16 @@ mais les secrets qu'ils ne lisent pas y sont ECRASES A VIDE (`env` prime sur
 - { name: {{ . }}, value: "" }
 {{- end }}
 {{- end -}}
+
+{{/*
+Reglages communs aux trois pods (audit 2026-11-24, INF-7). Aucun conteneur ne
+parle a l'API Kubernetes : le jeton du compte de service n'a rien a faire dans
+le pod, ou une execution de code le recuperait. Le profil seccomp par defaut
+du moteur est celui que Docker applique deja aux memes images sous Compose.
+*/}}
+{{- define "rw.pod-securite" -}}
+automountServiceAccountToken: false
+securityContext:
+  seccompProfile:
+    type: RuntimeDefault
+{{- end -}}
