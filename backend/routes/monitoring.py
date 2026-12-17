@@ -338,10 +338,9 @@ def reboot_server():
         # Webhook notification
         try:
             from webhooks import send_webhook
-            send_webhook('server_reboot', {
-                'title': f"Reboot : {row['name']}",
-                'message': f"{msg_action} sur {row['name']} ({row['ip']})",
-            })
+            send_webhook(f"Reboot : {row['name']}",
+                         f"{msg_action} sur {row['name']} ({row['ip']})",
+                         'server_reboot', 'warning')
         except Exception:
             pass
 
