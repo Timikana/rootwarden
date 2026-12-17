@@ -226,3 +226,33 @@ def test_pas_de_notification_agregee(sched, monkeypatch):
     monkeypatch.setattr(sched, '_get_db', parc.base)
     sched._run_scheduled_scan(_planif())
     assert parc.notifs == []
+
+
+# ── BUG-PY-16 : la permission temporaire expiree est notifiee ───────────────
+
+def test_permission_temporaire_expiree_notifiee_meme_avec_retention(sched, monkeypatch):
+    """Ordre REEL du passage horaire : _purge_old_logs PUIS
+    _purge_expired_temp_permissions. Avec LOG_RETENTION_DAYS > 0, la premiere
+    supprimait la ligne avant que la seconde ne la lise pour notifier."""
+    monkeypatch.setenv('LOG_RETENTION_DAYS', '30')
+    perms = [{'user_id': 5, 'permission': 'can_deploy_keys', 'name': 'alice'}]
+
+    def repond(sql, params):
+        if sql.startswith('DELETE FROM temporary_permissions'):
+            supprimees = list(perms)
+            perms.clear()
+            return supprimees
+        if 'FROM temporary_permissions' in sql:
+            return list(perms)
+        return []
+    monkeypatch.setattr(sched, '_get_db', _Base(repond))
+    notifiees = []
+    faux_notify = types.ModuleType('notify')
+    faux_notify.notify = lambda **k: notifiees.append((k['user_id'], k['type']))
+    monkeypatch.setitem(sys.modules, 'notify', faux_notify)
+
+    sched._purge_old_logs()
+    sched._purge_expired_temp_permissions()
+
+    assert notifiees == [(5, 'perm_expired')]
+    assert perms == [], 'la permission expiree est bien supprimee'

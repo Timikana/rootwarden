@@ -473,15 +473,13 @@ def _purge_old_logs():
         except Exception:
             pass
 
-        # Purge des permissions temporaires expirees
-        try:
-            cur.execute("DELETE FROM temporary_permissions WHERE expires_at < NOW()")
-            expired = cur.rowcount
-            total_deleted += expired
-            if expired > 0:
-                _log.info("Purge: %d permission(s) temporaire(s) expiree(s) supprimee(s)", expired)
-        except Exception:
-            pass
+        # Les permissions temporaires expirees ne sont PLUS purgees ici (audit
+        # 2026-11-24, BUG-PY-16). Cette purge passait AVANT
+        # `_purge_expired_temp_permissions`, dans le meme passage horaire : des
+        # que LOG_RETENTION_DAYS > 0, la ligne etait supprimee avant d'avoir ete
+        # LUE pour notifier l'utilisateur — la notification ne partait jamais.
+        # `_purge_expired_temp_permissions` les supprime elle-meme, apres avoir
+        # notifie, et quelle que soit la retention.
 
         # Purge des tokens de reinitialisation de mot de passe
         # Supprime : tokens expires OU tokens utilises depuis plus de 24h
