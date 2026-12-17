@@ -189,6 +189,8 @@ class JetonMemorisation
             'id'   => $idCompte,
             'nom'  => (string) ($compte->name ?? ''),
             'role' => (int) ($compte->role_id ?? 1),
+            // AUTH-7 : la meme empreinte qu'apres un mot de passe correct.
+            'empreinte' => \App\Support\EmpreinteMotDePasse::de($compte->password ?? null),
         ];
     }
 

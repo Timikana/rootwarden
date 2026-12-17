@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\JetonMemorisation;
 use App\Services\SessionsActives;
 use App\Services\Totp;
+use App\Support\EmpreinteMotDePasse;
 use App\Support\TotpCrypto;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
 use BaconQrCode\Renderer\ImageRenderer;
@@ -93,6 +94,9 @@ class SecondFacteurController extends Controller
         if (! $temporaire) {
             return redirect()->route('connexion');
         }
+        if (! $this->motDePasseInchange($temporaire)) {
+            return $this->abandonne($requete);
+        }
 
         $idCompte = (int) $temporaire['id'];
 
@@ -139,6 +143,11 @@ class SecondFacteurController extends Controller
         }
 
         $requete->validate(['2fa_code' => ['required', 'string', 'max:10']]);
+
+        // AVANT toute ecriture du secret : une demi-connexion perimee n'enrole rien.
+        if (! $this->motDePasseInchange($temporaire)) {
+            return $this->abandonne($requete);
+        }
 
         $idCompte = (int) $temporaire['id'];
         $secret   = (string) $requete->session()->get('enrolement_secret', '');
@@ -238,7 +247,7 @@ class SecondFacteurController extends Controller
         // Le secret est relu en base a cet instant : la session ne transporte
         // jamais de secret TOTP.
         $compte = DB::table('users')
-            ->select('id', 'name', 'role_id', 'active', 'totp_secret', 'force_password_change')
+            ->select('id', 'name', 'role_id', 'active', 'totp_secret', 'force_password_change', 'password')
             ->where('id', $temporaire['id'])
             ->first();
 
@@ -247,6 +256,11 @@ class SecondFacteurController extends Controller
             $requete->session()->flush();
 
             return redirect()->route('connexion');
+        }
+
+        // AUTH-7 : mot de passe change entre les deux facteurs -> on recommence.
+        if (! EmpreinteMotDePasse::concorde($compte->password, $temporaire['empreinte'] ?? null)) {
+            return $this->abandonne($requete);
         }
 
         $verdict = $this->totp->verifie((int) $compte->id, $compte->totp_secret, (string) $requete->input('2fa_code'));
@@ -286,7 +300,7 @@ class SecondFacteurController extends Controller
     {
         $idCompte = (int) $temporaire['id'];
         $compte = DB::table('users')
-            ->select('id', 'name', 'role_id', 'active', 'force_password_change')
+            ->select('id', 'name', 'role_id', 'active', 'force_password_change', 'password')
             ->where('id', $idCompte)
             ->first();
 
@@ -294,6 +308,10 @@ class SecondFacteurController extends Controller
             $requete->session()->flush();
 
             return redirect()->route('connexion');
+        }
+        // Reverifie ICI aussi : c'est le seul point ou une session s'ouvre.
+        if (! EmpreinteMotDePasse::concorde($compte->password, $temporaire['empreinte'] ?? null)) {
+            return $this->abandonne($requete);
         }
 
         $requete->session()->regenerate();
@@ -394,6 +412,26 @@ class SecondFacteurController extends Controller
             false,     // raw
             'Strict',  // sameSite
         );
+    }
+
+    /**
+     * Le mot de passe est-il encore celui qu'a presente la demi-connexion ?
+     * — audit du 2026-11-24, AUTH-7. Relu EN BASE ; un compte absent ne
+     * concorde pas.
+     */
+    private function motDePasseInchange(array $temporaire): bool
+    {
+        $hache = DB::table('users')->where('id', (int) ($temporaire['id'] ?? 0))->value('password');
+
+        return $hache !== null && EmpreinteMotDePasse::concorde($hache, $temporaire['empreinte'] ?? null);
+    }
+
+    /** La demi-connexion est perimee : tout est oublie, retour au premier facteur. */
+    private function abandonne(Request $requete): RedirectResponse
+    {
+        $requete->session()->flush();
+
+        return redirect()->route('connexion');
     }
 
     /** Compteur d'echecs par IP sur 10 minutes, partage avec le legacy. */

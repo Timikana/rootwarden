@@ -7,6 +7,7 @@ use Illuminate\Http\RedirectResponse;
 use App\Services\HistoriqueConnexions;
 use App\Services\MotDePasse;
 use App\Services\SessionsActives;
+use App\Support\EmpreinteMotDePasse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -206,6 +207,9 @@ class ConnexionController extends Controller
              * souhait, et l'emission attend la reussite du defi.
              */
             'memoriser' => $requete->boolean('memorisation'),
+            // AUTH-7 : la demi-connexion meurt si le mot de passe change avant
+            // le second facteur. Voir `EmpreinteMotDePasse`.
+            'empreinte' => EmpreinteMotDePasse::de((string) $compte->password),
         ]);
 
         // Aucun secret TOTP : le compte doit d'abord en enroler un. Il n'existe

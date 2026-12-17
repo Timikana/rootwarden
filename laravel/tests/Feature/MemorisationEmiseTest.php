@@ -71,6 +71,7 @@ class MemorisationEmiseTest extends TestCase
     {
         return $this->withSession(['compte_temporaire' => [
             'id' => self::ID, 'nom' => 'cible', 'role' => 1, 'memoriser' => $memoriser,
+            'empreinte' => \App\Support\EmpreinteMotDePasse::de('x'),
         ]])->post('/second-facteur', ['2fa_code' => OtpHp::createFromSecret(self::SECRET)->now()]);
     }
 
