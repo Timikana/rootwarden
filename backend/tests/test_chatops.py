@@ -101,12 +101,75 @@ class TestDispatchRoleGate:
 
     def test_approve_role2_reaches_decide(self, monkeypatch):
         monkeypatch.setattr(chatops, 'resolve_user', lambda cu, p='slack': (7, 2, 'admin'))
+        monkeypatch.setattr(chatops, '_a_la_permission_d_approbation', lambda uid: True)
         monkeypatch.setattr(chatops, '_decide', lambda rid, dec, aid, ar: f'DECIDED:{dec}:{aid}')
         out = chatops.dispatch('approve 3', 'Uadmin')
         assert out == 'DECIDED:approved:7'
 
     def test_reject_role2_reaches_decide(self, monkeypatch):
         monkeypatch.setattr(chatops, 'resolve_user', lambda cu, p='slack': (7, 2, 'admin'))
+        monkeypatch.setattr(chatops, '_a_la_permission_d_approbation', lambda uid: True)
         monkeypatch.setattr(chatops, '_decide', lambda rid, dec, aid, ar: f'DECIDED:{dec}')
         out = chatops.dispatch('reject 9 trop risque', 'Uadmin')
         assert out == 'DECIDED:rejected'
+
+
+class TestDispatchPermissionGate:
+    """SEC-PY-5 (audit 2026-11-24) : la decision exige la MEME regle que la route
+    web — role >= 2 ET `can_admin_portal`, ou role 3 sans condition."""
+
+    @pytest.mark.parametrize('commande', ['approve 3', 'reject 3'])
+    def test_role2_SANS_permission_refuse(self, commande, monkeypatch):
+        monkeypatch.setattr(chatops, 'resolve_user', lambda cu, p='slack': (7, 2, 'admin'))
+        monkeypatch.setattr(chatops, '_a_la_permission_d_approbation', lambda uid: False)
+        called = {'decide': False}
+        monkeypatch.setattr(chatops, '_decide',
+                            lambda *a, **k: called.__setitem__('decide', True) or 'X')
+
+        out = chatops.dispatch(commande, 'Uadmin')
+
+        assert 'insuffisant' in out.lower()
+        assert called['decide'] is False
+
+    def test_role3_sans_permission_decide(self, monkeypatch):
+        """Comme `require_permission` : le role 3 passe sans la permission."""
+        monkeypatch.setattr(chatops, 'resolve_user', lambda cu, p='slack': (8, 3, 'super'))
+        monkeypatch.setattr(chatops, '_a_la_permission_d_approbation', lambda uid: False)
+        monkeypatch.setattr(chatops, '_decide', lambda rid, dec, aid, ar: f'DECIDED:{dec}')
+
+        assert chatops.dispatch('approve 3', 'Usuper') == 'DECIDED:approved'
+
+    def test_permission_illisible_refuse(self, monkeypatch):
+        def _panne():
+            raise RuntimeError('base injoignable')
+        monkeypatch.setattr(chatops, '_conn', _panne)
+
+        assert chatops._a_la_permission_d_approbation(7) is False
+
+    @pytest.mark.parametrize('permanente, temporaire, attendu', [
+        ({'can_admin_portal': 1}, None, True),
+        ({'can_admin_portal': 0}, {'ok': 1}, True),
+        ({'can_admin_portal': 0}, None, False),
+        (None, None, False),
+    ])
+    def test_permanente_OU_temporaire(self, permanente, temporaire, attendu, monkeypatch):
+        class _Cur:
+            def __init__(self):
+                self.n = 0
+
+            def execute(self, sql, params=None):
+                self.n += 1
+
+            def fetchone(self):
+                return permanente if self.n == 1 else temporaire
+
+        class _Conn:
+            def cursor(self, dictionary=False):
+                return _Cur()
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(chatops, '_conn', lambda: _Conn())
+
+        assert chatops._a_la_permission_d_approbation(7) is attendu

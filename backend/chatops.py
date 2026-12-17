@@ -81,6 +81,53 @@ def resolve_user(chat_user_id, platform='slack'):
     return row['user_id'], row['role_id'], row['name']
 
 
+def _a_la_permission_d_approbation(user_id):
+    """True si `user_id` porte `can_admin_portal`, permanente OU temporaire.
+
+    Meme source que `get_current_user` (routes/helpers.py) : la table
+    `permissions`, completee des octrois `temporary_permissions` non expires.
+    Toute erreur de lecture REFUSE : une decision a quatre yeux ne se prend pas
+    sur une permission qu'on n'a pas pu lire.
+    """
+    try:
+        conn = _conn()
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT can_admin_portal FROM permissions WHERE user_id = %s",
+                        (user_id,))
+            ligne = cur.fetchone() or {}
+            if ligne.get('can_admin_portal'):
+                return True
+            cur.execute(
+                "SELECT 1 AS ok FROM temporary_permissions WHERE user_id = %s "
+                "AND permission = 'can_admin_portal' AND expires_at > NOW() LIMIT 1",
+                (user_id,))
+            return cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("chatops : permission d'approbation illisible pour user %s (%s) "
+                     "-> refus", user_id, e)
+        return False
+
+
+def peut_decider(user_id, role_id):
+    """La MEME regle que la route web `/approvals/<id>/approve|reject`.
+
+    Audit 2026-11-24, SEC-PY-5. Le chat ne controlait que `role_id < 2`, alors
+    que la route web porte `@require_role(2)` + `@require_permission(
+    'can_admin_portal')` — et `require_permission` laisse passer le role 3 sans
+    la permission. Un role 2 SANS `can_admin_portal`, refuse a l'ecran, pouvait
+    donc debloquer depuis le chat une action destructive soumise au quatre-yeux.
+    """
+    role = int(role_id or 0)
+    if role < 2:
+        return False
+    if role >= ROLE_SUPERADMIN:
+        return True
+    return _a_la_permission_d_approbation(user_id)
+
+
 def _fleet_status():
     conn = _conn()
     try:
@@ -194,11 +241,13 @@ def dispatch(text, chat_user_id, platform='slack'):
     if cmd in ('approvals', 'pending'):
         return _list_pending()
     if cmd in ('approve', 'reject'):
-        # A01 : aligner l'ACL chat sur l'UI web (approve/reject = admin role >= 2).
-        # Sans ce controle, un compte mappe en role 1 pouvait debloquer des
-        # actions destructives 4-eyes depuis le chat.
-        if (role_id or 0) < 2:
-            return ":no_entry: Action reservee aux administrateurs (role insuffisant)."
+        # A01 : aligner l'ACL chat sur l'UI web (approve/reject = role >= 2 ET
+        # `can_admin_portal`, ou role 3). Sans ce controle, un compte mappe sans
+        # ces droits pouvait debloquer des actions destructives 4-eyes depuis
+        # le chat (SEC-PY-5 : seul le role etait verifie).
+        if not peut_decider(user_id, role_id):
+            return (":no_entry: Action reservee aux administrateurs portant la "
+                    "permission d'administration du portail (droits insuffisants).")
         if len(parts) < 2:
             return f"Usage : `{cmd} <id> [motif]`"
         decision = 'approved' if cmd == 'approve' else 'rejected'
