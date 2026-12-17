@@ -47,7 +47,15 @@ return [
     |
     */
 
-    'encrypt' => env('SESSION_ENCRYPT', false),
+    /*
+     * CHIFFREES PAR DEFAUT — audit du 2026-11-24, INJ-7. Les sessions vivent en
+     * fichiers sur le disque du conteneur et portent l'identite, le role, la
+     * demi-connexion et le porteur des marques de re-authentification : qui lit
+     * `storage/framework/sessions` les lisait en clair. Effet au deploiement :
+     * les sessions ouvertes avant deviennent illisibles, chacun se reconnecte
+     * UNE fois.
+     */
+    'encrypt' => env('SESSION_ENCRYPT', true),
 
     /*
     |--------------------------------------------------------------------------

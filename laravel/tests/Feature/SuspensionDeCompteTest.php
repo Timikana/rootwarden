@@ -63,12 +63,22 @@ class SuspensionDeCompteTest extends TestCase
             $table->integer('role_id')->default(1);
             $table->tinyInteger('active')->default(1);
         });
+        // AUTH-1 (audit du 2026-11-24) : le geste ferme les sessions et les
+        // jetons du compte vise, dans sa transaction.
+        foreach (['active_sessions', 'remember_tokens'] as $table) {
+            Schema::create($table, function (Blueprint $t) {
+                $t->increments('id');
+                $t->integer('user_id');
+            });
+        }
 
         $this->comptes = app(Comptes::class);
     }
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('remember_tokens');
+        Schema::dropIfExists('active_sessions');
         Schema::dropIfExists('users');
         parent::tearDown();
     }

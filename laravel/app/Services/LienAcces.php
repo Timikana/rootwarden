@@ -82,9 +82,9 @@ final class LienAcces
         if ($cible === null) {
             return 'comptes.err_inconnu';
         }
-        // La garde hierarchique de `motDePasse()` : un role 2 ne fait pas
-        // choisir le mot de passe d'un role 3.
-        if ($roleAuteur < 3 && (int) $cible->role_id >= 3) {
+        // La garde hierarchique de `motDePasse()` : un non-superadmin ne fait
+        // choisir le mot de passe que d'un rang STRICTEMENT inferieur (AUTH-2).
+        if (Comptes::horsDeRang((int) $cible->role_id, $roleAuteur)) {
             return 'comptes.err_hierarchie';
         }
         // Un compte suspendu ne se connecte pas : lui envoyer un lien lui

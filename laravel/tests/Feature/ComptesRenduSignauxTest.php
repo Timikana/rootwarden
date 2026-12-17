@@ -70,6 +70,13 @@ class ComptesRenduSignauxTest extends TestCase
             $table->dateTime('created_at')->nullable();
             $table->dateTime('password_updated_at')->nullable();
         });
+        /*
+         * L'AUTEUR EXISTE EN BASE, ACTIF, AVEC LE ROLE DE SA SESSION : depuis
+         * l'audit du 2026-11-24 (AUTH-1), `compte.en.vigueur` relit le compte a
+         * chaque requete et ferme la session d'un compte absent. Il est exclu
+         * des comptes ci-dessous, qui mesurent les comptes CREES.
+         */
+        DB::table('users')->insert(['id' => self::AUTEUR, 'name' => 'auteur-banc', 'role_id' => 2, 'active' => 1]);
         // Migration 067 : la liste des comptes compte leurs cles (`nb_cles`).
         Schema::create('user_ssh_keys', function (Blueprint $table) {
             $table->increments('id');
@@ -295,7 +302,7 @@ class ComptesRenduSignauxTest extends TestCase
 
         $this->assertSame(200, $reponse->getStatusCode(),
             'la creation ne rend plus la vue directement — E-397');
-        $this->assertSame(1, DB::table('users')->count(), "le compte n'a pas ete cree");
+        $this->assertSame(1, DB::table('users')->where('id', '!=', self::AUTEUR)->count(), "le compte n'a pas ete cree");
         // ⚠ `e()` ET NON LA CHAINE BRUTE. Blade ECHAPPE : « n'est » devient
         // « n&#039;est ». Comparer le catalogue brut au HTML rendu fait echouer
         // sur toute phrase portant une apostrophe — et passer sur celles qui
@@ -322,7 +329,7 @@ class ComptesRenduSignauxTest extends TestCase
 
         $annonce = $reponse->getContent();
 
-        $this->assertSame(1, DB::table('users')->count());
+        $this->assertSame(1, DB::table('users')->where('id', '!=', self::AUTEUR)->count());
         $this->assertStringContainsString('inférieur au vôtre', $annonce,
             'la phrase de SECURITE manque : le rang a ete ramene sans le dire');
         $this->assertStringNotContainsString(e(__('comptes.cree_valeur_role')), $annonce,
@@ -342,7 +349,7 @@ class ComptesRenduSignauxTest extends TestCase
 
         $annonce = $reponse->getContent();
 
-        $this->assertSame(1, DB::table('users')->count());
+        $this->assertSame(1, DB::table('users')->where('id', '!=', self::AUTEUR)->count());
         $this->assertStringNotContainsString(e(__('comptes.cree_valeur_role')), $annonce);
         $this->assertStringNotContainsString('inférieur au vôtre', $annonce);
     }

@@ -7,10 +7,12 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Services\MotDePasse;
 use App\Services\ReinitialisationMotDePasse;
+use App\Support\AdresseDesCourriels;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 
 /**
@@ -94,6 +96,21 @@ class ReinitialisationController extends Controller
      */
     public const TRANSPORTS_LOCAUX = ['log', 'array', 'null', 'failover-log'];
 
+    /**
+     * ESSAIS DE JETON TOLERES SUR DIX MINUTES — audit du 2026-11-24, AUTH-6.
+     *
+     * Chaque presentation d'un jeton bien forme (GET puis POST `/reinitialiser`)
+     * coute jusqu'a cinq `password_verify` et n'etait bornee par rien : une
+     * route publique, sans session, servait a la fois de banc d'essai pour
+     * deviner un jeton et de levier pour faire calculer du bcrypt au serveur.
+     * Deux compteurs, verifies AVANT tout calcul : par adresse IP (qui borne la
+     * charge) et par compte vise (qui borne la recherche, meme repartie sur
+     * plusieurs adresses). Un parcours legitime en consomme deux a quatre.
+     */
+    public const ESSAIS_PAR_IP = 30;
+    public const ESSAIS_PAR_COMPTE = 10;
+    private const FENETRE_ESSAIS = 600;
+
     public function __construct(
         private readonly ReinitialisationMotDePasse $jetons,
         private readonly MotDePasse $motDePasse,
@@ -151,9 +168,23 @@ class ReinitialisationController extends Controller
         if ($compte === null) {
             // LE COUT EGALISE. Rien n'est ecrit, rien n'est envoye.
             $this->jetons->brule();
+        } elseif (AdresseDesCourriels::origine() === null) {
+            /*
+             * AUCUN LIEN SANS `APP_URL` UTILISABLE — audit du 2026-11-24, INJ-1.
+             * Le lien etait bati par `route()`, donc sur l'en-tete `Host` de la
+             * requete : le demandeur choisissait l'hote du lien envoye a la
+             * victime, jeton compris. Il est desormais bati sur `APP_URL` ; si
+             * elle est vide ou non renseignee, rien n'est emis ni envoye. Meme
+             * cout et meme reponse que les autres branches : le demandeur n'en
+             * apprend rien, l'exploitant le lit dans le journal.
+             */
+            $this->jetons->brule();
+            Log::error('[reinitialisation] APP_URL vide ou non renseignee : aucun lien envoye. '
+                . 'Ecrire dans srv-docker.env l adresse reellement joignable par les destinataires.');
         } else {
             $clair = $this->jetons->emet((int) $compte->id, (string) $requete->ip());
-            $lien = route('reinit.formulaire', ['uid' => (int) $compte->id, 'jeton' => $clair]);
+            // INJ-1 : l'hote vient d'`APP_URL`, jamais de la requete.
+            $lien = (string) AdresseDesCourriels::lien('reinit.formulaire', ['uid' => (int) $compte->id, 'jeton' => $clair]);
 
             /*
              * L'ENVOI PART APRES LA REPONSE. Voir le docblock de classe : c'est
@@ -257,17 +288,52 @@ class ReinitialisationController extends Controller
         $uid = (int) $requete->query('uid', 0);
         $jeton = (string) $requete->query('jeton', '');
 
+        $limite = ! $this->essaiAutorise($requete, $uid, $jeton);
+
         return view('auth.mot-de-passe-reinitialiser', [
             'uid' => $uid,
             'jeton' => $jeton,
-            'valide' => $uid > 0 && $this->jetons->valide($uid, $jeton) !== null,
+            'limite' => $limite,
+            'valide' => ! $limite && $uid > 0 && $this->jetons->valide($uid, $jeton) !== null,
         ]);
+    }
+
+    /**
+     * L'essai est-il permis ? Compte l'essai s'il l'est (AUTH-6). Un jeton MAL
+     * FORME n'est pas compte : `valide()` le refuse sans aucun bcrypt.
+     */
+    private function essaiAutorise(Request $requete, int $uid, string $jeton): bool
+    {
+        if ($uid <= 0 || preg_match('/^[a-f0-9]{64}$/', $jeton) !== 1) {
+            return true;
+        }
+
+        $compteurs = [
+            'reinit:essais:ip:' . sha1((string) $requete->ip()) => self::ESSAIS_PAR_IP,
+            'reinit:essais:compte:' . $uid => self::ESSAIS_PAR_COMPTE,
+        ];
+        foreach ($compteurs as $cle => $maximum) {
+            if (RateLimiter::tooManyAttempts($cle, $maximum)) {
+                Log::warning('[reinitialisation] essais de jeton au-dela du seuil', ['compte' => $uid]);
+
+                return false;
+            }
+        }
+        foreach (array_keys($compteurs) as $cle) {
+            RateLimiter::hit($cle, self::FENETRE_ESSAIS);
+        }
+
+        return true;
     }
 
     public function appliquer(Request $requete): RedirectResponse
     {
         $uid = (int) $requete->input('uid', 0);
         $jeton = (string) $requete->input('jeton', '');
+
+        if (! $this->essaiAutorise($requete, $uid, $jeton)) {
+            return redirect()->route('reinit.demander')->with('erreur', __('reinit.trop_d_essais'));
+        }
 
         // LA REVALIDATION, contre la double soumission.
         if ($uid <= 0 || $this->jetons->valide($uid, $jeton) === null) {

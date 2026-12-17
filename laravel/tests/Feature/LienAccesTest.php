@@ -118,6 +118,17 @@ class LienAccesTest extends TestCase
         $this->assertSame(1, $this->jetonsVivants(9), 'le lien precedent devait mourir');
     }
 
+    public function test_un_role_2_ne_vise_pas_un_AUTRE_role_2(): void
+    {
+        // Audit du 2026-11-24, AUTH-2 : un lien d'acces est une autre facon de
+        // poser un mot de passe, donc une prise de compte entre pairs.
+        $this->pose(9, role: 2);
+
+        $this->assertSame('comptes.err_hierarchie', $this->envoie(9, roleAuteur: 2));
+        $this->assertSame([], $this->envoyes());
+        $this->assertSame(0, $this->jetonsVivants(9));
+    }
+
     public function test_un_role_2_ne_vise_pas_un_role_3(): void
     {
         $this->pose(9, role: 3);

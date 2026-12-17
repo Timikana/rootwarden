@@ -56,7 +56,10 @@ class LimiteSecondFacteurParCompteTest extends TestCase
 
     private function soumet()
     {
-        return $this->withSession(['compte_temporaire' => ['id' => 5, 'nom' => 'cible', 'role' => 1]])
+        // `empreinte` : depuis AUTH-7 (audit du 2026-11-24), la demi-connexion
+        // porte l'etat du mot de passe ('x', le defaut de la colonne ici).
+        return $this->withSession(['compte_temporaire' => ['id' => 5, 'nom' => 'cible', 'role' => 1,
+            'empreinte' => \App\Support\EmpreinteMotDePasse::de('x')]])
             ->post('/second-facteur', ['2fa_code' => '000000']);
     }
 

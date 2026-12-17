@@ -12,7 +12,7 @@ namespace App\Support;
  * La session 6 proposait quatre valeurs : `PORTAIL | DEFI | ENROLEMENT | REFUS`,
  * pour pouvoir asserter que `PORTAIL` n'est jamais rendu.
  *
- * **Il n'y en a que trois, et c'est plus fort** : l'acces direct au portail
+ * **Il n'y en a que deux, et c'est plus fort** : l'acces direct au portail
  * n'est pas « jamais rendu », il est **INEXPRIMABLE**. Aucun test n'a a le
  * verifier, parce qu'aucun code ne peut le produire — le type l'interdit.
  *
@@ -27,15 +27,22 @@ namespace App\Support;
  *
  * **La restauration ne rend donc jamais une authentification : elle rend un
  * CHEMIN VERS une authentification, ou un refus.**
+ *
+ * ══ ET PLUS DE CAS `Enrolement` — audit du 2026-11-24, AUTH-10 ═══════════
+ *
+ * Un compte SANS second facteur obtenait `Enrolement` : le porteur du cookie
+ * etait mene a l'enrolement d'un NOUVEAU TOTP, sans mot de passe. Inerte tant
+ * que l'emission du jeton etait cassee ; vivant des sa reparation, et c'est
+ * exactement le compte dont un administrateur vient de reinitialiser le second
+ * facteur — souvent parce qu'il est compromis. **Enroler un facteur exige le
+ * mot de passe** : sans secret, c'est un `Refus`, et le cas est retire du type
+ * plutot que laisse sans emploi.
  */
 enum DecisionRestauration
 {
     /** Le compte porte un second facteur : il doit le presenter. */
     case Defi;
 
-    /** Le compte n'en porte pas : il doit l'enroler. JAMAIS le portail. */
-    case Enrolement;
-
-    /** Rien de valide : cookie absent, malforme, jeton faux, expire, compte inactif. */
+    /** Rien de valide : cookie absent, malforme, jeton faux, expire, compte inactif ou sans second facteur. */
     case Refus;
 }

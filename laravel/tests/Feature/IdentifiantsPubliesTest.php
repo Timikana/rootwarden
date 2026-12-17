@@ -141,16 +141,52 @@ class IdentifiantsPubliesTest extends TestCase
     }
 
     #[Test]
-    public function hors_production_les_comptes_de_test_restent_utilisables(): void
+    public function sur_un_banc_DECLARE_les_comptes_de_test_restent_utilisables(): void
     {
-        // Témoin : les suites E2E du banc de dev s'authentifient avec ces comptes.
+        // Témoin : les suites E2E du banc de dev s'authentifient avec ces comptes,
+        // et le banc le déclare (`RW_COMPTES_DE_BANC=1`) depuis l'audit INF-1.
         $this->app['env'] = 'local';
+        config(['rootwarden.comptes_de_banc' => true]);
         $this->poseCompte('rw-test-super', 'Un-Mot-De-Passe-Valide-2026!');
 
         $r = $this->connexion('rw-test-super', 'Un-Mot-De-Passe-Valide-2026!');
 
         $r->assertSessionHasNoErrors();
         $r->assertRedirect(route('second-facteur'));
+    }
+
+    #[Test]
+    public function hors_production_SANS_declaration_un_compte_de_test_est_refuse(): void
+    {
+        // Audit du 2026-11-24, INF-1 : une installation restée en `APP_ENV=local`
+        // ouvrait ces comptes. Le refus ne dépend plus de l'environnement.
+        $this->app['env'] = 'local';
+        config(['rootwarden.comptes_de_banc' => false]);
+        $this->poseCompte('rw-test-super', 'Un-Mot-De-Passe-Valide-2026!');
+
+        $this->connexion('rw-test-super', 'Un-Mot-De-Passe-Valide-2026!')
+            ->assertSessionHasErrors(['username' => __('auth.erreur_identifiants')]);
+        $this->assertFalse(session()->has('compte_temporaire'));
+    }
+
+    #[Test]
+    public function en_production_le_drapeau_de_banc_n_ouvre_rien(): void
+    {
+        $this->app['env'] = 'production';
+        config(['rootwarden.comptes_de_banc' => true]);
+        $this->poseCompte('rw-test-super', 'Un-Mot-De-Passe-Valide-2026!');
+
+        $this->connexion('rw-test-super', 'Un-Mot-De-Passe-Valide-2026!')
+            ->assertSessionHasErrors(['username' => __('auth.erreur_identifiants')]);
+    }
+
+    #[Test]
+    public function le_drapeau_est_FERME_par_defaut(): void
+    {
+        // Lu dans le fichier de configuration lui-même : la valeur par défaut,
+        // pas celle de l'environnement du banc qui exécute ce test.
+        $source = (string) file_get_contents(config_path('rootwarden.php'));
+        $this->assertStringContainsString("env('RW_COMPTES_DE_BANC', false)", $source);
     }
 
     #[Test]

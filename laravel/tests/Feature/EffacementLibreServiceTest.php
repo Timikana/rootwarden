@@ -306,9 +306,11 @@ class EffacementLibreServiceTest extends TestCase
          */
         $registre = $this->harnais();
 
-        Cache::put('step_up:marque:' . self::COMPTE . ':profil_effacement', true, 900);
+        // Depuis l'audit du 2026-11-24 (AUTH-3), la marque est liee a la session
+        // par son porteur : la cle le porte, et la session aussi.
+        Cache::put('step_up:marque:' . self::COMPTE . ':p-banc:profil_effacement', true, 900);
 
-        $reponse = $this->connecte(1)->post('/profil/effacement', [
+        $reponse = $this->connecte(1)->withSession(['step_up_porteur' => 'p-banc'])->post('/profil/effacement', [
             'confirmation' => self::NOM_DU_COMPTE,
         ]);
 

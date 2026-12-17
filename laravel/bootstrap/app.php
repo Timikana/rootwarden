@@ -75,6 +75,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // E-203 : rend la revocation de session EFFECTIVE. Sans lui, le
             // bouton « Revoquer » ecrit une suppression que rien ne lit.
             'session.revoquee' => \App\Http\Middleware\SessionRevoquee::class,
+            // AUTH-1 (audit du 2026-11-24) : l'etat du compte relu EN BASE a
+            // chaque requete. Compte suspendu ou supprime -> session fermee ;
+            // role change -> la session prend celui de la base.
+            'compte.en.vigueur' => \App\Http\Middleware\CompteEnVigueur::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

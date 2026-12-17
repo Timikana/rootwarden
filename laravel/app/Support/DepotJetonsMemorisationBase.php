@@ -51,6 +51,6 @@ class DepotJetonsMemorisationBase implements DepotJetonsMemorisation
     public function compte(int $idCompte): ?object
     {
         return DB::table('users')->where('id', $idCompte)
-            ->select('active', 'totp_secret', 'name', 'role_id')->first();
+            ->select('active', 'totp_secret', 'name', 'role_id', 'password')->first();
     }
 }

@@ -22,7 +22,9 @@ use Symfony\Component\HttpFoundation\Response;
  * **Il n'ouvre AUCUNE session.** Il ne pose ni `utilisateur_id`, ni
  * `utilisateur_nom`, ni `role_id`. Il pose `compte_temporaire` — la meme cle que
  * `ConnexionController` apres un mot de passe correct — et renvoie vers le second
- * facteur ou vers l'enrolement.
+ * facteur. Jamais vers l'enrolement : un compte sans second facteur est REFUSE
+ * (audit du 2026-11-24, AUTH-10), parce qu'enroler un facteur exige le mot de
+ * passe et que le cookie n'en est pas un.
  *
  * *La restauration rend donc exactement ce que rend un mot de passe correct : le
  * DROIT DE PRESENTER son second facteur. Rien de plus.*
@@ -66,13 +68,9 @@ class RestaureMemorisation
             DecisionRestauration::Defi => $this->versLeFacteur($requete, 'second-facteur'),
 
             /*
-             * Il n'en porte pas : l'ENROLEMENT, jamais le portail. C'est le cas
-             * ou le legacy laisse passer (`verify.php:139`, `if` sans `else`).
-             */
-            DecisionRestauration::Enrolement => $this->versLeFacteur($requete, 'second-facteur.enrolement'),
-
-            /*
-             * Rien de valide. On NETTOIE — `decide()` reste sans effet de bord
+             * Rien de valide — y compris un compte SANS second facteur, qui
+             * menait a l'enrolement d'un TOTP sans mot de passe (AUTH-10). On
+             * NETTOIE — `decide()` reste sans effet de bord
              * pour rester verrouillable a sec, donc le menage est ici — puis on
              * laisse `session.authentifiee` decider. Ne pas nettoyer laisserait
              * une ligne morte ressusciter au prochain cookie portant le meme
@@ -94,7 +92,7 @@ class RestaureMemorisation
         $identite = $id === null ? null : $this->jetons->identite($id);
 
         /*
-         * FAIL-CLOSED. `decide()` vient de rendre `Defi` ou `Enrolement`, donc
+         * FAIL-CLOSED. `decide()` vient de rendre `Defi`, donc
          * l'identite EXISTE — mais si elle manquait quand meme, poser une cle
          * incomplete ferait lire `$temporaire['nom']` sur du vide au tour
          * suivant. On renvoie a la connexion plutot que de fabriquer un etat
@@ -105,6 +103,7 @@ class RestaureMemorisation
         }
 
         // La MEME forme qu'apres un mot de passe correct : `['id','nom','role']`.
+        // SANS `memoriser` : une restauration ne renouvelle pas le jeton.
         $requete->session()->put('compte_temporaire', $identite);
 
         return redirect()->route($route);

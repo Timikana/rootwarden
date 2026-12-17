@@ -17,6 +17,7 @@ use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
@@ -57,6 +58,23 @@ class PortailController extends Controller
         $idCompte = (int) $requete->session()->get('utilisateur_id', 0);
         if ($idCompte === 0) {
             return redirect()->route('connexion');
+        }
+
+        /*
+         * LE MOT DE PASSE ACTUEL EST EXIGE — audit du 2026-11-24, AUTH-4.
+         *
+         * Cette adresse recoit le lien de reinitialisation : la changer sans
+         * re-authentification permettait a quiconque tient une session ouverte
+         * (poste laisse deverrouille, session derobee) de la detourner, puis de
+         * demander un lien et de prendre le compte DURABLEMENT. Meme exigence,
+         * meme message que `changerMotDePasse`, plutot qu'un step-up TOTP : le
+         * geste est du libre-service, sur la meme page, et le mot de passe est
+         * justement ce que l'adresse permettrait de remplacer.
+         */
+        $hache = DB::table('users')->where('id', $idCompte)->value('password');
+        if (! is_string($hache)
+            || ! password_verify(Saisie::texte($requete->input('courriel_mot_de_passe') ?? ''), $hache)) {
+            return redirect()->route('profil')->with('courriel_erreur', __('profil.mdp_erreur_actuel'));
         }
 
         $err = $this->comptes->changeCourriel($idCompte, Saisie::texte($requete->input('courriel') ?? ''));

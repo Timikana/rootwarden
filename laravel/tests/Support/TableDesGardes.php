@@ -30,11 +30,11 @@ namespace Tests\Support;
  * C'est le cas de TOUS les step-up du depot. Releve du 2026-09-06, numeros
  * de ligne remis a jour le 2026-12-17 :
  *
- *     ComptesController:655      compte_supprimer
- *     ComptesController:680      compte_anonymiser
+ *     ComptesController:675      compte_supprimer
+ *     ComptesController:700      compte_anonymiser
  *     PermissionsController:182  permission_definir
- *     PermissionsController:318  cle_ssh_poser
- *     PortailController:235      profil_effacement      (E-449)
+ *     PermissionsController:330  cle_ssh_poser
+ *     PortailController:253      profil_effacement      (E-449)
  *     PasserelleController:107   generique, action DERIVEE du chemin
  *
  * Six sites, cinq actions nommees du portage et une garde generique de
@@ -303,7 +303,6 @@ class TableDesGardes
             'GET second-facteur/enrolement'  => 'enrolement initial du second facteur',
             'POST second-facteur/enrolement' => 'activation du second facteur',
             'POST deconnexion'               => 'fermer une session ne demande pas de session valide',
-            'GET deconnexion'                => 'idem, par lien',
 
             // Redirections. Elles ne rendent aucun contenu : elles renvoient
             // vers une route qui, elle, est gardee.
