@@ -41,6 +41,9 @@ def chatops_command():
     raw_body = request.get_data(as_text=True) or ''
     authed = False
     platform = 'slack'
+    # SEC-PY-6 : seule la signature Slack couvre le corps, donc l'auteur. Le
+    # jeton partage authentifie l'integration, pas la personne.
+    identite_prouvee = False
 
     # 1) Signature Slack
     sig = request.headers.get('X-Slack-Signature', '')
@@ -48,6 +51,7 @@ def chatops_command():
     if sig and chatops.verify_slack_signature(ts, raw_body, sig):
         authed = True
         platform = 'slack'
+        identite_prouvee = True
     # 2) Jeton partage (Teams/generique)
     if not authed:
         token = request.headers.get('X-ChatOps-Token', '')
@@ -69,7 +73,8 @@ def chatops_command():
         chat_user = data.get('user_id', '') or data.get('user', '')
 
     try:
-        reply = chatops.dispatch(text, chat_user, platform=platform)
+        reply = chatops.dispatch(text, chat_user, platform=platform,
+                                 identite_prouvee=identite_prouvee)
     except Exception as e:
         logger.error("ChatOps dispatch error: %s", e)
         reply = "Erreur interne lors du traitement de la commande."

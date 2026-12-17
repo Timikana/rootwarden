@@ -24,6 +24,55 @@ PROTECTED_SERVICES = [
     'dbus', 'dbus-broker',
 ]
 
+# ══ CE QUE L'ECRAN SERVICES NE PILOTE PAS — audit 2026-11-24, SEC-PY-7 ═══════
+#
+# La liste ci-dessus ne protegeait que l'ACCES (ssh, journal, sessions, bus).
+# Un role 1 porteur de `can_manage_services` pouvait donc :
+#
+#   - `start poweroff.target` / `reboot.target` / `rescue.target` : eteindre ou
+#     redemarrer la machine, ou la basculer en mode mono-utilisateur — en
+#     contournant le quatre-yeux ET la fenetre de maintenance de
+#     `/reboot_server`, reserve au role 2 ;
+#   - `start debug-shell` : un shell ROOT sans authentification sur tty9 ;
+#   - `stop wazuh-agent` / `auditd` / un EDR : aveugler la detection avant
+#     d'agir.
+#
+# DEUX REGLES, pas une liste qu'on allongerait a chaque incident :
+#
+# 1. LE TYPE D'UNITE. L'ecran liste des `.service` (`list-units
+#    --type=service`) : seuls `.service`, `.socket` et `.timer` (et un nom sans
+#    suffixe, que systemctl lit comme un `.service`) se pilotent ici. Les
+#    `.target` — tous les etats du systeme —, `.mount`, `.swap`, `.slice`,
+#    `.scope`, `.device`, `.automount` et `.path` sont refuses PAR
+#    CONSTRUCTION : un `.target` ajoute demain par une distribution l'est
+#    aussi.
+# 2. LES UNITES SENSIBLES, par RADICAL (`_radical_unite` : `.socket`, `.timer`
+#    et instances `@` compris) : les services qui realisent un changement
+#    d'etat du systeme (`systemd-poweroff`...), le shell de depannage, et les
+#    agents de securite. Les pare-feu (`ufw`, `firewalld`) n'y sont PAS : ils
+#    ont un usage d'exploitation courant (rechargement), et les retirer de
+#    l'ecran est une decision d'exploitant.
+#
+# La lecture (statut, journal) reste permise sur toutes ces unites.
+_TYPES_UNITE = {'service', 'socket', 'device', 'mount', 'automount', 'swap',
+                'target', 'path', 'timer', 'slice', 'scope'}
+_TYPES_PILOTABLES = {'service', 'socket', 'timer'}
+
+UNITES_SENSIBLES = frozenset({
+    # changements d'etat du systeme (services et alias sans suffixe)
+    'poweroff', 'reboot', 'halt', 'kexec', 'soft-reboot', 'shutdown', 'exit',
+    'rescue', 'emergency', 'ctrl-alt-del', 'default',
+    'suspend', 'hibernate', 'hybrid-sleep', 'suspend-then-hibernate', 'sleep',
+    'systemd-poweroff', 'systemd-reboot', 'systemd-halt', 'systemd-kexec',
+    'systemd-soft-reboot', 'systemd-suspend', 'systemd-hibernate',
+    'systemd-hybrid-sleep', 'systemd-suspend-then-hibernate',
+    # shell root sans authentification
+    'debug-shell',
+    # agents de securite : journal d'audit, HIDS/EDR, controle d'integrite, MAC
+    'auditd', 'wazuh-agent', 'ossec', 'falcon-sensor', 'mdatp', 'osqueryd',
+    'elastic-agent', 'elastic-endpoint', 'sysmon', 'aide', 'apparmor',
+})
+
 SERVICE_CATEGORIES = {
     'web':        ['nginx', 'apache2', 'httpd', 'caddy', 'lighttpd', 'traefik', 'haproxy'],
     'db':         ['mysql', 'mysqld', 'mariadb', 'postgresql', 'mongod', 'redis-server', 'redis', 'memcached'],
@@ -123,7 +172,7 @@ def list_services(client, root_password: str) -> list[dict]:
     for svc in services:
         base = svc['name'].replace('.service', '')
         svc['category'] = _categorize(base)
-        svc['protected'] = base in PROTECTED_SERVICES
+        svc['protected'] = motif_refus_unite(svc['name']) is not None
         svc['unit_file_state'] = enabled_map.get(svc['name'], 'unknown')
 
     return services
@@ -191,11 +240,30 @@ def _radical_unite(service: str) -> str:
     return base
 
 
-def _check_protected(service: str):
-    """Leve une ValueError si le service est protege. Voir `_radical_unite`."""
-    base = _radical_unite(service)
+def motif_refus_unite(service: str):
+    """Pourquoi cette unite ne se pilote pas d'ici, ou None si elle se pilote.
+
+    Le SEUL predicat : les routes (refus avant toute session SSH), les fonctions
+    de controle de ce module (`_check_protected`) et l'inventaire (drapeau
+    `protected` de l'ecran) l'interrogent tous. Voir `UNITES_SENSIBLES`.
+    """
+    nom = (service or '').strip()
+    base = _radical_unite(nom)
     if base in PROTECTED_SERVICES:
-        raise ValueError(f"Service protege, action interdite : {base}")
+        return f"Service protege, action interdite : {base}"
+    suffixe = nom.rsplit('.', 1)[1].lower() if '.' in nom else ''
+    if suffixe in _TYPES_UNITE and suffixe not in _TYPES_PILOTABLES:
+        return f"Unite .{suffixe} : non pilotable depuis la gestion des services"
+    if base.lower() in UNITES_SENSIBLES:
+        return f"Unite sensible, action interdite : {base}"
+    return None
+
+
+def _check_protected(service: str):
+    """Leve une ValueError si l'unite ne se pilote pas d'ici. Voir `motif_refus_unite`."""
+    motif = motif_refus_unite(service)
+    if motif:
+        raise ValueError(motif)
 
 
 def start_service(client, root_password: str, service: str) -> tuple[str, str, int]:

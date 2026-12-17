@@ -160,6 +160,17 @@ class Config:
     # Clé d'API pour authentifier les requêtes du frontend - obligatoire
     API_KEY = _require_env('API_KEY')
 
+    # Audit 2026-11-24, FRT-6 : la valeur d'EXEMPLE de `srv-docker.env.example`
+    # (prefixe CHANGEZ_MOI) est publique, dans le depot. Elle etait acceptee
+    # parce que `_require_env` n'exige que le non-vide — alors que le mot de
+    # passe de base par defaut, lui, est refuse ci-dessus. Meme regle, meme
+    # condition : hors mode debug, on ne demarre pas avec une cle connue de tous.
+    if not DEBUG and API_KEY.strip().upper().startswith('CHANGEZ_MOI'):
+        raise RuntimeError(
+            "API_KEY porte la valeur d'exemple (CHANGEZ_MOI...) en mode non-debug. "
+            "Generez-la (openssl rand -hex 32) dans srv-docker.env avant de demarrer."
+        )
+
     # ── OpenCVE ─────────────────────────────────────────────────────────────
     # Supporte opencve.io (cloud) et les instances on-prem.
     # Laisser vide pour désactiver la fonctionnalité CVE.

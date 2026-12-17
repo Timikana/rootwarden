@@ -2988,22 +2988,26 @@ def delete_remote_user():
 
     # Approbation 4-eyes : suppression d'utilisateur distant = action destructive.
     # Si activee, exige l'aval d'un 2e admin avant execution (store-and-replay).
+    #
+    # ECHEC FERME (audit 2026-11-24, FRT-11) : la porte s'ouvrait sur toute
+    # exception et le `userdel` partait sans second regard. Elle refuse
+    # desormais. Sans base, l'authentification refuse deja : rien n'est perdu.
+    from approvals import gate
     try:
-        from approvals import gate, AucunApprobateur
         _uid, _role = get_current_user()
         _ap = gate('delete_remote_user', int(machine_id), username,
                    {'username': username, 'remove_home': bool(remove_home)}, _uid, role=_role)
-        if _ap is not None:
-            msg = ("Demande d'approbation creee : un 2e administrateur doit valider avant suppression."
-                   if _ap['status'] == 'created'
-                   else "Action deja en attente d'approbation par un 2e administrateur.")
-            return jsonify({'success': False, 'pending_approval': True,
-                            'request_id': _ap['id'], 'message': msg}), 202
     except Exception as _e:
-        # Une porte a quatre yeux qui s'ouvre doit laisser une TRACE : `debug`
-        # n'est pas journalise en exploitation, donc la porte s'ouvrait et
-        # personne ne le savait. Un repli silencieux n'est pas un repli.
-        logger.error("approval gate (delete_remote_user) OUVERTE sur erreur : %s", _e)
+        logger.error("approval gate (delete_remote_user) en echec : suppression REFUSEE : %s", _e)
+        return jsonify({'success': False,
+                        'message': ("Suppression refusee : la verification d'approbation a "
+                                    "echoue.")}), 503
+    if _ap is not None:
+        msg = ("Demande d'approbation creee : un 2e administrateur doit valider avant suppression."
+               if _ap['status'] == 'created'
+               else "Action deja en attente d'approbation par un 2e administrateur.")
+        return jsonify({'success': False, 'pending_approval': True,
+                        'request_id': _ap['id'], 'message': msg}), 202
 
     ssh_pass = server_decrypt_password(m['password'])
     root_pass = server_decrypt_password(m['root_password'])

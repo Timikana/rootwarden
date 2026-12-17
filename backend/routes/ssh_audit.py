@@ -38,6 +38,16 @@ bp = Blueprint('ssh_audit', __name__)
 
 
 
+def _auteur():
+    """Qui agit, pour le journal et `audited_by` : l'identite RESOLUE.
+
+    Audit 2026-11-24, FRT-8 : l'en-tete brut `X-User-ID` etait recopie tel
+    quel, alors qu'une cle d'API d'ecran agit au nom de son createur.
+    """
+    uid, _ = get_current_user()
+    return str(uid) if uid else 'admin'
+
+
 def _log_audit_action(machine_id, action, details, user_id='0'):
     """Insere une ligne dans user_logs pour tracer l'action d'audit."""
     if not machine_id:
@@ -139,7 +149,7 @@ def ssh_audit_scan():
             policies = _load_policies(mid)
             result = audit_sshd_config(config_text, policies)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             persisted, persist_err = _save_audit_result(mid, result, config_text, ssh_version, audited_by)
             _log_audit_action(mid, 'scan', 'Audit SSH', audited_by)
 
@@ -264,7 +274,7 @@ def ssh_audit_scan_all():
         return jsonify({'success': True, 'queued': 0, 'background': True,
                         'task_id': None, 'message': 'Aucune machine a auditer'})
 
-    audited_by = request.headers.get('X-User-ID', 'admin')
+    audited_by = _auteur()
     from task_tracker import create_task
     try:
         created_by = int(audited_by)
@@ -444,7 +454,7 @@ def ssh_audit_fix():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = apply_fix(client, root_pass, directive, value)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'fix', f'{directive}={value} -> {message}', audited_by)
 
             if not success:
@@ -601,7 +611,7 @@ def ssh_audit_policies_set():
     if directive not in ALLOWED_DIRECTIVES:
         return jsonify({'success': False, 'message': f"Directive '{directive}' non reconnue."}), 400
 
-    updated_by = request.headers.get('X-User-ID', 'admin')
+    updated_by = _auteur()
 
     try:
         conn = get_db_connection()
@@ -645,7 +655,7 @@ def ssh_audit_save_config():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = save_sshd_config(client, root_pass, config)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'save_config', message, audited_by)
 
             if not success:
@@ -683,7 +693,7 @@ def ssh_audit_toggle():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = toggle_directive(client, root_pass, directive, enable)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'toggle', f'{directive} enable={enable} -> {message}', audited_by)
 
             if not success:
@@ -739,7 +749,7 @@ def ssh_audit_restore():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = restore_backup(client, root_pass, backup_name)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'restore', f'{backup_name} -> {message}', audited_by)
 
             if not success:
@@ -769,7 +779,7 @@ def ssh_audit_reload():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = reload_sshd(client, root_pass)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'reload', message, audited_by)
 
             if not success:

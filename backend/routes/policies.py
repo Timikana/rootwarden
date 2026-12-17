@@ -30,7 +30,7 @@ from flask import Blueprint, jsonify, request
 from routes.helpers import resolve_ssh_creds as _resolve_ssh_creds
 from routes.helpers import (
     require_api_key, require_role, require_machine_access, threaded_route,
-    get_db_connection, server_decrypt_password, logger,
+    get_db_connection, server_decrypt_password, logger, get_current_user,
 )
 from ssh_utils import ssh_session
 import sudo_manager
@@ -67,11 +67,15 @@ def _get_username_from_server_user_id(server_user_id: int, machine_id=None) -> s
 
 
 def _actor_id() -> int:
-    """User_id du caller (depuis X-User-ID header, geree par require_role)."""
-    try:
-        return int(request.headers.get('X-User-ID', 0))
-    except (ValueError, TypeError):
-        return 0
+    """User_id du caller : l'identite RESOLUE par `get_current_user`.
+
+    Audit 2026-11-24, FRT-8. L'en-tete brut `X-User-ID` alimentait le journal
+    CHAINE, alors qu'une cle d'API d'ecran agit au nom de son createur
+    (`get_current_user`, audit 2026-10-13 B-1) : la porteuse d'une telle cle
+    pouvait faire signer ses gestes par quelqu'un d'autre.
+    """
+    uid, _ = get_current_user()
+    return int(uid or 0)
 
 
 def _audit_log(user_id: int, action: str, details: str):

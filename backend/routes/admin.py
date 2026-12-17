@@ -14,9 +14,14 @@ Routes :
     POST /admin/notification_prefs    - Toggle une preference de notification
 """
 
+import os
+
 from flask import Blueprint, jsonify, request
 
-from routes.helpers import require_api_key, require_role, require_permission, threaded_route, get_db_connection, erreur_interne
+from routes.helpers import (
+    require_api_key, require_role, require_permission, threaded_route, get_db_connection,
+    erreur_interne, get_current_user,
+)
 
 bp = Blueprint('admin', __name__)
 
@@ -41,7 +46,9 @@ def create_backup():
     try:
         path = _create()
         cleanup_old_backups()
-        return jsonify({'success': True, 'path': path})
+        # FRT-10 : le NOM du fichier, pas son chemin dans le conteneur — c'est
+        # le nom que `/admin/backups/verify` et `/restore` attendent.
+        return jsonify({'success': True, 'filename': os.path.basename(str(path))})
     except Exception as e:
         return erreur_interne(e)
 
@@ -198,7 +205,9 @@ def grant_temp_permission():
         hours = 24
     machine_id = data.get('machine_id')
     reason = (data.get('reason') or '').strip()
-    granted_by = int(request.headers.get('X-User-ID', 0))
+    # FRT-8 : l'identite RESOLUE (une cle d'API agit au nom de son createur),
+    # jamais l'en-tete brut.
+    granted_by, _ = get_current_user()
 
     if not user_id or not permission:
         return jsonify({'success': False, 'message': 'user_id et permission requis'}), 400
@@ -350,7 +359,7 @@ def classify_inventory_user():
     if status not in VALID_INVENTORY_STATUS:
         return jsonify({'success': False, 'message': f"Statut invalide, doit etre : {', '.join(VALID_INVENTORY_STATUS)}"}), 400
 
-    reviewed_by = int(request.headers.get('X-User-ID', 0))
+    reviewed_by, _ = get_current_user()   # FRT-8 : identite resolue, pas l'en-tete
     managed_by = 'rootwarden' if status == 'managed' else ('manual' if status == 'excluded' else 'external')
 
     conn = get_db_connection()
@@ -384,7 +393,7 @@ def classify_inventory_bulk():
     if not machine_id or status not in VALID_INVENTORY_STATUS:
         return jsonify({'success': False, 'message': 'machine_id et statut valide requis'}), 400
 
-    reviewed_by = int(request.headers.get('X-User-ID', 0))
+    reviewed_by, _ = get_current_user()   # FRT-8 : identite resolue, pas l'en-tete
     managed_by = 'rootwarden' if status == 'managed' else ('manual' if status == 'excluded' else 'external')
 
     conn = get_db_connection()

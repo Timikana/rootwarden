@@ -400,7 +400,15 @@ if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarde
         LEGACY_HASH=$(printf '%s' "$API_KEY_ENV" | sha256sum | awk '{print $1}')
         # Verifie si une cle ACTIVE matche deja le hash de l'env API_KEY
         AK_MATCH=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e \"SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;\" 2>/dev/null" || true)
-        if [ "${AK_MATCH:-NULL}" = "0" ]; then
+        # Audit 2026-11-24, FRT-9 : une cle d'environnement REVOQUEE ne se
+        # reinsere pas (meme regle que backend/bootstrap_api_key.py). Lecture
+        # en echec = on ne reinsere pas non plus.
+        AK_REVOQUEE=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e \"SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NOT NULL;\" 2>/dev/null" || true)
+        if [ "${AK_MATCH:-NULL}" = "0" ] && [ "${AK_REVOQUEE:-NULL}" != "0" ]; then
+            echo -e "${YELLOW}[maj 5c]${NC} La cle API_KEY de srv-docker.env a ete REVOQUEE : elle n'est pas reinseree."
+            echo -e "  Generez une nouvelle API_KEY (openssl rand -hex 32) puis redemarrez les conteneurs."
+        fi
+        if [ "${AK_MATCH:-NULL}" = "0" ] && [ "${AK_REVOQUEE:-NULL}" = "0" ]; then
             PREFIX_SEED=$(printf '%s' 'proxy-internal-legacy' | sha256sum | awk '{print substr($1,1,6)}')
             LEGACY_PREFIX="legacy_${PREFIX_SEED}"
             BOOTSTRAP_DATE=$(date -u +%Y%m%d)

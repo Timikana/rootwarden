@@ -11,13 +11,17 @@ session). Modele "store-and-replay" :
   3. L'admin A rejoue exactement la meme action -> gate() trouve une demande
      'approved' correspondante -> la marque 'executed' -> l'action s'execute.
 
+« Exactement la meme action » veut dire le meme CONTENU, pas seulement la meme
+cle (action, machine, cible, demandeur) : voir `empreinte_contenu`.
+
 Regle 4-eyes : approved_by != requested_by (impose cote route d'approbation).
 
 Opt-in : desactive par defaut (APPROVAL_ENABLED=false) pour ne pas bloquer les
 deploiements mono-admin. La liste des actions concernees est configurable.
-Best-effort : toute erreur BDD -> fail-open (on autorise l'action) pour ne pas
-bloquer l'exploitation a cause d'un incident d'infra.
+Echec FERME : toute erreur BDD leve, et l'appelant REFUSE l'action (audit
+2026-11-24, FRT-11). Voir le bloc « LE REPLI » ci-dessous.
 """
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -31,10 +35,11 @@ ROLE_SUPERADMIN = 3
 
 # ══ DEUX ACTIONS NE SE CONTOURNENT PAS ET NE SE REPLIENT PAS ════════════════
 #
-# E-201. Une SEULE liste gouverne DEUX regles — le contournement du role 3 et le
-# repli sur erreur de base — parce que ce sont deux facons de laisser passer le
-# meme geste, et qu'un drapeau par appelant les disperserait entre quatre
-# endroits.
+# E-201. Cette liste gouvernait DEUX regles — le contournement du role 3 et le
+# repli sur erreur de base. Depuis FRT-11 (audit 2026-11-24) elle n'en gouverne
+# plus qu'UNE, le contournement : le repli ouvert a disparu pour TOUTES les
+# actions (voir « LE REPLI » plus bas). Le nom est garde : il est cite par les
+# tests et par les routes, et le renommer ne protegerait rien de plus.
 #
 # ┌─ LE CONTOURNEMENT DU ROLE 3 EST LEVE ICI SCIEMMENT ─────────────────────┐
 # │                                                                          │
@@ -57,14 +62,18 @@ ROLE_SUPERADMIN = 3
 # │ separation des taches SANS escalade. Ne pas supposer l'inverse.          │
 # └──────────────────────────────────────────────────────────────────────────┘
 #
-# LE REPLI : sur erreur de base, `gate()` rend `None` — l'action passe. C'est
-# tenable pour un redemarrage ; ca ne l'est pas pour la rotation de la paire de
-# cles de la flotte entiere ni pour le kill-switch du compte de service. Pour
-# ces deux-la, une porte qui ECHOUE doit REFUSER.
+# LE REPLI : il etait OUVERT pour `delete_remote_user` et `reboot_server` — sur
+# erreur de base, `gate()` rendait `None` et le geste partait sans second
+# regard. Il est FERME pour toutes les actions depuis FRT-11 : une porte qui
+# ECHOUE REFUSE.
 #
-# Un fail-closed EN BLOC changerait le comportement de `delete_remote_user` et
-# `reboot_server`, qui refuseraient sur une simple erreur de base. La liste
-# fermee l'evite : ailleurs, rien ne change.
+# L'argument qui le rend sans cout : sans base, `require_api_key` refuse deja
+# toute cle (hors mode `API_KEY_BOOTSTRAP=1`), et `get_current_user` rend
+# (0, 0) — les routes concernees ne passent plus leurs gardes de role. Le repli
+# ouvert ne servait donc que dans le cas INTERMEDIAIRE : la base repond a
+# l'authentification puis echoue sur `approval_requests` (table absente,
+# verrou, coupure). C'est exactement la ou une porte a quatre yeux ne doit pas
+# s'effacer.
 ACTIONS_SANS_REPLI = frozenset({'regenerate_platform_key', 'revoke_service_account'})
 
 
@@ -79,14 +88,97 @@ def is_required(action_type):
     return action_type in Config.APPROVAL_ACTIONS
 
 
-def find_request(cur, action_type, machine_id, target, requested_by, status):
-    """Retourne la demande la plus recente correspondant a la cle, ou None."""
+# ══ UNE APPROBATION PORTE SUR UN CONTENU, PAS SUR UNE CLE ═════════════════
+#
+# Audit 2026-11-24, SEC-PY-4. Le rapprochement se faisait sur (action, machine,
+# cible, demandeur) seulement. Le `payload` etait STOCKE — l'approbateur le voit —
+# mais jamais COMPARE au moment de consommer. Trois rejeux en decoulaient :
+#
+#   revoke_service_account   approuve pour `machine_ids: [5]`, rejoue avec tout
+#                            le parc (la cle ne retient que `machine_ids[0]`, la
+#                            cible est le texte fixe 'compte de service') ;
+#   delete_remote_user       approuve avec `remove_home: false`, rejoue avec true ;
+#   reboot_server            approuve avec `delay_minutes: 1440`, rejoue avec 0.
+#
+# Le second administrateur approuvait donc un geste et en autorisait un autre.
+#
+# L'empreinte est calculee sur le JSON CANONIQUE (cles triees, sans espaces) du
+# contenu demande. A la consommation, celui de la demande stockee est recalcule
+# depuis la colonne `payload` elle-meme : c'est ce que l'approbateur a vu qui
+# fait foi, et aucune seconde colonne ne peut diverger de lui. Un contenu
+# different n'est PAS une erreur : c'est une NOUVELLE demande.
+#
+# Une demande dont le `payload` est illisible ou absent ne correspond a rien :
+# elle ne peut plus etre consommee (fail-closed), seulement expirer.
+_CANDIDATS_MAX = 50
+
+
+def empreinte_contenu(payload):
+    """SHA-256 du JSON canonique de `payload` (None vaut {})."""
+    canon = json.dumps(payload if payload is not None else {}, sort_keys=True,
+                       separators=(',', ':'), ensure_ascii=False, default=str)
+    return hashlib.sha256(canon.encode('utf-8')).hexdigest()
+
+
+def _empreinte_stockee(valeur):
+    """Empreinte du `payload` tel qu'il est en base, ou None s'il est illisible."""
+    if valeur is None:
+        return None
+    if isinstance(valeur, (bytes, bytearray)):
+        valeur = bytes(valeur).decode('utf-8', 'replace')
+    if isinstance(valeur, str):
+        try:
+            valeur = json.loads(valeur)
+        except ValueError:
+            return None
+    return empreinte_contenu(valeur)
+
+
+# ══ UNE APPROBATION A UNE DATE DE PEREMPTION ═════════════════════════════════
+#
+# Audit 2026-11-24, SEC-PY-13. Seules les demandes `pending` passaient a
+# `expired`, et ni la decision ni la consommation ne regardaient `expires_at` :
+# une demande approuvee restait utilisable SANS LIMITE de temps, et une demande
+# en attente pouvait encore etre approuvee si personne n'avait appele `gate()`
+# depuis son echeance.
+#
+# Une seule echeance, posee a la creation (`APPROVAL_TTL_HOURS`) : il faut
+# DECIDER et CONSOMMER avant elle. La comparaison se fait en Python, contre
+# l'horloge qui a ECRIT l'echeance (`gate()` la calcule par `datetime.now()`).
+# Une demande sans echeance est tenue pour expiree : aucun chemin du code n'en
+# cree, et une approbation sans fin est precisement le defaut corrige.
+def est_expiree(demande, maintenant=None):
+    """True si la demande a depasse son echeance, ou n'en a pas."""
+    echeance = (demande or {}).get('expires_at')
+    if isinstance(echeance, str):
+        try:
+            echeance = datetime.fromisoformat(echeance)
+        except ValueError:
+            return True
+    if not isinstance(echeance, datetime):
+        return True
+    if echeance.tzinfo is not None:
+        echeance = echeance.replace(tzinfo=None)
+    return echeance <= (maintenant or datetime.now())
+
+
+def find_request(cur, action_type, machine_id, target, requested_by, status, empreinte=None):
+    """Retourne la demande la plus recente correspondant a la cle ET au contenu.
+
+    `empreinte` : celle de `empreinte_contenu(payload)`. None = la cle seule
+    (lecture, jamais pour decider d'executer).
+    """
     cur.execute(
         "SELECT * FROM approval_requests WHERE action_type=%s AND "
         "(machine_id <=> %s) AND target=%s AND (requested_by <=> %s) AND status=%s "
-        "ORDER BY id DESC LIMIT 1",
+        "ORDER BY id DESC LIMIT " + str(_CANDIDATS_MAX),
         (action_type, machine_id, target, requested_by, status))
-    return cur.fetchone()
+    for ligne in cur.fetchall() or []:
+        if est_expiree(ligne):
+            continue   # SEC-PY-13 : une demande perimee ne sert plus a rien
+        if empreinte is None or _empreinte_stockee(ligne.get('payload')) == empreinte:
+            return ligne
+    return None
 
 
 def _compte_approbateurs_eligibles(cur, requested_by):
@@ -143,7 +235,8 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
 
     target : chaine identifiant la cible exacte (username, 'reboot'...). Le
     rapprochement demande<->retentative se fait sur (action, machine, target,
-    requested_by).
+    requested_by) ET sur l'empreinte du `payload` : une approbation ne vaut que
+    pour le contenu exact qui a ete approuve (SEC-PY-4).
 
     Le SUPERADMIN (role 3) contourne l'approbation : sur un deploiement avec un
     seul administrateur, la regle 4-eyes (approbation par un 2e admin) ne pourrait
@@ -160,18 +253,23 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
         return None
 
     target = (target or '')[:255]
+    empreinte = empreinte_contenu(payload)
     try:
         conn = _conn()
         try:
             cur = conn.cursor(dictionary=True)
 
-            # Purge defensive des demandes expirees (pending au-dela du TTL)
+            # Purge defensive des demandes expirees : en attente OU approuvees
+            # au-dela du TTL (SEC-PY-13 — une approbation non consommee perime
+            # aussi). `find_request` re-verifie l'echeance de chaque candidat.
             cur.execute(
                 "UPDATE approval_requests SET status='expired' "
-                "WHERE status='pending' AND expires_at IS NOT NULL AND expires_at < NOW()")
+                "WHERE status IN ('pending','approved') AND expires_at IS NOT NULL "
+                "AND expires_at < NOW()")
 
             # 1) Une approbation valide existe-t-elle ? -> consomme et autorise
-            appr = find_request(cur, action_type, machine_id, target, requested_by, 'approved')
+            appr = find_request(cur, action_type, machine_id, target, requested_by, 'approved',
+                                empreinte)
             if appr:
                 cur.execute("UPDATE approval_requests SET status='executed' WHERE id=%s", (appr['id'],))
                 conn.commit()
@@ -179,7 +277,8 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
                 return None
 
             # 2) Une demande est-elle deja en attente ? -> on ne duplique pas
-            pend = find_request(cur, action_type, machine_id, target, requested_by, 'pending')
+            pend = find_request(cur, action_type, machine_id, target, requested_by, 'pending',
+                                empreinte)
             if pend:
                 return {'status': 'pending', 'id': pend['id']}
 
@@ -213,14 +312,12 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
         # tel quel, sans etre requalifie en « erreur interne ».
         raise
     except Exception as e:
-        if action_type in ACTIONS_SANS_REPLI:
-            # Une porte qui echoue REFUSE. L'appelant doit traiter cette
-            # exception comme un refus, jamais la journaliser et continuer.
-            _log.error("approvals.gate BDD error (FAIL-CLOSED) action=%s : %s",
-                       action_type, e)
-            raise
-        _log.warning("approvals.gate BDD error (fail-open): %s", e)
-        return None
+        # Une porte qui echoue REFUSE, pour TOUTES les actions (FRT-11).
+        # L'appelant doit traiter cette exception comme un refus, jamais la
+        # journaliser et continuer.
+        _log.error("approvals.gate BDD error (FAIL-CLOSED) action=%s : %s",
+                   action_type, e)
+        raise
 
     # Notification best-effort aux admins (hors connexion principale)
     try:
