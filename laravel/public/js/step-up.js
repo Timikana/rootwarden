@@ -110,6 +110,12 @@ window.rwStepUp = (function () {
             // recouvrirait la reussite du premier.
             if (! enAttente || (o.valider && o.valider.disabled)) { return; }
             if (o.valider) { o.valider.disabled = true; }
+            // JS-12 : la demande VALIDEE est capturee. « Annuler » pendant
+            // l'envoi remettait `enAttente` a null, et la reponse lisait
+            // `enAttente.rejouer` sur null (TypeError, bouton deja rendu) ; un
+            // autre defi ouvert entre-temps aurait vu SON geste rejoue avec le
+            // code donne pour le premier.
+            var attente = enAttente;
 
             fetch('/profil/step-up', {
                 method: 'POST',
@@ -119,13 +125,16 @@ window.rwStepUp = (function () {
                     'Accept': 'application/json',
                     'X-CSRF-TOKEN': (document.querySelector('meta[name="csrf-token"]') || {}).content || '',
                 },
-                body: JSON.stringify({ action: enAttente.action, code: (o.champ.value || '').trim() }),
+                body: JSON.stringify({ action: attente.action, code: (o.champ.value || '').trim() }),
             }).then(function (r) {
                 return r.json().then(function (j) { return { ok: r.ok, corps: j }; },
                     function () { return { ok: false, corps: null }; });
             }).catch(function () { return { ok: false, corps: null }; })
             .then(function (r) {
                 if (o.valider) { o.valider.disabled = false; }
+                // Annulee ou remplacee pendant l'envoi : rien a annoncer, rien
+                // a rejouer. Le geste n'est rejoue que si on l'attend encore.
+                if (enAttente !== attente) { return; }
                 if (! r.ok || ! r.corps || r.corps.success !== true) {
                     /*
                      * LE MESSAGE DU SERVEUR EST RENDU TEL QUEL. Les libelles de
@@ -137,7 +146,7 @@ window.rwStepUp = (function () {
 
                     return;
                 }
-                var rejouer = enAttente.rejouer;
+                var rejouer = attente.rejouer;
                 ferme();
                 if (typeof rejouer === 'function') { rejouer(); }
             });

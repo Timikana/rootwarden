@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\SessionsActives;
+use App\Support\AppelDeScript;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -68,6 +69,11 @@ class SessionRevoquee
              */
             $requete->session()->invalidate();
             $requete->session()->regenerateToken();
+
+            // JS-6 : meme refus lisible que `SessionAuthentifiee` pour un script.
+            if (AppelDeScript::est($requete)) {
+                return AppelDeScript::sessionAbsente();
+            }
 
             return redirect()->route('connexion', ['expiree' => 1]);
         }

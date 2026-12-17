@@ -236,6 +236,12 @@
      */
     function ouvrePanneau(texte, effets, titre) {
         if (! panneau) { return; }
+        // JS-7 : chaque ouverture repart DESARMEE. Le panneau est partage ;
+        // sans cela, ouvrir un geste non porte apres « Relever » laissait le
+        // bouton de confirmation visible, arme sur le releve precedent — et
+        // un panneau arme ensuite heritait du libelle et du ton du precedent.
+        // Les gestes portes arment APRES cet appel.
+        desarme();
         pTitre.textContent = titre || t('np_titre');
         pTexte.textContent = texte;
 
@@ -263,6 +269,11 @@
         panneau.hidden = true;
         pEffets.hidden = true;
         pEffets.textContent = '';
+        desarme();
+    }
+
+    /** Le bouton partage revient a son repos, et aucun geste n'y reste attache. */
+    function desarme() {
         var c = document.querySelector('[data-rw="audit-ssh-panneau-confirmer"]');
         if (c) {
             c.hidden = true;
@@ -392,7 +403,9 @@
             // LE RELEVE EST RELU, pas ajoute a la main : le backend a calcule
             // la note et l'a persistee, et une ligne fabriquee ici porterait
             // la valeur qu'on croit plutot que celle qu'il a inscrite.
-            chargeHistorique(mid);
+            // JS-10 : seulement si la machine relevee est encore celle qu'on
+            // regarde — sinon cette relecture remplacerait l'historique de B.
+            if (selecteur && selecteur.value === mid) { chargeHistorique(mid); }
         });
     }
 
@@ -720,12 +733,23 @@
     // ── L'HISTORIQUE — `GET /results`, TOUJOURS avec `machine_id` ────────
     var hoteHisto = document.querySelector('[data-rw="audit-ssh-historique"]');
 
+    /*
+     * JS-10 : un numero par lecture. Choisir A puis B : si l'historique (ou la
+     * politique) de A rendait en dernier, il s'affichait sous le nom de B.
+     * Incremente AVANT les sorties anticipees : revenir a l'invite perime
+     * aussi la lecture en vol.
+     */
+    var lectureHisto = 0;
+    var lecturePol = 0;
+
     function chargeHistorique(id) {
         if (! hoteHisto) { return; }
+        var mienne = ++lectureHisto;
         if (! id) { vide(hoteHisto, t('historique_choisir')); return; }
 
         hoteHisto.textContent = t('chargement');
         lis('/ssh-audit/results?machine_id=' + encodeURIComponent(id)).then(function (r) {
+            if (mienne !== lectureHisto) { return; }
             if (! r.ok || ! r.corps || ! r.corps.success) { vide(hoteHisto, t('historique_err'), true); return; }
             var releves = r.corps.results || r.corps.history || [];
             if (! releves.length) { vide(hoteHisto, t('historique_vide')); return; }
@@ -766,10 +790,12 @@
 
     function chargePolitique(id) {
         if (! hotePol) { return; }
+        var mienne = ++lecturePol;
         if (! id) { vide(hotePol, t('politique_choisir')); return; }
 
         hotePol.textContent = t('chargement');
         lis('/ssh-audit/policies?machine_id=' + encodeURIComponent(id)).then(function (r) {
+            if (mienne !== lecturePol) { return; }
             if (! r.ok || ! r.corps || ! r.corps.success) { vide(hotePol, t('politique_err'), true); return; }
             var regles = r.corps.policies || [];
             if (! regles.length) { vide(hotePol, t('politique_vide')); return; }

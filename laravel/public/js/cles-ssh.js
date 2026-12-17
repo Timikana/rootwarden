@@ -450,17 +450,34 @@
         c.addEventListener('change', annonceSelection);
     }
 
+    /*
+     * ══ JS-4 (audit 2026-11-24) — LA SELECTION EST FIGEE A L'OUVERTURE ══════
+     *
+     * Le panneau NOMMAIT `selection()` a l'ouverture, et `declenche()` la
+     * RELISAIT au clic de confirmation : cocher une machine de plus panneau
+     * ouvert faisait deployer — et revoquer — sur un ensemble que personne
+     * n'avait lu. Ce qui part est desormais exactement ce qui a ete nomme.
+     *
+     * Et le bouton de confirmation repart ACTIF a chaque ouverture : apres un
+     * succes il restait desactive, et rien ne le reactivait.
+     */
+    let selectionFigee = [];
+
     document.getElementById('deploy-btn')?.addEventListener('click', () => {
         const panneau = document.getElementById('deploy-panneau');
         const cibles = document.getElementById('deploy-cibles');
+        const confirmer = document.querySelector('[data-rw="ssh-confirmer"]');
+        selectionFigee = selection();
         // LES MACHINES SONT NOMMEES. « Confirmer ? » sans objet fait cliquer sans
         // savoir sur quoi le geste porte.
-        if (cibles) cibles.textContent = selection().map((m) => m.nom).join(' · ');
+        if (cibles) cibles.textContent = selectionFigee.map((m) => m.nom).join(' · ');
+        if (confirmer) confirmer.disabled = selectionFigee.length === 0;
         if (panneau) panneau.hidden = false;
     });
     document.querySelector('[data-rw="ssh-annuler"]')?.addEventListener('click', () => {
         const panneau = document.getElementById('deploy-panneau');
         if (panneau) panneau.hidden = true;
+        selectionFigee = [];
     });
 
     /*
@@ -483,7 +500,8 @@
     async function declenche() {
         const bouton = document.querySelector('[data-rw="ssh-confirmer"]');
         const zone = document.getElementById('journal-flux');
-        const cibles = selection().map((m) => Number(m.id));
+        // JS-4 : la selection NOMMEE a l'ouverture du panneau, pas celle du clic.
+        const cibles = selectionFigee.map((m) => Number(m.id));
 
         if (cibles.length === 0) { return; }
         if (bouton) { bouton.disabled = true; }
@@ -517,6 +535,7 @@
         if (r.ok) {
             const panneau = document.getElementById('deploy-panneau');
             if (panneau) panneau.hidden = true;
+            selectionFigee = [];
             ouvreJournal();
         } else if (bouton) {
             // Le bouton REDEVIENT actif sur un refus : le geste n'a pas eu lieu,

@@ -191,8 +191,17 @@
     }
 
     function ouvre(geste) {
-        enCours = geste;
         var estDeploiement = (geste === 'deploy');
+        // JS-8 : le corps est FIGE a l'ouverture, avec le texte qu'il produit.
+        // Le relire au clic envoyait ce que le formulaire portait AU CLIC : un
+        // reglage modifie panneau ouvert partait sans avoir ete annonce.
+        enCours = {
+            geste: geste,
+            envoi: estDeploiement ? corps() : {
+                machine_id: parseInt(form.dataset.machine, 10),
+                server_user_id: parseInt(form.dataset.compte, 10),
+            },
+        };
         var p = choixPrereglage.value;
 
         panneauTitre.textContent = estDeploiement ? libelles.confirmer_titre : libelles.retirer_titre;
@@ -249,12 +258,9 @@
     }
 
     boutonConfirmer.addEventListener('click', function () {
-        var geste = enCours;
-        if (! geste) { return; }
-        envoieGeste(geste, (geste === 'remove')
-            ? { machine_id: parseInt(form.dataset.machine, 10),
-                server_user_id: parseInt(form.dataset.compte, 10) }
-            : corps());
+        var decide = enCours;
+        if (! decide) { return; }
+        envoieGeste(decide.geste, decide.envoi);
     });
 
     /* ═══ L'ANNULATION D'UN DEPLOIEMENT — ROUVERTE LE 2026-09-07 ══════════

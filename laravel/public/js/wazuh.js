@@ -379,13 +379,30 @@
     // ── 3. LES OPTIONS D'UN SERVEUR ──────────────────────────────────────
     var selecteur = document.querySelector('[data-rw="wazuh-serveur"]');
     var hoteOptions = document.querySelector('[data-rw="wazuh-options"]');
+    /*
+     * ══ JS-2 (audit 2026-11-24) — LE FORMULAIRE APPARTIENT A UNE MACHINE ══
+     *
+     * `optionsDe` nomme la machine dont le formulaire porte les valeurs ; il
+     * n'est pose que par `prerempliOptions`, et remis a `null` a CHAQUE
+     * changement de selecteur. Sans cela, un echec de lecture (ou des options
+     * vides) laissait affiche le formulaire de A, pre-rempli, et
+     * « Enregistrer » ecrivait la configuration de A sur B.
+     *
+     * `lectureOptions` numerote les lectures : seule la derniere ecrit. Deux
+     * changements rapproches laissaient sinon la reponse la plus LENTE gagner.
+     */
+    var optionsDe = null;
+    var lectureOptions = 0;
     if (selecteur && hoteOptions) {
         selecteur.addEventListener('change', function () {
             var id = selecteur.value;
+            var mien = ++lectureOptions;
+            masqueOptions();
             if (! id) { messageSeul(hoteOptions, t('choisir_serveur')); return; }
 
             messageSeul(hoteOptions, t('loading'));
             lis('/wazuh/options?machine_id=' + encodeURIComponent(id)).then(function (r) {
+                if (mien !== lectureOptions) { return; }
                 if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteOptions, t('err_options'), true); return; }
                 var o = r.corps.options;
                 if (! o || Object.keys(o).length === 0) { messageSeul(hoteOptions, t('no_options')); return; }
@@ -407,7 +424,7 @@
                     [t('sca'), o.sca_enabled ? '✓' : '—'],
                     [t('rootcheck'), o.rootcheck_enabled ? '✓' : '—'],
                 ]);
-                prerempliOptions(o);
+                prerempliOptions(o, id);
             });
         });
     }
@@ -423,7 +440,14 @@
      * Rootcheck par defaut. **Sur un ecran de surveillance, un defaut applique
      * en silence est un reglage perdu sans trace.**
      */
-    function prerempliOptions(o) {
+    function masqueOptions() {
+        optionsDe = null;
+        if (formOptions) { formOptions.hidden = true; }
+        if (actionsOptions) { actionsOptions.hidden = true; }
+        if (annonceOptions) { annonceOptions.textContent = ''; }
+    }
+
+    function prerempliOptions(o, id) {
         if (! formOptions) { return; }
         var e;
         e = champ('wazuh-opt-format');
@@ -443,6 +467,7 @@
         e = champ('wazuh-opt-rk'); if (e) { e.checked = !! o.rootcheck_enabled; }
         formOptions.hidden = false;
         if (actionsOptions) { actionsOptions.hidden = false; }
+        optionsDe = id;
     }
 
     var boutonOptions = document.querySelector('[data-rw="wazuh-options-enregistrer"]');
@@ -451,6 +476,10 @@
             var id = selecteur ? selecteur.value : '';
             // Sans serveur choisi il n'y a pas d'objet : on ne devine pas.
             if (! id) { annonce(annonceOptions, t('choisir_serveur'), true); return; }
+            // JS-2 : les valeurs du formulaire doivent etre CELLES DE CETTE
+            // machine. Un formulaire charge pour une autre, ou jamais charge,
+            // ne part pas — il remplacerait des reglages qu'on n'a pas lus.
+            if (optionsDe !== id) { annonce(annonceOptions, t('err_options'), true); return; }
             boutonOptions.disabled = true;
             annonce(annonceOptions, t('enr_encours'), false);
 

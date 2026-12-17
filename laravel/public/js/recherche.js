@@ -43,10 +43,21 @@
     ];
 
     async function appelle(chemin) {
-        const r = await fetch(PASSERELLE + chemin, {
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            credentials: 'same-origin',
-        });
+        // JS-9 : `fetch` REJETTE quand le reseau lache ou que la passerelle ne
+        // repond pas. Sans ce filet, la promesse remontait jusqu'a l'appelant,
+        // qui s'arretait AVANT de reactiver son bouton : l'ecran restait fige.
+        // L'erreur n'est pas avalee (console) et l'appel rend un echec que
+        // chaque appelant sait deja annoncer. Meme forme que mises-a-jour.js.
+        let r;
+        try {
+            r = await fetch(PASSERELLE + chemin, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+            });
+        } catch (e) {
+            console.error('passerelle injoignable :', chemin, e);
+            return { ok: false, statut: 0, corps: null };
+        }
         let corps = null;
         try { corps = await r.json(); } catch (e) { /* reponse non JSON */ }
         return { ok: r.ok, statut: r.status, corps };

@@ -93,7 +93,27 @@
      */
     var derniereCopie = null;
 
+    /*
+     * ══ JS-3 (audit 2026-11-24) — UNE REPONSE APPARTIENT A SA MACHINE ══════
+     *
+     * Le retour arriere numerotait deja ses lectures (`jetonLecture`, plus
+     * bas) ; le releve, la copie, l'historique, l'enregistrement et la
+     * validation ne le faisaient pas. Changer de machine pendant un releve
+     * laissait donc la reponse de A poser `dernierReleve` et RE-activer
+     * l'enregistrement sous B : « Enregistrer » envoyait `machine_id` = B avec
+     * les regles relevees sur A (E-162 par la course plutot que par le choix).
+     *
+     * `jetonMachine` change a chaque `surChoix()`. Chaque appel retient le sien
+     * au depart ; au retour, s'il a change, l'appel rend son bouton et
+     * n'ECRIT RIEN — ni etat, ni rendu, ni annonce.
+     */
+    var jetonMachine = 0;
+
     if (!selecteur || !bouton || !blocs) { return; }
+
+    // Les libelles de repos, lus UNE fois : un bouton clique pendant qu'un
+    // appel perime est encore en vol lirait sinon « Chargement » comme repos.
+    var reposReleve = bouton.textContent;
 
     function t(cle, remplacements) {
         var s = textes[cle] || cle;
@@ -158,6 +178,7 @@
     function surChoix() {
         var opt = optionChoisie();
         var id = selecteur.value;
+        jetonMachine += 1;
         blocs.hidden = true;
         blocs.replaceChildren();
         annonceDire('');
@@ -323,7 +344,8 @@
             return;
         }
 
-        var repos = bouton.textContent;
+        var repos = reposReleve;
+        var mien = jetonMachine;
         bouton.disabled = true;
         bouton.textContent = t('chargement');
         annonceDire(t('chargement'));
@@ -331,6 +353,12 @@
         blocs.replaceChildren();
 
         appelle('/iptables', { machine_id: Number(id), action: 'get' }).then(function (r) {
+            if (mien !== jetonMachine) {
+                // Perime : le bouton revient a l'etat que la machine COURANTE lui donne.
+                bouton.textContent = repos;
+                bouton.disabled = !selecteur.value;
+                return;
+            }
             /*
              * LE BOUTON EST RENDU DANS LE MEME BLOC SYNCHRONE QUE LE VERDICT.
              * C'est le signal sur lequel une suite peut s'accrocher sans
@@ -407,11 +435,15 @@
         annonceCopie.className = 'rw-annonce' + (variante ? ' rw-annonce--' + variante : '');
     }
 
+    var reposCharger = boutonCharger ? boutonCharger.textContent : '';
+    var reposEnreg = boutonEnreg ? boutonEnreg.textContent : '';
+
     function chargeLaCopie() {
         var id = selecteur.value;
         if (!id) { annonceCopieDire(t('aucune_machine_choisie'), 'echec'); return; }
 
-        var repos = boutonCharger.textContent;
+        var repos = reposCharger;
+        var mien = jetonMachine;
         boutonCharger.disabled = true;
         boutonCharger.textContent = t('chargement');
         annonceCopieDire(t('chargement'));
@@ -421,6 +453,8 @@
         appellePortage('/pare-feu/copie', { machine_id: Number(id) }).then(function (r) {
             boutonCharger.disabled = false;
             boutonCharger.textContent = repos;
+            // JS-3 : la copie lue appartient a la machine PRECEDENTE.
+            if (mien !== jetonMachine) { return; }
 
             /*
              * TOUTE SORTIE QUI N'EST PAS UNE COPIE LUE PERIME `derniereCopie`.
@@ -485,7 +519,8 @@
         if (!id) { annonceCopieDire(t('aucune_machine_choisie'), 'echec'); return; }
         if (!dernierReleve) { annonceCopieDire(t('copie_rien_a_enregistrer'), 'echec'); return; }
 
-        var repos = boutonEnreg.textContent;
+        var repos = reposEnreg;
+        var mien = jetonMachine;
         boutonEnreg.disabled = true;
         boutonEnreg.textContent = t('chargement');
         annonceCopieDire(t('chargement'));
@@ -503,8 +538,11 @@
             rules_v4: String(dernierReleve.file_rules_v4 || dernierReleve.current_rules_v4 || ''),
             rules_v6: String(dernierReleve.file_rules_v6 || '')
         }).then(function (r) {
-            boutonEnreg.disabled = false;
             boutonEnreg.textContent = repos;
+            // JS-3 : perime, on ne dit rien sous l'autre machine — et le bouton
+            // suit le releve COURANT (aucun tant que rien n'a ete releve).
+            if (mien !== jetonMachine) { boutonEnreg.disabled = !dernierReleve; return; }
+            boutonEnreg.disabled = false;
 
             /*
              * TOUTE SORTIE QUI N'EST PAS UNE COPIE LUE PERIME `derniereCopie`.
@@ -571,7 +609,10 @@
         corpsHisto.replaceChildren();
         etatHistoZone.replaceChildren();
 
+        var mien = jetonMachine;
         appellePortage('/pare-feu/historique', { machine_id: Number(id) }).then(function (r) {
+            // JS-3 : l'historique d'une autre machine ne s'affiche pas sous celle-ci.
+            if (mien !== jetonMachine) { return; }
             /*
              * TROIS ISSUES, PAS UNE. Le legacy replie l'echec de lecture et
              * l'absence d'historique sur le meme message — or les deux appellent
@@ -744,6 +785,7 @@
         if (v4.trim() === '') { annonceValidDire(t('valid_v4_vide'), 'attention'); return; }
 
         var repos = boutonValid.textContent;
+        var mien = jetonMachine;
         boutonValid.disabled = true;
         boutonValid.textContent = t('valid_en_cours');
         annonceValidDire(t('valid_en_cours'));
@@ -754,8 +796,10 @@
             rules_v4: v4
         }).then(function (r) {
             // Rendu dans le meme bloc synchrone que le verdict, comme le releve.
-            boutonValid.disabled = false;
             boutonValid.textContent = repos;
+            // JS-3 : le verdict porte sur la copie d'une AUTRE machine.
+            if (mien !== jetonMachine) { boutonValid.disabled = !derniereCopie; return; }
+            boutonValid.disabled = false;
 
             var corps = r.corps || {};
 
