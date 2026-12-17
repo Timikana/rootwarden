@@ -38,11 +38,32 @@
     # la recopie pas : on garde l'hote TEL QUE LE VISITEUR L'A ECRIT (donc son
     # adresse IP s'il est passe par l'IP, et non le `ServerName` du conteneur) et
     # on remplace le port par celui que l'hote publie reellement.
+    #
+    # ⚠ POURQUOI PAS `${SERVER_NAME}` SEUL (audit 2026-11-24, INJ-5) : il vaut
+    # `localhost` par defaut (`srv-docker.env.example`), et le portail est joint
+    # par plusieurs noms et adresses. Rediriger tout le monde vers lui enverrait
+    # un poste distant sur SA PROPRE boucle locale.
+    #
+    # L'hote du client est donc garde, mais seulement s'il a une FORME STRICTE :
+    # un nom DNS (etiquettes de lettres, chiffres et tirets, sans tiret en bord),
+    # une IPv4, ou une IPv6 entre crochets — suivi au plus d'un port, qui est
+    # jete. L'ancienne capture `^([^:]+)` prenait tout jusqu'au premier `:`, et
+    # coupait une IPv6 a son premier groupe (`[` seul). Tout autre en-tete `Host`
+    # — absent, vide, forge — retombe sur `${SERVER_NAME}` : la redirection ne
+    # recopie jamais dans un `Location` ce qui n'a pas la forme d'un hote.
+    #
+    # Ce que la forme ne fait PAS : choisir parmi les hotes LEGITIMES. Un nom bien
+    # forme mais etranger est recopie — il n'arrive ici que si son DNS designe
+    # deja ce serveur, et la redirection y ramene. Une liste fermee d'hotes
+    # demanderait une variable d'environnement de plus, et une decision.
     RewriteEngine On
     RewriteCond %{HTTPS} !=on
     # %1 = l'hote sans son port, capture par la condition ci-dessous.
-    RewriteCond %{HTTP_HOST} ^([^:]+)
+    RewriteCond %{HTTP_HOST} ^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)(?::[0-9]{1,5})?$
     RewriteRule ^/?(.*) https://%1:${LARAVEL_HTTPS_PORT}/$1 [R=301,L]
+    # Hote absent ou hors forme : le nom configure.
+    RewriteCond %{HTTPS} !=on
+    RewriteRule ^/?(.*) https://${SERVER_NAME}:${LARAVEL_HTTPS_PORT}/$1 [R=301,L]
 
     ErrorLog ${APACHE_LOG_DIR}/error.log
     CustomLog ${APACHE_LOG_DIR}/access.log combined
@@ -107,9 +128,9 @@
     # navigateurs ne l'appliquent pas a une adresse IP litterale. La reserve ne
     # vaut donc que pour qui a AJOUTE ce certificat a son magasin de confiance.
     #
-    # CSP : le legacy en porte une, le portage n'en a aucune — ecart reel, signale.
-    # `/connexion` sert du script inline ; une politique mal calibree casserait la
-    # page. Cela se mesure a l'ecran, pas dans le meme lot que le TLS.
+    # CSP : pas ici non plus, mais pour une autre raison — elle est posee pour
+    # TOUS les vhosts par `apache-securite.conf` (audit 2026-10-13, H-1), avec
+    # `script-src 'self'` applique depuis l'audit du 2026-11-24 (INJ-5).
 
     ErrorLog ${APACHE_LOG_DIR}/error.log
     CustomLog ${APACHE_LOG_DIR}/access.log combined
