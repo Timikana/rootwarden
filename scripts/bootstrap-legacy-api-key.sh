@@ -9,9 +9,9 @@
 #   ./scripts/bootstrap-legacy-api-key.sh --dry-run  # affiche sans toucher
 #
 # Pré-requis :
-#   - srv-docker.env présent à la racine du projet avec API_KEY, MYSQL_DATABASE,
-#     MYSQL_ROOT_PASSWORD renseignés
-#   - container rootwarden_db en cours d'exécution
+#   - srv-docker.env présent à la racine du projet avec API_KEY renseignée
+#   - container rootwarden_db en cours d'exécution (MYSQL_DATABASE et
+#     MYSQL_ROOT_PASSWORD sont lus dans SON environnement, jamais sur l'hôte)
 #
 # Idempotent : si une clé active matche déjà l'env API_KEY, ne fait rien.
 
@@ -44,14 +44,22 @@ if ! docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
     exit 1
 fi
 
-DB_NAME=$(grep "^MYSQL_DATABASE=" "${ENV_FILE}" | head -1 | cut -d'=' -f2-)
-DB_PASS=$(grep "^MYSQL_ROOT_PASSWORD=" "${ENV_FILE}" | head -1 | cut -d'=' -f2-)
-API_KEY_ENV=$(grep "^API_KEY=" "${ENV_FILE}" | head -1 | cut -d'=' -f2-)
+API_KEY_ENV=$(grep -m1 "^API_KEY=" "${ENV_FILE}" | cut -d'=' -f2- || true)
 
-if [ -z "${DB_NAME}" ] || [ -z "${DB_PASS}" ] || [ -z "${API_KEY_ENV}" ]; then
-    echo -e "${RED}ERREUR${NC} : MYSQL_DATABASE / MYSQL_ROOT_PASSWORD / API_KEY manquant dans ${ENV_FILE}" >&2
+if [ -z "${API_KEY_ENV}" ]; then
+    echo -e "${RED}ERREUR${NC} : API_KEY manquante dans ${ENV_FILE}" >&2
     exit 1
 fi
+
+# Audit 2026-11-24, INF-3/INF-11 : le mot de passe root etait lu ici puis recopie
+# dans un `sh -c "MYSQL_PWD='…'"` — visible dans `ps`, et une apostrophe cassait
+# la citation (le reste etait INTERPRETE par le shell du conteneur). Le mot de
+# passe et le nom de la base sont desormais lus dans l'environnement DU
+# CONTENEUR, entre apostrophes simples ; la requete passe par l'entree standard.
+mysql_racine() {
+    docker exec -i rootwarden_db sh -c \
+        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$@" "$MYSQL_DATABASE"' mysql_racine "$@"
+}
 
 LEGACY_HASH=$(printf '%s' "${API_KEY_ENV}" | sha256sum | awk '{print $1}')
 PREFIX_SEED=$(printf '%s' 'proxy-internal-legacy' | sha256sum | awk '{print substr($1,1,6)}')
@@ -59,20 +67,19 @@ LEGACY_PREFIX="legacy_${PREFIX_SEED}"
 BOOTSTRAP_DATE=$(date -u +%Y%m%d)
 LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}"
 
-echo -e "${CYAN}[bootstrap]${NC} DB=${DB_NAME} hash=${LEGACY_HASH:0:12}... prefix=${LEGACY_PREFIX}"
+echo -e "${CYAN}[bootstrap]${NC} hash=${LEGACY_HASH:0:12}... prefix=${LEGACY_PREFIX}"
 
-AK_MATCH=$(docker exec -i rootwarden_db sh -c \
-    "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e \"SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;\" 2>/dev/null" \
-    || true)
+AK_MATCH=$(mysql_racine -N -B 2>/dev/null <<SQL || true
+SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;
+SQL
+)
 
 if [ "${AK_MATCH:-NULL}" != "0" ]; then
     echo -e "${GREEN}OK${NC} : une cle active matche deja l'env API_KEY (count=${AK_MATCH}). Rien a faire."
     exit 0
 fi
 
-AK_TOTAL=$(docker exec -i rootwarden_db sh -c \
-    "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e 'SELECT COUNT(*) FROM api_keys;' 2>/dev/null" \
-    || true)
+AK_TOTAL=$(echo 'SELECT COUNT(*) FROM api_keys;' | mysql_racine -N -B 2>/dev/null || true)
 
 echo -e "${YELLOW}Diagnostic${NC} : ${AK_TOTAL:-?} ligne(s) en table, aucune active ne matche l'env API_KEY"
 echo -e "${YELLOW}Action${NC}     : insertion de '${LEGACY_NAME}' (scope=NULL, auto_generated=1)"
@@ -83,7 +90,7 @@ if [ "${DRY_RUN}" -eq 1 ]; then
     exit 0
 fi
 
-docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -B '${DB_NAME}'" <<SQL
+mysql_racine -B <<SQL
 INSERT IGNORE INTO api_keys (name, key_prefix, key_hash, scope_json, created_by, auto_generated)
 VALUES ('${LEGACY_NAME}', '${LEGACY_PREFIX}', '${LEGACY_HASH}', NULL, NULL, 1);
 SQL

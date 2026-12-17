@@ -1356,8 +1356,6 @@ else
   exit 1
 fi
 
-MDP_ROOT="$(grep -m1 MYSQL_ROOT_PASSWORD "$RACINE/srv-docker.env" | cut -d= -f2)"
-
 # ── Prealable 2 : le banc d'essai ───────────────────────────────────────────
 if ! docker ps --format '{{.Names}}' | grep -q '^rootwarden_test_server$'; then
   echo "→ banc d'essai absent, demarrage du profil compose « preprod »"
@@ -1369,10 +1367,16 @@ if ! docker ps --format '{{.Names}}' | grep -q '^rootwarden_test_server$'; then
 fi
 
 # ── Prealable 4 : remise a zero, avant CHAQUE suite ─────────────────────────
+# Le mot de passe root est lu dans l'environnement DU CONTENEUR, entre
+# apostrophes simples : il ne passe plus sur la ligne de commande de l'hote
+# (visible dans `ps`), et une apostrophe ne peut plus casser la citation
+# (audit 2026-11-24, INF-3).
 remetLesCompteursAZero() {
-  docker exec rootwarden_db mysql -uroot -p"$MDP_ROOT" -e \
-    "UPDATE rootwarden.users SET failed_attempts=0, locked_until=NULL;
-     DELETE FROM rootwarden.login_attempts WHERE 1=1;" 2>/dev/null
+  docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' \
+    2>/dev/null <<'SQL'
+UPDATE rootwarden.users SET failed_attempts=0, locked_until=NULL;
+DELETE FROM rootwarden.login_attempts WHERE 1=1;
+SQL
 }
 
 # ── Prealable 5 : attendre le basculement de la fenetre TOTP ─────────────────

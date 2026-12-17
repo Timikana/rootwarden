@@ -391,25 +391,39 @@ fi
 # 'proxy-internal-legacy' (ex: ancienne legacy revoquee laissee pour audit),
 # on suffixe le nom avec la date du bootstrap : 'proxy-internal-legacy-bootstrap-YYYYMMDD'.
 # (cf. CONTRIBUTING-SECURITY.md A07).
+#
+# ⚠ LE MOT DE PASSE ROOT NE PASSE PLUS PAR L'HOTE (audit 2026-11-24, INF-3/INF-11).
+# Il etait lu dans srv-docker.env puis recopie dans un `sh -c "MYSQL_PWD='…'"` :
+# visible dans `ps` pendant toute la requete, et une apostrophe dans le mot de
+# passe cassait la citation — ce qui suivait etait INTERPRETE par le shell du
+# conteneur. `mysql_racine` lit le mot de passe ET le nom de la base dans
+# l'environnement DU CONTENEUR, entre apostrophes simples (meme modele que
+# scripts/sauvegarde-avant-changement-db.sh), et la requete passe par l'entree
+# standard.
+mysql_racine() {
+    docker exec -i rootwarden_db sh -c \
+        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$@" "$MYSQL_DATABASE"' mysql_racine "$@"
+}
 if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
-    DB_NAME=$(grep "^MYSQL_DATABASE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    DB_PASS=$(grep "^MYSQL_ROOT_PASSWORD=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    API_KEY_ENV=$(grep "^API_KEY=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    if [ -n "$DB_NAME" ] && [ -n "$DB_PASS" ] && [ -n "$API_KEY_ENV" ]; then
+    API_KEY_ENV=$(grep -m1 "^API_KEY=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
+    if [ -n "$API_KEY_ENV" ]; then
         # SHA256 de la cle env : sert au test ET a l'insertion
         LEGACY_HASH=$(printf '%s' "$API_KEY_ENV" | sha256sum | awk '{print $1}')
         # Verifie si une cle ACTIVE matche deja le hash de l'env API_KEY
-        AK_MATCH=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e \"SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;\" 2>/dev/null" || true)
+        AK_MATCH=$(mysql_racine -N -B 2>/dev/null <<SQL || true
+SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;
+SQL
+        )
         if [ "${AK_MATCH:-NULL}" = "0" ]; then
             PREFIX_SEED=$(printf '%s' 'proxy-internal-legacy' | sha256sum | awk '{print substr($1,1,6)}')
             LEGACY_PREFIX="legacy_${PREFIX_SEED}"
             BOOTSTRAP_DATE=$(date -u +%Y%m%d)
             LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}"
             # Compte les lignes existantes pour info (rappel rotation)
-            AK_TOTAL=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e 'SELECT COUNT(*) FROM api_keys;' 2>/dev/null" || true)
+            AK_TOTAL=$(echo 'SELECT COUNT(*) FROM api_keys;' | mysql_racine -N -B 2>/dev/null || true)
             echo -e "${GREEN}[maj 5c]${NC} Aucune cle active ne matche l'env API_KEY (${AK_TOTAL:-?} ligne(s) en base) -> bootstrap ${LEGACY_NAME}..."
             # INSERT IGNORE protege contre le cas (rare) ou le meme bootstrap a deja tourne aujourd'hui
-            docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -B '${DB_NAME}'" <<SQL
+            mysql_racine -B <<SQL
 INSERT IGNORE INTO api_keys (name, key_prefix, key_hash, scope_json, created_by, auto_generated)
 VALUES ('${LEGACY_NAME}', '${LEGACY_PREFIX}', '${LEGACY_HASH}', NULL, NULL, 1);
 SQL
@@ -426,11 +440,8 @@ fi
 # 180j (alerte). Base sur created_at, pas last_used_at - une cle compromise
 # reste compromise meme si elle est utilisee tous les jours.
 if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
-    DB_NAME=$(grep "^MYSQL_DATABASE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    DB_PASS=$(grep "^MYSQL_ROOT_PASSWORD=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    if [ -n "$DB_NAME" ] && [ -n "$DB_PASS" ]; then
-        # silent on errors : si la table/colonne n'existe pas (boot initial), skip
-        AGE_REPORT=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' 2>/dev/null" <<'SQL' || true
+    # silent on errors : si la table/colonne n'existe pas (boot initial), skip
+    AGE_REPORT=$(mysql_racine -N -B 2>/dev/null <<'SQL' || true
 SELECT
   SUM(CASE WHEN DATEDIFF(NOW(), created_at) >= 180 THEN 1 ELSE 0 END) AS critical,
   SUM(CASE WHEN DATEDIFF(NOW(), created_at) BETWEEN 90 AND 179 THEN 1 ELSE 0 END) AS warning
@@ -438,19 +449,18 @@ FROM api_keys
 WHERE revoked_at IS NULL
   AND COALESCE(auto_generated, 0) = 0;
 SQL
-        )
-        if [ -n "$AGE_REPORT" ]; then
-            CRIT=$(echo "$AGE_REPORT" | awk '{print $1}')
-            WARN=$(echo "$AGE_REPORT" | awk '{print $2}')
-            if [ "${CRIT:-0}" != "0" ] && [ "${CRIT:-NULL}" != "NULL" ]; then
-                echo ""
-                echo -e "${RED}[maj]${NC} ${CRIT} cle(s) API actives > 180 jours - rotation recommandee."
-                echo -e "  Aller dans /cles-api > Revoquer puis ${CYAN}↻ Renouveler${NC}."
-            elif [ "${WARN:-0}" != "0" ] && [ "${WARN:-NULL}" != "NULL" ]; then
-                echo ""
-                echo -e "${YELLOW}[maj]${NC} ${WARN} cle(s) API actives entre 90 et 180 jours - pense a les rotater."
-                echo -e "  Voir /cles-api."
-            fi
+    )
+    if [ -n "$AGE_REPORT" ]; then
+        CRIT=$(echo "$AGE_REPORT" | awk '{print $1}')
+        WARN=$(echo "$AGE_REPORT" | awk '{print $2}')
+        if [ "${CRIT:-0}" != "0" ] && [ "${CRIT:-NULL}" != "NULL" ]; then
+            echo ""
+            echo -e "${RED}[maj]${NC} ${CRIT} cle(s) API actives > 180 jours - rotation recommandee."
+            echo -e "  Aller dans /cles-api > Revoquer puis ${CYAN}↻ Renouveler${NC}."
+        elif [ "${WARN:-0}" != "0" ] && [ "${WARN:-NULL}" != "NULL" ]; then
+            echo ""
+            echo -e "${YELLOW}[maj]${NC} ${WARN} cle(s) API actives entre 90 et 180 jours - pense a les rotater."
+            echo -e "  Voir /cles-api."
         fi
     fi
 fi

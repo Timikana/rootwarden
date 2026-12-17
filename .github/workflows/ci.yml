@@ -966,6 +966,33 @@ jobs:
           fi
 
   # ─────────────────────────────────────────────────────────────
+  # Job 5.2 : Epreuves d'infrastructure (tests/infra/) — BLOQUANT
+  # ─────────────────────────────────────────────────────────────
+  # Les scripts d'exploitation (maj.sh, start.sh, scripts/*.sh), docker-compose.yml,
+  # le chart et ce fichier n'etaient eprouves par AUCUN job : un `docker exec` qui
+  # recopiait le mot de passe root sur la ligne de commande (audit 2026-11-24,
+  # INF-3) passait toutes les portes. Les epreuves n'approchent aucun conteneur en
+  # service : `docker` y est un faux, sauf `compose config` et `build` vers un
+  # dossier local. Helm installe comme dans `helm-chart`, empreinte verifiee.
+  infra:
+    name: Epreuves d'infrastructure (tests/infra)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5 (epingle par SHA, audit 2026-10-13 B-4)
+        with:
+          fetch-depth: 0
+      - name: Installer helm v4.3.2 (empreinte verifiee)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm-v4.3.2-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf helm-v4.3.2-linux-amd64.tar.gz linux-amd64/helm
+          install -m 0755 linux-amd64/helm /usr/local/bin/
+      - name: tests/infra/lancer.sh
+        run: bash tests/infra/lancer.sh
+
+  # ─────────────────────────────────────────────────────────────
   # Job 6 : Tag version automatique (depuis version.txt)
   # ─────────────────────────────────────────────────────────────
   auto-tag:
@@ -980,7 +1007,7 @@ jobs:
     # de plus. ⚠ Ne couvre PAS le code qui compile et qui casse (E-388, E-389, DOSSIER-25 :
     # trois defauts destructeurs qui auraient passe cette CI).
     needs: [build-docker, helm-chart, security-scan, secrets-scan, sast-python, sast-semgrep, sca-python, sca-php, trivy-fs,
-            test-php, test-python]
+            test-php, test-python, infra]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: write

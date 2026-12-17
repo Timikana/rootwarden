@@ -31,6 +31,9 @@
 #     Passe la VM a 8 Gio avant de lancer le lot, sinon tu partiras en swap.
 #
 set -euo pipefail
+# L'atelier recoit srv-docker.env (tous les secrets) et un dump complet de la
+# base : rien ne doit y etre lisible par un autre compte (audit 2026-11-24, INF-11).
+umask 077
 
 # ── Reglages ────────────────────────────────────────────────────────────────
 VM_HOTE="${VM_HOTE:-192.168.0.245}"
@@ -39,7 +42,11 @@ VM_CLE="${VM_CLE:-$HOME/.ssh/claude-agent-debian}"
 VM_CIBLE="${VM_CIBLE:-/root/Gestion_SSH_KEY}"
 
 DEPOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ATELIER="${TMPDIR:-/tmp}/rw-migration"
+# L'atelier est un dossier NEUF et prive (mktemp : 700), retire a la sortie
+# quoi qu'il arrive. Un nom fixe sous /tmp gardait apres coup une copie des
+# secrets et du dump, et pouvait etre pre-cree par un autre compte.
+ATELIER="$(mktemp -d "${TMPDIR:-/tmp}/rw-migration.XXXXXX")"
+trap 'rm -rf -- "$ATELIER"' EXIT
 MEMOIRE_LOCALE="$HOME/.claude/projects/c--Users-timik-OneDrive-Documents-0-VisualStudioCode-Gestion-SSH-KEY/memory"
 
 
@@ -71,8 +78,6 @@ awk -v r="$RAM" 'BEGIN { if (r < 6) print "   ATTENTION : sous 6 Gio, le lot E2E
 # ── 1. Empaqueter ───────────────────────────────────────────────────────────
 dit "Empaquetage dans $ATELIER"
 
-fais "mkdir -p '$ATELIER'"
-
 # Le bundle porte TOUTES les branches et TOUTES les etiquettes : c'est le depot
 # entier, historique compris, dans un seul fichier.
 fais "cd '$DEPOT' && git bundle create '$ATELIER/rootwarden.bundle' --all"
@@ -81,9 +86,11 @@ fais "cd '$DEPOT' && git bundle verify '$ATELIER/rootwarden.bundle'"
 fais "cp '$DEPOT/srv-docker.env' '$ATELIER/srv-docker.env'"
 
 # La base : dump coherent, routines et evenements compris.
-MDP_ROOT=$(grep -m1 '^MYSQL_ROOT_PASSWORD=' "$DEPOT/srv-docker.env" | cut -d= -f2-)
-fais "docker exec rootwarden_db mysqldump -uroot -p'$MDP_ROOT' \
-        --single-transaction --routines --events --databases rootwarden \
+# Le mot de passe root est lu DANS le conteneur, entre apostrophes simples : il
+# ne passe plus par `eval` ni par la ligne de commande de l'hote, ou une
+# apostrophe cassait la citation et ou `ps` l'affichait (audit 2026-11-24, INF-3).
+fais "docker exec rootwarden_db sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" exec mysqldump -uroot \
+        --single-transaction --routines --events --databases rootwarden' \
         > '$ATELIER/rootwarden.sql'"
 
 if [ -d "$MEMOIRE_LOCALE" ]; then
@@ -97,8 +104,17 @@ fi
 # ── 2. Transferer ───────────────────────────────────────────────────────────
 dit "Transfert vers $VM_USER@$VM_HOTE"
 
-fais "ssh -i '$VM_CLE' '$VM_USER@$VM_HOTE' 'mkdir -p /tmp/rw-migration'"
-fais "scp -i '$VM_CLE' -r '$ATELIER'/* '$VM_USER@$VM_HOTE:/tmp/rw-migration/'"
+# Cote VM aussi, un atelier NEUF et prive : `mktemp -d` sous umask 077. Un
+# `/tmp/rw-migration` fixe pouvait exister deja, appartenir a un autre compte,
+# et garder les secrets apres la migration. installer-sur-vm.sh en retire les
+# copies sensibles a sa sortie.
+if [ "$SEC" = "1" ]; then
+    ATELIER_VM="/tmp/rw-migration.XXXXXX"
+    printf '   %s\n' "ssh ... 'umask 077; mktemp -d /tmp/rw-migration.XXXXXX'"
+else
+    ATELIER_VM=$(ssh -i "$VM_CLE" "$VM_USER@$VM_HOTE" 'umask 077; mktemp -d /tmp/rw-migration.XXXXXX')
+fi
+fais "scp -i '$VM_CLE' -r '$ATELIER'/* '$VM_USER@$VM_HOTE:$ATELIER_VM/'"
 
 # ── 3. Installer sur la VM ──────────────────────────────────────────────────
 #
@@ -109,7 +125,7 @@ fais "scp -i '$VM_CLE' -r '$ATELIER'/* '$VM_USER@$VM_HOTE:/tmp/rw-migration/'"
 # nom de paquet. Un fichier separe n'a aucune couche d'echappement.
 dit "Installation sur la VM"
 
-fais "ssh -i '$VM_CLE' '$VM_USER@$VM_HOTE'         CIBLE='$VM_CIBLE' ATELIER=/tmp/rw-migration bash -s         < '$DEPOT/scripts/installer-sur-vm.sh'"
+fais "ssh -i '$VM_CLE' '$VM_USER@$VM_HOTE'         CIBLE='$VM_CIBLE' ATELIER='$ATELIER_VM' bash -s         < '$DEPOT/scripts/installer-sur-vm.sh'"
 
 # ── 4. Verifier ─────────────────────────────────────────────────────────────
 dit "Verification"

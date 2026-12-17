@@ -70,13 +70,24 @@ else
     echo ""
 fi
 
-# Fonction helper pour executer du SQL
+# Fonctions helper pour executer du SQL.
+#
+# Audit 2026-11-24, INF-3 : le mot de passe passait en `-p"…"` sur la ligne de
+# commande de l'hote (visible dans `ps` pendant toute la migration, dump
+# compris). Il voyage desormais dans l'ENVIRONNEMENT du client docker
+# (`-e MYSQL_PWD` sans valeur : docker la reprend dans l'environnement du
+# client), jamais dans argv, et sans aucune couche de citation a casser. Le
+# SQL passe par l'entree standard.
+docker_mysql() {
+    MYSQL_PWD="${ROOT_PASS}" docker exec -i -e MYSQL_PWD "$CONTAINER" "$@"
+}
+
 mysql_exec() {
-    docker exec -i "$CONTAINER" mysql -u root -p"${ROOT_PASS}" -e "$1" 2>/dev/null
+    printf '%s\n' "$1" | docker_mysql mysql -u root 2>/dev/null
 }
 
 mysql_exec_db() {
-    docker exec -i "$CONTAINER" mysql -u root -p"${ROOT_PASS}" "$1" -e "$2" 2>/dev/null
+    printf '%s\n' "$2" | docker_mysql mysql -u root "$1" 2>/dev/null
 }
 
 # ── Detection de l'etat actuel ───────────────────────────────────────────────
@@ -120,7 +131,7 @@ fi
 # ── Etape 1 : Backup ────────────────────────────────────────────────────────
 info "Etape 1/5 - Sauvegarde de ${OLD_DB}..."
 mkdir -p "$BACKUP_DIR"
-docker exec "$CONTAINER" mysqldump -u root -p"${ROOT_PASS}" --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null | gzip > "${BACKUP_FILE}"
+docker_mysql mysqldump -u root --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null | gzip > "${BACKUP_FILE}"
 BACKUP_SIZE=$(du -h "${BACKUP_FILE}" | cut -f1)
 info "Backup cree : ${BACKUP_FILE} (${BACKUP_SIZE})"
 
@@ -130,8 +141,8 @@ mysql_exec "CREATE DATABASE ${NEW_DB} CHARACTER SET utf8mb4 COLLATE utf8mb4_unic
 
 # ── Etape 3 : Copier les tables ─────────────────────────────────────────────
 info "Etape 3/5 - Copie des tables de ${OLD_DB} vers ${NEW_DB}..."
-docker exec "$CONTAINER" mysqldump -u root -p"${ROOT_PASS}" --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null \
-    | docker exec -i "$CONTAINER" mysql -u root -p"${ROOT_PASS}" "${NEW_DB}" 2>/dev/null
+docker_mysql mysqldump -u root --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null \
+    | docker_mysql mysql -u root "${NEW_DB}" 2>/dev/null
 
 # Verifier le nombre de tables
 OLD_COUNT=$(mysql_exec_db "${OLD_DB}" "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${OLD_DB}';" | tail -1)
