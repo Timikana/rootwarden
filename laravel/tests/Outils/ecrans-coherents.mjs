@@ -298,6 +298,79 @@ scenario('JS-2', 'la reponse la plus lente ne gagne pas', async () => {
         e ? JSON.stringify(e.corps) : 'aucun appel');
 });
 
+/* ═══ JS-3 — pare-feu.js ══════════════════════════════════════════════════ */
+
+function pagePareFeu() {
+    const src = readFileSync(join(JS, 'pare-feu.js'), 'utf8');
+    const ancres = [...new Set([...src.matchAll(/data-rw="(ipt-[a-z0-9-]+)"/g)].map((m) => m[1]))];
+    const html = ancres.filter((a) => a !== 'ipt-serveur').map((a) => {
+        if (a === 'ipt-appl-gabarit') { return `<select data-rw="${a}"><option value="">--</option></select>`; }
+        if (a === 'ipt-histo-corps') { return `<table><tbody data-rw="${a}"></tbody></table>`; }
+        if (/(relever|charger|enregistrer|lancer|bouton|-ok|-non)$/.test(a)) { return `<button data-rw="${a}">${a}</button>`; }
+        return `<div data-rw="${a}"></div>`;
+    }).join('\n');
+    return page(`
+        ${ilot('ipt-textes', libellesDe('pare-feu.js'))}
+        ${ilot('ipt-ports', { 1: 22, 2: 22 })}
+        <select data-rw="ipt-serveur"><option value="">--</option>
+            <option value="1" data-nom="srv-a">a</option><option value="2" data-nom="srv-b">b</option></select>
+        ${html}`, ['pare-feu-gabarits.js', 'pare-feu-ssh-ouvert.js', 'pare-feu-retour-visible.js', 'pare-feu.js']);
+}
+
+const RELEVE_A = { success: true, current_rules_v4: '-A INPUT -s 10.0.0.1 -j ACCEPT # A',
+    current_rules_v6: '', file_rules_v4: '-A INPUT -j ACCEPT # regles-de-A', file_rules_v6: '' };
+
+scenario('JS-3', 'un releve de A arrive apres le passage a B ne s\'enregistre pas sous B', async () => {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.rw('ipt-relever').click();
+    p.choisit(p.rw('ipt-serveur'), '2');
+    p.dernier('/iptables').repond(reponse(200, RELEVE_A));
+    await laisse();
+    verifie('l\'enregistrement reste desactive sous B', p.rw('ipt-copie-enregistrer').disabled);
+    verifie('le releve de A n\'est pas rendu sous B', ! p.rw('ipt-blocs').textContent.includes('regles-de-A'));
+    // Meme force : la garde est l'etat, pas seulement le bouton.
+    p.rw('ipt-copie-enregistrer').disabled = false;
+    p.rw('ipt-copie-enregistrer').click();
+    await laisse();
+    const e = p.dernier('/pare-feu/copie/enregistrer');
+    verifie('les regles de A ne partent pas sous machine_id 2',
+        ! e || ! String(e.corps.rules_v4).includes('regles-de-A'), e ? JSON.stringify(e.corps) : '');
+    verifie('le bouton de releve est rendu', ! p.rw('ipt-relever').disabled
+        && p.rw('ipt-relever').textContent === 'ipt-relever');
+});
+
+scenario('JS-3', 'temoin : sans bascule, le releve s\'enregistre sous sa machine', async () => {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.rw('ipt-relever').click();
+    p.dernier('/iptables').repond(reponse(200, RELEVE_A));
+    await laisse();
+    verifie('l\'enregistrement s\'active', ! p.rw('ipt-copie-enregistrer').disabled);
+    p.rw('ipt-copie-enregistrer').click();
+    await laisse();
+    const e = p.dernier('/pare-feu/copie/enregistrer');
+    verifie('machine 1, regles de A', e && e.corps.machine_id === 1 && e.corps.rules_v4.includes('regles-de-A'),
+        e ? JSON.stringify(e.corps) : 'aucun appel');
+});
+
+scenario('JS-3', 'une copie ou un historique de A arrives apres le passage a B ne s\'affichent pas', async () => {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.rw('ipt-copie-charger').click();
+    p.choisit(p.rw('ipt-serveur'), '2');
+    const copies = p.appels.filter((a) => a.url === '/pare-feu/copie');
+    copies[0].repond(reponse(200, { success: true, rules_v4: '-A INPUT # copie-de-A', rules_v6: '', lignes: 1 }));
+    const histos = p.appels.filter((a) => a.url === '/pare-feu/historique' && a.corps.machine_id === 1);
+    histos.forEach((h) => h.repond(reponse(200, { success: true, versions: [{ id: 7, date: 'd', auteur: 'x', motif: 'histo-de-A' }], total: 1 })));
+    await laisse();
+    verifie('temoin : l\'historique de A a bien ete demande', histos.length === 1);
+    verifie('la validation reste desactivee sous B', p.rw('ipt-valid-lancer').disabled);
+    verifie('la copie de A n\'est pas rendue', ! p.rw('ipt-copie-blocs').textContent.includes('copie-de-A'));
+    verifie('l\'historique de A n\'est pas rendu', ! p.rw('ipt-histo-corps').textContent.includes('histo-de-A'));
+    verifie('le bouton de chargement est rendu', ! p.rw('ipt-copie-charger').disabled);
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();
