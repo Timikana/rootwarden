@@ -120,6 +120,11 @@ spec:
             - { name: journaux, mountPath: /app/logs }
             - { name: tmp, mountPath: /tmp }
             - { name: run, mountPath: /var/run }
+            # La paire TLS du backend est generee par l'entrypoint AU DEMARRAGE
+            # (elle n'est plus dans l'image, audit 2026-11-24, INF-8) : il lui
+            # faut un dossier inscriptible, la racine etant en lecture seule.
+            # Une paire neuve par pod : le portail ne l'epingle pas.
+            - { name: ssl, mountPath: /app/ssl }
       volumes:
         - name: platform-ssh
           persistentVolumeClaim: { claimName: rootwarden-platform-ssh }
@@ -131,3 +136,5 @@ spec:
           emptyDir: { sizeLimit: 64Mi }
         - name: run
           emptyDir: { sizeLimit: 8Mi }
+        - name: ssl
+          emptyDir: { sizeLimit: 1Mi }

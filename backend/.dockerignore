@@ -22,3 +22,14 @@ logs/
 
 # Env
 *.env
+
+# Cles et certificats : JAMAIS dans une image (audit 2026-11-24, INF-8).
+# L'entrypoint ecrit la cle TLS du backend dans ./backend/ssl (monte en bind
+# sous Compose) : sans ces lignes, `docker compose build` ou
+# deploy/kubernetes/construire-images.sh la copiaient dans l'image (COPY ./),
+# et elle partait avec chaque image poussee vers un registre.
+ssl/
+platform_ssh/
+backups/
+*.pem
+*.key

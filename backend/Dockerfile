@@ -73,13 +73,12 @@ RUN mkdir -p /app/ssl /app/logs /app/backups /app/platform_ssh && \
           /app/logs/update_servers.log && \
     chown -R rootwarden:rootwarden /app
 
-# Generer le certificat auto-signe (valable 2 ans)
-RUN openssl req -x509 -nodes -days 730 -newkey rsa:2048 \
-    -keyout ssl/srv-docker-key.pem \
-    -out ssl/srv-docker.pem \
-    -subj "/C=FR/ST=IDF/L=Paris/O=RootWarden/OU=IT/CN=srv-docker" && \
-    chown rootwarden:rootwarden ssl/srv-docker-key.pem ssl/srv-docker.pem && \
-    chmod 640 ssl/srv-docker-key.pem
+# ⛔ PLUS DE CLE TLS GENEREE ICI (audit 2026-11-24, INF-8). Un `RUN openssl req`
+# mettait la cle privee dans une COUCHE de l'image : la meme cle pour toutes
+# les installations construites depuis ce Dockerfile, et lisible par quiconque
+# tire l'image. C'est l'entrypoint qui la genere au premier demarrage si
+# /app/ssl est vide — dans le bind mount ./backend/ssl sous Compose, dans un
+# volume emptyDir sous Kubernetes (racine en lecture seule).
 
 # Copier le code source
 COPY --chown=rootwarden:rootwarden ./ /app
