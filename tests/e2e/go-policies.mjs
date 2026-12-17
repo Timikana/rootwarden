@@ -14,11 +14,12 @@
  *
  * Pre-requis :
  *   - Container Docker rootwarden_* up (docker compose up -d)
- *   - superadmin/RootWarden@2026-Sec! + secret 2FA en memoire
+ *   - superadmin : E2E_PASS + E2E_TOTP_SECRET (voir lib-identifiants.mjs)
  *   - Au moins 1 machine configuree avec au moins 1 server_user_inventory
  */
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 /*
  * ══ E-457 — CE POST VISAIT LA PRODUCTION ═════════════════════════════════
@@ -83,7 +84,7 @@ const BASE = (() => {
     return declaree;
 })();
 const USER = process.env.E2E_USER || 'superadmin';
-const PASS = process.env.E2E_PASS || 'RootWarden@2026-Sec!';
+const PASS = valeurDeBanc('E2E_PASS');
 const SECRET = process.env.E2E_TOTP_SECRET || ''; // audit v1.23 : secret 2FA via env, plus de secret en dur
 
 function b32(s){const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let b='';for(const c of s.toUpperCase().replace(/=+$/,'')){const v=a.indexOf(c);if(v===-1)continue;b+=v.toString(2).padStart(5,'0')}const r=[];for(let i=0;i+8<=b.length;i+=8)r.push(parseInt(b.slice(i,i+8),2));return Buffer.from(r)}

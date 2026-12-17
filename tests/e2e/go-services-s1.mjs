@@ -51,6 +51,7 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { mkdirSync } from 'node:fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -98,18 +99,18 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /**
  * Les trois comptes et leur attendu. Les secrets ne sont jamais inventes : ce
  * sont ceux qu'emploient les trente autres suites du depot.
  */
 const COMPTES = [
-    { nom: 'rw-test-user',  role: 1, secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+    { nom: 'rw-test-user',  role: 1, secret: secretDe('rw-test-user'),
       admis: false, motif: 'le role 1 ne contourne pas la permission' },
-    { nom: 'rw-test-admin', role: 2, secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+    { nom: 'rw-test-admin', role: 2, secret: secretDe('rw-test-admin'),
       admis: true,  motif: 'il DETIENT `can_manage_services`' },
-    { nom: 'rw-test-super', role: 3, secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+    { nom: 'rw-test-super', role: 3, secret: secretDe('rw-test-super'),
       admis: true,  motif: 'le role 3 contourne, SANS detenir la permission' },
 ];
 const COMPTE_CAPTURES = 'rw-test-super';

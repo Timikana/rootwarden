@@ -5,11 +5,12 @@
  */
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 // ── Config ──────────────────────────────────────────────────────
 export const BASE_URL = process.env.E2E_URL || 'https://localhost:8443';
 export const SUPERADMIN_USER = process.env.E2E_USER || 'superadmin';
-export const SUPERADMIN_PASS = process.env.E2E_PASS || 'superadmin';
+export const SUPERADMIN_PASS = valeurDeBanc('E2E_PASS');
 export const TOTP_SECRET = process.env.E2E_TOTP_SECRET || ''; // audit v1.23 : secret 2FA via env uniquement
 
 const TIMEOUT = 15_000;

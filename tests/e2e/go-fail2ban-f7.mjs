@@ -54,6 +54,7 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -101,14 +102,14 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_ID = 2;
 const MACHINE_PRODUCTION = 1;
 
 /* Secret RELEVE dans les suites du depot, jamais invente. */
 const COMPTE = {
     nom: 'rw-test-super', role: 3,
-    secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+    secret: secretDe('rw-test-super'),
 };
 
 /*

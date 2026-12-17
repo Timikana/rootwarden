@@ -70,6 +70,7 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -117,11 +118,11 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /** Role 3 : il contourne `checkPermission`, donc il atteint la page. */
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 
 /** La machine du banc. Le nom est un MOTIF : le tableau affiche `Test-Server-Debian`. */
 const MACHINE_ID = 2;

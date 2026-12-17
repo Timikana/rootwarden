@@ -69,6 +69,7 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -116,19 +117,19 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_PRODUCTION = 1;
 
 /* Secrets RELEVES dans les suites du depot, jamais inventes. */
 const COMPTES = {
     user:  { nom: 'rw-test-user',  role: 1, perm: 0, admis: false,
-        secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+        secret: secretDe('rw-test-user'),
         motif: 'ni le role 3, ni `can_audit_ssh`' },
     admin: { nom: 'rw-test-admin', role: 2, perm: 1, admis: true,
-        secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+        secret: secretDe('rw-test-admin'),
         motif: 'admis par la PERMISSION — le role 2 ne suffit pas seul' },
     super: { nom: 'rw-test-super', role: 3, perm: 0, admis: true,
-        secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+        secret: secretDe('rw-test-super'),
         motif: 'admis par le ROLE, SANS detenir la permission' },
 };
 

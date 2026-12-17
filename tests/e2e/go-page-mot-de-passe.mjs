@@ -74,6 +74,7 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -121,12 +122,12 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /* La cible du drapeau. `rw-test-user` (14) est en lecture seule : jamais lui. */
 const CIBLE_ID = 15;
 const CIBLE_NOM = 'rw-test-admin';
-const CIBLE_SECRET = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const CIBLE_SECRET = secretDe('rw-test-admin');
 
 const C = CIBLE === 'laravel'
     ? { connexion: '/connexion', profil: '/profil', ailleurs: '/cles-ssh',

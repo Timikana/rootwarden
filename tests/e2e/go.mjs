@@ -26,7 +26,8 @@
  * Navigateur visible 1440x900, reste ouvert. RIEN ne crash.
  *
  * Prerequis :
- *   - Reset password superadmin a 'superadmin' (bcrypt via PHP CLI)
+ *   - Reset password superadmin a la valeur de E2E_PASS_INITIAL (bcrypt via PHP CLI) ;
+ *     E2E_PASS porte celui que la suite pose ensuite (voir lib-identifiants.mjs)
  *   - Reset totp_secret = NULL, force_password_change = 1
  *   - rm -f www/.installed www/.first_run_credentials
  *   - docker restart rootwarden_php
@@ -46,11 +47,14 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { mkdir } from 'fs/promises';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 const BASE = 'https://localhost:8443';
 const USER = 'superadmin';
-const PASS = 'superadmin';
-const NEW_PASS = 'RootWarden@2026-Sec!';
+// Les deux mots de passe viennent de l'environnement (lib-identifiants.mjs) :
+// celui que le prealable a pose, puis celui que la suite impose a sa place.
+const PASS = valeurDeBanc('E2E_PASS_INITIAL');
+const NEW_PASS = valeurDeBanc('E2E_PASS');
 const SHOTS = './screenshots/full';
 await mkdir(SHOTS, { recursive: true });
 

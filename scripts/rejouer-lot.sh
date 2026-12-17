@@ -15,6 +15,10 @@
 # CE SCRIPT EXISTE PARCE QUE SIX PREALABLES SONT NECESSAIRES ET QU'AUCUN NE SE
 # DEVINE. Chacun a coute au moins une seance de diagnostic :
 #
+#  0. (avant tout) les identifiants du banc — mot de passe et graines TOTP des
+#     comptes `rw-test-*` — ne sont PAS dans le depot, qui est public. Les poser
+#     dans l'environnement ou dans `tests/e2e/banc.env` (non suivi), d'apres
+#     `tests/e2e/banc.env.example`. Sans eux, le script s'arrete en les nommant ;
 #  1. le compte de developpement n'est pas forcement dans le groupe `docker`.
 #     On passe par `sudo -n docker` plutot que d'accorder au compte une
 #     appartenance au groupe, qui vaut un acces root permanent ;
@@ -1336,11 +1340,35 @@ SUITES_LEGACY=(go-socle-auth go-page-commandlog go-page-approvals go-page-drift
   go-page-update-u2 go-page-update-u3 go-page-update-u4 go-page-update-u5
   go-page-update-u6 go-page-update-u6b go-page-pare-feu go-page-accueil)
 
-# Le secret TOTP de `rw-test-super`, LU dans la suite ou il vit deja — il ne se
-# recopie pas ici. Meme regle que `tests/e2e/code-totp.mjs`.
-secretRole3() {
-  sed -n "s/.*'rw-test-super'.*secret: '\([A-Z2-7]*\)'.*/\1/p" "$E2E/go-socle-auth.mjs" | head -1
+# ══ LES IDENTIFIANTS DU BANC NE SONT PAS DANS LE DEPOT ═════════════════════
+#
+# Le depot est PUBLIC (audit du 2026-11-24, INF-1) : mots de passe et graines
+# TOTP des comptes `rw-test-*` viennent de l'environnement, ou du fichier local
+# `tests/e2e/banc.env` (NON SUIVI ; modele `tests/e2e/banc.env.example`).
+#
+# UN SEUL LECTEUR : `tests/e2e/lib-identifiants.mjs`. Le lanceur l'interroge
+# plutot que de relire le fichier a sa facon — deux lecteurs finiraient par ne
+# pas lire la meme chose. La valeur sort sur stdout, jamais dans un argv.
+valeurDeBanc() {
+  node --input-type=module -e '
+    const m = await import(process.argv[1]);
+    try { process.stdout.write(m.valeurDeBanc(process.argv[2])); }
+    catch (e) { console.error(e.message); process.exit(1); }' \
+    "$E2E/lib-identifiants.mjs" "$1"
 }
+
+# ── Prealable 0 : les identifiants, AVANT tout le reste ─────────────────────
+# Sans eux, chaque suite tomberait a son chargement : on le dit une fois, ici,
+# en nommant ce qui manque, plutot que 90 fois dans les journaux.
+_manquent=0
+for _v in E2E_TEST_PASS E2E_TOTP_RW_TEST_USER E2E_TOTP_RW_TEST_ADMIN E2E_TOTP_RW_TEST_SUPER; do
+  valeurDeBanc "$_v" >/dev/null || _manquent=1
+done
+if [ "$_manquent" -ne 0 ]; then
+  echo "Rien n'est joue : pose les identifiants du banc ci-dessus (environnement, ou" >&2
+  echo "tests/e2e/banc.env d'apres tests/e2e/banc.env.example)." >&2
+  exit 1
+fi
 
 # ── Prealable 1 : docker, sans accorder le groupe ────────────────────────────
 RELAIS="$JOURNAUX/bin"
@@ -1434,8 +1462,8 @@ joue() {
   # Prealable 6 : le cas particulier de vague 0.
   if [ "$suite" = go-vague0-legacy ]; then
     export E2E_USER=rw-test-super
-    export E2E_PASS="${E2E_TEST_PASS:-RootWarden@2026-Test!}"
-    export E2E_TOTP_SECRET="$(secretRole3)"
+    export E2E_PASS="$(valeurDeBanc E2E_TEST_PASS)"
+    export E2E_TOTP_SECRET="$(valeurDeBanc E2E_TOTP_RW_TEST_SUPER)"
   else
     unset E2E_USER E2E_PASS E2E_TOTP_SECRET
   fi

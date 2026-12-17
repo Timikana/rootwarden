@@ -49,6 +49,7 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = (() => {
     const d = process.env.E2E_BASE;
@@ -62,12 +63,12 @@ const BASE = (() => {
 
     return d;
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /* Secrets RELEVES dans les suites existantes, jamais inventes. */
 const COMPTES = {
-    'rw-test-user':  { id: 14, role: 1, secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW' },
-    'rw-test-super': { id: 16, role: 3, secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW' },
+    'rw-test-user':  { id: 14, role: 1, secret: secretDe('rw-test-user') },
+    'rw-test-super': { id: 16, role: 3, secret: secretDe('rw-test-super') },
 };
 
 /*

@@ -50,9 +50,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { execFileSync } from 'child_process';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -101,8 +102,8 @@ const CIBLE = (() => {
 const PAGE = CIBLE === 'laravel' ? '/cles-ssh' : '/ssh/';
 const ROUTE = CIBLE === 'laravel' ? '/api/gateway/logs' : '/api_proxy.php/logs';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
-const SECRET_USER = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_ADMIN = secretDe('rw-test-admin');
+const SECRET_USER = secretDe('rw-test-user');
 
 /** Le marqueur de fin, EN DUR des deux cotes. Le traduire casse le flux. */
 const MARQUEUR_FIN = '[Fin du flux de logs]';

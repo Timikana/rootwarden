@@ -18,15 +18,16 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { mkdirSync } from 'fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/socle';
 
 const COMPTES = {
-    'rw-test-user':  'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
-    'rw-test-admin': 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
-    'rw-test-super': 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+    'rw-test-user':  secretDe('rw-test-user'),
+    'rw-test-admin': secretDe('rw-test-admin'),
+    'rw-test-super': secretDe('rw-test-super'),
 };
 
 const LARGEURS = [

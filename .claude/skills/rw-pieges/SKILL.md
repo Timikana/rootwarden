@@ -101,9 +101,12 @@ lanceur :
 - **Le mot de passe de `superadmin` en base n'est pas celui qu'attendent les
   suites**, et son `force_password_change` vaut 1. Ne pas y toucher : utiliser un
   compte `rw-test-*`.
-- **Les secrets TOTP des comptes `rw-test-*` sont EN DUR** dans
-  `go-socle-auth.mjs` (vecteurs déterministes). `tests/e2e/code-totp.mjs` les y
-  lit pour imprimer un code : le secret ne circule pas.
+- **Les identifiants des comptes `rw-test-*` ne sont PAS dans le dépôt** (public) :
+  mot de passe et graines TOTP se posent dans l'environnement ou dans
+  `tests/e2e/banc.env` (non suivi, modèle `banc.env.example`), et se lisent par
+  `tests/e2e/lib-identifiants.mjs` — y compris par `code-totp.mjs` et
+  `rejouer-lot.sh`. Les anciennes valeurs ont été publiées (audit 2026-11-24,
+  INF-1) : elles doivent avoir été CHANGÉES sur tout banc joignable.
 - **Un `sshd` frais authentifie AVANT d'être prêt à servir.** Sur un conteneur qui
   vient d'être créé, la première session est acceptée, authentifiée, puis fermée
   par le serveur (`EOF in transport thread` juste après `userauth is OK`). C'est

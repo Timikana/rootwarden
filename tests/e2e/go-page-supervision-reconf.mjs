@@ -57,9 +57,10 @@ import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { execFileSync } from 'child_process';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -107,7 +108,7 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
 const MACHINE_DEV = 2;
 const CONTENEUR = 'rootwarden_test_server';

@@ -20,6 +20,7 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { constateArchivage } from './archive.mjs';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 /*
  * ══ LA BASE NE PEUT PLUS ETRE DEVINEE — ELLE SE DECLARE ═══════════════════
@@ -60,7 +61,7 @@ const BASE = (() => {
     return declaree;
 })();
 const USER = process.env.E2E_USER || 'superadmin';
-const PASS = process.env.E2E_PASS || 'RootWarden@2026-Sec!';
+const PASS = valeurDeBanc('E2E_PASS');
 const SECRET = process.env.E2E_TOTP_SECRET || '';
 
 function b32(s){const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let b='';for(const c of s.toUpperCase().replace(/=+$/,'')){const v=a.indexOf(c);if(v===-1)continue;b+=v.toString(2).padStart(5,'0')}const r=[];for(let i=0;i+8<=b.length;i+=8)r.push(parseInt(b.slice(i,i+8),2));return Buffer.from(r)}

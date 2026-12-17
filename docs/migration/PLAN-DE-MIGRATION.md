@@ -1636,7 +1636,8 @@ neuf droits, produirait un vert qui ne mesure rien. Et l'un de ces neuf est
 `can_manage_fail2ban` — l'une des deux permissions que l'interface du legacy ne sait pas reprendre
 (E-118).
 
-Mot de passe `RootWarden@2026-Test!`, codes via `node tests/e2e/code-totp.mjs <compte>`.
+Mot de passe et graines : HORS du dépôt (`tests/e2e/banc.env`, non suivi, ou l'environnement —
+voir `tests/e2e/lib-identifiants.mjs`), codes via `node tests/e2e/code-totp.mjs <compte>`.
 **Ne jamais inventer un secret TOTP.** Sans secret TOTP : `opsuser` (id 2, **vrai compte**) et cinq
 résidus `e2e_test_*`. `superadmin` (id 1) : rôle 3, `force_password_change = 1`, et **son mot de passe
 ne correspond plus** à celui de mes notes.

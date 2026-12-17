@@ -5,6 +5,7 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { mkdirSync } from 'fs';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 /*
  * ══ LA BASE NE PEUT PLUS ETRE DEVINEE — ELLE SE DECLARE ═══════════════════
@@ -45,7 +46,7 @@ const BASE = (() => {
     return declaree;
 })();
 const USER = process.env.E2E_USER || 'superadmin';
-const PASS = process.env.E2E_PASS || 'RootWarden@2026-Sec!';
+const PASS = valeurDeBanc('E2E_PASS');
 const SECRET = process.env.E2E_TOTP_SECRET || ''; // audit v1.23 : secret 2FA via env, plus de secret en dur
 const SHOTS = './screenshots/policies';
 mkdirSync(SHOTS, { recursive: true });

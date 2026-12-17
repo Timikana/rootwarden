@@ -55,11 +55,12 @@
  */
 import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
-import { createHmac } from 'crypto';
+import { createHmac, randomBytes } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { execFileSync } from 'child_process';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -107,14 +108,33 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 const COMPTE_ROLE = 'rw-test-admin';
-const SECRET_ROLE = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ROLE = secretDe('rw-test-admin');
 const COMPTE_BAS = 'rw-test-user';
-const SECRET_BAS = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_BAS = secretDe('rw-test-user');
+
+/*
+ * Les deux mots de passe d'epreuve sont TIRES a chaque execution, jamais ecrits :
+ * le compte d'epreuve vit sur le banc le temps de la suite, et un mot de passe
+ * publie dans le depot y survivrait si le nettoyage echouait (audit 2026-11-24,
+ * INF-1). Seule leur FORME compte pour ce qui est mesure.
+ */
+function tirage(alphabet, n) {
+    return [...randomBytes(n)].map((o) => alphabet[o % alphabet.length]).join('');
+}
+function melange(texte) {
+    const t = [...texte];
+    const alea = randomBytes(t.length);
+    for (let i = t.length - 1; i > 0; i -= 1) {
+        const j = alea[i] % (i + 1);
+        [t[i], t[j]] = [t[j], t[i]];
+    }
+    return t.join('');
+}
 
 /** Le compte d'epreuve. Son nom le NOMME : rien ne s'y trompe. */
 const EPREUVE = 'epreuve-e2e-d3';
@@ -123,14 +143,15 @@ const EPREUVE = 'epreuve-e2e-d3';
  * caracteres, aucune majuscule, aucun symbole — et que le chemin administrateur
  * accepte (il n'exige que huit caracteres).
  */
-const MDP_REFUSE_PAR_LA_POLITIQUE = 'password123';
+const MDP_REFUSE_PAR_LA_POLITIQUE = tirage('abcdefghijkmnpqrstuvwxyz23456789', 11);
 /**
  * Un mot de passe que la politique ACCEPTE : 16 caracteres, les quatre classes.
  * Il sert a mesurer l'ecriture de `password_history`, qui ne peut evidemment pas
  * se mesurer sur le mot de passe refuse — un refus n'ecrit rien. Les deux
  * proprietes demandent donc DEUX gestes, pas un.
  */
-const MDP_CONFORME = 'Zx7!kQm2wRt9$Lp4';
+const MDP_CONFORME = melange(tirage('ABCDEFGHJKLMNPQRSTUVWXYZ', 4) + tirage('abcdefghijkmnpqrstuvwxyz', 4)
+    + tirage('23456789', 4) + tirage('!#%*+-=?@^_', 4));
 
 const DOSSIER_CAPTURES = new URL('./screenshots/adm', import.meta.url).pathname;
 

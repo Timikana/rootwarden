@@ -74,6 +74,7 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -121,7 +122,7 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_PRODUCTION = 1;
 const MACHINE_BANC = 2;
 const NOM_BANC = 'Test-Server-Debian';
@@ -129,13 +130,13 @@ const NOM_BANC = 'Test-Server-Debian';
 /* Secrets RELEVES dans les suites du depot, jamais inventes. */
 const COMPTES = {
     user:  { nom: 'rw-test-user',  role: 1,
-        secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+        secret: secretDe('rw-test-user'),
         admis: false, motif: 'ni le role 3, ni la permission' },
     admin: { nom: 'rw-test-admin', role: 2,
-        secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+        secret: secretDe('rw-test-admin'),
         admis: false, motif: 'role 2 SANS `can_manage_iptables` — le seul chemin discriminant' },
     super: { nom: 'rw-test-super', role: 3,
-        secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+        secret: secretDe('rw-test-super'),
         admis: true,  motif: 'le role 3 contourne, SANS detenir la permission' },
 };
 

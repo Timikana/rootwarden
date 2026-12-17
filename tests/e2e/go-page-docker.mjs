@@ -39,6 +39,7 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -86,14 +87,14 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /** Rôle 2 : la page est gardee par le ROLE, pas par une permission. */
 const COMPTE = 'rw-test-admin';
-const SECRET = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET = secretDe('rw-test-admin');
 /** Rôle 1, zero permission — sert UNIQUEMENT a mesurer le refus. D-5 : lecture seule. */
 const COMPTE_BAS = 'rw-test-user';
-const SECRET_BAS = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_BAS = secretDe('rw-test-user');
 
 const C = CIBLE === 'laravel'
     ? {
