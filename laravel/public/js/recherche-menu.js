@@ -118,8 +118,17 @@
         dis(String(total || 0) + ' ' + (libelles.results_for || '') + ' "' + terme + '"');
     }
 
+    /*
+     * JS-10 : le numero de la recherche COURANTE, comme `dernierChargement` de
+     * recherche.js. Sans lui, les resultats d'un terme ancien qui rendaient en
+     * dernier s'affichaient sous un terme plus recent — ou par-dessus la
+     * consigne « au moins deux caracteres » d'un champ qu'on vient de vider.
+     */
+    var derniereRecherche = 0;
+
     function cherche(terme) {
         var q = String(terme || '').trim();
+        var mienne = ++derniereRecherche;
 
         /*
          * ⚠ EN DESSOUS DU SEUIL, ON N'EMET RIEN. Le backend repond
@@ -139,6 +148,7 @@
             headers: { Accept: 'application/json' },
         }).then(function (r) { return r.json().catch(function () { return null; }); })
           .then(function (d) {
+              if (mienne !== derniereRecherche) { return; }
               if (! d || d.success !== true) {
                   vide();
                   dis(libelles.err || '');
@@ -148,6 +158,7 @@
               rend(d.results || {}, d.total, q);
           })
           .catch(function () {
+              if (mienne !== derniereRecherche) { return; }
               /*
                * ⚠ ON DIT L'ECHEC. Un `catch` qui se contente de cacher le panneau
                * transforme une capacite morte en capacite SILENCIEUSE : aucune

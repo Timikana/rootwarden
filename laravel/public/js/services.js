@@ -265,6 +265,27 @@
     }
 
     if (pNon) { pNon.addEventListener('click', fermePanneau); }
+
+    /*
+     * JS-10 : CHANGER DE SERVEUR PERIME CE QUI EST AFFICHE.
+     *
+     * Le tableau de A restait a l'ecran sous B : un bouton d'action d'une
+     * ligne de A partait sur B (le geste lit la machine CHOISIE), et un
+     * panneau ouvert sur A se confirmait sous l'en-tete de B. Une lecture de
+     * A arrivee apres le passage a B s'affichait sous B. Le numero de lecture
+     * ecarte cette reponse ; le vidage et la fermeture font le reste.
+     */
+    var lecture = 0;
+
+    choix.addEventListener('change', function () {
+        lecture += 1;
+        tous = [];
+        corps.innerHTML = '';
+        if (blocTableau) { blocTableau.hidden = true; }
+        if (compte) { compte.textContent = ''; }
+        fermePanneau();
+    });
+
     if (pOui) {
         pOui.addEventListener('click', function () {
             if (! enAttente) { return; }
@@ -387,7 +408,10 @@
         etat.classList.remove('rw-erreur');
         journalise((textes.chargement || '') + ' ' + (o.dataset.nom || ''));
 
+        var mienne = ++lecture;
         lit('/services/list', { machine_id: parseInt(o.value, 10) }).then(function (d) {
+            // Le serveur a change, ou une lecture plus recente est partie.
+            if (mienne !== lecture) { return; }
             charger.disabled = false;
             if (! d || ! Array.isArray(d.services)) {
                 etat.textContent = textes.echec || '';

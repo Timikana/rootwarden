@@ -867,6 +867,182 @@ for (const [nomJs, fixture] of Object.entries(FIXTURES_JS9)) {
     });
 }
 
+/* ═══ JS-10 — une reponse perimee n'ecrit pas, un changement de cible vide ══ */
+
+/**
+ * Une fixture DERIVEE du script : chaque ancre `data-rw` qu'il lit existe. Le
+ * type d'element se deduit du nom ; `surcharges` impose le HTML d'une ancre.
+ */
+function fixtureParAncres(nomJs, surcharges) {
+    const src = readFileSync(join(JS, nomJs), 'utf8');
+    const noms = new Set();
+    for (const m of src.matchAll(/data-rw="([a-z0-9-]+)"/g)) { noms.add(m[1]); }
+    for (const m of src.matchAll(/\bq\('([a-z0-9-]+)'\)/g)) { noms.add(m[1]); }
+    const sur = surcharges || {};
+    return [...noms].map((n) => {
+        if (sur[n] !== undefined) { return sur[n]; }
+        if (/(-corps|-tableau|-tbody)$/.test(n)) { return `<table><tbody data-rw="${n}"></tbody></table>`; }
+        if (/-(active|nopasswd)$/.test(n)) { return `<input type="checkbox" data-rw="${n}">`; }
+        if (/-contenu$/.test(n) && ! /statut|config|logs/.test(n)) { return `<textarea data-rw="${n}"></textarea>`; }
+        if (/-(serveur|protocole|filtre-etat|filtre-categorie|portee|source)$/.test(n)) { return `<select data-rw="${n}"><option value="">--</option></select>`; }
+        if (/-(hote|port|ip|bantime|findtime|maxretry|nom|desc|recopie|ca|burst|interval|recherche|champ)$/.test(n)) { return `<input data-rw="${n}">`; }
+        if (/(charger|relever|enregistrer|nouveau|supprimer|rafraichir|confirmer|annuler|ajouter|installer|redemarrer|bannir|fermer|activer|relire|voir-|debannir|parc)/.test(n)) { return `<button data-rw="${n}">${n}</button>`; }
+        return `<div data-rw="${n}"></div>`;
+    }).join('\n');
+}
+
+const SERVEURS = (nom) => `<select data-rw="${nom}"><option value="">--</option>
+    <option value="1" data-nom="srv-a">srv-a</option><option value="2" data-nom="srv-b">srv-b</option></select>`;
+
+function pageServices() {
+    return page(`
+        ${ilot('services-textes', libellesDe('services.js'))}
+        ${fixtureParAncres('services.js', { 'services-serveur': SERVEURS('services-serveur'),
+            'services-panneau': `<div data-rw="services-panneau" hidden><h3 data-rw="services-panneau-titre"></h3>
+                <p data-rw="services-panneau-texte"></p><button data-rw="services-panneau-confirmer">ok</button>
+                <button data-rw="services-panneau-annuler">non</button></div>`,
+            'services-panneau-titre': '', 'services-panneau-texte': '', 'services-panneau-confirmer': '', 'services-panneau-annuler': '' })}`,
+        'services.js');
+}
+
+const SVC = (nom) => ({ success: true, services: [{ name: nom + '.service', active: 'active', sub: 'running',
+    unit_file_state: 'enabled', category: 'web' }] });
+
+scenario('JS-10', 'services : changer de serveur vide le tableau et ferme le panneau de A', async () => {
+    const p = pageServices();
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(200, SVC('nginx')));
+    await laisse();
+    const action = p.rw('services-action-restart-nginx');
+    verifie('temoin : le tableau de A porte son bouton', !! action);
+    if (! action) { return; }
+    action.click();
+    verifie('temoin : le panneau de A est ouvert', ! p.rw('services-panneau').hidden);
+    p.choisit(p.rw('services-serveur'), '2');
+    verifie('le panneau de A est ferme', p.rw('services-panneau').hidden);
+    verifie('les lignes de A ne sont plus offertes sous B', ! p.rw('services-action-restart-nginx'));
+    p.rw('services-panneau-confirmer').click();
+    await laisse();
+    verifie('aucun geste ne part', p.enAttente('/services/restart').length === 0);
+});
+
+scenario('JS-10', 'services : une liste de A arrivee apres celle de B ne la remplace pas', async () => {
+    const p = pageServices();
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    const lectureA = p.dernier('/services/list');
+    p.choisit(p.rw('services-serveur'), '2');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(200, SVC('postgres')));
+    await laisse();
+    lectureA.repond(reponse(200, SVC('nginx')));
+    await laisse();
+    verifie('le tableau porte les services de B',
+        !! p.rw('services-action-restart-postgres') && ! p.rw('services-action-restart-nginx'));
+});
+
+function pageFail2ban() {
+    return page(`
+        ${ilot('f2b-textes', libellesDe('fail2ban.js'))}
+        ${ilot('f2b-noms', {})}
+        ${ilot('f2b-portee-donnees', { installer: [], bannir: [] })}
+        ${fixtureParAncres('fail2ban.js', { 'f2b-serveur': SERVEURS('f2b-serveur') })}`, 'fail2ban.js');
+}
+
+scenario('JS-10', 'fail2ban : un releve de A arrive sous B ne s\'affiche pas', async () => {
+    const p = pageFail2ban();
+    p.choisit(p.rw('f2b-serveur'), '1');
+    p.rw('f2b-relever').click();
+    const releveA = p.dernier('/fail2ban/status');
+    p.choisit(p.rw('f2b-serveur'), '2');
+    releveA.repond(reponse(200, { success: true, installed: true, running: true, jails: [] }));
+    await laisse();
+    verifie('le statut de A n\'apparait pas sous B', p.rw('f2b-statut').hidden);
+    verifie('les gestes de lecture ne se rouvrent pas sur B', p.rw('f2b-voir-config').hidden);
+});
+
+scenario('JS-10', 'fail2ban : temoin — un releve de la machine choisie s\'affiche', async () => {
+    const p = pageFail2ban();
+    p.choisit(p.rw('f2b-serveur'), '1');
+    p.rw('f2b-relever').click();
+    p.dernier('/fail2ban/status').repond(reponse(200, { success: true, installed: true, running: true, jails: [] }));
+    await laisse();
+    verifie('le statut est affiche', ! p.rw('f2b-statut').hidden);
+});
+
+scenario('JS-10', 'audit SSH : l\'historique et la politique de A n\'apparaissent pas sous B', async () => {
+    const p = pageAuditSsh();
+    p.choisit(p.rw('audit-ssh-serveur'), '1');
+    const histoA = p.dernier('/ssh-audit/results');
+    const polA = p.dernier('/ssh-audit/policies');
+    p.choisit(p.rw('audit-ssh-serveur'), '2');
+    p.dernier('/ssh-audit/results').repond(reponse(200, { success: true, results: [{ score: 50, grade: 'B' }] }));
+    p.dernier('/ssh-audit/policies').repond(reponse(200, { success: true, policies: [{ directive: 'regle-de-B', audit: true }] }));
+    await laisse();
+    histoA.repond(reponse(200, { success: true, results: [{ score: 90, grade: 'A' }] }));
+    polA.repond(reponse(200, { success: true, policies: [{ directive: 'regle-de-A', audit: true }] }));
+    await laisse();
+    const h = p.rw('audit-ssh-historique').textContent;
+    const pol = p.rw('audit-ssh-politique').textContent;
+    verifie('l\'historique est celui de B', h.includes('lettre B') && ! h.includes('lettre A'), h);
+    verifie('la politique est celle de B', pol.includes('regle-de-B') && ! pol.includes('regle-de-A'), pol);
+});
+
+function pageRechercheMenu() {
+    return page(`
+        ${ilot('rw-recherche-libelles', libellesDe('recherche-menu.js'))}
+        ${ilot('rw-liens-legacy', {})}
+        <details data-rw="recherche-menu"><summary>r</summary>
+            <input data-rw="recherche-menu-champ"><p data-rw="recherche-menu-etat"></p>
+            <div data-rw="recherche-menu-resultats"></div></details>`, ['liens-legacy.js', 'recherche-menu.js']);
+}
+
+scenario('JS-10', 'recherche du menu : les resultats d\'un terme abandonne ne s\'affichent pas', async () => {
+    const p = pageRechercheMenu();
+    p.saisit(p.rw('recherche-menu-champ'), 'srv');
+    await new Promise((r) => setTimeout(r, 300));
+    const ancienne = p.dernier('/search?q=srv');
+    verifie('temoin : la recherche est partie', !! ancienne);
+    if (! ancienne) { return; }
+    p.saisit(p.rw('recherche-menu-champ'), '');
+    await new Promise((r) => setTimeout(r, 300));
+    ancienne.repond(reponse(200, { success: true, total: 1,
+        results: { machines: [{ title: 'srv-a', url: '/serveurs', type: 'machine' }] } }));
+    await laisse();
+    const etat = p.rw('recherche-menu-etat').textContent;
+    verifie('la consigne du champ vide reste affichee', etat === 'hint_min', etat);
+});
+
+function pageGraylog() {
+    return page(`
+        ${ilot('graylog-libelles', libellesDe('graylog.js'))}
+        <button data-onglet="templates">gabarits</button>
+        ${fixtureParAncres('graylog.js', { 'graylog-gabarit-panneau': '<div data-rw="graylog-gabarit-panneau" hidden></div>' })}`,
+        'graylog.js');
+}
+
+scenario('JS-10', 'graylog : le gabarit ouvert en premier ne remplace pas celui choisi ensuite', async () => {
+    const p = pageGraylog();
+    p.q('[data-onglet="templates"]').click();
+    p.dernier('/graylog/templates').repond(reponse(200, { success: true,
+        templates: [{ name: 'gabarit-a', enabled: true }, { name: 'gabarit-b', enabled: true }] }));
+    await laisse();
+    const boutons = p.fenetre.document.querySelectorAll('[data-rw="graylog-gabarit-ouvrir"]');
+    verifie('temoin : deux gabarits sont offerts', boutons.length === 2, boutons.length);
+    if (boutons.length !== 2) { return; }
+    boutons[0].click();
+    const lectureA = p.dernier('/graylog/templates/gabarit-a');
+    boutons[1].click();
+    p.dernier('/graylog/templates/gabarit-b').repond(reponse(200, { success: true,
+        template: { name: 'gabarit-b', content: 'contenu-b', enabled: true } }));
+    await laisse();
+    lectureA.repond(reponse(200, { success: true, template: { name: 'gabarit-a', content: 'contenu-a', enabled: true } }));
+    await laisse();
+    verifie('le formulaire montre le gabarit choisi en dernier', p.rw('graylog-gabarit-nom').value === 'gabarit-b',
+        p.rw('graylog-gabarit-nom').value);
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();

@@ -374,8 +374,18 @@
         });
     }
 
+    /*
+     * JS-10 : le numero de l'ouverture COURANTE. Ouvrir A puis B : si A rendait
+     * en dernier, le formulaire montrait A alors qu'on avait choisi B — et
+     * « Enregistrer » reecrivait A. Vider le formulaire perime aussi une
+     * ouverture en vol.
+     */
+    let lectureGabarit = 0;
+
     async function ouvreGabarit(nom) {
+        const mienne = ++lectureGabarit;
         const r = await appelle('/graylog/templates/' + encodeURIComponent(nom));
+        if (mienne !== lectureGabarit) { return; }
         if (! r.ok || ! r.corps || ! r.corps.success || ! r.corps.template) {
             annonce('graylog-gabarit-etat', r.reseau ? L.err_reseau : L.err_charge, 'echec');
 
@@ -390,6 +400,7 @@
     }
 
     function videGabarit() {
+        lectureGabarit += 1;
         q('graylog-gabarit-nom').value = '';
         q('graylog-gabarit-desc').value = '';
         q('graylog-gabarit-active').checked = false;
