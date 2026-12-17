@@ -195,12 +195,13 @@ def verify_backup(filename):
     return result
 
 
-def restore_backup(filename):
+def restore_backup(filename, sans_sauvegarde_securite=False):
     """Restaure la base depuis un backup. DESTRUCTIF (DROP TABLE).
 
     Securite :
       - nom valide (anti path-traversal), sha256 verifie avant application ;
-      - un backup de securite PRE-restauration est cree automatiquement ;
+      - un backup de securite PRE-restauration est cree automatiquement ; s'il
+        echoue, la restauration est abandonnee (sauf `sans_sauvegarde_securite`) ;
       - FOREIGN_KEY_CHECKS desactive pendant l'application puis reactive.
 
     Retourne {success, statements, safety_backup, error}."""
@@ -212,13 +213,24 @@ def restore_backup(filename):
         return {'success': False, 'error': chk.get('error') or 'backup invalide',
                 'statements': 0, 'safety_backup': None}
 
-    # Backup de securite avant ecrasement (best-effort mais loggue)
+    # Backup de securite avant ecrasement. Audit 2026-11-24, BUG-PY-12 : son
+    # echec etait journalise puis la restauration DROPait quand meme — une
+    # restauration ratee laissait alors une base a moitie restauree sans aucun
+    # retour possible. Sans sauvegarde de securite, on n'ecrase rien, sauf
+    # demande EXPLICITE (`sans_sauvegarde_securite`).
     safety = None
     try:
         safety = os.path.basename(create_backup())
         _log.info("Backup de securite pre-restauration cree: %s", safety)
     except Exception as e:
-        _log.warning("Backup de securite pre-restauration echoue: %s", e)
+        if not sans_sauvegarde_securite:
+            _log.error("Restauration abandonnee : backup de securite pre-restauration "
+                       "echoue (%s). Rien n'a ete modifie.", e)
+            return {'success': False, 'statements': 0, 'safety_backup': None,
+                    'error': ("Sauvegarde de securite impossible, restauration abandonnee "
+                              f"(rien n'a ete modifie) : {str(e)[:200]}")}
+        _log.warning("Backup de securite pre-restauration echoue (%s) : restauration "
+                     "poursuivie SANS filet, a la demande explicite de l'appelant", e)
 
     import mysql.connector
 

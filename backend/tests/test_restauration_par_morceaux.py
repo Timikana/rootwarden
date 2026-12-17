@@ -254,3 +254,26 @@ def test_aller_retour_sauvegarde_restauration_rend_la_valeur_exacte(db_backup_re
     # Les INSERT de la sauvegarde de securite passent par SELECT, pas par execute(INSERT)
     assert [_valeurs_mysql(s)[0] for s in rejoues] == valeurs
 
+
+def test_restauration_abandonnee_si_la_sauvegarde_de_securite_echoue(db_backup_reel, monkeypatch):
+    """BUG-PY-12 : sans filet, on n'ecrase rien (sauf demande explicite)."""
+    import mysql.connector
+    dump = db_backup_reel.BACKUP_DIR / 'rootwarden_backup_20261124_020000.sql.gz'
+    with gzip.open(dump, 'wt', encoding='utf-8') as f:
+        f.write("DROP TABLE IF EXISTS `t`;\nCREATE TABLE `t` (`id` int);\n")
+
+    def sauvegarde_impossible():
+        raise OSError('disque plein')
+    monkeypatch.setattr(db_backup_reel, 'create_backup', sauvegarde_impossible)
+    connexions = []
+    monkeypatch.setattr(mysql.connector, 'connect',
+                        lambda **k: connexions.append(1) or _ConnexionFactice([], []))
+
+    r = db_backup_reel.restore_backup(dump.name)
+    assert r['success'] is False
+    assert 'disque plein' in r['error']
+    assert connexions == [], 'aucune connexion : rien ne doit etre DROPe'
+
+    r = db_backup_reel.restore_backup(dump.name, sans_sauvegarde_securite=True)
+    assert r['success'] is True and r['statements'] == 2
+    assert connexions == [1]
