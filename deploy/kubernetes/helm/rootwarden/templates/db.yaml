@@ -41,9 +41,19 @@ spec:
         - name: mysql
           image: {{ include "rw.image" (dict "root" . "nom" "mysql") }}
           imagePullPolicy: {{ .Values.images.mysql.pullPolicy }}
-          envFrom:
-            - secretRef:
-                name: {{ .Values.envSecret }}
+          # Liste d'INCLUSION : MySQL ne lit que ces quatre variables. `envFrom`
+          # lui donnait tout srv-docker.env (SECRET_KEY, API_KEY, SMTP...).
+          # Le compte applicatif peut manquer d'un ancien fichier : MySQL demarre
+          # alors sans le creer, comme avec `envFrom` (optional).
+          env:
+            {{- range $nom := list "MYSQL_ROOT_PASSWORD" "MYSQL_DATABASE" "MYSQL_USER" "MYSQL_PASSWORD" }}
+            - name: {{ $nom }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.envSecret }}
+                  key: {{ $nom }}
+                  optional: {{ has $nom (list "MYSQL_USER" "MYSQL_PASSWORD") }}
+            {{- end }}
           ports:
             - name: mysql
               containerPort: 3306

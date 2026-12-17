@@ -52,6 +52,7 @@ spec:
             - secretRef:
                 name: {{ .Values.envSecret }}
           env:
+            {{- include "rw.env-vides" (printf "%s %s %s" (include "rw.secrets.racine-mysql" .) (include "rw.secrets.backend-seul" .) (include "rw.secrets.banc" .)) | trim | nindent 12 }}
             - { name: SSL_MODE, value: {{ .Values.laravel.sslMode | quote }} }
             - { name: LARAVEL_HTTPS_PORT, value: {{ .Values.laravel.httpsPort | quote }} }
             {{- if eq .Values.laravel.sslMode "custom" }}
