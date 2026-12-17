@@ -185,6 +185,7 @@ return [
     'restaurer_refus' => 'Restauration refusée (statut :statut).',
     'restaurer_echec' => "La restauration n'a pas abouti.",
     'editeur_change_serveur' => "Serveur changé : la zone d'édition a été vidée sans enregistrer.",
+    'editeur_change_plateforme' => "Plateforme changée : la zone d'édition a été vidée sans enregistrer.",
 
     // ── Reglages par machine ─────────────────────────────────────────────
     'reglages_lien' => 'Réglages',

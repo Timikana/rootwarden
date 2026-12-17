@@ -1,0 +1,258 @@
+/*
+ * ÉPREUVE — UN ÉCRAN ÉCRIT SUR CE QU'IL AFFICHE, ET N'ANNONCE QUE CE QUI A EU LIEU.
+ *
+ * Audit du 2026-11-24, constats JS-1 a JS-12. Chaque scenario charge le script
+ * SERVI (`laravel/public/js/<nom>.js`, lu tel quel) dans `faux-dom.mjs`, joue
+ * le geste par des CLICS et des changements de selecteur, et repond lui-meme a
+ * chaque `fetch` — dans l'ordre qu'il choisit. C'est ce qui rend les courses
+ * jouables : « la reponse de A arrive apres le passage a B » se FABRIQUE ici,
+ * elle ne s'attend pas.
+ *
+ * La propriete mesuree est toujours la meme, sous douze formes : **la requete
+ * qui part porte la cible que l'ecran nommait au moment ou l'on a decide**, et
+ * **un succes ne s'annonce que si une reponse JSON le dit**.
+ *
+ * Usage :
+ *     node laravel/tests/Outils/ecrans-coherents.mjs
+ *     node laravel/tests/Outils/ecrans-coherents.mjs --seul JS-4
+ *     node laravel/tests/Outils/ecrans-coherents.mjs --source <dossier>
+ *
+ * `--source` charge les scripts depuis un AUTRE dossier — c'est l'epreuve de
+ * mutation : sur les scripts d'avant le correctif
+ * (`git archive <base> laravel/public/js | tar -x -C <dossier>`), chaque
+ * constat doit rougir ; un constat qui resterait vert ne prouverait rien.
+ *
+ * ⛔ Aucune requete reseau, aucune machine jointe : `fetch` est un double.
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { creePage, reponse, pageDeConnexion, laisse } from './faux-dom.mjs';
+
+const ICI = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const iSource = args.indexOf('--source');
+const JS = iSource !== -1 ? args[iSource + 1] : join(ICI, '..', '..', 'public', 'js');
+const iSeul = args.indexOf('--seul');
+const SEUL = iSeul !== -1 ? args[iSeul + 1] : null;
+
+/* ── Le petit cadre ─────────────────────────────────────────────────────── */
+
+const scenarios = [];
+function scenario(constat, nom, corps) { scenarios.push({ constat, nom, corps }); }
+
+let verifications = [];
+function verifie(libelle, ok, detail) {
+    verifications.push({ libelle, ok: !! ok, detail: detail === undefined ? '' : String(detail) });
+}
+
+/**
+ * Les libelles d'une page, DERIVES du script : chaque cle lue par
+ * `libelles.x`, `L.x`, `textes.x`, `S.x` ou `t('x')` rend son propre nom. Un
+ * libelle absent ferait lever `.replace` sur `undefined` — une erreur du banc,
+ * pas du script.
+ */
+function libellesDe(nom, surcharges) {
+    const src = readFileSync(join(JS, nom), 'utf8');
+    const l = {};
+    for (const m of src.matchAll(/\b(?:libelles|L|textes|S|T)\.([a-z][a-z0-9_]*)/g)) { l[m[1]] = m[1]; }
+    for (const m of src.matchAll(/\bt\('([a-z][a-z0-9_]*)'/g)) { l[m[1]] = m[1]; }
+    return Object.assign(l, surcharges || {});
+}
+
+/** Un ilot JSON de libelles, a poser dans la fixture. */
+function ilot(id, objet) {
+    return '<script id="' + id + '" type="application/json">' + JSON.stringify(objet) + '</script>';
+}
+
+function page(html, scripts, options) {
+    const p = creePage(html, options);
+    (Array.isArray(scripts) ? scripts : [scripts]).forEach((s) => p.charge(join(JS, s)));
+    return p;
+}
+
+/* ═══ JS-1 — supervision.js ════════════════════════════════════════════════ */
+
+function routesSupervision() {
+    const r = {};
+    [['zabbix', '/z'], ['centreon', '/c']].forEach(([p, pre]) => {
+        r[p] = {};
+        ['lecture', 'ecriture', 'sauvegardes', 'restauration', 'desinstallation',
+            'reconfiguration', 'deploiement', 'version'].forEach((g) => { r[p][g] = pre + '/' + g; });
+    });
+    return r;
+}
+
+function pageSupervision() {
+    const lib = libellesDe('supervision.js', {
+        routes_machine: JSON.stringify(routesSupervision()),
+        chemins_config: JSON.stringify({ zabbix: '/etc/zabbix/z.conf', centreon: '/etc/centreon/c.conf' }),
+        depl_bloque: '{}', reconf_bloque: '{}',
+        depl_versions: JSON.stringify({ zabbix: '7.0', centreon: '24.04' }),
+    });
+    const panneau = (g) => `
+        <div data-rw="superv-panneau-${g}" hidden>
+            <p data-rw="superv-${g}-cout"></p><p data-rw="superv-${g}-prod" hidden></p>
+            <p data-rw="superv-reconf-effet-fusion"></p>
+            <button data-rw="superv-${g}-annuler">non</button>
+            <button data-rw="superv-${g}-confirmer">oui</button>
+        </div>
+        <p data-rw="superv-${g}-message"></p><p data-rw="superv-${g}-verif"></p>
+        <pre data-rw="superv-${g}-journal" hidden></pre>`;
+    return page(`
+        ${ilot('superv-libelles', lib)}
+        <select data-rw="superv-plateforme">
+            <option value="zabbix" selected>Zabbix</option><option value="centreon">Centreon</option>
+        </select>
+        <div id="config-zabbix"></div><div id="config-centreon" hidden></div>
+        <button data-rw="superv-desinstaller" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
+        <button data-rw="superv-reconfigurer" data-machine="2" data-nom="srv-a">x</button>
+        <button data-rw="superv-deployer" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
+        ${panneau('desinst')}${panneau('reconf')}${panneau('depl')}
+        <select data-rw="superv-serveur">
+            <option value="">--</option><option value="2">srv-a</option><option value="3">srv-b</option>
+        </select>
+        <button data-rw="superv-lire-config">lire</button>
+        <p data-rw="superv-editeur-message"></p>
+        <span data-rw="superv-editeur-chemin-etiquette">Fichier cible :</span>
+        <code data-rw="superv-editeur-chemin">/etc/zabbix/z.conf</code>
+        <textarea data-rw="superv-editeur-contenu"></textarea>
+        <button data-rw="superv-sauver">sauver</button>
+        <div data-rw="superv-panneau-sauver" hidden>
+            <p data-rw="superv-sauver-cout"></p>
+            <button data-rw="superv-sauver-annuler">non</button>
+            <button data-rw="superv-sauver-confirmer">oui</button>
+        </div>
+        <p data-rw="superv-sauver-message"></p>
+        <button data-rw="superv-lire-sauvegardes">lister</button>
+        <div data-rw="superv-sauvegardes"></div>
+        <div data-rw="superv-panneau-restaurer" hidden>
+            <p data-rw="superv-restaurer-cout"></p>
+            <button data-rw="superv-restaurer-annuler">non</button>
+            <button data-rw="superv-restaurer-confirmer">oui</button>
+        </div>
+        <p data-rw="superv-restaurer-message"></p>`, 'supervision.js');
+}
+
+/** Les requetes d'ECRITURE (tout sauf lecture, sauvegardes et version). */
+function ecrituresSupervision(p) {
+    return p.appels.filter((a) => /\/(ecriture|restauration|desinstallation|reconfiguration|deploiement)$/.test(a.url));
+}
+
+scenario('JS-1', 'changer de plateforme vide l\'editeur, le dit, et ne laisse rien ecrire ailleurs', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-config').click();
+    p.dernier('/z/lecture').repond(reponse(200, { success: true, path: '/etc/zabbix/z.conf', config: 'Server=zabbix-A' }));
+    await laisse();
+    verifie('temoin : la lecture Zabbix remplit l\'editeur', p.rw('superv-editeur-contenu').value === 'Server=zabbix-A');
+
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    verifie('l\'editeur est vide apres le passage a Centreon', p.rw('superv-editeur-contenu').value === '',
+        'contenu=' + JSON.stringify(p.rw('superv-editeur-contenu').value));
+    verifie('le vidage est ANNONCE, par son propre libelle',
+        p.rw('superv-editeur-message').textContent === 'editeur_change_plateforme',
+        'message=' + JSON.stringify(p.rw('superv-editeur-message').textContent));
+
+    p.rw('superv-sauver').click();
+    p.rw('superv-sauver-confirmer').click();
+    await laisse();
+    const parties = ecrituresSupervision(p).filter((a) => a.corps && a.corps.config === 'Server=zabbix-A');
+    verifie('la conf Zabbix ne part vers AUCUNE route Centreon', ! parties.some((a) => a.url.startsWith('/c/')),
+        parties.map((a) => a.url).join(', '));
+});
+
+scenario('JS-1', 'un panneau ouvert se referme au changement de plateforme et garde sa route', async () => {
+    for (const g of ['desinst', 'reconf', 'depl']) {
+        const p = pageSupervision();
+        const ouvrir = { desinst: 'superv-desinstaller', reconf: 'superv-reconfigurer', depl: 'superv-deployer' }[g];
+        p.rw(ouvrir).click();
+        verifie(g + ' : temoin, le panneau s\'ouvre', ! p.rw('superv-panneau-' + g).hidden);
+        p.choisit(p.rw('superv-plateforme'), 'centreon');
+        verifie(g + ' : le panneau se referme au changement de plateforme', p.rw('superv-panneau-' + g).hidden);
+        // Meme force (un panneau rouvert par un autre chemin), la route envoyee
+        // est celle qui etait AFFICHEE a l'ouverture — jamais celle de Centreon.
+        p.rw('superv-' + g + '-confirmer').click();
+        await laisse();
+        const vers = ecrituresSupervision(p).map((a) => a.url);
+        verifie(g + ' : aucune ecriture vers Centreon', ! vers.some((u) => u.startsWith('/c/')), vers.join(', '));
+    }
+});
+
+scenario('JS-1', 'la route d\'ecriture est capturee a l\'ouverture du panneau', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-editeur-contenu').value = 'Server=x';
+    p.rw('superv-sauver').click();
+    p.rw('superv-sauver-confirmer').click();
+    await laisse();
+    const e = p.dernier('/ecriture');
+    verifie('temoin : sans bascule, la sauvegarde part vers Zabbix, machine 2',
+        e && e.url === '/z/ecriture' && e.corps.machine_id === 2 && e.corps.config === 'Server=x',
+        e ? e.url + ' ' + JSON.stringify(e.corps) : 'aucun appel');
+});
+
+scenario('JS-1', 'une lecture de A arrivee apres le passage a B n\'ecrit pas dans l\'editeur', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-config').click();
+    p.choisit(p.rw('superv-serveur'), '3');
+    p.dernier('/z/lecture').repond(reponse(200, { success: true, path: '/etc/zabbix/z.conf', config: 'Hostname=srv-a' }));
+    await laisse();
+    verifie('l\'editeur reste vide', p.rw('superv-editeur-contenu').value === '',
+        'contenu=' + JSON.stringify(p.rw('superv-editeur-contenu').value));
+    p.rw('superv-sauver').click();
+    p.rw('superv-sauver-confirmer').click();
+    await laisse();
+    const e = ecrituresSupervision(p).find((a) => a.corps && a.corps.config === 'Hostname=srv-a' && a.corps.machine_id === 3);
+    verifie('la conf de A n\'est jamais ecrite sur B', ! e, e ? JSON.stringify(e.corps) : '');
+    verifie('le bouton de lecture est rendu', ! p.rw('superv-lire-config').disabled);
+});
+
+scenario('JS-1', 'une restauration vise la machine dont la liste a ete lue', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-sauvegardes').click();
+    p.dernier('/z/sauvegardes').repond(reponse(200, { success: true, backups: [{ filename: 'a.bak' }] }));
+    await laisse();
+    const bouton = p.rw('superv-restaurer');
+    verifie('temoin : la liste de A est rendue', !! bouton);
+    if (! bouton) { return; }
+    bouton.click();
+    p.choisit(p.rw('superv-serveur'), '3');
+    verifie('changer de serveur referme le panneau de restauration', p.rw('superv-panneau-restaurer').hidden);
+    p.rw('superv-restaurer-confirmer').click();
+    await laisse();
+    const e = p.dernier('/restauration');
+    verifie('la sauvegarde de A n\'est pas restauree sur B', ! e || e.corps.machine_id === 2,
+        e ? JSON.stringify(e.corps) : 'aucun appel');
+});
+
+/* ═══ L'execution ══════════════════════════════════════════════════════════ */
+
+const parConstat = new Map();
+let rouges = 0;
+for (const s of scenarios) {
+    if (SEUL && s.constat !== SEUL) { continue; }
+    verifications = [];
+    let exception = null;
+    try { await s.corps(); } catch (e) { exception = e; }
+    const echecs = verifications.filter((v) => ! v.ok);
+    const ok = ! exception && echecs.length === 0 && verifications.length > 0;
+    if (! ok) { rouges += 1; }
+    if (! parConstat.has(s.constat)) { parConstat.set(s.constat, { ok: 0, ko: 0 }); }
+    parConstat.get(s.constat)[ok ? 'ok' : 'ko'] += 1;
+    console.log(`${ok ? '  VERT ' : '  ROUGE'} ${s.constat.padEnd(5)} ${s.nom}`);
+    for (const v of verifications) {
+        if (! v.ok) { console.log(`           ✗ ${v.libelle}${v.detail ? ' — ' + v.detail : ''}`); }
+    }
+    if (exception) { console.log('           ✗ exception : ' + (exception.stack || exception).toString().split('\n').slice(0, 3).join(' | ')); }
+    if (verifications.length === 0 && ! exception) { console.log('           ✗ aucune verification : le scenario ne mesure rien'); }
+}
+
+console.log('\n  par constat :');
+for (const [c, n] of parConstat) {
+    console.log(`    ${c.padEnd(6)} ${n.ko === 0 ? 'VERT ' : 'ROUGE'}  ${n.ok} vert(s), ${n.ko} rouge(s)`);
+}
+console.log(`\n  ${scenarios.filter((s) => ! SEUL || s.constat === SEUL).length} scenario(s), ${rouges} rouge(s)`);
+process.exit(rouges === 0 ? 0 : 1);

@@ -185,6 +185,7 @@ return [
     'restaurer_refus' => 'Restore refused (status :statut).',
     'restaurer_echec' => 'The restore did not go through.',
     'editeur_change_serveur' => 'Server changed: the editing area was cleared without saving.',
+    'editeur_change_plateforme' => 'Platform changed: the editing area was cleared without saving.',
 
     // ── Per-machine settings ─────────────────────────────────────────────
     'reglages_lien' => 'Settings',

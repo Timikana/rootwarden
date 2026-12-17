@@ -278,6 +278,21 @@
             } catch (e) { /* un chemin inchange vaut mieux qu'un chemin invente */ }
             majBoutonsBloques();
         });
+        /*
+         * ══ JS-1 (audit 2026-11-24) — CHANGER DE PLATEFORME PERIME LA CIBLE ══
+         *
+         * Second ecouteur, et a dessein : celui-ci n'a pas d'ordre a respecter
+         * avec le premier — il ne lit rien de ce que l'autre ecrit. Il ne peut
+         * pas vivre plus haut que les variables de l'editeur et des panneaux,
+         * qui sont declarees plus bas : il passe donc par une fonction NOMMEE.
+         *
+         * Sans lui, la configuration Zabbix lue restait dans l'editeur pendant
+         * que la sauvegarde visait la route de la plateforme COURANTE : elle
+         * etait ecrite dans le fichier de l'agent Centreon, puis l'agent etait
+         * redemarre. Et le panneau unique d'un geste restait ouvert sur le
+         * texte de la plateforme precedente.
+         */
+        choixPlateforme.addEventListener('change', function () { surChangementDePlateforme(); });
     }
 
     /**
@@ -459,6 +474,50 @@
     var confirmerRestaurer = document.querySelector('[data-rw="superv-restaurer-confirmer"]');
     var coutRestaurer = document.querySelector('[data-rw="superv-restaurer-cout"]');
 
+    /*
+     * ══ JS-1 — LA CIBLE A UNE GENERATION ══════════════════════════════════
+     *
+     * Elle change a chaque bascule de serveur OU de plateforme. Une lecture
+     * retient la sienne au depart et n'ecrit rien si elle a change entre-temps :
+     * sans cela, la reponse de A arrivait APRES le vidage du passage a B, la
+     * configuration de A remplissait l'editeur, et « Sauvegarder » l'ecrivait
+     * sur B. Meme modele que le `jetonLecture` du pare-feu.
+     */
+    var generationCible = 0;
+    var etiquetteChemin = document.querySelector('[data-rw="superv-editeur-chemin-etiquette"]');
+    var etiquetteCheminInitiale = etiquetteChemin ? etiquetteChemin.textContent : '';
+
+    /** Ce que le panneau de sauvegarde a AFFICHE : c'est cela, et rien d'autre, qui part. */
+    var gesteSauver = null;
+    /** La sauvegarde a restaurer, avec la machine et la route de la liste qui l'a montree. */
+    var gesteRestaurer = null;
+
+    /**
+     * Le serveur ou la plateforme a change : tout ce qui appartenait a la cible
+     * precedente part avec elle — contenu, liste des sauvegardes, panneaux.
+     * `annonce` est le libelle qui le dit, si quelque chose a ete efface.
+     */
+    function perimeLaCible(annonceSiEfface) {
+        generationCible += 1;
+        var avait = contenu && contenu.value.trim() !== '';
+        if (contenu) { contenu.value = ''; contenu.readOnly = false; }
+        if (etiquetteChemin) { etiquetteChemin.textContent = etiquetteCheminInitiale; }
+        if (message) {
+            message.className = 'rw-annonce';
+            message.textContent = avait ? (annonceSiEfface || '') : '';
+        }
+        if (sauvegardes) { sauvegardes.textContent = ''; }
+        fermeSauver();
+        fermeRestauration();
+    }
+
+    function surChangementDePlateforme() {
+        perimeLaCible(libelles.editeur_change_plateforme);
+        fermeDesinst();
+        fermeReconf();
+        fermeDepl();
+    }
+
     /** Le nom du serveur choisi, pour que les messages nomment leur cible. */
     function nomDuServeur() {
         if (! serveur) { return ''; }
@@ -508,8 +567,12 @@
             message.className = 'rw-annonce';
             message.textContent = libelles.editeur_lecture_en_cours.replace('{nom}', nom);
             bouton.disabled = true;
+            var mien = generationCible;
 
             appelleLaMachine(routeCourante('lecture'), serveur.value, function (donnees) {
+                // ⛔ PREMIERE INSTRUCTION : une reponse d'une cible perimee
+                // n'ecrit RIEN — ni contenu, ni chemin, ni message.
+                if (mien !== generationCible) { return; }
                 if (donnees.absent) {
                     message.className = 'rw-annonce';
                     message.textContent = libelles.editeur_absent
@@ -541,6 +604,7 @@
                     .replace('{chemin}', donnees.path || '')
                     .replace('{nom}', nom);
             }).catch(function () {
+                if (mien !== generationCible) { return; }
                 message.className = 'rw-annonce rw-annonce--echec';
                 message.textContent = libelles.editeur_echec;
             }).finally(function () {
@@ -548,7 +612,6 @@
             });
         });
         serveur.addEventListener('change', function () {
-            message.className = 'rw-annonce';
             /*
              * CHANGER DE SERVEUR VIDE LA ZONE — ET LE DIT, DEPUIS V9. La
              * configuration d'un serveur n'a aucun sens pour un autre : la vider
@@ -556,10 +619,12 @@
              * vider ne perdait rien ; depuis que V9 le rend modifiable, le meme
              * geste peut effacer ce que quelqu'un vient de taper. Un effacement
              * silencieux devient une perte de travail : on l'annonce.
+             *
+             * JS-1 : le geste est le MEME que celui du changement de plateforme,
+             * et il emporte aussi la liste des sauvegardes et les panneaux
+             * d'ecriture — ils nommaient la machine precedente.
              */
-            var avait = contenu && contenu.value.trim() !== '';
-            if (contenu) { contenu.value = ''; }
-            message.textContent = avait ? libelles.editeur_change_serveur : '';
+            perimeLaCible(libelles.editeur_change_serveur);
         });
     }
 
@@ -576,7 +641,12 @@
                 return;
             }
             boutonSauvegardes.disabled = true;
+            var mien = generationCible;
+            // La cible de la LISTE : une ligne restaure sur la machine et par la
+            // route qui l'ont montree, pas sur celles du moment du clic.
+            var cibleListe = { machine: serveur.value, route: routeCourante('restauration') };
             appelleLaMachine(routeCourante('sauvegardes'), serveur.value, function (donnees) {
+                if (mien !== generationCible) { return; }
                 if (donnees.absent || donnees.refus) {
                     sauvegardes.textContent = libelles.editeur_refus
                         .replace('{statut}', String(donnees.refus || 404));
@@ -628,6 +698,7 @@
                      */
                     bouton.addEventListener('click', function () {
                         if (! panneauRestaurer || ! coutRestaurer) { return; }
+                        gesteRestaurer = { nom: b.filename, machine: cibleListe.machine, route: cibleListe.route };
                         panneauRestaurer.setAttribute('data-cible', b.filename);
                         coutRestaurer.textContent = libelles.restaurer_cout
                             .replace('{nom}', b.filename)
@@ -643,6 +714,7 @@
                     sauvegardes.appendChild(ligne);
                 });
             }).catch(function () {
+                if (mien !== generationCible) { return; }
                 sauvegardes.textContent = libelles.editeur_echec;
             }).finally(function () {
                 boutonSauvegardes.disabled = false;
@@ -707,7 +779,15 @@
         return { issue: 'purge', codes: enEchec, purges: purges };
     }
 
+    /*
+     * JS-1 : la plateforme, la machine et la ROUTE sont retenues a l'OUVERTURE
+     * du panneau. Les relire a la confirmation envoyait le geste sur la
+     * plateforme choisie ENTRE-TEMPS, alors que le panneau nommait l'autre.
+     */
+    var gesteDesinst = null;
+
     function fermeDesinst() {
+        gesteDesinst = null;
         if (! panneauDesinst) { return; }
         panneauDesinst.hidden = true;
         panneauDesinst.removeAttribute('data-cible');
@@ -722,9 +802,8 @@
      * rendu un succes » et « plus aucun agent n'est detecte » ne sont pas la
      * meme affirmation.
      */
-    function verifieApresCoup(machine, nom) {
+    function verifieApresCoup(machine, nom, route) {
         if (! verifDesinst) { return Promise.resolve(); }
-        var route = routeCourante('version');
         if (! route) {
             verifDesinst.className = 'rw-annonce rw-annonce--attention';
             verifDesinst.textContent = libelles.desinst_verif_impossible;
@@ -776,6 +855,12 @@
             .forEach(function (bouton) {
                 bouton.addEventListener('click', function () {
                     // OUVRIR N'ENVOIE RIEN.
+                    gesteDesinst = {
+                        machine: bouton.dataset.machine || '',
+                        nom: bouton.dataset.nom || '',
+                        route: routeCourante('desinstallation'),
+                        routeVersion: routeCourante('version'),
+                    };
                     panneauDesinst.setAttribute('data-cible', bouton.dataset.machine || '');
                     panneauDesinst.setAttribute('data-nom', bouton.dataset.nom || '');
                     coutDesinst.textContent = libelles.desinst_cout
@@ -809,15 +894,16 @@
         annulerDesinst.addEventListener('click', function () { fermeDesinst(); });
 
         confirmerDesinst.addEventListener('click', function () {
-            var machine = panneauDesinst.getAttribute('data-cible') || '';
-            var nom = panneauDesinst.getAttribute('data-nom') || '';
-            if (machine === '') { return; }
+            var geste = gesteDesinst;
+            if (! geste || geste.machine === '') { return; }
+            var machine = geste.machine;
+            var nom = geste.nom;
             confirmerDesinst.disabled = true;
             annulerDesinst.disabled = true;
             messageDesinst.className = 'rw-annonce';
             messageDesinst.textContent = libelles.desinst_en_cours.replace('{nom}', nom);
 
-            var route = routeCourante('desinstallation');
+            var route = geste.route;
             if (! route) {
                 messageDesinst.className = 'rw-annonce rw-annonce--echec';
                 messageDesinst.textContent = libelles.desinst_echec;
@@ -877,7 +963,7 @@
 
                 // ON VERIFIE MEME APRES UN ECHEC : savoir ce qui reste sur la
                 // machine compte davantage encore quand la commande a rate.
-                return verifieApresCoup(machine, nom);
+                return verifieApresCoup(machine, nom, geste.routeVersion);
             }).catch(function () {
                 messageDesinst.className = 'rw-annonce rw-annonce--echec';
                 messageDesinst.textContent = libelles.desinst_echec;
@@ -947,7 +1033,11 @@
         return { issue: 'reussite', codes: codes, avertissements: avertissements };
     }
 
+    /** JS-1 : retenu a l'ouverture, comme la desinstallation. */
+    var gesteReconf = null;
+
     function fermeReconf() {
+        gesteReconf = null;
         if (! panneauReconf) { return; }
         panneauReconf.hidden = true;
         panneauReconf.removeAttribute('data-cible');
@@ -959,6 +1049,11 @@
             .forEach(function (bouton) {
                 bouton.addEventListener('click', function () {
                     // OUVRIR N'ENVOIE RIEN. Le legacy, lui, part au premier clic.
+                    gesteReconf = {
+                        machine: bouton.dataset.machine || '',
+                        nom: bouton.dataset.nom || '',
+                        route: routeCourante('reconfiguration'),
+                    };
                     panneauReconf.setAttribute('data-cible', bouton.dataset.machine || '');
                     panneauReconf.setAttribute('data-nom', bouton.dataset.nom || '');
                     coutReconf.textContent = libelles.reconf_cout
@@ -980,15 +1075,16 @@
         annulerReconf.addEventListener('click', function () { fermeReconf(); });
 
         confirmerReconf.addEventListener('click', function () {
-            var machine = panneauReconf.getAttribute('data-cible') || '';
-            var nom = panneauReconf.getAttribute('data-nom') || '';
-            if (machine === '') { return; }
+            var geste = gesteReconf;
+            if (! geste || geste.machine === '') { return; }
+            var machine = geste.machine;
+            var nom = geste.nom;
             confirmerReconf.disabled = true;
             annulerReconf.disabled = true;
             messageReconf.className = 'rw-annonce';
             messageReconf.textContent = libelles.reconf_en_cours.replace('{nom}', nom);
 
-            var route = routeCourante('reconfiguration');
+            var route = geste.route;
             if (! route) {
                 messageReconf.className = 'rw-annonce rw-annonce--echec';
                 messageReconf.textContent = libelles.reconf_echec;
@@ -1124,6 +1220,14 @@
         return cheminAffiche ? cheminAffiche.textContent.trim() : '';
     }
 
+    /** Referme le panneau d'ecriture et oublie ce qu'il avait retenu. */
+    function fermeSauver() {
+        gesteSauver = null;
+        if (contenu) { contenu.readOnly = false; }
+        if (panneauSauver) { panneauSauver.hidden = true; }
+        if (boutonSauver) { boutonSauver.hidden = false; }
+    }
+
     if (boutonSauver && panneauSauver && messageSauver && annulerSauver
         && confirmerSauver && contenu && serveur) {
         boutonSauver.addEventListener('click', function () {
@@ -1145,25 +1249,38 @@
                 coutSauver.textContent = libelles.editeur_sauver_cout
                     .replace('{chemin}', cheminCourant());
             }
+            /*
+             * JS-1 : CE QUI PART EST CE QUI A ETE AFFICHE. Route, machine et
+             * contenu sont retenus ICI ; la zone passe en lecture seule tant que
+             * le panneau est ouvert, pour que le texte qu'on a sous les yeux en
+             * confirmant soit exactement celui qu'on envoie.
+             */
+            gesteSauver = {
+                route: routeCourante('ecriture'),
+                machine: serveur.value,
+                config: contenu.value,
+            };
+            contenu.readOnly = true;
             panneauSauver.hidden = false;
             boutonSauver.hidden = true;
             annulerSauver.focus();
         });
 
         annulerSauver.addEventListener('click', function () {
-            panneauSauver.hidden = true;
-            boutonSauver.hidden = false;
+            fermeSauver();
             boutonSauver.focus();
         });
 
         confirmerSauver.addEventListener('click', function () {
+            var geste = gesteSauver;
+            if (! geste || geste.machine === '') { return; }
             confirmerSauver.disabled = true;
             annulerSauver.disabled = true;
             messageSauver.className = 'rw-annonce';
             messageSauver.textContent = libelles.editeur_sauver_en_cours;
 
             var jeton = document.querySelector('meta[name="csrf-token"]');
-            var routeEcriture = routeCourante('ecriture');
+            var routeEcriture = geste.route;
             if (! routeEcriture) {
                 messageSauver.className = 'rw-annonce rw-annonce--echec';
                 messageSauver.textContent = libelles.editeur_sauver_echec;
@@ -1178,8 +1295,8 @@
                     'X-CSRF-TOKEN': jeton ? jeton.content : '',
                 },
                 body: JSON.stringify({
-                    machine_id: Number(serveur.value),
-                    config: contenu.value,
+                    machine_id: Number(geste.machine),
+                    config: geste.config,
                 }),
             }).then(function (reponse) {
                 // LE STATUT D'ABORD : un refus n'est pas un echec d'ecriture.
@@ -1214,8 +1331,7 @@
                 messageSauver.className = 'rw-annonce rw-annonce--echec';
                 messageSauver.textContent = libelles.editeur_sauver_echec;
             }).finally(function () {
-                panneauSauver.hidden = true;
-                boutonSauver.hidden = false;
+                fermeSauver();
                 confirmerSauver.disabled = false;
                 annulerSauver.disabled = false;
             });
@@ -1231,6 +1347,7 @@
      */
 
     function fermeRestauration() {
+        gesteRestaurer = null;
         if (! panneauRestaurer) { return; }
         panneauRestaurer.hidden = true;
         panneauRestaurer.removeAttribute('data-cible');
@@ -1242,15 +1359,18 @@
         });
 
         confirmerRestaurer.addEventListener('click', function () {
-            var nom = panneauRestaurer.getAttribute('data-cible') || '';
-            if (nom === '' || ! serveur || serveur.value === '') { return; }
+            // JS-1 : la machine et la route sont celles de la LISTE qui a montre
+            // cette sauvegarde — pas celles que le selecteur porte maintenant.
+            var geste = gesteRestaurer;
+            if (! geste || geste.nom === '' || geste.machine === '') { return; }
+            var nom = geste.nom;
             confirmerRestaurer.disabled = true;
             annulerRestaurer.disabled = true;
             messageRestaurer.className = 'rw-annonce';
             messageRestaurer.textContent = libelles.restaurer_en_cours.replace('{nom}', nom);
 
             var jeton = document.querySelector('meta[name="csrf-token"]');
-            var routeRestauration = routeCourante('restauration');
+            var routeRestauration = geste.route;
             if (! routeRestauration) {
                 messageRestaurer.className = 'rw-annonce rw-annonce--echec';
                 messageRestaurer.textContent = libelles.restaurer_echec;
@@ -1265,7 +1385,7 @@
                     'X-CSRF-TOKEN': jeton ? jeton.content : '',
                 },
                 body: JSON.stringify({
-                    machine_id: Number(serveur.value),
+                    machine_id: Number(geste.machine),
                     backup_name: nom,
                 }),
             }).then(function (reponse) {
@@ -1467,7 +1587,11 @@
         return { issue: 'reussi', codes: enEchec };
     }
 
+    /** JS-1 : retenu a l'ouverture, comme la desinstallation. */
+    var gesteDepl = null;
+
     function fermeDepl() {
+        gesteDepl = null;
         if (! panneauDepl) { return; }
         panneauDepl.hidden = true;
         panneauDepl.removeAttribute('data-cible');
@@ -1482,9 +1606,8 @@
      * d'affirmer. Quand la detection ne trouve rien, ce n'est pas « on ne sait
      * pas » : c'est que l'inventaire a tort, et on l'ecrit.
      */
-    function verifieDeploiement(machine, nom) {
+    function verifieDeploiement(machine, nom, route, attendue) {
         if (! verifDepl) { return Promise.resolve(); }
-        var route = routeCourante('version');
         if (! route) {
             verifDepl.className = 'rw-annonce rw-annonce--attention';
             verifDepl.textContent = libelles.depl_verif_impossible;
@@ -1527,7 +1650,6 @@
              * flux demanderait de decouper une phrase francaise
              * (« Deploiement agent zabbix-agent2 v7.0 sur ... »).
              */
-            var attendue = panneauDepl ? (panneauDepl.getAttribute('data-version') || '') : '';
             if (attendue !== '' && String(donnees.version).indexOf(attendue) !== 0) {
                 verifDepl.className = 'rw-annonce rw-annonce--attention';
                 verifDepl.textContent = libelles.depl_verif_divergente
@@ -1562,6 +1684,13 @@
                     var versions = {};
                     try { versions = JSON.parse(libelles.depl_versions || '{}'); } catch (e) { versions = {}; }
                     panneauDepl.setAttribute('data-version', versions[plateforme] || '');
+                    gesteDepl = {
+                        machine: bouton.dataset.machine || '',
+                        nom: bouton.dataset.nom || '',
+                        version: versions[plateforme] || '',
+                        route: routeCourante('deploiement'),
+                        routeVersion: routeCourante('version'),
+                    };
 
                     coutDepl.textContent = libelles.depl_cout
                         .replace('{plateforme}', plateforme)
@@ -1591,15 +1720,16 @@
         annulerDepl.addEventListener('click', function () { fermeDepl(); });
 
         confirmerDepl.addEventListener('click', function () {
-            var machine = panneauDepl.getAttribute('data-cible') || '';
-            var nom = panneauDepl.getAttribute('data-nom') || '';
-            if (machine === '') { return; }
+            var geste = gesteDepl;
+            if (! geste || geste.machine === '') { return; }
+            var machine = geste.machine;
+            var nom = geste.nom;
             confirmerDepl.disabled = true;
             annulerDepl.disabled = true;
             messageDepl.className = 'rw-annonce';
             messageDepl.textContent = libelles.depl_en_cours.replace('{nom}', nom);
 
-            var route = routeCourante('deploiement');
+            var route = geste.route;
             if (! route) {
                 messageDepl.className = 'rw-annonce rw-annonce--echec';
                 messageDepl.textContent = libelles.depl_echec;
@@ -1658,7 +1788,7 @@
 
                 // ON VERIFIE MEME APRES UN ECHEC, et surtout apres un echec :
                 // savoir ce qui a ete laisse sur la machine compte davantage.
-                return verifieDeploiement(machine, nom);
+                return verifieDeploiement(machine, nom, geste.routeVersion, geste.version);
             }).catch(function () {
                 messageDepl.className = 'rw-annonce rw-annonce--echec';
                 messageDepl.textContent = libelles.depl_echec;
