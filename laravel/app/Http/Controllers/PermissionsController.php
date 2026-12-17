@@ -8,6 +8,7 @@ use App\Services\JournalAudit;
 use App\Services\Machines;
 use App\Services\Permissions;
 use App\Services\StepUp;
+use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -167,7 +168,7 @@ class PermissionsController extends Controller
         if (($refus = $this->refuse($id, $auteur, $roleAuteur)) !== null) {
             return response()->json(['success' => false, 'message' => __($refus)], 403);
         }
-        $nom = (string) $requete->input('permission', '');
+        $nom = Saisie::texte($requete->input('permission', ''));
         if (! $this->permissions->connue($nom)) {
             return response()->json(['success' => false, 'message' => __('perms.err_permission')], 422);
         }
@@ -223,7 +224,7 @@ class PermissionsController extends Controller
          * n'est pas « mets-le a vide ».
          */
         $preset = $requete->has('preset')
-            ? (string) ($requete->input('preset') ?? '')
+            ? Saisie::texte($requete->input('preset') ?? '')
             : null;
 
         $err = $this->permissions->definitAcces($id, $machine, $accorde, $auteur, $roleAuteur, $preset);
@@ -324,8 +325,8 @@ class PermissionsController extends Controller
         }
 
         $toutes = $requete->input('portee', 'toutes') !== 'machines';
-        $libelle = trim((string) $requete->input('libelle', ''));
-        $err = $this->cles->ajoute($id, $libelle, (string) $requete->input('cle_ssh', ''),
+        $libelle = trim(Saisie::texte($requete->input('libelle', '')));
+        $err = $this->cles->ajoute($id, $libelle, Saisie::texte($requete->input('cle_ssh', '')),
             $toutes, (array) $requete->input('machines', []));
         if ($err !== null) {
             return response()->json(['success' => false, 'message' => __(str_replace('profil.', 'perms.', $err))], 422);

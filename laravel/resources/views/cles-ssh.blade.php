@@ -58,7 +58,7 @@
                             data-rw="ssh-decocher-tout">{{ __('ssh.decocher_tout') }}</button>
                 </div>
 
-                <form id="deploy-form" onsubmit="return false">
+                <form id="deploy-form" data-sans-envoi>
                     <ul class="rw-liste-selection">
                         @foreach ($machines as $m)
                             @php($mesTags = $tagsParMachine[(int) $m->id] ?? [])

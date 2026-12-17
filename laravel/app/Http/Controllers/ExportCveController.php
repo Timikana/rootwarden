@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ScansCve;
+use App\Support\Csv;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -108,10 +109,10 @@ class ExportCveController extends Controller
         fwrite($flux, "\xEF\xBB\xBF");
 
         $ligne = static function (array $cellules) use ($flux): void {
-            // `$escape` EXPLICITE, a sa valeur historique : la depreciation de
-            // PHP 8.4 porte sur l'ABSENCE de l'argument, pas sur sa valeur. Le
-            // passer tait l'avertissement sans changer la sortie d'un octet.
-            fputcsv($flux, $cellules, ',', '"', '\\');
+            // `Csv::ligne` neutralise chaque cellule (INJ-3) : le paquet, sa
+            // version et le resume viennent de la MACHINE scannee. Il passe
+            // aussi `$escape` a sa valeur historique (depreciation de PHP 8.4).
+            Csv::ligne($flux, $cellules);
         };
 
         $ligne(['# ' . __('cve.export_titre', ['machine' => $scan->machine_name])]);

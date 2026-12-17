@@ -362,15 +362,19 @@ class InventaireDesGardesTest extends TestCase
             'PasserelleController.php:107',   // generique, action DERIVEE du chemin
             // ⚠ 174 -> 181 le 2026-11-19 : injection de `ClesPubliques` et cles
             //    passees a la vue, plus haut (portee des cles). RELU.
-            'PermissionsController.php:181',  // permission_definir
+            // ⚠ 181 -> 182 et 317 -> 318 le 2026-12-17 : `use App\Support\Saisie;`
+            //    ajoute en tete (BUG-PHP-11). RELUS : le step-up y est inchange.
+            'PermissionsController.php:182',  // permission_definir
             // AJOUTE le 2026-11-19 : poser une cle dans le compte d'autrui.
-            'PermissionsController.php:317',  // cle_ssh_poser
+            'PermissionsController.php:318',  // cle_ssh_poser
             // ⚠ 196 -> 208 le 2026-11-02 : `ajouterCleSsh` / `retirerCleSsh`
             //    remplacent `definirCleSsh` plus haut (plusieurs cles, migration
             //    067). Site RELU : le step-up de l'effacement y est inchange.
             // ⚠ 208 -> 234 le 2026-11-19 : `changerPorteeCleSsh` inseree plus
             //    haut. RELU.
-            'PortailController.php:234',      // profil_effacement (E-449)
+            // ⚠ 234 -> 235 le 2026-12-17 : `use App\Support\Saisie;` ajoute en
+            //    tete (BUG-PHP-11). RELU.
+            'PortailController.php:235',      // profil_effacement (E-449)
         ], $sites,
             "Les gardes de step-up vivant dans un CONTROLEUR ont change.\n"
             . "`TableDesGardes` ne peut pas les exprimer : son en-tete les recense, "

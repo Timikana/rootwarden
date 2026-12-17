@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\ComptesDistants;
 use App\Services\Machines;
+use App\Support\Saisie;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -104,13 +105,13 @@ class ComptesDistantsController extends Controller
     /** Classe un compte. Ecrit EN BASE — la route du backend ne fait rien d'autre. */
     public function classer(Request $requete, int $machine): RedirectResponse
     {
-        $username = (string) $requete->input('username', '');
-        $statut = (string) $requete->input('statut', '');
+        $username = Saisie::texte($requete->input('username', ''));
+        $statut = Saisie::texte($requete->input('statut', ''));
 
         $issue = $this->comptes->classe(
             $machine, $username, $statut,
             (int) $requete->session()->get('utilisateur_id', 0),
-            (string) $requete->input('notes', ''),
+            Saisie::texte($requete->input('notes', '')),
         );
 
         return match ($issue) {
@@ -131,7 +132,7 @@ class ComptesDistantsController extends Controller
      */
     public function classerLesEnAttente(Request $requete, int $machine): RedirectResponse
     {
-        $statut = (string) $requete->input('statut', '');
+        $statut = Saisie::texte($requete->input('statut', ''));
         $n = $this->comptes->classeLesEnAttente(
             $machine, $statut, (int) $requete->session()->get('utilisateur_id', 0),
         );

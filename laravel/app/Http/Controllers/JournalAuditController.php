@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\JournalAudit;
+use App\Support\Csv;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -71,15 +72,17 @@ class JournalAuditController extends Controller
         $tampon = fopen('php://temp', 'r+');
         // BOM UTF-8 : sans lui, Excel lit les accents en Latin-1.
         fwrite($tampon, "\xEF\xBB\xBF");
-        fputcsv($tampon, [
+        // Chaque cellule passe par `Csv::ligne` : le nom du compte et l'action
+        // sont des textes que le portail ne choisit pas (INJ-2).
+        Csv::ligne($tampon, [
             __('audit.col_id'), __('audit.col_date'),
             __('audit.col_utilisateur'), __('audit.col_action'),
-        ], ',', '"', '\\');
+        ]);
 
         foreach ($this->journal->toutesPourExport($filtres) as $ligne) {
-            fputcsv($tampon, [
+            Csv::ligne($tampon, [
                 $ligne['id'], $ligne['created_at'], $ligne['utilisateur'], $ligne['action'],
-            ], ',', '"', '\\');
+            ]);
         }
 
         rewind($tampon);
