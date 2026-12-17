@@ -25,8 +25,12 @@ import socket
 from encryption import Encryption
 from config import Config
 
-# Initialiser le logger
-logging.basicConfig(level=logging.INFO)
+# Initialiser le logger. PAS de `logging.basicConfig` ici (audit 2026-11-24,
+# BUG-PY-5) : ce module est importe par routes/monitoring.py, donc AVANT le
+# basicConfig de server.py. Le sien configurait le logger racine le premier
+# (StreamHandler, INFO) et rendait celui de server.py sans effet : server.log
+# restait vide, le handler GELF n'etait jamais branche et LOG_LEVEL ignore.
+# Seul le point d'entree configure le logger racine.
 logger = logging.getLogger(__name__)
 
 # Initialiser l'objet de chiffrement/déchiffrement
