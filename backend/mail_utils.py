@@ -261,6 +261,40 @@ def send_cve_report(machine_name: str, ip: str, findings: list[dict],
         return False
 
 
+def send_email(to: str, subject: str, body: str) -> bool:
+    """Envoie un courriel TEXTE a un destinataire. Rend True si envoye.
+
+    Audit 2026-11-24, BUG-PY-6 : le scheduler importait `send_email` depuis ce
+    module, ou elle n'existait pas ; l'ImportError etait avalee en DEBUG et les
+    courriels d'expiration de mot de passe ne partaient jamais.
+
+    Memes conditions que `send_cve_report` : MAIL_ENABLED, MAIL_FROM et
+    MAIL_SMTP_HOST requis (MAIL_TO n'est pas utilise : le destinataire est
+    donne). Ne leve pas : un echec est journalise et rend False.
+    """
+    if not Config.MAIL_ENABLED:
+        return False
+    missing = [v for v in ('MAIL_FROM', 'MAIL_SMTP_HOST') if not getattr(Config, v, '')]
+    if missing:
+        _log.warning("Mail activé mais variables manquantes : %s", missing)
+        return False
+    # Neutraliser toute injection d'en-tete (meme raison que send_cve_report).
+    dest = str(to or '').replace('\r', '').replace('\n', '').strip()
+    if not dest or ',' in dest:
+        _log.warning("Courriel non envoye : destinataire invalide")
+        return False
+    msg = MIMEText(body, 'plain', 'utf-8')
+    msg['Subject'] = str(subject).replace('\r', ' ').replace('\n', ' ')
+    msg['From'] = Config.MAIL_FROM
+    msg['To'] = dest
+    try:
+        _envoie_smtp([dest], msg)
+        return True
+    except Exception as e:
+        _log.error("Envoi email échoué (%s) : %s", subject, e)
+        return False
+
+
 def _envoie_smtp(recipients: list[str], msg) -> None:
     """Ouvre la connexion SMTP, envoie `msg`, et la ferme QUOI QU'IL ARRIVE.
 

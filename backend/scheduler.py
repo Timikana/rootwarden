@@ -600,48 +600,26 @@ def _weekly_user_scan():
         _log.debug("Weekly user scan error: %s", e)
 
 
-def _check_password_expiry_notifications():
-    """Envoie un email aux utilisateurs dont le mot de passe expire dans les 7 prochains jours."""
-    if os.environ.get('MAIL_ENABLED', '').lower() != 'true':
-        return
-
-    try:
-        conn = _get_db()
-        cur = conn.cursor(dictionary=True)
-        # Users avec password_expires_at dans les 7 prochains jours
-        cur.execute("""
-            SELECT u.name, u.email, u.password_expires_at,
-                   DATEDIFF(u.password_expires_at, NOW()) as days_left
-            FROM users u
-            WHERE u.active = 1
-              AND u.email IS NOT NULL AND u.email != ''
-              AND u.password_expires_at IS NOT NULL
-              AND u.password_expires_at BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
-        """)
-        users = cur.fetchall()
-        conn.close()
-
-        if not users:
-            return
-
-        from mail_utils import send_email
-        for u in users:
-            try:
-                subject = f"[RootWarden] Votre mot de passe expire dans {u['days_left']} jour(s)"
-                body = (
-                    f"Bonjour {u['name']},\n\n"
-                    f"Votre mot de passe RootWarden expire le {u['password_expires_at']}.\n"
-                    f"Il vous reste {u['days_left']} jour(s) pour le changer.\n\n"
-                    f"Connectez-vous sur la plateforme et rendez-vous dans votre Profil "
-                    f"pour mettre a jour votre mot de passe.\n\n"
-                    f"Cordialement,\nRootWarden"
-                )
-                send_email(u['email'], subject, body)
-                _log.info("Password expiry email sent to %s (%d days left)", u['name'], u['days_left'])
-            except Exception as mail_err:
-                _log.debug("Failed to send expiry email to %s: %s", u['name'], mail_err)
-    except Exception as e:
-        _log.debug("Password expiry check error: %s", e)
+def _envoie_mail_expiration(u: dict) -> bool:
+    """Courriel d'expiration de mot de passe pour UN utilisateur (si MAIL_ENABLED)."""
+    if os.environ.get('MAIL_ENABLED', '').lower() != 'true' or not u.get('email'):
+        return False
+    from mail_utils import send_email
+    subject = f"[RootWarden] Votre mot de passe expire dans {u['days_left']} jour(s)"
+    body = (
+        f"Bonjour {u['name']},\n\n"
+        f"Votre mot de passe RootWarden expire le {u['password_expires_at']}.\n"
+        f"Il vous reste {u['days_left']} jour(s) pour le changer.\n\n"
+        f"Connectez-vous sur la plateforme et rendez-vous dans votre Profil "
+        f"pour mettre a jour votre mot de passe.\n\n"
+        f"Cordialement,\nRootWarden"
+    )
+    envoye = send_email(u['email'], subject, body)
+    if envoye:
+        _log.info("Password expiry email sent to %s (%d days left)", u['name'], u['days_left'])
+    else:
+        _log.warning("Courriel d'expiration non envoye a %s", u['name'])
+    return envoye
 
 
 def _scheduler_loop_with_purge():
@@ -772,17 +750,12 @@ def _scheduler_loop_with_purge():
             # a d'abord ete sauvegarde), et independante de LOG_RETENTION_DAYS.
             _purge_cve_bornee()
 
-            # Notification email pour mots de passe expirant bientot
-            try:
-                _check_password_expiry_notifications()
-            except Exception as pw_err:
-                _log.debug("Password expiry notification skip: %s", pw_err)
-
-            # Notifications in-app pour mots de passe expirant bientot
+            # Mots de passe expirant bientot : notification in-app ET courriel,
+            # une fois par jour et par utilisateur (voir _check_password_expiry_in_app).
             try:
                 _check_password_expiry_in_app()
-            except Exception:
-                pass
+            except Exception as pw_err:
+                _log.warning("Password expiry notification skip: %s", pw_err)
 
             # Purge des notifications lues > 90 jours
             try:
@@ -813,12 +786,22 @@ def _scheduler_loop_with_purge():
 
 
 def _check_password_expiry_in_app():
-    """Cree des notifications in-app pour les mots de passe expirant dans 7 jours."""
+    """Notifie (in-app + courriel) les mots de passe expirant dans 7 jours.
+
+    Audit 2026-11-24, BUG-PY-6 : le courriel vivait dans une fonction a part
+    qui importait `mail_utils.send_email` — inexistante, ImportError avalee :
+    aucun courriel ne partait. Et elle n'avait AUCUNE deduplication : reparee
+    telle quelle, elle aurait ecrit a chaque passage horaire, 24 fois par jour.
+    Le courriel part desormais ICI, au moment ou la notification in-app du
+    jour est creee : la meme ligne `notifications` sert de garde « deja
+    prevenu aujourd'hui » aux deux canaux.
+    """
     try:
         conn = _get_db()
         cur = conn.cursor(dictionary=True)
         cur.execute("""
-            SELECT u.id, u.name, DATEDIFF(u.password_expires_at, NOW()) as days_left
+            SELECT u.id, u.name, u.email, u.password_expires_at,
+                   DATEDIFF(u.password_expires_at, NOW()) as days_left
             FROM users u
             WHERE u.active = 1
               AND u.password_expires_at IS NOT NULL
@@ -848,8 +831,12 @@ def _check_password_expiry_in_app():
                     message=f"Changez votre mot de passe avant expiration.",
                     link='/profile.php',
                 )
+                try:
+                    _envoie_mail_expiration(u)
+                except Exception as mail_err:
+                    _log.warning("Courriel d'expiration a %s : %s", u['name'], mail_err)
     except Exception as e:
-        _log.debug("Password expiry in-app check error: %s", e)
+        _log.warning("Password expiry check error: %s", e)
 
 
 def _purge_expired_temp_permissions():
