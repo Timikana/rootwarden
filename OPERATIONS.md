@@ -138,14 +138,22 @@ Apporte (vs dev) :
 
 ## 4. Digest pinning des images Docker (recommandé prod)
 
-Optionnel mais protège contre re-push registry malicieux.
+Optionnel : protège contre un re-push du registre, **au prix des correctifs** —
+par défaut les images de base suivent leur étiquette et `maj.sh` les retélécharge
+(`build --pull`) ; un digest les fige jusqu'au prochain épinglage. C'est un
+arbitrage de l'exploitant, pas le réglage par défaut.
 
 ```bash
-./scripts/pin-docker-digests.sh         # juste afficher
-./scripts/pin-docker-digests.sh --apply  # patche les Dockerfiles
+./scripts/pin-docker-digests.sh --lister # images utilisées, sans réseau
+./scripts/pin-docker-digests.sh          # télécharge et écrit .docker-digests
+./scripts/pin-docker-digests.sh --apply  # patche aussi les FROM des Dockerfiles
 ```
 
-À ré-exécuter tous les 1-3 mois pour bénéficier des patches upstream (après test de regression).
+La liste des images est **dérivée** des `FROM` des Dockerfiles suivis et des
+`image:` de `docker-compose.yml` (elle était écrite à la main, et citait encore
+`mysql:9.2.0` après le passage à 9.7). Les `image:` du compose sont relevées
+dans `.docker-digests` mais pas réécrites. À ré-exécuter à chaque correctif amont
+(après test de régression).
 
 ---
 

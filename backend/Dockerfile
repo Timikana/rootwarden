@@ -9,12 +9,15 @@
 ################################################
 
 # ── Stage 1 : Builder ────────────────────────────────────────
-# Patch A06-NEW-02 : pin par digest pour reproductibilite + protection
-# contre re-push registry. Regenerer via scripts/pin-docker-digests.sh
-# tous les 1-3 mois (apres test de regression sur les nouveaux patches
-# upstream).
-# TODO : remplacer la ligne FROM ci-dessous par la version pinned du
-# fichier .docker-digests une fois generee.
+# IMAGE DE BASE PAR ETIQUETTE, PAS PAR DIGEST — un arbitrage, pas un oubli.
+# Ce commentaire annoncait un « pin par digest » (A06-NEW-02) qui n'a jamais
+# ete applique (audit 2026-11-24, INF-12). Le choix en place est l'inverse :
+# maj.sh construit avec `build --pull`, et c'est ce qui fait arriver les
+# correctifs de l'image de base (mesure du 2026-10-21 : 16 failles critiques
+# corrigeables de moins apres reconstruction). Un digest fige les supprimerait
+# jusqu'au prochain epinglage manuel. Qui prefere la reproductibilite au bit
+# pres l'obtient par scripts/pin-docker-digests.sh --apply (OPERATIONS.md §4),
+# en acceptant de re-epingler a chaque correctif amont.
 FROM python:3.13-slim AS builder
 
 LABEL maintainer="Timikana" \
