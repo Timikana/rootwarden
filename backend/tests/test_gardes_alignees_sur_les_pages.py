@@ -116,7 +116,14 @@ FRT_4 = [
     ('POST',   '/last_reboot',                       'can_update_linux',        1, 'mises-a-jour'),
 ]
 
-TOUTES = FRT_1 + FRT_4
+# FRT-5 : `/cve_test_connection` n'a aucun appelant au portail ; la garde est
+# celle que l'audit prescrit (role 2 + `can_scan_cve`). `/cve_trends` garde le
+# role 1 et se borne PAR LA REQUETE : voir test_cve_perimetre_et_opencve.py.
+FRT_5 = [
+    ('GET',    '/cve_test_connection',               'can_scan_cve',            2, 'aucune (scan-cve)'),
+]
+
+TOUTES = FRT_1 + FRT_4 + FRT_5
 
 ENTETES = {
     1: {'X-User-ID': '10', 'X-User-Role': '1'},

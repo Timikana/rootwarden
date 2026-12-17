@@ -229,11 +229,11 @@ class RoutesBackend
          * `ADMIN_ONLY_PREFIXES`.
          *
          * ET DEUX ROUTES QUE LE RELEVE N'AVAIT PAS NOMMEES : `/cve_trends` et
-         * `/cve_test_connection` portent `@require_api_key` SEUL — ni role, ni
-         * permission, ni borne par machine. Ce sont des lectures, mais
-         * `/cve_trends` rend des donnees de flotte. Signale, non ferme : elles
-         * sont couvertes par le prefixe `/cve_` de la liste blanche, et les
-         * fermer une par une sans arbitrage refait le defaut ci-dessus en petit.
+         * `/cve_test_connection` portaient `@require_api_key` SEUL. Fermees
+         * COTE BACKEND par l'audit du 2026-11-24 (FRT-5) : `/cve_trends` ne
+         * somme plus que les machines de l'appelant sous le role 2, et
+         * `/cve_test_connection` exige le role 2 + `can_scan_cve` et ne rend
+         * plus l'adresse d'OpenCVE.
          */
         '/ssh-audit/scan-all',
         '/cve_scan_all',

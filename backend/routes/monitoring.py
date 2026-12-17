@@ -409,6 +409,16 @@ def filter_servers_route():
 @require_api_key
 @threaded_route
 def cve_trends():
+    # ══ BORNE AU PERIMETRE DE L'APPELANT — audit 2026-11-24, FRT-5 ══════════
+    #
+    # La route n'avait que `@require_api_key` : tout compte connecte, role 1
+    # compris, lisait les totaux CVE de TOUT le parc. Un role >= 2 voit tout
+    # (meme regle que `check_machine_access` et que `machinesVisibles` cote
+    # portail) ; en dessous, seules les machines de `user_machine_access`
+    # comptent. Sans compte (role 0), la sous-requete ne rend rien : refus par
+    # le vide, pas par une erreur. Une seule requete statique, deux parametres :
+    # aucune chaine SQL assemblee.
+    user_id, role_id = get_current_user()
     conn = get_db_connection()
     try:
         cur = conn.cursor(dictionary=True)
@@ -432,11 +442,14 @@ def cve_trends():
                 FROM cve_scans
                 WHERE status = 'completed'
                   AND scan_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                  AND (%s >= 2 OR machine_id IN (
+                        SELECT machine_id FROM user_machine_access
+                        WHERE user_id = %s))
             ) latest_per_day
             WHERE rn = 1
             GROUP BY day
             ORDER BY day
-        """)
+        """, (role_id, user_id))
         trends = cur.fetchall()
         for t in trends:
             t['day'] = t['day'].isoformat() if hasattr(t['day'], 'isoformat') else str(t['day'])
