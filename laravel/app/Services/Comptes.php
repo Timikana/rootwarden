@@ -1024,8 +1024,15 @@ class Comptes
             return;
         }
         $courriel = filter_var($data['email'] ?? '', FILTER_VALIDATE_EMAIL);
-        if ($courriel === false) {
+        if ($courriel === false || mb_strlen($courriel) > 255) {
             $bilan['erreurs'][] = ['ligne' => $ligne, 'nom' => $nom, 'texte' => __('comptes.imp_err_courriel')];
+
+            return;
+        }
+        // Une adresse ne sert qu'UN compte (voir `changeCourriel`). Les lignes
+        // etant inserees une a une, un doublon INTERNE au fichier est vu aussi.
+        if (DB::table('users')->where('email', $courriel)->exists()) {
+            $bilan['erreurs'][] = ['ligne' => $ligne, 'nom' => $nom, 'texte' => __('comptes.imp_courriel_pris')];
 
             return;
         }

@@ -178,7 +178,23 @@ class ComptesController extends Controller
         if (DB::table('users')->where('name', $nom)->exists()) {
             return back()->with('erreur', __('comptes.err_nom_pris'));
         }
-        $courriel = filter_var(trim((string) $requete->input('email', '')), FILTER_VALIDATE_EMAIL) ?: null;
+        /*
+         * L'adresse est FACULTATIVE, mais une adresse SAISIE est validee : le
+         * `?: null` d'avant creait en silence un compte SANS courriel — donc sans
+         * canal de reinitialisation — pour une simple faute de frappe.
+         *
+         * Et elle ne sert qu'UN compte, comme dans `Comptes::changeCourriel` :
+         * `ReinitialisationMotDePasse::compteParCourriel` cherche par adresse.
+         */
+        $courriel = trim((string) $requete->input('email', ''));
+        if ($courriel !== '' && (mb_strlen($courriel) > 255
+                || filter_var($courriel, FILTER_VALIDATE_EMAIL) === false)) {
+            return back()->withInput()->with('erreur', __('comptes.err_courriel_forme'));
+        }
+        if ($courriel !== '' && DB::table('users')->where('email', $courriel)->exists()) {
+            return back()->withInput()->with('erreur', __('comptes.err_courriel_pris'));
+        }
+        $courriel = $courriel !== '' ? $courriel : null;
         /*
          * La liste fermee ET l'anti-escalade, en UN appel : `rolePose()` porte les
          * deux, et l'import CSV appelle la meme. Deux copies divergeraient — le
