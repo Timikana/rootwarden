@@ -228,25 +228,28 @@ class TestRepliSurErreurDeBase:
             "d'approbateur : le diagnostic serait envoye au mauvais endroit")
 
     @pytest.mark.parametrize('action', UNITAIRES)
-    def test_les_gestes_unitaires_restent_fail_OPEN(self, action, approbation_active,
-                                                    base_indisponible):
-        """Un fail-closed EN BLOC changerait le comportement de ces deux-la, qui
-        refuseraient sur une simple erreur de base. La liste fermee l'evite."""
-        verdict = approvals.gate(action, 2, 'cible', {}, requested_by=1, role=2)
-
-        assert verdict is None, f'{action} : le repli ouvert doit rester'
-
-    @pytest.mark.parametrize('action', UNITAIRES)
-    def test_un_repli_ouvert_n_est_JAMAIS_silencieux(self, action, approbation_active,
-                                                     base_indisponible, caplog):
-        """Une porte qui s'ouvre parce qu'une base est tombee doit laisser une
-        trace lisible en exploitation. Un repli silencieux n'est pas un repli,
-        c'est une disparition."""
-        with caplog.at_level(logging.DEBUG):
+    def test_les_gestes_unitaires_LEVENT_aussi(self, action, approbation_active,
+                                              base_indisponible):
+        """FRT-11 (audit 2026-11-24). Le repli OUVERT de ces deux actions est
+        retire : un redemarrage ou un `userdel` ne part plus sans second regard
+        parce qu'une base a vacille. Ce test remplace celui qui exigeait le
+        repli ouvert — la decision a change, la mesure suit."""
+        with pytest.raises(Exception) as leve:
             approvals.gate(action, 2, 'cible', {}, requested_by=1, role=2)
 
-        traces = [e for e in caplog.records if e.levelno >= logging.WARNING]
-        assert traces, f'{action} : le repli ouvert doit etre journalise au moins en WARNING'
+        assert not isinstance(leve.value, approvals.AucunApprobateur)
+
+    @pytest.mark.parametrize('action', UNITAIRES)
+    def test_un_echec_n_est_JAMAIS_silencieux(self, action, approbation_active,
+                                             base_indisponible, caplog):
+        """Une porte qui refuse parce qu'une base est tombee doit laisser une
+        trace lisible en exploitation."""
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(Exception):
+                approvals.gate(action, 2, 'cible', {}, requested_by=1, role=2)
+
+        traces = [e for e in caplog.records if e.levelno >= logging.ERROR]
+        assert traces, f'{action} : le refus sur erreur doit etre journalise en ERROR'
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -267,9 +270,11 @@ class TestCoherenceDesListes:
             "approbation : la garde serait declaree et jamais interrogee")
 
     def test_la_liste_sans_repli_est_STRICTEMENT_incluse(self):
-        """Elle ne doit pas tout couvrir : si elle le faisait, le repli ouvert
-        n'existerait plus nulle part et `reboot_server` refuserait sur une simple
-        erreur de base. La mesure porte sur l'ECART, pas sur le contenu."""
+        """Elle ne doit pas tout couvrir : depuis FRT-11 elle ne gouverne plus
+        que le CONTOURNEMENT du role 3, et si elle couvrait tout, ce
+        contournement n'existerait plus nulle part — un deploiement a un seul
+        administrateur ne pourrait plus ni redemarrer ni supprimer un compte
+        distant. La mesure porte sur l'ECART, pas sur le contenu."""
         assert approvals.ACTIONS_SANS_REPLI < set(Config.APPROVAL_ACTIONS)
 
 
@@ -684,3 +689,73 @@ class TestUneApprobationPerime:
 
         assert 'expiree' in reponse
         assert curseur.decisions == []
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 8. FRT-11 — au niveau des ROUTES, une garde qui echoue REFUSE
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _gate_en_panne(*args, **kwargs):
+    raise RuntimeError('base injoignable')
+
+
+class TestLesRoutesEchouentFermees:
+    """La propriete se mesure par l'EFFET : aucune session SSH ne part."""
+
+    def test_reboot_porte_d_approbation_en_panne(self, client, admin_headers, mock_db):
+        session = MagicMock()
+        with patch.object(approvals, 'gate', _gate_en_panne), \
+                patch('routes.monitoring.ssh_session', session):
+            reponse = client.post('/reboot_server', headers=admin_headers,
+                                  json={'machine_id': 999})
+
+        assert reponse.status_code == 503
+        session.assert_not_called()
+
+    @pytest.mark.parametrize('panne', [
+        RuntimeError('base injoignable'),          # l'appel leve
+        (True, 'fail-open'),                       # `is_allowed` se replie lui-meme
+    ])
+    def test_reboot_fenetre_de_maintenance_en_panne(self, panne, client, admin_headers,
+                                                    mock_db):
+        import maintenance
+        session = MagicMock()
+        porte = MagicMock(return_value=None)
+        fenetre = (MagicMock(side_effect=panne) if isinstance(panne, Exception)
+                   else MagicMock(return_value=panne))
+        with patch.object(maintenance, 'is_allowed', fenetre), \
+                patch.object(approvals, 'gate', porte), \
+                patch('routes.monitoring.ssh_session', session):
+            reponse = client.post('/reboot_server', headers=admin_headers,
+                                  json={'machine_id': 999})
+
+        assert reponse.status_code == 503
+        porte.assert_not_called()
+        session.assert_not_called()
+
+    def test_reboot_temoin_les_gardes_qui_repondent_laissent_passer(
+            self, client, admin_headers, mock_db):
+        """Le temoin : gardes saines, la route va jusqu'a la base (machine
+        inexistante -> 404). Sans lui, un 503 permanent passerait les tests."""
+        import maintenance
+        with patch.object(maintenance, 'is_allowed', MagicMock(return_value=(True, 'no-window'))), \
+                patch.object(approvals, 'gate', MagicMock(return_value=None)):
+            reponse = client.post('/reboot_server', headers=admin_headers,
+                                  json={'machine_id': 999})
+
+        assert reponse.status_code == 404
+
+    def test_suppression_distante_porte_en_panne(self, client, admin_headers, mock_db,
+                                                 mock_cursor):
+        mock_cursor._results = [{'id': 999, 'name': 'banc', 'ip': '203.0.113.9', 'port': 22,
+                                 'user': 'exploitant', 'password': 'x', 'root_password': 'x',
+                                 'service_account_deployed': 0}]
+        session = MagicMock()
+        with patch.object(approvals, 'gate', _gate_en_panne), \
+                patch('routes.ssh.ssh_session', session):
+            reponse = client.post('/delete_remote_user', headers=admin_headers,
+                                  json={'machine_id': 999, 'username': 'alice',
+                                        'remove_home': True})
+
+        assert reponse.status_code == 503
+        session.assert_not_called()

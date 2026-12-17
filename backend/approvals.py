@@ -18,8 +18,8 @@ Regle 4-eyes : approved_by != requested_by (impose cote route d'approbation).
 
 Opt-in : desactive par defaut (APPROVAL_ENABLED=false) pour ne pas bloquer les
 deploiements mono-admin. La liste des actions concernees est configurable.
-Best-effort : toute erreur BDD -> fail-open (on autorise l'action) pour ne pas
-bloquer l'exploitation a cause d'un incident d'infra.
+Echec FERME : toute erreur BDD leve, et l'appelant REFUSE l'action (audit
+2026-11-24, FRT-11). Voir le bloc « LE REPLI » ci-dessous.
 """
 import hashlib
 import json
@@ -35,10 +35,11 @@ ROLE_SUPERADMIN = 3
 
 # ══ DEUX ACTIONS NE SE CONTOURNENT PAS ET NE SE REPLIENT PAS ════════════════
 #
-# E-201. Une SEULE liste gouverne DEUX regles — le contournement du role 3 et le
-# repli sur erreur de base — parce que ce sont deux facons de laisser passer le
-# meme geste, et qu'un drapeau par appelant les disperserait entre quatre
-# endroits.
+# E-201. Cette liste gouvernait DEUX regles — le contournement du role 3 et le
+# repli sur erreur de base. Depuis FRT-11 (audit 2026-11-24) elle n'en gouverne
+# plus qu'UNE, le contournement : le repli ouvert a disparu pour TOUTES les
+# actions (voir « LE REPLI » plus bas). Le nom est garde : il est cite par les
+# tests et par les routes, et le renommer ne protegerait rien de plus.
 #
 # ┌─ LE CONTOURNEMENT DU ROLE 3 EST LEVE ICI SCIEMMENT ─────────────────────┐
 # │                                                                          │
@@ -61,14 +62,18 @@ ROLE_SUPERADMIN = 3
 # │ separation des taches SANS escalade. Ne pas supposer l'inverse.          │
 # └──────────────────────────────────────────────────────────────────────────┘
 #
-# LE REPLI : sur erreur de base, `gate()` rend `None` — l'action passe. C'est
-# tenable pour un redemarrage ; ca ne l'est pas pour la rotation de la paire de
-# cles de la flotte entiere ni pour le kill-switch du compte de service. Pour
-# ces deux-la, une porte qui ECHOUE doit REFUSER.
+# LE REPLI : il etait OUVERT pour `delete_remote_user` et `reboot_server` — sur
+# erreur de base, `gate()` rendait `None` et le geste partait sans second
+# regard. Il est FERME pour toutes les actions depuis FRT-11 : une porte qui
+# ECHOUE REFUSE.
 #
-# Un fail-closed EN BLOC changerait le comportement de `delete_remote_user` et
-# `reboot_server`, qui refuseraient sur une simple erreur de base. La liste
-# fermee l'evite : ailleurs, rien ne change.
+# L'argument qui le rend sans cout : sans base, `require_api_key` refuse deja
+# toute cle (hors mode `API_KEY_BOOTSTRAP=1`), et `get_current_user` rend
+# (0, 0) — les routes concernees ne passent plus leurs gardes de role. Le repli
+# ouvert ne servait donc que dans le cas INTERMEDIAIRE : la base repond a
+# l'authentification puis echoue sur `approval_requests` (table absente,
+# verrou, coupure). C'est exactement la ou une porte a quatre yeux ne doit pas
+# s'effacer.
 ACTIONS_SANS_REPLI = frozenset({'regenerate_platform_key', 'revoke_service_account'})
 
 
@@ -307,14 +312,12 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
         # tel quel, sans etre requalifie en « erreur interne ».
         raise
     except Exception as e:
-        if action_type in ACTIONS_SANS_REPLI:
-            # Une porte qui echoue REFUSE. L'appelant doit traiter cette
-            # exception comme un refus, jamais la journaliser et continuer.
-            _log.error("approvals.gate BDD error (FAIL-CLOSED) action=%s : %s",
-                       action_type, e)
-            raise
-        _log.warning("approvals.gate BDD error (fail-open): %s", e)
-        return None
+        # Une porte qui echoue REFUSE, pour TOUTES les actions (FRT-11).
+        # L'appelant doit traiter cette exception comme un refus, jamais la
+        # journaliser et continuer.
+        _log.error("approvals.gate BDD error (FAIL-CLOSED) action=%s : %s",
+                   action_type, e)
+        raise
 
     # Notification best-effort aux admins (hors connexion principale)
     try:
