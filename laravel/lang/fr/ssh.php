@@ -70,6 +70,8 @@ return [
     'err_backend_injoignable' => "Le service de déploiement est injoignable. Rien n'a été déployé.",
     'err_preflight_refuse' => "La vérification avant déploiement a été refusée. Rien n'a été déployé.",
     'err_preflight_sans_resultat' => "La vérification avant déploiement n'a rendu aucun résultat. Rien n'a été déployé.",
+    // Une machine demandee dont le backend n'a rendu aucun resultat.
+    'preflight_machine_sans_resultat' => 'aucun résultat de vérification pour cette machine, inconnue ou retirée',
     'err_preflight_echoue' => "Vérification en échec pour : :machines. Rien n'a été déployé : corrigez ces machines ou décochez-les.",
     'err_aucun_compte_avec_cle' => "Aucun compte actif ne porte de clé SSH sur ce parc : le déploiement retirerait tous les accès. Rien n'a été déployé ; ajoutez une clé à au moins un compte.",
 ];
