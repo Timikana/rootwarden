@@ -536,6 +536,23 @@ def _commande_ecriture_script(b64_script: str, chemin: str) -> str:
     return f"(umask 077; printf '%s' '{b64_script}' | base64 -d > {chemin}) && chmod 700 {chemin}"
 
 
+def _attendre_fin_canal(canal, delai: float):
+    """Attend au plus `delai` secondes que le canal rende son statut ; le ferme sinon.
+
+    Rend le statut, ou None si le canal ne l'a pas rendu a temps.
+    """
+    limite = time.time() + delai
+    while not canal.exit_status_ready():
+        if time.time() >= limite:
+            try:
+                canal.close()
+            except Exception:
+                pass
+            return None
+        time.sleep(0.1)
+    return canal.recv_exit_status()
+
+
 def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
              logger=None, timeout: int = 120):
     """
@@ -600,28 +617,39 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
         stdin.write(root_password + '\n')
         stdin.flush()
 
-        # Lire la sortie jusqu'a la fin
+        # ══ LIRE JUSQU'AU MARQUEUR DE FIN, PAS JUSQU'AU SILENCE (BUG-PY-4) ══
+        #
+        # La boucle s'arretait apres 3 s sans donnees : une commande muette
+        # plus longtemps etait coupee, et le code RENDU valait 0 faute de
+        # marqueur. Un mot de passe root refuse (« su: Authentication
+        # failure ») rendait 0 lui aussi. La fin est desormais le marqueur
+        # `RW_END_<code>` (ligne COMPLETE : un code a deux chiffres peut
+        # arriver en deux morceaux), la fermeture du canal, ou le delai.
+        fin_re = re.compile(r'(?m)^' + _MARKER_END + r'_(\d+)\r?\n')
         raw = ""
-        last_data = time.time()
         deadline_cmd = time.time() + timeout
-        while time.time() < deadline_cmd:
-            r, _, _ = select.select([stdout.channel], [], [], 0.5)
+        delai_depasse = False
+        while not fin_re.search(raw):
+            reste = deadline_cmd - time.time()
+            if reste <= 0:
+                delai_depasse = True
+                break
+            r, _, _ = select.select([stdout.channel], [], [], min(0.5, reste))
             if r:
                 chunk = stdout.channel.recv(4096).decode('utf-8', errors='replace')
                 if not chunk:
                     break
                 raw += chunk
-                last_data = time.time()
             elif stdout.channel.exit_status_ready():
                 while stdout.channel.recv_ready():
                     chunk = stdout.channel.recv(4096).decode('utf-8', errors='replace')
                     if chunk:
                         raw += chunk
                 break
-            elif raw and (time.time() - last_data) >= 3.0:
-                break
 
-        stdout.channel.recv_exit_status()
+        # Attente du statut BORNEE : `recv_exit_status()` attendait sans fin
+        # un canal que le serveur ne fermait pas.
+        _attendre_fin_canal(stdout.channel, min(5.0, max(0.0, deadline_cmd - time.time())))
 
         # ── Etape 3 : parser la sortie ───────────────────────────────────────
         # Nettoyer \r, null bytes, sequences ANSI
@@ -629,33 +657,39 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
         ansi_re = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
         raw = ansi_re.sub('', raw)
 
-        real_code = 0
-        out = ""
-
         # Chercher les markers - ils n'apparaissent qu'une fois (dans le script)
         lines = raw.split('\n')
         begin_idx = None
         end_idx = None
+        real_code = None
         for i, line in enumerate(lines):
             stripped = line.strip()
             if stripped == _MARKER_BEGIN and begin_idx is None:
                 begin_idx = i
-            elif _MARKER_END in stripped and begin_idx is not None:
-                end_idx = i
-                break
+            elif begin_idx is not None:
+                m = re.fullmatch(_MARKER_END + r'_(\d+)', stripped)
+                if m:
+                    end_idx = i
+                    real_code = int(m.group(1))
+                    break
 
-        if begin_idx is not None and end_idx is not None:
-            out = '\n'.join(lines[begin_idx + 1:end_idx])
-            # Extraire le vrai exit code
-            end_content = lines[end_idx].strip()
-            m = re.search(r'_(\d+)$', end_content)
-            if m:
-                real_code = int(m.group(1))
-        else:
-            # Fallback : sortie brute (ne devrait pas arriver)
-            out = raw
-            _log.warning("_su_exec: markers non trouves pour cmd='%s...'", command[:60])
+        if begin_idx is None or end_idx is None:
+            # FAIL-CLOSED : sans le marqueur de fin, on ne sait PAS ce qui
+            # s'est passe — mot de passe refuse, `su` absent, delai depasse.
+            # Ce n'est jamais un succes. L'echo eventuel du mot de passe est
+            # retire de la sortie rendue.
+            raison = ('delai depasse' if delai_depasse
+                      else "mot de passe root refuse ou su indisponible")
+            brut = raw if begin_idx is None else '\n'.join(lines[begin_idx + 1:])
+            sans_echo, fin_de_tampon = filtre_echo_mot_de_passe(root_password)
+            sortie = sans_echo(brut) + fin_de_tampon()
+            _log.warning("_su_exec: marqueur de fin absent (%s) pour cmd='%s...'",
+                         raison, command[:60])
+            return (clean_output(sortie),
+                    f"_su_exec : marqueur de fin absent ({raison})",
+                    124 if delai_depasse else 1)
 
+        out = '\n'.join(lines[begin_idx + 1:end_idx])
         _log.info("_su_exec code=%d cmd='%s...'", real_code, command[:60])
         return clean_output(out), "", real_code
 
