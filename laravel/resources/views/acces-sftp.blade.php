@@ -26,7 +26,7 @@
         <label class="rw-filtre">
             <span class="rw-filtre__etiquette">{{ __('sftp.machine') }}</span>
             <select name="machine" class="rw-saisie rw-saisie--compacte"
-                    data-rw="sftp-machine" onchange="this.form.submit()">
+                    data-rw="sftp-machine" data-soumet-au-changement>
                 @foreach ($machines as $m)
                     <option value="{{ $m->id }}" @selected($m->id === $machine)>
                         {{ $m->name }} ({{ $m->ip }})
@@ -37,7 +37,7 @@
         <label class="rw-filtre">
             <span class="rw-filtre__etiquette">{{ __('sftp.compte') }}</span>
             <select name="compte" class="rw-saisie rw-saisie--compacte"
-                    data-rw="sftp-compte" onchange="this.form.submit()"
+                    data-rw="sftp-compte" data-soumet-au-changement
                     @disabled(count($comptes) === 0)>
                 @forelse ($comptes as $c)
                     <option value="{{ $c->id }}" @selected($c->id === $compte)>{{ $c->username }}</option>

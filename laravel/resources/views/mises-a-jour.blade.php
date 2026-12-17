@@ -207,7 +207,7 @@
 
          `hidden` plutot qu'une classe : l'etat se lit sur la geometrie. --}}
     <form class="rw-carte rw-carte--pleine" id="schedule-form" data-rw="formulaire-planification"
-          hidden onsubmit="return false;">
+          hidden data-sans-envoi>
         <h2 class="rw-sous-titre-fort" id="sched-titre" data-rw="titre-planification"></h2>
         <p class="rw-sous-titre rw-prose" id="sched-machine" data-rw="machine-planification"></p>
 

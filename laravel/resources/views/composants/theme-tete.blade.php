@@ -1,7 +1,7 @@
 {{--
     LE THEME, APPLIQUE AVANT LE PREMIER RENDU.
 
-    ⚠ CE SCRIPT DOIT RESTER DANS LE `<head>`, EN LIGNE, ET SANS `defer`.
+    ⚠ CE SCRIPT DOIT RESTER DANS LE `<head>`, ET SANS `defer` NI `async`.
 
     Pose apres le rendu, il produirait un SCINTILLEMENT : la page s'affiche
     dans le theme du systeme, puis saute dans celui qu'on a choisi. Le defaut
@@ -15,14 +15,12 @@
     `try/catch` parce qu'un navigateur en navigation privee, ou regle pour
     refuser le stockage, fait LEVER l'acces a `localStorage` — pas rendre nul.
     Sans la garde, le gabarit entier cesserait de s'afficher pour un theme.
+
+    PLUS EN LIGNE depuis l'audit du 2026-11-24 (INJ-5) : la CSP appliquee porte
+    `script-src 'self'`. Un `<script src>` sans `defer` est BLOQUANT — il
+    s'execute avant l'analyse du `<body>`, donc toujours avant le premier
+    rendu. Le meme fichier porte les comportements delegues de toutes les
+    pages (bascule de theme, selecteurs qui soumettent, impression) : voir son
+    en-tete.
 --}}
-<script>
-    (function () {
-        try {
-            var c = localStorage.getItem('rw-theme');
-            if (c === 'dark' || c === 'light') {
-                document.documentElement.setAttribute('data-theme', c);
-            }
-        } catch (e) { /* stockage refuse : le systeme decide, et c'est correct */ }
-    })();
-</script>
+<script src="/js/socle.js?v={{ @filemtime(public_path('js/socle.js')) ?: '0' }}"></script>

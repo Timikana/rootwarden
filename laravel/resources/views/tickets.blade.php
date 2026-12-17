@@ -30,7 +30,7 @@
     {{-- Formulaire de creation manuelle. `hidden` plutot qu'une classe : l'etat
          se lit alors sur la geometrie, ce qu'un test mesure sans connaitre nos
          conventions de nommage. --}}
-    <form class="rw-carte rw-carte--pleine" id="ticket-form" data-rw="formulaire" hidden onsubmit="return false;">
+    <form class="rw-carte rw-carte--pleine" id="ticket-form" data-rw="formulaire" hidden data-sans-envoi>
         <div class="rw-grille rw-grille--compacte">
             <label class="rw-champ">
                 <span class="rw-champ__etiquette">{{ __('tickets.f_summary') }}</span>
