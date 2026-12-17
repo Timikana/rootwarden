@@ -76,4 +76,23 @@ class JournalAuditLectureTest extends TestCase
         $this->assertSame(1, $this->journal()->compte($this->filtres(['action' => '!x'])),
             'le caractere d\'echappement lui-meme doit se chercher tel quel');
     }
+
+    // ── BUG-PHP-14 : pagination departagee par `id` ──────────────────────────
+
+    public function test_la_pagination_departage_les_lignes_de_la_meme_seconde(): void
+    {
+        DB::table('users')->insert([['id' => 1, 'name' => 'alice']]);
+        foreach (['un', 'deux', 'trois'] as $a) {
+            DB::table('user_logs')->insert(['user_id' => 1, 'action' => $a, 'created_at' => '2026-01-01 10:00:00']);
+        }
+
+        $vus = [];
+        foreach ([1, 2, 3] as $page) {
+            foreach ($this->journal()->lignes($this->filtres([]), $page, 1) as $l) {
+                $vus[] = (int) $l['id'];
+            }
+        }
+
+        $this->assertSame([3, 2, 1], $vus, 'la plus recente d\'abord, chaque ligne une fois');
+    }
 }

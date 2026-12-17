@@ -121,7 +121,10 @@ class Notifications
     {
         return $this->filtre($this->base($userId, $roleId), $filtres)
             ->select('id', 'type', 'title', 'message', 'link', 'read_at', 'created_at')
-            ->orderByDesc('created_at')
+            // `id` departage deux notifications de la meme seconde (une diffusion
+            // en emet plusieurs d'un coup) : sans lui, la pagination peut en
+            // montrer une deux fois et en perdre une autre.
+            ->orderByDesc('created_at')->orderByDesc('id')
             ->offset(max(0, ($page - 1) * self::PAR_PAGE))->limit(self::PAR_PAGE)
             ->get()->map(static fn ($n) => (array) $n)->all();
     }

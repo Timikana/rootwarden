@@ -105,7 +105,10 @@ class JournalAudit
 
         return $this->requete($filtres)
             ->select('l.id', 'l.action', 'l.created_at', 'u.name as utilisateur')
-            ->orderByDesc('l.created_at')
+            // `id` DEPARTAGE les lignes de la meme seconde : sans lui, l'ordre
+            // entre elles n'est pas defini, et une ligne peut apparaitre sur
+            // deux pages ou sur aucune.
+            ->orderByDesc('l.created_at')->orderByDesc('l.id')
             ->offset($decalage)->limit($parPage)
             ->get()->map(static fn ($l) => (array) $l)->all();
     }
