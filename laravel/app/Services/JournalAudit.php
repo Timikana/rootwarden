@@ -75,6 +75,15 @@ class JournalAudit
      */
     public const LOT = 1000;
 
+    /**
+     * Tentatives d'`ajoute()`. Le backend ecrit la meme table sous le meme
+     * verrou (`backend/audit_chain.py`) : un interblocage entre les deux est
+     * possible, et MySQL en designe une victime. Sans nouvelle tentative, la
+     * ligne d'audit du portail etait PERDUE (le `catch` ne fait que journaliser).
+     * Le cadre ne rejoue que les erreurs de concurrence (interblocage, verrou).
+     */
+    public const TENTATIVES = 3;
+
     private ?string $cleHmac = null;
 
     /* ═══ Lecture paginee ═══════════════════════════════════════════════════ */
@@ -449,7 +458,7 @@ class JournalAudit
                     'prev_hash' => $tete,
                     'self_hash' => $this->empreinte($tete, $auteur, $action, $ts),
                 ]);
-            });
+            }, self::TENTATIVES);
         } catch (\Throwable $e) {
             /*
              * Best-effort, comme le legacy : un echec de journalisation ne doit
