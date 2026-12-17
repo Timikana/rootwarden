@@ -463,6 +463,164 @@ scenario('JS-10', 'bashrc : la liste des comptes de A ne s\'affiche pas sous B',
     verifie('le tableau porte les comptes de B', !! p.rw('bashrc-restaurer-bob') && ! p.rw('bashrc-restaurer-alice'));
 });
 
+/* ═══ JS-6 — une page de connexion servie en 200 n'est pas une reussite ════ */
+
+function pageListeBlanche() {
+    return page(`
+        ${ilot('lb-libelles', libellesDe('liste-blanche-cve.js', { url_liste: '/scan-cve/liste-blanche' }))}
+        <p data-rw="lb-annonce"></p><span data-rw="lb-compte"></span>
+        <input data-rw="lb-cve"><input data-rw="lb-motif"><select data-rw="lb-machine"><option value="">*</option></select>
+        <input data-rw="lb-expiration"><input type="checkbox" data-rw="lb-sans-expiration">
+        <button data-rw="lb-poser">poser</button>
+        <table><tbody data-rw="lb-corps"></tbody></table>`, 'liste-blanche-cve.js');
+}
+
+async function poseUneEntree(p, laReponse) {
+    p.dernier('/scan-cve/liste-blanche').repond(reponse(200, { success: true, entrees: [] }));
+    await laisse();
+    p.rw('lb-cve').value = 'CVE-2024-0001';
+    p.rw('lb-motif').value = 'motif suffisamment long';
+    p.rw('lb-poser').click();
+    p.dernier('/scan-cve/liste-blanche').repond(laReponse);
+    await laisse();
+}
+
+scenario('JS-6', 'liste blanche : une page de connexion en 200 n\'annonce pas « posee »', async () => {
+    const p = pageListeBlanche();
+    await poseUneEntree(p, pageDeConnexion());
+    const a = p.rw('lb-annonce');
+    verifie('l\'annonce n\'est pas un succes', a.textContent !== 'posee', JSON.stringify(a.textContent));
+    verifie('l\'annonce est un echec', a.className.includes('echec'), a.className);
+    verifie('la saisie est conservee', p.rw('lb-cve').value === 'CVE-2024-0001');
+});
+
+scenario('JS-6', 'liste blanche : temoin — un succes JSON s\'annonce', async () => {
+    const p = pageListeBlanche();
+    await poseUneEntree(p, reponse(200, { success: true, id: 4 }));
+    verifie('« posee » est annoncee', p.rw('lb-annonce').textContent === 'posee', p.rw('lb-annonce').textContent);
+});
+
+scenario('JS-6', 'liste blanche : un 401 lisible est relaye tel quel', async () => {
+    const p = pageListeBlanche();
+    await poseUneEntree(p, reponse(401, { success: false, session_expiree: true, message: 'session expiree' }));
+    verifie('le message du serveur est affiche', p.rw('lb-annonce').textContent === 'session expiree',
+        p.rw('lb-annonce').textContent);
+});
+
+function pagePlanification() {
+    return page(`
+        ${ilot('planif-libelles', libellesDe('planification-cve.js', { url_planifs: '/scan-cve/planifications', url_apercu: '/scan-cve/apercu' }))}
+        <span id="schedule-count"></span>
+        <div class="rw-tableau-cadre"><table><tbody id="schedules-list"></tbody></table></div>
+        <input id="sched-name" value="hebdo"><input id="sched-cron" value="0 3 * * 1">
+        <input id="sched-cvss" value="7"><select id="sched-source"><option value="hybrid">h</option></select>
+        <select id="sched-target"><option value="tag:inexistant">t</option></select>
+        <p id="cron-preview"></p>
+        <button data-rw="planif-ajouter">ajouter</button>`, 'planification-cve.js');
+}
+
+scenario('JS-6', 'planification : une page de connexion en 200 n\'annonce pas « creee »', async () => {
+    const p = pagePlanification();
+    p.dernier('/scan-cve/planifications').repond(reponse(200, { success: true, planifications: [] }));
+    await laisse();
+    p.rw('planif-ajouter').click();
+    await laisse();
+    const post = p.enAttente('/scan-cve/planifications').find((a) => a.methode === 'POST');
+    verifie('temoin : la creation est partie', !! post);
+    if (! post) { return; }
+    post.repond(pageDeConnexion());
+    await laisse(20);
+    const m = p.q('#planif-message');
+    verifie('« creee » n\'est pas annoncee', !! m && m.textContent !== 'creee', m && m.textContent);
+    verifie('le nom saisi est conserve', p.q('#sched-name').value === 'hebdo');
+});
+
+function pageScanCve() {
+    return page(`
+        ${ilot('cve-libelles', libellesDe('scan-cve.js', { url_reprio: '/api/gateway/cve_reprioritize' }))}
+        ${ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
+            peut_ticket: true, choisissables: [], statuts: {}, ticket_cree: 'ticket_cree',
+            ticket_existant: 'ticket_existant', ticket_echec: 'ticket_echec' })}
+        ${ilot('cve-findings', { 7: [{ c: 'CVE-2024-0001', s: 'HIGH', v: 8.1, p: 'openssl', i: '1.0' }] })}
+        ${ilot('cve-suivi', {})}
+        <div class="rw-entete-page"></div>
+        <table><tbody id="findings-body-7"></tbody></table>
+        <button id="reprio-btn-7" data-machine="7">reprio</button>
+        <div id="reprio-panneau-7" hidden><button data-reprio-confirme="7">oui</button></div>`, 'scan-cve.js');
+}
+
+scenario('JS-6', 'scan CVE : un ticket « cree » ne s\'annonce pas sur une page de connexion', async () => {
+    const p = pageScanCve();
+    const bouton = p.rw('cve-ticket-CVE-2024-0001');
+    verifie('temoin : la ligne porte son bouton de ticket', !! bouton);
+    if (! bouton) { return; }
+    bouton.click();
+    p.dernier('/api/gateway/tickets').repond(pageDeConnexion());
+    await laisse();
+    const a = p.q('#cve-annonce');
+    verifie('le ticket n\'est pas annonce cree', !! a && a.textContent !== 'ticket_cree', a && a.textContent);
+});
+
+scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une page de connexion', async () => {
+    const p = pageScanCve();
+    p.q('[data-reprio-confirme="7"]').click();
+    p.dernier('/api/gateway/cve_reprioritize').repond(pageDeConnexion());
+    await laisse();
+    verifie('aucun rechargement (il effacerait l\'annonce d\'echec)', p.rechargements === 0, p.rechargements);
+    verifie('le succes n\'est pas annonce', p.q('#cve-annonce').textContent !== 'reprio_ok', p.q('#cve-annonce').textContent);
+});
+
+function pageMisesAJour() {
+    // Chaque identifiant que le script lit existe : la fixture se DERIVE du
+    // script, elle ne se recopie pas a la main.
+    const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
+    const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+    const html = ids.map((i) => (/-btn$|^(sched|reboot|secu|action)-(save|confirmer|annuler|cancel)$/.test(i)
+        ? `<button id="${i}">${i}</button>` : `<input id="${i}">`)).join('\n');
+    const p = page(`
+        ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
+        ${ilot('maj-parc', [])}
+        ${ilot('maj-planif-libelles', {})}
+        <p id="maj-annonce"></p>
+        <table><tbody id="server-table-body"></tbody></table>
+        ${html}`, 'mises-a-jour.js');
+    p.journal = [];
+    p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
+    return p;
+}
+
+scenario('JS-6', 'mises a jour : une page HTML n\'est pas un flux, et ne finit pas « ok »', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#dry-run-btn').click();
+    await laisse();
+    p.dernier('/dry_run_update').repond(pageDeConnexion());
+    await laisse(20);
+    const html = p.journal.filter((l) => l.t.includes('<form') || l.t.includes('<!DOCTYPE'));
+    verifie('aucune ligne HTML dans le journal', html.length === 0, JSON.stringify(html.map((l) => l.t)));
+    verifie('la machine n\'est pas declaree finie', ! p.journal.some((l) => l.t === 'flux_fini'),
+        JSON.stringify(p.journal.map((l) => l.t)));
+    verifie('l\'annonce finale est un echec', p.q('#maj-annonce').className.includes('echec'), p.q('#maj-annonce').className);
+});
+
+function creeLigneMachine(p, id, nom) {
+    const d = p.fenetre.document;
+    const tr = d.createElement('tr');
+    const td = d.createElement('td');
+    const c = d.createElement('input');
+    c.setAttribute('type', 'checkbox');
+    c.setAttribute('name', 'selected_machines[]');
+    c.value = String(id);
+    c.checked = true;
+    td.append(c);
+    const tdNom = d.createElement('td');
+    tdNom.className = 'server-name';
+    tdNom.textContent = nom;
+    tr.append(td, tdNom);
+    return [tr];
+}
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();

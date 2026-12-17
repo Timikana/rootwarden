@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\AppelDeScript;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -138,6 +139,11 @@ class ChangementMotDePasseExige
         }
 
         if ((int) $exige === 1) {
+            // JS-6 : un script ne suit pas cette redirection en silence — il
+            // recevrait le profil en 200 et conclurait a une reussite.
+            if (AppelDeScript::est($requete)) {
+                return AppelDeScript::motDePasseAChanger();
+            }
             // Le legacy redirige vers `profile.php?force_change=1`. Le parametre
             // est conserve : c'est lui qui fait afficher a la page la raison de
             // l'arrivee, plutot qu'un formulaire sans explication.

@@ -209,8 +209,14 @@
                 headers: corps ? { 'Content-Type': 'application/json' } : {},
                 body: corps ? JSON.stringify(corps) : undefined,
             });
-            const d = await rep.json().catch(() => ({}));
-            return { ok: rep.ok, statut: rep.status, d };
+            const lu = await rep.json().catch(() => ({}));
+            const d = lu && typeof lu === 'object' ? lu : {};
+            // JS-6 : la reussite se LIT dans le corps, pas dans le statut. Une
+            // session expiree servait la page de connexion en 200 (redirection
+            // suivie sans bruit par `fetch`) : `rep.ok` seul annoncait un geste
+            // qui n'avait jamais atteint son controleur. Toutes les reponses de
+            // succes de ce controleur portent `success: true`.
+            return { ok: rep.ok && d.success === true, statut: rep.status, d };
         } catch {
             return { ok: false, statut: 0, d: {} };
         }

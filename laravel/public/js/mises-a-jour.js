@@ -1038,6 +1038,16 @@
             return false;
         }
 
+        // JS-6 : le flux est du TEXTE BRUT. Une page HTML — celle de connexion,
+        // servie apres une redirection que `fetch` a suivie sans le dire — n'en
+        // est pas un : la deverser dans le journal et rendre `true` annoncait
+        // une operation qui n'avait jamais commence.
+        const typeRecu = String(reponse.headers.get('Content-Type') || '').toLowerCase();
+        if (reponse.redirected || typeRecu.includes('text/html')) {
+            journal(libelles.flux_err, 'error', machine.nom);
+            return false;
+        }
+
         const lecteur = reponse.body.getReader();
         const decodeur = new TextDecoder();
         let reste = '';
