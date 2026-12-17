@@ -10,6 +10,9 @@ Authentification (au choix, selon la config) :
   - Slack : signature HMAC-SHA256 `v0=` sur `v0:{ts}:{body}` avec le signing
     secret, + anti-rejeu (timestamp < 5 min). Modele officiel Slack.
   - Generique/Teams : jeton partage constant-time (header X-ChatOps-Token).
+    Le jeton authentifie l'INTEGRATION, pas la personne : l'auteur annonce
+    (`user_id` du corps) n'y est pas prouve. Les commandes de DECISION
+    (approve/reject) y sont donc refusees — voir `dispatch` (SEC-PY-6).
 
 Securite (OWASP) :
   - A01/A07 : aucune commande sans authentification valide ; les actions
@@ -217,13 +220,25 @@ _HELP = ("*Commandes ChatOps RootWarden* :\n"
          "  • `help` — cette aide")
 
 
-def dispatch(text, chat_user_id, platform='slack'):
+def dispatch(text, chat_user_id, platform='slack', identite_prouvee=False):
     """
     Execute une commande chat et retourne le texte de reponse.
 
     Resout l'utilisateur via le mapping. Les commandes en lecture (status,
     approvals, help) sont permises a tout utilisateur mappe ; approve/reject
     exigent aussi un mapping (l'identite RootWarden = l'auteur de la decision).
+
+    `identite_prouvee` : True SEULEMENT quand l'auteur est garanti par la
+    requete elle-meme — la signature Slack couvre le corps, donc son `user_id`.
+    ══ SEC-PY-6 (audit 2026-11-24) ════════════════════════════════════════
+    Avec le jeton partage, l'auteur est une simple declaration du corps JSON :
+    qui detient le jeton se fait passer pour n'importe quel administrateur
+    mappe, et approuve ainsi sa PROPRE demande sous le nom d'un autre — le
+    quatre-yeux contourne. Une decision dont l'autorisation depend de l'auteur
+    n'est donc pas prise sans preuve d'identite : elle est REFUSEE, avec la
+    marche a suivre. Les lectures restent permises : elles ne decident rien, et
+    le jeton suffit a les justifier. Le defaut est False : un nouvel appelant
+    qui oublie le parametre tombe du cote du refus.
     """
     parts = (text or '').strip().split()
     cmd = parts[0].lower() if parts else 'help'
@@ -248,6 +263,12 @@ def dispatch(text, chat_user_id, platform='slack'):
         if not peut_decider(user_id, role_id):
             return (":no_entry: Action reservee aux administrateurs portant la "
                     "permission d'administration du portail (droits insuffisants).")
+        if not identite_prouvee:
+            _log.warning("ChatOps : %s refuse, auteur non prouve (jeton partage) "
+                         "chat_user=%s platform=%s", cmd, chat_user_id, platform)
+            return (":no_entry: Decision refusee : sur cette integration, l'auteur de "
+                    "la commande n'est pas prouve. Approuvez ou rejetez depuis le "
+                    "portail, ou depuis Slack (requete signee).")
         if len(parts) < 2:
             return f"Usage : `{cmd} <id> [motif]`"
         decision = 'approved' if cmd == 'approve' else 'rejected'

@@ -14,7 +14,7 @@ return [
     'setup_title'      => 'Configurer la messagerie',
     'setup_url'        => 'Adresse du webhook entrant :',
     'setup_slack'      => 'Slack : créez une commande slash vers cette adresse et renseignez CHATOPS_SLACK_SIGNING_SECRET sur le serveur.',
-    'setup_token'      => 'Teams ou générique : renseignez CHATOPS_TOKEN sur le serveur et envoyez-le dans l\'en-tête X-ChatOps-Token.',
+    'setup_token'      => 'Teams ou générique : renseignez CHATOPS_TOKEN sur le serveur et envoyez-le dans l\'en-tête X-ChatOps-Token. Ce jeton n\'identifie pas l\'auteur : approve et reject y sont refusés, décidez depuis le portail ou depuis Slack.',
     'setup_activer'    => 'Puis activez CHATOPS_ENABLED=true.',
     'setup_commands'   => 'Commandes reconnues',
 
