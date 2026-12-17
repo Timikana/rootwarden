@@ -175,6 +175,7 @@ return [
     'lien_sans_courriel' => "Ce compte n'a pas d'adresse de courriel valide.",
     'lien_trop_tot' => "Un lien vient d'être envoyé à ce compte. Réessayez dans une minute.",
     'lien_echec' => "L'envoi du courriel a échoué ; aucun lien n'est valable. Vérifiez la configuration SMTP.",
+    'lien_sans_url' => "L'adresse publique du portail (APP_URL) n'est pas renseignée : aucun lien n'a été envoyé.",
     'lien_courriel_sujet' => 'RootWarden — choisissez votre mot de passe',
     'lien_courriel_corps' => <<<'TXT'
 Bonjour :nom,

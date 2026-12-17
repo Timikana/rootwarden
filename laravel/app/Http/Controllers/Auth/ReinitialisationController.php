@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Services\MotDePasse;
 use App\Services\ReinitialisationMotDePasse;
+use App\Support\AdresseDesCourriels;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -167,9 +168,23 @@ class ReinitialisationController extends Controller
         if ($compte === null) {
             // LE COUT EGALISE. Rien n'est ecrit, rien n'est envoye.
             $this->jetons->brule();
+        } elseif (AdresseDesCourriels::origine() === null) {
+            /*
+             * AUCUN LIEN SANS `APP_URL` UTILISABLE — audit du 2026-11-24, INJ-1.
+             * Le lien etait bati par `route()`, donc sur l'en-tete `Host` de la
+             * requete : le demandeur choisissait l'hote du lien envoye a la
+             * victime, jeton compris. Il est desormais bati sur `APP_URL` ; si
+             * elle est vide ou non renseignee, rien n'est emis ni envoye. Meme
+             * cout et meme reponse que les autres branches : le demandeur n'en
+             * apprend rien, l'exploitant le lit dans le journal.
+             */
+            $this->jetons->brule();
+            Log::error('[reinitialisation] APP_URL vide ou non renseignee : aucun lien envoye. '
+                . 'Ecrire dans srv-docker.env l adresse reellement joignable par les destinataires.');
         } else {
             $clair = $this->jetons->emet((int) $compte->id, (string) $requete->ip());
-            $lien = route('reinit.formulaire', ['uid' => (int) $compte->id, 'jeton' => $clair]);
+            // INJ-1 : l'hote vient d'`APP_URL`, jamais de la requete.
+            $lien = (string) AdresseDesCourriels::lien('reinit.formulaire', ['uid' => (int) $compte->id, 'jeton' => $clair]);
 
             /*
              * L'ENVOI PART APRES LA REPONSE. Voir le docblock de classe : c'est

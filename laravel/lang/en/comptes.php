@@ -162,6 +162,7 @@ return [
     'lien_sans_courriel' => 'This account has no valid email address.',
     'lien_trop_tot' => 'A link was just sent to this account. Try again in a minute.',
     'lien_echec' => 'Sending the email failed; no link is valid. Check the SMTP configuration.',
+    'lien_sans_url' => 'The public address of the portal (APP_URL) is not set: no link was sent.',
     'lien_courriel_sujet' => 'RootWarden — choose your password',
     'lien_courriel_corps' => <<<'TXT'
 Hello :nom,

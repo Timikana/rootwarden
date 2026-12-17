@@ -7,6 +7,7 @@ use App\Services\MotDePasse;
 use App\Services\JournalAudit;
 use App\Services\LienAcces;
 use App\Services\StepUp;
+use App\Support\AdresseDesCourriels;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -369,8 +370,16 @@ class ComptesController extends Controller
     public function lienAcces(Request $requete, int $id): JsonResponse
     {
         [$auteur, $roleId] = $this->qui($requete);
-        $err = $this->lienAcces->envoie($id, $roleId, (string) $requete->ip(),
-            fn (int $uid, string $jeton) => route('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton]));
+        /*
+         * INJ-1 (audit du 2026-11-24) : le lien est bati sur `APP_URL`, jamais
+         * sur l'hote de la requete. Sans `APP_URL` utilisable, aucun jeton n'est
+         * emis : on le dit a l'administrateur plutot que d'envoyer un lien qui
+         * ne mene nulle part.
+         */
+        $err = AdresseDesCourriels::origine() === null
+            ? 'comptes.lien_sans_url'
+            : $this->lienAcces->envoie($id, $roleId, (string) $requete->ip(),
+                fn (int $uid, string $jeton) => (string) AdresseDesCourriels::lien('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton]));
 
         if ($err !== null) {
             if ($err === 'comptes.lien_echec') {
@@ -381,6 +390,7 @@ class ComptesController extends Controller
                 'comptes.err_hierarchie' => 403,
                 'comptes.lien_trop_tot' => 429,
                 'comptes.lien_echec' => 502,
+                'comptes.lien_sans_url' => 503,
                 default => 422,
             };
 
