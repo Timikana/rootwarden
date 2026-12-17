@@ -710,12 +710,14 @@ class Serveurs
      * `supervision_config`, et pour la meme raison — ne pas heriter d'un defaut
      * qu'on ne peut pas corriger a distance.
      *
-     * @return string 'introuvable' | 'inchange' | 'fait'
+     * @return string 'etat_refuse' | 'introuvable' | 'inchange' | 'fait'
      */
     public function definitCycle(int $id, string $etat, ?string $date = null): string
     {
+        // Un etat hors liste n'est pas une machine introuvable : le dire ainsi
+        // ferait chercher une machine qui existe.
         if (! in_array($etat, self::CYCLES, true)) {
-            return 'introuvable';
+            return 'etat_refuse';
         }
 
         // LA MACHINE EST RESOLUE AVANT D'ETRE MUTEE. C'est ce `SELECT` qui rend

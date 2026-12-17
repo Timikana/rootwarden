@@ -151,10 +151,15 @@ class PlanificationsCve
      * severite des controles. C'est precisement la ou le legacy se relache : son
      * `PUT` ne revalide ni le cron, ni le nom, ni le seuil.
      *
+     * `$cibleEnregistree` est la cible DEJA en base, a la modification : un
+     * `target_value` envoye SEUL se valide contre elle. Sans cela, une liste de
+     * machines vide ou illisible passait au `PUT` — et cote scheduler une cible
+     * `machines` illisible retombe sur tout le parc.
+     *
      * @param  array<string,mixed>  $d
      * @return array<string,string>  champ => raison
      */
-    public function valide(array $d, bool $creation): array
+    public function valide(array $d, bool $creation, ?string $cibleEnregistree = null): array
     {
         $refus = [];
 
@@ -201,11 +206,14 @@ class PlanificationsCve
             }
         }
 
-        if ($creation || array_key_exists('target_type', $d)) {
+        if ($creation || array_key_exists('target_type', $d) || array_key_exists('target_value', $d)) {
             // PAS de defaut. Un champ absent rend '' , qui n'est pas dans
             // CIBLES, donc refuse. Le defaut `'all'` faisait de l'omission un
-            // scan du parc entier.
-            $cible = (string) ($d['target_type'] ?? '');
+            // scan du parc entier. A la modification, la cible absente est
+            // celle qui est enregistree.
+            $cible = (string) (array_key_exists('target_type', $d)
+                ? $d['target_type']
+                : ($creation ? '' : ($cibleEnregistree ?? '')));
             if (! in_array($cible, self::CIBLES, true)) {
                 $refus['target_type'] = 'cible_inconnue';
             } elseif ($cible === 'tag' && trim((string) ($d['target_value'] ?? '')) === '') {

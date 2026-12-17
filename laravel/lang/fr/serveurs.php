@@ -74,6 +74,7 @@ return [
     'err_modification' => "La machine n'a pas pu être modifiée.",
     'err_suppression' => "La machine n'a pas pu être retirée.",
     'err_introuvable' => 'Cette machine n\'existe pas.',
+    'err_cycle_inconnu' => 'Cet état de cycle de vie n\'existe pas : rien n\'a changé.',
     'err_secret' => "Les deux mots de passe sont obligatoires à la création, et le service de chiffrement doit être disponible.",
 
     // Étiquettes et notes — sous-lot D6b

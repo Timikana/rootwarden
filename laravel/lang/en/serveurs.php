@@ -74,6 +74,7 @@ return [
     'err_modification' => 'The machine could not be updated.',
     'err_suppression' => 'The machine could not be removed.',
     'err_introuvable' => 'This machine does not exist.',
+    'err_cycle_inconnu' => 'This lifecycle state does not exist: nothing changed.',
     'err_secret' => 'Both passwords are required on creation, and the encryption service must be available.',
 
     // Tags and notes — sub-lot D6b
