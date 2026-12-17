@@ -71,13 +71,17 @@ class PortailController extends Controller
          * geste est du libre-service, sur la meme page, et le mot de passe est
          * justement ce que l'adresse permettrait de remplacer.
          */
+        // Les deux saisies sont validees AVANT toute lecture en base : un
+        // tableau a la place d'une chaine rend 422, jamais une requete inutile.
+        $courriel = Saisie::texte($requete->input('courriel') ?? '');
+        $motDePasse = Saisie::texte($requete->input('courriel_mot_de_passe') ?? '');
+
         $hache = DB::table('users')->where('id', $idCompte)->value('password');
-        if (! is_string($hache)
-            || ! password_verify(Saisie::texte($requete->input('courriel_mot_de_passe') ?? ''), $hache)) {
+        if (! is_string($hache) || ! password_verify($motDePasse, $hache)) {
             return redirect()->route('profil')->with('courriel_erreur', __('profil.mdp_erreur_actuel'));
         }
 
-        $err = $this->comptes->changeCourriel($idCompte, Saisie::texte($requete->input('courriel') ?? ''));
+        $err = $this->comptes->changeCourriel($idCompte, $courriel);
         if ($err !== null) {
             return redirect()->route('profil')->with('courriel_erreur', __($err));
         }

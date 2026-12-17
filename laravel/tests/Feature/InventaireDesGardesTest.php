@@ -379,8 +379,9 @@ class InventaireDesGardesTest extends TestCase
             //    haut. RELU.
             // ⚠ 234 -> 235 le 2026-12-17 : `use App\Support\Saisie;` ajoute en
             //    tete (BUG-PHP-11), puis 235 -> 253 : mot de passe exige pour
-            //    changer d'adresse (audit AUTH-4), plus haut. RELU.
-            'PortailController.php:253',      // profil_effacement (E-449)
+            //    changer d'adresse (audit AUTH-4), et 253 -> 257 : saisies validees
+            //    avant la lecture du mot de passe, plus haut. RELU.
+            'PortailController.php:257',      // profil_effacement (E-449)
         ], $sites,
             "Les gardes de step-up vivant dans un CONTROLEUR ont change.\n"
             . "`TableDesGardes` ne peut pas les exprimer : son en-tete les recense, "

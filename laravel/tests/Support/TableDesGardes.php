@@ -34,7 +34,7 @@ namespace Tests\Support;
  *     ComptesController:700      compte_anonymiser
  *     PermissionsController:182  permission_definir
  *     PermissionsController:330  cle_ssh_poser
- *     PortailController:253      profil_effacement      (E-449)
+ *     PortailController:257      profil_effacement      (E-449)
  *     PasserelleController:107   generique, action DERIVEE du chemin
  *
  * Six sites, cinq actions nommees du portage et une garde generique de
