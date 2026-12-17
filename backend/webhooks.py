@@ -12,7 +12,8 @@ Configuration via variables d'environnement :
   WEBHOOK_URL      : URL du webhook
   WEBHOOK_TYPE     : slack / teams / discord / generic (défaut: generic)
   WEBHOOK_EVENTS   : liste d'événements séparés par virgule
-                     (cve_critical, cve_high, deploy_complete, server_offline, update_complete)
+                     (cve_critical, cve_high, cve_medium, deploy_complete, server_offline,
+                      server_reboot, update_complete, weekly_key_scan)
 """
 
 import os

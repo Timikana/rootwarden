@@ -565,18 +565,79 @@ def _drift_scan_all_impl(scan_machine):
         _log.info("Drift scan: %d derive(s) detectee(s) sur %d machine(s)", total_drift, len(ids))
 
 
+# ── Scan hebdomadaire des cles SSH : le dimanche a partir de 2 h ────────────
+#
+# Audit 2026-11-24, BUG-PY-17 : ce scan n'etait tente que dans le bloc
+# « horaire », declenche toutes les 60 ITERATIONS de la boucle. Une iteration
+# dure 60 s PLUS le travail qu'elle fait : le bloc derive, et l'heure 2 h — la
+# seule ou le scan acceptait de tourner — pouvait etre sautee (01:58 puis
+# 03:05). Desormais l'heure REELLE est consultee a chaque iteration, et le
+# passage de la semaine est memorise EN BASE (la tache `weekly_user_scan` du
+# centre de taches) : un redemarrage ne le rejoue pas, et un scan manque a 2 h
+# est rattrape dans la journee du dimanche.
+_TACHE_HEBDO = 'weekly_user_scan'
+_dernier_creneau_hebdo = None
+
+
+def _creneau_hebdo(maintenant: datetime) -> datetime:
+    """Le dimanche 02:00 le plus recent (ou maintenant)."""
+    debut = (maintenant - timedelta(days=(maintenant.weekday() - 6) % 7)).replace(
+        hour=2, minute=0, second=0, microsecond=0)
+    if debut > maintenant:
+        debut -= timedelta(days=7)
+    return debut
+
+
+def _scan_hebdo_du(maintenant: datetime) -> bool:
+    """Le scan hebdomadaire doit-il tourner maintenant ?
+
+    Oui le dimanche a partir de 2 h, si aucune tache `weekly_user_scan` n'a
+    commence depuis ce dimanche 2 h. Base illisible : non (on ne relance pas
+    un scan SSH de parc a chaque minute sur une incertitude).
+    """
+    global _dernier_creneau_hebdo
+    if maintenant.weekday() != 6 or maintenant.hour < 2:
+        return False
+    creneau = _creneau_hebdo(maintenant)
+    if _dernier_creneau_hebdo == creneau:
+        return False
+    try:
+        conn = _get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT 1 FROM tasks WHERE task_type = %s AND started_at >= %s LIMIT 1",
+                        (_TACHE_HEBDO, creneau))
+            deja = cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("Scan hebdomadaire : etat illisible, non lance : %s", e)
+        return False
+    if deja:
+        _dernier_creneau_hebdo = creneau
+        return False
+    return True
+
+
+def _lance_scan_hebdo_si_du(maintenant: datetime = None) -> bool:
+    """Appelee a CHAQUE iteration de la boucle ; rend True si le scan a tourne."""
+    global _dernier_creneau_hebdo
+    maintenant = maintenant or datetime.now()
+    if not _scan_hebdo_du(maintenant):
+        return False
+    _dernier_creneau_hebdo = _creneau_hebdo(maintenant)
+    from task_tracker import track
+    with track(_TACHE_HEBDO, 'Scan hebdomadaire des cles SSH du parc'):
+        _weekly_user_scan()
+    return True
+
+
 def _weekly_user_scan():
-    """Scan hebdomadaire des utilisateurs distants - detecte les cles orphelines."""
-    import os
-    from datetime import datetime as dt
+    """Scan hebdomadaire des utilisateurs distants : compte les cles SSH
+    autorisees des comptes (hors root) sur les machines a cle de plateforme.
 
-    # Ne tourner que le dimanche (weekday 6) pour ne pas surcharger
-    if dt.now().weekday() != 6:
-        return
-    # Ne tourner qu'une fois par jour (entre 2h et 3h)
-    if dt.now().hour != 2:
-        return
-
+    Le creneau (dimanche, 2 h) est decide par `_lance_scan_hebdo_si_du`.
+    """
     try:
         conn = _get_db()
         cur = conn.cursor(dictionary=True)
@@ -594,7 +655,7 @@ def _weekly_user_scan():
         platform_pubkey = get_platform_public_key() or ''
         platform_fragment = platform_pubkey.split()[1] if len(platform_pubkey.split()) > 1 else ''
 
-        orphan_count = 0
+        key_count = 0
         for m in machines:
             try:
                 ssh_pass = encryption.decrypt_password(m['password']) if m['password'] else ''
@@ -610,26 +671,39 @@ def _weekly_user_scan():
                         uname, home = parts[0], parts[1]
                         # Patch A03 : home vient du /etc/passwd distant -> shlex.quote
                         # pour eviter une injection si le champ contient ; $() etc.
-                        ak_cmd = f"cat {shlex.quote(home)}/.ssh/authorized_keys 2>/dev/null | wc -l"
+                        # BUG-PY-17 : `wc -l` comptait aussi les commentaires et
+                        # les lignes vides. On ne compte que les lignes de cle.
+                        ak_cmd = (f"grep -cvE '^[[:space:]]*(#|$)' "
+                                  f"{shlex.quote(home)}/.ssh/authorized_keys 2>/dev/null")
                         stdin2, stdout2, _ = client.exec_command(ak_cmd, timeout=5)
-                        count = int(stdout2.read().decode().strip() or '0')
+                        sortie = stdout2.read().decode().strip()
+                        count = int(sortie) if sortie.isdigit() else 0
                         if count > 0 and uname not in ('root',):
-                            orphan_count += count
+                            key_count += count
             except Exception as e:
                 _log.debug("Weekly scan skipped for %s: %s", m['name'], e)
 
-        if orphan_count > 10:
+        _log.info("Scan hebdomadaire : %d cle(s) SSH autorisee(s) hors root sur %d machine(s)",
+                  key_count, len(machines))
+        if key_count > 10:
+            # BUG-PY-17 : l'appel etait `send_webhook('server_offline', {...})`
+            # alors que la signature est (title, message, event, ...) : le titre
+            # valait « server_offline », le message un dict, l'evenement ''.
+            # Et le libelle parlait de cles ORPHELINES alors que le calcul compte
+            # TOUTES les cles autorisees (hors root) : le libelle dit le calcul.
             try:
                 from webhooks import send_webhook
-                send_webhook('server_offline', {
-                    'title': 'Scan hebdomadaire - cles SSH detectees',
-                    'message': f'{orphan_count} cles SSH trouvees sur le parc. Verifiez les cles orphelines.',
-                })
-            except Exception:
-                pass
+                send_webhook(
+                    'Scan hebdomadaire - cles SSH autorisees',
+                    f"{key_count} cle(s) SSH autorisee(s) sur les comptes du parc "
+                    f"(hors root, {len(machines)} machine(s)). Verifiez qu'elles sont "
+                    f"toutes attendues.",
+                    'weekly_key_scan', 'info')
+            except Exception as wh_err:
+                _log.warning("Scan hebdomadaire : webhook non envoye : %s", wh_err)
 
     except Exception as e:
-        _log.debug("Weekly user scan error: %s", e)
+        _log.warning("Weekly user scan error: %s", e)
 
 
 def _envoie_mail_expiration(u: dict) -> bool:
@@ -740,6 +814,13 @@ def _scheduler_loop_with_purge():
                 except Exception:
                     pass
 
+        # Scan hebdomadaire des users distants (dimanche a partir de 2 h) :
+        # consulte l'heure REELLE a chaque iteration (BUG-PY-17).
+        try:
+            _lance_scan_hebdo_si_du()
+        except Exception as scan_err:
+            _log.warning("Weekly user scan skip: %s", scan_err)
+
         # Purge periodique + backup (1x par heure)
         _purge_counter += 1
         if _purge_counter >= _PURGE_INTERVAL:
@@ -801,12 +882,6 @@ def _scheduler_loop_with_purge():
                 _purge_expired_temp_permissions()
             except Exception:
                 pass
-
-            # Scan hebdomadaire des users distants (dimanche 2h)
-            try:
-                _weekly_user_scan()
-            except Exception as scan_err:
-                _log.debug("Weekly user scan skip: %s", scan_err)
 
             # Detection de derive de configuration (toutes les machines)
             try:

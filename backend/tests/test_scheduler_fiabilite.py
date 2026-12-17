@@ -256,3 +256,102 @@ def test_permission_temporaire_expiree_notifiee_meme_avec_retention(sched, monke
 
     assert notifiees == [(5, 'perm_expired')]
     assert perms == [], 'la permission expiree est bien supprimee'
+
+
+# ── BUG-PY-17 : scan hebdomadaire des cles SSH ──────────────────────────────
+
+from datetime import datetime as _dt  # noqa: E402
+
+
+def _base_taches(deja_depuis=None):
+    """Faux MySQL : une tache weekly_user_scan commencee a `deja_depuis`."""
+    def repond(sql, params):
+        if 'FROM tasks' in sql:
+            return [(1,)] if deja_depuis is not None and deja_depuis >= params[1] else []
+        return []
+    return _Base(repond)
+
+
+@pytest.mark.parametrize('instant,attendu', [
+    (_dt(2026, 12, 20, 2, 30), True),     # dimanche 2 h 30
+    (_dt(2026, 12, 20, 1, 59), False),    # dimanche avant 2 h
+    (_dt(2026, 12, 20, 15, 0), True),     # dimanche apres-midi : rattrapage
+    (_dt(2026, 12, 21, 2, 30), False),    # lundi
+])
+def test_creneau_selon_l_heure_reelle(sched, monkeypatch, instant, attendu):
+    monkeypatch.setattr(sched, '_dernier_creneau_hebdo', None)
+    monkeypatch.setattr(sched, '_get_db', _base_taches())
+    assert sched._scan_hebdo_du(instant) is attendu
+
+
+def test_une_seule_fois_par_semaine_meme_apres_redemarrage(sched, monkeypatch):
+    """Le passage est memorise EN BASE : une tache deja commencee ce dimanche
+    apres 2 h suffit, meme si la memoire du processus est vide."""
+    monkeypatch.setattr(sched, '_dernier_creneau_hebdo', None)
+    monkeypatch.setattr(sched, '_get_db', _base_taches(deja_depuis=_dt(2026, 12, 20, 2, 5)))
+    assert sched._scan_hebdo_du(_dt(2026, 12, 20, 3, 0)) is False
+    # La semaine suivante, la tache du 20 ne compte plus.
+    monkeypatch.setattr(sched, '_dernier_creneau_hebdo', None)
+    assert sched._scan_hebdo_du(_dt(2026, 12, 27, 2, 1)) is True
+
+
+def test_la_boucle_ne_rate_plus_le_creneau(sched, monkeypatch):
+    """Un passage a 3 h 05 le dimanche (le bloc horaire a derive) lance le scan."""
+    monkeypatch.setattr(sched, '_dernier_creneau_hebdo', None)
+    monkeypatch.setattr(sched, '_get_db', _base_taches())
+    lances = []
+    monkeypatch.setattr(sched, '_weekly_user_scan', lambda: lances.append(1))
+    import contextlib
+    faux_tt = types.ModuleType('task_tracker')
+    faux_tt.track = lambda *a, **k: contextlib.nullcontext()
+    monkeypatch.setitem(sys.modules, 'task_tracker', faux_tt)
+    assert sched._lance_scan_hebdo_si_du(_dt(2026, 12, 20, 3, 5)) is True
+    # Iteration suivante, meme dimanche : memorise, pas de second scan.
+    assert sched._lance_scan_hebdo_si_du(_dt(2026, 12, 20, 3, 6)) is False
+    assert lances == [1]
+
+
+def test_webhook_hebdomadaire_appele_avec_la_bonne_signature(sched, monkeypatch):
+    import contextlib
+
+    class _Flux:
+        def __init__(self, t):
+            self.t = t
+
+        def read(self):
+            return self.t.encode()
+
+    class _Client:
+        def exec_command(self, cmd, timeout=None):
+            if cmd.startswith('awk'):
+                return None, _Flux('alice:/home/alice\nroot:/root\n'), _Flux('')
+            return None, _Flux('12\n'), _Flux('')
+
+    @contextlib.contextmanager
+    def ssh_session(*a, **k):
+        yield _Client()
+    monkeypatch.setattr(sched, 'ssh_session', ssh_session)
+    for nom, attrs in {
+        'encryption': {'Encryption': type('E', (), {'decrypt_password': lambda self, v: 'x'})},
+        'ssh_key_manager': {'get_platform_public_key': lambda: 'ssh-ed25519 AAAA plateforme'},
+    }.items():
+        mod = types.ModuleType(nom)
+        for k, v in attrs.items():
+            setattr(mod, k, v)
+        monkeypatch.setitem(sys.modules, nom, mod)
+    appels = []
+    wh = types.ModuleType('webhooks')
+    wh.send_webhook = lambda *a, **k: appels.append((a, k))
+    monkeypatch.setitem(sys.modules, 'webhooks', wh)
+    monkeypatch.setattr(sched, '_get_db', _Base(lambda sql, p: [
+        {'id': 1, 'name': 'm', 'ip': 'm', 'port': 22, 'user': 'u', 'password': 'c'}]
+        if 'FROM machines' in sql else []))
+
+    sched._weekly_user_scan()
+
+    assert len(appels) == 1
+    args, kwargs = appels[0]
+    assert all(isinstance(x, str) for x in args), args
+    titre, message = args[0], args[1]
+    assert titre != 'server_offline'
+    assert '12' in message and 'orphelin' not in (titre + message).lower()
