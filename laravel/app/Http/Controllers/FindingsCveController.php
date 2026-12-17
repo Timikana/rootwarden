@@ -49,10 +49,22 @@ class FindingsCveController extends Controller
             return response()->json(['erreur' => __('cve.machine_invalide')], 404);
         }
 
-        $severite = strtoupper((string) $requete->query('severite', 'ALL'));
-        $annee    = (string) $requete->query('annee', 'ALL');
-        $q        = (string) $requete->query('q', '');
-        $page     = (int) $requete->query('page', 1);
+        // `?q[]=x` donne un TABLEAU : le convertir en chaine leverait un
+        // avertissement, que Laravel change en 500. Un parametre qui n'est pas
+        // une chaine est refuse comme une valeur hors liste.
+        $parametres = ['severite' => 'ALL', 'annee' => 'ALL', 'q' => '', 'page' => '1'];
+        foreach ($parametres as $nom => $defaut) {
+            $valeur = $requete->query($nom, $defaut);
+            if (! is_string($valeur)) {
+                return response()->json(['erreur' => __('cve.filtre_invalide')], 422);
+            }
+            $parametres[$nom] = $valeur;
+        }
+
+        $severite = strtoupper($parametres['severite']);
+        $annee    = $parametres['annee'];
+        $q        = $parametres['q'];
+        $page     = (int) $parametres['page'];
 
         // Un parametre hors liste est REFUSE, pas ignore : ignore, il rendrait le
         // tableau entier sous un filtre qui annonce le contraire.

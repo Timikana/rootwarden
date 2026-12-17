@@ -324,6 +324,10 @@ class ScanCveMemoireTest extends TestCase
         $this->page(1, ['annee' => '20x5'])->assertStatus(422);
         $this->page(1, ['page' => 0])->assertStatus(422);
         $this->page(1, ['q' => str_repeat('a', 101)])->assertStatus(422);
+        // Un tableau a la place d'une chaine : refuse, pas un 500.
+        foreach (['q', 'severite', 'annee', 'page'] as $nom) {
+            $this->page(1, [$nom => ['x']])->assertStatus(422);
+        }
         $this->page(1, ['severite' => 'high'])->assertOk();
     }
 
