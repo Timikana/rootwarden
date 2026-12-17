@@ -167,37 +167,142 @@ def _security_exec_token(machine_id) -> str:
 # Helper : détection apt/dpkg lock + réparation
 # ─────────────────────────────────────────────────────────────────────────────
 
+# ══ Audit 2026-11-24, BUG-PY-9 : LE VERROU APT SE LIT, S'ATTEND, ET NE SE FORCE
+# QUE SUR DEMANDE ═════════════════════════════════════════════════════════════
+#
+# Avant : `fuser ... && echo LOCKED || echo FREE` puis `'LOCKED' in out`. En mode
+# legacy (`su` sur PTY), la sortie contient l'ECHO de la commande, donc le mot
+# LOCKED : le verrou etait vu tenu en permanence. Et un verrou vu tenu
+# declenchait, dans les deux flux de mise a jour, `killall -9 apt apt-get dpkg`
+# puis la suppression des verrous, SANS attendre : une mise a jour automatique
+# (unattended-upgrades) en plein dpkg etait tuee net.
+#
+# Ensuite `dpkg --configure -a -o Dpkg::Options::=...` : `-o` est une option
+# d'apt, pas de dpkg, qui refuse la ligne. La reparation echouait toujours, et
+# seule la sortie standard etait rendue : l'erreur n'atteignait personne.
+#
+# Ce que fait ce module desormais :
+# - la sonde rend un MARQUEUR assemble par concatenation et lu LIGNE PAR LIGNE :
+#   l'echo de la commande ne peut pas l'imiter. Sans marqueur, l'etat est
+#   « inconnu » et rien n'est lance (fail-closed) ;
+# - un verrou tenu s'ATTEND, borne, en le disant toutes les `_PAS_VERROU_S` ;
+# - les flux de mise a jour ne tuent PLUS rien : verrou toujours tenu apres
+#   l'attente, ils s'arretent en renvoyant vers « Reparation dpkg » ;
+# - `/dpkg_repair`, geste explicite, attend lui aussi, puis seulement arrete de
+#   force ce qui tient encore le verrou, en nommant les processus arretes ;
+# - `dpkg --configure -a --force-confold --force-confdef` (forme de
+#   routes/supervision.py), code et erreur rendus.
+_VERROUS_APT = (
+    "/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock "
+    "/var/lib/apt/lists/lock /var/cache/apt/archives/lock"
+)
+_MARQUE_VERROU_TENU = '__RW_VERROU_TENU__'
+_MARQUE_VERROU_LIBRE = '__RW_VERROU_LIBRE__'
+# `fuser` (psmisc) n'est pas installe partout : repli sur les NOMS de processus
+# par `pgrep -x` (procps). Les marqueurs sont coupes en deux chaines shell : la
+# ligne d'echo porte `"__RW_VERROU""_TENU__"`, jamais `__RW_VERROU_TENU__`.
+_SONDE_VERROU = (
+    "if command -v fuser >/dev/null 2>&1; then "
+    "if fuser " + _VERROUS_APT + " >/dev/null 2>&1; "
+    "then echo \"__RW_VERROU\"\"_TENU__\"; else echo \"__RW_VERROU\"\"_LIBRE__\"; fi; "
+    "elif command -v pgrep >/dev/null 2>&1; then "
+    "if pgrep -x 'apt|apt-get|aptitude|dpkg|unattended-upgr' >/dev/null 2>&1; "
+    "then echo \"__RW_VERROU\"\"_TENU__\"; else echo \"__RW_VERROU\"\"_LIBRE__\"; fi; "
+    "fi"
+)
+_DETAIL_VERROU = "ps -eo pid,etime,args | grep -E '[a]pt|[d]pkg|[u]nattended' || true"
+_ARRET_FORCE_APT = "killall -9 apt apt-get aptitude dpkg unattended-upgr 2>/dev/null || true"
+_RETRAIT_VERROUS_APT = "rm -f " + _VERROUS_APT
+_DPKG_CONFIGURE = (
+    "export DEBIAN_FRONTEND=noninteractive && "
+    "dpkg --configure -a --force-confold --force-confdef"
+)
+# Attente bornee : une mise a jour attend plus longtemps qu'une reparation, que
+# l'on ne lance que lorsqu'on croit le verrou abandonne.
+_ATTENTE_VERROU_MAJ_S = 120
+_ATTENTE_VERROU_REPARATION_S = 30
+_PAS_VERROU_S = 10
+# Indirection pour que les tests n'attendent pas reellement.
+_dors = time.sleep
+
+
 def _check_apt_lock(client, root_password):
     """
-    Vérifie si apt ou dpkg est déjà en cours d'exécution.
-    Retourne (is_locked: bool, details: str).
+    Etat du verrou apt/dpkg : ('tenu' | 'libre' | 'inconnu', details).
+
+    `details` liste les processus apt/dpkg quand le verrou est tenu. « inconnu »
+    veut dire qu'aucun marqueur n'est revenu (elevation en echec, ni `fuser` ni
+    `pgrep`) : l'appelant ne doit RIEN lancer sur cette base.
     """
-    check_cmd = (
-        "fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-        "/var/cache/apt/archives/lock 2>/dev/null && echo LOCKED || echo FREE"
-    )
-    out, _, _ = execute_as_root(client, check_cmd, root_password, timeout=10)
-    out = out.strip()
-    if 'LOCKED' in out:
-        # Récupérer le process qui tient le lock
-        ps_cmd = "ps aux | grep -E 'apt|dpkg' | grep -v grep"
-        ps_out, _, _ = execute_as_root(client, ps_cmd, root_password, timeout=10)
-        return True, ps_out.strip()
-    return False, ''
+    sonde = _SONDE_VERROU
+    out, _, _ = execute_as_root(client, sonde, root_password, timeout=15)
+    lignes = {ligne.strip() for ligne in (out or '').splitlines()}
+    if _MARQUE_VERROU_TENU in lignes:
+        commande_detail = _DETAIL_VERROU
+        ps_out, _, _ = execute_as_root(client, commande_detail, root_password, timeout=10)
+        return 'tenu', (ps_out or '').strip()
+    if _MARQUE_VERROU_LIBRE in lignes:
+        return 'libre', ''
+    return 'inconnu', ''
+
+
+def _attend_verrou_apt(client, root_password, delai_max):
+    """
+    Generateur : attend au plus `delai_max` secondes que le verrou se libere.
+
+    Cede des lignes « INFO: » pendant l'attente et REND `(etat, details)` final,
+    a recuperer par `yield from`. Ne tue rien.
+    """
+    attendu = 0
+    while True:
+        etat, details = _check_apt_lock(client, root_password)
+        if etat != 'tenu' or attendu >= delai_max:
+            return etat, details
+        if attendu == 0:
+            yield (f"INFO: apt ou dpkg est deja en cours. Attente de la liberation "
+                   f"du verrou, {delai_max} s au plus :\n{details}\n")
+        else:
+            yield f"INFO: verrou toujours tenu apres {attendu} s...\n"
+        _dors(_PAS_VERROU_S)
+        attendu += _PAS_VERROU_S
+
+
+def _vide_generateur(generateur):
+    """(elements cedes, valeur rendue) d'un generateur consomme entierement."""
+    cedes = []
+    while True:
+        try:
+            cedes.append(next(generateur))
+        except StopIteration as fin:
+            return cedes, fin.value
 
 
 def _dpkg_configure(client, root_password):
     """
-    Lance dpkg --configure -a pour réparer un état dpkg interrompu.
-    Retourne la sortie.
+    Lance `dpkg --configure -a` pour terminer les installations interrompues.
+    Rend `(sortie, erreur, code)` : l'appelant DOIT lire le code.
     """
-    cmd = (
-        "export DEBIAN_FRONTEND=noninteractive && "
-        "dpkg --configure -a "
-        "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
-    )
-    out, _, _ = execute_as_root(client, cmd, root_password, timeout=300)
-    return out
+    commande = _DPKG_CONFIGURE
+    return execute_as_root(client, commande, root_password, timeout=300)
+
+
+def _verrou_libere_pour_flux(client, root_password):
+    """
+    Generateur des flux de mise a jour : attend le verrou, puis REND True si la
+    mise a jour peut partir. Verrou toujours tenu ou illisible : une ligne
+    « ERREUR: » est cedee et rien n'est interrompu.
+    """
+    etat, details = yield from _attend_verrou_apt(client, root_password, _ATTENTE_VERROU_MAJ_S)
+    if etat == 'tenu':
+        yield (f"ERREUR: apt ou dpkg tient toujours le verrou apres {_ATTENTE_VERROU_MAJ_S} s. "
+               f"Rien n'a ete interrompu ni lance. Si ce processus est bloque, utilisez "
+               f"« Reparation dpkg ».\n{details}\n")
+        return False
+    if etat == 'inconnu':
+        yield ("ERREUR: etat du verrou apt/dpkg illisible (elevation root en echec ?) : "
+               "la mise a jour n'est pas lancee.\n")
+        return False
+    return True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -231,8 +336,11 @@ def apt_check_lock():
     try:
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass,
                          logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            locked, details = _check_apt_lock(client, root_pass)
-            return jsonify({'success': True, 'locked': locked, 'details': details})
+            etat, details = _check_apt_lock(client, root_pass)
+            # `locked` vaut None quand l'etat n'a pas pu etre lu : « libre » serait
+            # une affirmation que rien n'a verifiee.
+            locked = {'tenu': True, 'libre': False}.get(etat)
+            return jsonify({'success': True, 'locked': locked, 'etat': etat, 'details': details})
     except Exception as e:
         return erreur_interne(e)
 
@@ -244,8 +352,9 @@ def apt_check_lock():
 @threaded_route
 def dpkg_repair():
     """
-    Tue les process apt/dpkg bloquants, supprime les locks,
-    et lance dpkg --configure -a pour réparer.
+    Repare un apt/dpkg bloque : attend le verrou (borne), arrete de force ce qui
+    le tient ENCORE en le nommant, supprime les verrous, puis lance
+    `dpkg --configure -a`. Un echec de dpkg rend un statut d'erreur.
     """
     data = request.json or {}
     try:
@@ -267,16 +376,30 @@ def dpkg_repair():
     try:
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass,
                          logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            # 1. Kill les process apt/dpkg en cours
-            execute_as_root(client,
-                "killall -9 apt apt-get dpkg 2>/dev/null || true", root_pass, timeout=10)
-            # 2. Supprimer les locks
-            execute_as_root(client,
-                "rm -f /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-                "/var/cache/apt/archives/lock /var/lib/dpkg/lock", root_pass, timeout=10)
-            # 3. dpkg --configure -a
-            output = _dpkg_configure(client, root_pass)
-            return jsonify({'success': True, 'message': 'Réparation dpkg terminée', 'output': output[:3000]})
+            # 1. Attendre, borne : un apt legitime a peut-etre bientot fini.
+            journal, (etat, details) = _vide_generateur(
+                _attend_verrou_apt(client, root_pass, _ATTENTE_VERROU_REPARATION_S))
+            if etat == 'inconnu':
+                return jsonify({'success': False,
+                                'message': "Etat du verrou apt/dpkg illisible (elevation root en "
+                                           "echec ?) : rien n'a ete arrete ni repare."}), 500
+            if etat == 'tenu':
+                # 2. Arret force, ANNONCE : ce qui tenait le verrou est nomme.
+                journal.append(f"Verrou toujours tenu apres {_ATTENTE_VERROU_REPARATION_S} s : "
+                               f"arret force de ces processus :\n{details}\n")
+                commande_arret = _ARRET_FORCE_APT
+                execute_as_root(client, commande_arret, root_pass, timeout=10)
+                commande_verrous = _RETRAIT_VERROUS_APT
+                execute_as_root(client, commande_verrous, root_pass, timeout=10)
+            # 3. dpkg --configure -a, code lu.
+            out, err, code = _dpkg_configure(client, root_pass)
+            sortie = ''.join(journal) + (out or '') + (err or '')
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"dpkg --configure -a a echoue (code {code}) : "
+                                           f"{(err or out or '').strip()[-500:]}",
+                                'output': sortie[-3000:]}), 500
+            return jsonify({'success': True, 'message': 'Réparation dpkg terminée', 'output': sortie[-3000:]})
     except Exception as e:
         logger.error("[dpkg_repair] Erreur: %s", e)
         return erreur_interne(e)
@@ -346,18 +469,9 @@ def update_server():
 
         def generate():
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                # Pre-check : apt/dpkg déjà en cours ?
-                locked, details = _check_apt_lock(client, root_password)
-                if locked:
-                    yield f"WARN: apt/dpkg déjà en cours !\n{details}\n"
-                    yield "INFO: Tentative de réparation automatique (dpkg --configure -a)...\n"
-                    execute_as_root(client,
-                        "killall -9 apt apt-get dpkg 2>/dev/null || true", root_password, timeout=10)
-                    execute_as_root(client,
-                        "rm -f /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-                        "/var/cache/apt/archives/lock /var/lib/dpkg/lock", root_password, timeout=10)
-                    repair_out = _dpkg_configure(client, root_password)
-                    yield f"INFO: dpkg --configure -a terminé.\n{repair_out}\n"
+                # Pre-check : apt/dpkg déjà en cours ? On ATTEND, on ne tue pas.
+                if not (yield from _verrou_libere_pour_flux(client, root_password)):
+                    return
                 yield from execute_as_root_stream(client, command, root_password, logger=logger)
 
         return Response(generate(), mimetype='text/plain')
@@ -415,17 +529,9 @@ def apply_security_updates():
 
         def generate():
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                locked, details = _check_apt_lock(client, root_password)
-                if locked:
-                    yield f"WARN: apt/dpkg déjà en cours !\n{details}\n"
-                    yield "INFO: Tentative de réparation automatique (dpkg --configure -a)...\n"
-                    execute_as_root(client,
-                        "killall -9 apt apt-get dpkg 2>/dev/null || true", root_password, timeout=10)
-                    execute_as_root(client,
-                        "rm -f /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-                        "/var/cache/apt/archives/lock /var/lib/dpkg/lock", root_password, timeout=10)
-                    repair_out = _dpkg_configure(client, root_password)
-                    yield f"INFO: dpkg --configure -a terminé.\n{repair_out}\n"
+                # Pre-check : apt/dpkg déjà en cours ? On ATTEND, on ne tue pas.
+                if not (yield from _verrou_libere_pour_flux(client, root_password)):
+                    return
                 yield from execute_as_root_stream(client, command, root_password, logger=logger)
 
         return Response(generate(), mimetype='text/plain')
