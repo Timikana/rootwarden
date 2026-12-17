@@ -319,7 +319,10 @@ try {
     // texte : le portage les traduit, comme le reste du fichier, et une
     // assertion sur le libelle francais rougirait en anglais. On mesure qu'il y
     // en a quatre et qu'ils se suivent — c'est la structure qui compte.
-    const positions = rangs.reduce((acc, l, i) => (/^===\s.*\s===$/.test(nu(l)) ? [...acc, i] : acc), []);
+    // L'apostrophe de tete est celle du neutraliseur de formules (audit
+    // 2026-11-24, INJ-2) : un marqueur commence par `=`, et le portage le
+    // desarme comme toute autre cellule. Le legacy ne la pose pas.
+    const positions = rangs.reduce((acc, l, i) => (/^'?===\s.*\s===$/.test(nu(l)) ? [...acc, i] : acc), []);
     constate('marqueurs de section', positions.length
         ? positions.map(i => `${i}:${nu(rangs[i])}`).join(' | ') : 'aucun');
     verifie('le fichier porte ses quatre sections, dans l\'ordre',
