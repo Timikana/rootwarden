@@ -252,33 +252,54 @@ def send_cve_report(machine_name: str, ip: str, findings: list[dict],
     recipients = [r.strip() for r in Config.MAIL_TO.split(',') if r.strip()]
 
     try:
-        port = Config.MAIL_SMTP_PORT
-        # Patch A02/A07 : contexte TLS verifiant (chaine + hostname). Sans
-        # contexte explicite, smtplib utilise un contexte non verifiant -> un
-        # MITM sur le lien SMTP pouvait capturer MAIL_SMTP_USER/PASSWORD.
-        tls_ctx = ssl.create_default_context()
-        if Config.MAIL_SMTP_TLS:
-            # STARTTLS (port 587)
-            smtp = smtplib.SMTP(Config.MAIL_SMTP_HOST, port, timeout=15)
-            smtp.ehlo()
-            smtp.starttls(context=tls_ctx)
-            smtp.ehlo()
-        elif port == 465:
-            # SMTPS (port 465)
-            smtp = smtplib.SMTP_SSL(Config.MAIL_SMTP_HOST, port, timeout=15, context=tls_ctx)
-        else:
-            # Plain SMTP sans chiffrement (port 25, relay IP-whitelisté)
-            smtp = smtplib.SMTP(Config.MAIL_SMTP_HOST, port, timeout=15)
-            smtp.ehlo()
-
-        if Config.MAIL_SMTP_USER and Config.MAIL_SMTP_PASSWORD:
-            smtp.login(Config.MAIL_SMTP_USER, Config.MAIL_SMTP_PASSWORD)
-
-        smtp.sendmail(Config.MAIL_FROM, recipients, msg.as_string())
-        smtp.quit()
+        _envoie_smtp(recipients, msg)
         _log.info("Rapport CVE envoyé : %s → %s", machine_name, Config.MAIL_TO)
         return True
 
     except Exception as e:
         _log.error("Envoi email échoué (%s) : %s", machine_name, e)
         return False
+
+
+def _envoie_smtp(recipients: list[str], msg) -> None:
+    """Ouvre la connexion SMTP, envoie `msg`, et la ferme QUOI QU'IL ARRIVE.
+
+    Audit 2026-11-24, BUG-PY-22 : `smtp.quit()` etait apres `sendmail`, hors
+    `finally` — un refus du serveur (destinataire, authentification) laissait
+    la connexion ouverte jusqu'au ramasse-miettes. Leve l'erreur d'envoi.
+    """
+    port = Config.MAIL_SMTP_PORT
+    # Patch A02/A07 : contexte TLS verifiant (chaine + hostname). Sans
+    # contexte explicite, smtplib utilise un contexte non verifiant -> un
+    # MITM sur le lien SMTP pouvait capturer MAIL_SMTP_USER/PASSWORD.
+    tls_ctx = ssl.create_default_context()
+    if Config.MAIL_SMTP_TLS:
+        # STARTTLS (port 587)
+        smtp = smtplib.SMTP(Config.MAIL_SMTP_HOST, port, timeout=15)
+    elif port == 465:
+        # SMTPS (port 465)
+        smtp = smtplib.SMTP_SSL(Config.MAIL_SMTP_HOST, port, timeout=15, context=tls_ctx)
+    else:
+        # Plain SMTP sans chiffrement (port 25, relay IP-whitelisté)
+        smtp = smtplib.SMTP(Config.MAIL_SMTP_HOST, port, timeout=15)
+    try:
+        if Config.MAIL_SMTP_TLS:
+            smtp.ehlo()
+            smtp.starttls(context=tls_ctx)
+            smtp.ehlo()
+        elif port != 465:
+            smtp.ehlo()
+
+        if Config.MAIL_SMTP_USER and Config.MAIL_SMTP_PASSWORD:
+            smtp.login(Config.MAIL_SMTP_USER, Config.MAIL_SMTP_PASSWORD)
+
+        smtp.sendmail(Config.MAIL_FROM, recipients, msg.as_string())
+    finally:
+        try:
+            smtp.quit()
+        except Exception:
+            # Connexion deja rompue : on ferme le socket sans protocole.
+            try:
+                smtp.close()
+            except Exception:
+                pass
