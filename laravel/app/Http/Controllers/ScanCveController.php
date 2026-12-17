@@ -115,7 +115,9 @@ class ScanCveController extends Controller
             'peutTicket'  => $role >= 3
                 || ($this->droits->permissions($idCompte)['can_admin_portal'] ?? false),
             'resume'      => $this->scans->resumeParc($ids),
-            'seuilDefaut' => (int) (getenv('CVE_MIN_CVSS') ?: 0),
+            // Un REEL borne a [0, 10], comme le backend le borne. Le transtypage
+            // en entier tronquait 7.5 en 7, et la vue ne le lisait meme pas.
+            'seuilDefaut' => max(0.0, min(10.0, (float) config('rootwarden.cve_min_cvss', 7.0))),
             'libelles'    => $this->libelles(),
             'libellesPlanif' => $role >= 2 ? $this->libellesPlanif() : [],
             'libellesSuivi'  => $this->libellesSuivi(),

@@ -46,6 +46,13 @@ return [
      */
     'fuseau_affichage' => env('DISPLAY_TIMEZONE', 'Europe/Paris'),
 
+    /*
+     * Seuil CVSS propose par defaut dans les formulaires de scan. MEME variable
+     * et MEME defaut que le backend (`backend/config.py`, `CVE_MIN_CVSS`,
+     * 7.0) : c'est un REEL, et 7.5 ne doit pas devenir 7.
+     */
+    'cve_min_cvss' => env('CVE_MIN_CVSS', 7.0),
+
     'totp' => [
         /*
          * Tolerance en nombre de periodes de 30 s, de part et d'autre de
