@@ -2586,6 +2586,7 @@ def _profile_fields(data):
 
 @bp.route('/supervision/profiles', methods=['GET'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-1
 @require_permission('can_manage_supervision')
 def list_profiles():
     """Liste les profils de supervision d'une plateforme."""
@@ -2612,6 +2613,7 @@ def list_profiles():
 
 @bp.route('/supervision/profiles', methods=['POST'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-1
 @require_permission('can_manage_supervision')
 def upsert_profile():
     """Cree ou met a jour un profil (id absent = create)."""
@@ -2653,6 +2655,7 @@ def upsert_profile():
 
 @bp.route('/supervision/profiles/<int:pid>', methods=['DELETE'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-1
 @require_permission('can_manage_supervision')
 def delete_profile(pid):
     """Supprime un profil (cascade sur les assignations machine)."""
@@ -2669,6 +2672,7 @@ def delete_profile(pid):
 
 @bp.route('/supervision/profiles/assignments', methods=['GET'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-1
 @require_permission('can_manage_supervision')
 def profile_assignments():
     """Map machine_id -> profile_id pour une plateforme (une seule requete).

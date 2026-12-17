@@ -92,9 +92,12 @@ class TestExcludeUser:
 class TestTemporaryPermissions:
     """CRUD /admin/temp_permissions."""
 
-    def test_list_temp_permissions(self, client, admin_headers, mock_cursor):
+    # Audit 2026-11-24, FRT-1 : la lecture et la revocation sont passees au
+    # role 3, la garde de la page `permissions` qui les sert. Le refus du role 2
+    # est mesure dans `test_gardes_alignees_sur_les_pages.py`.
+    def test_list_temp_permissions(self, client, superadmin_headers, mock_cursor):
         mock_cursor._results = []
-        resp = client.get('/admin/temp_permissions', headers=admin_headers)
+        resp = client.get('/admin/temp_permissions', headers=superadmin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
         assert data['success'] is True
@@ -124,8 +127,8 @@ class TestTemporaryPermissions:
         })
         assert resp.status_code == 400
 
-    def test_revoke_temp_permission(self, client, admin_headers, mock_db):
-        resp = client.delete('/admin/temp_permissions/1', headers=admin_headers)
+    def test_revoke_temp_permission(self, client, superadmin_headers, mock_db):
+        resp = client.delete('/admin/temp_permissions/1', headers=superadmin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
         assert data['success'] is True

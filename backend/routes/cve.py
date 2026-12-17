@@ -182,6 +182,7 @@ def cve_scan():
 @bp.route('/cve_scan_all', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def cve_scan_all():
     """
@@ -451,6 +452,7 @@ def cve_test_connection():
 @bp.route('/cve_schedules', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_cve_schedules():
     """Liste toutes les planifications de scans CVE."""
@@ -471,6 +473,7 @@ def list_cve_schedules():
 @bp.route('/cron_preview', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 def cron_preview():
     """Previsualise les N prochains declenchements d'une expression cron.
 
@@ -584,6 +587,7 @@ PORTEES = ('tag', 'machines')
 @bp.route('/cve_schedules', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def create_cve_schedule():
     """Cree une planification de scan CVE."""
@@ -653,6 +657,7 @@ def create_cve_schedule():
 @bp.route('/cve_schedules/<int:schedule_id>', methods=['PUT'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def update_cve_schedule(schedule_id):
     """Met a jour une planification existante."""
@@ -722,6 +727,7 @@ def update_cve_schedule(schedule_id):
 @bp.route('/cve_schedules/<int:schedule_id>', methods=['DELETE'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def delete_cve_schedule(schedule_id):
     """Supprime une planification."""
@@ -738,6 +744,7 @@ def delete_cve_schedule(schedule_id):
 @bp.route('/cve_whitelist', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_cve_whitelist():
     """Liste les CVE en whitelist."""
@@ -762,6 +769,7 @@ def list_cve_whitelist():
 @bp.route('/cve_whitelist', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def add_cve_whitelist():
     """Ajoute une CVE en whitelist (faux positif accepte)."""
@@ -814,6 +822,7 @@ def add_cve_whitelist():
 @bp.route('/cve_whitelist/<int:whitelist_id>', methods=['DELETE'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def delete_cve_whitelist(whitelist_id):
     """Supprime une entree de la whitelist CVE."""
@@ -830,6 +839,7 @@ def delete_cve_whitelist(whitelist_id):
 @bp.route('/cve_remediation', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_cve_remediation():
     """Liste les remediations filtrees par statut."""
@@ -865,6 +875,7 @@ def list_cve_remediation():
 @bp.route('/cve_remediation', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def upsert_cve_remediation():
     """Cree ou met a jour une remediation CVE."""
@@ -904,6 +915,7 @@ def upsert_cve_remediation():
 @bp.route('/cve_remediation/stats', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def cve_remediation_stats():
     """Compteurs de remediation par statut."""

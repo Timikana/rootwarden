@@ -16,7 +16,7 @@ import re
 import socket
 from flask import Blueprint, jsonify, request
 
-from routes.helpers import require_api_key, require_role, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, erreur_interne
+from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, erreur_interne
 
 from ssh_utils import ssh_session, validate_machine_id
 from server_checks import parse_os_release
@@ -63,6 +63,7 @@ def list_machines():
 @bp.route('/server_status', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal', 'can_update_linux')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def server_status():
@@ -230,6 +231,7 @@ def last_reboot():
 @bp.route('/reboot_server', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def reboot_server():

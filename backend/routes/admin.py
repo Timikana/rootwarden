@@ -16,7 +16,7 @@ Routes :
 
 from flask import Blueprint, jsonify, request
 
-from routes.helpers import require_api_key, require_role, threaded_route, get_db_connection, erreur_interne
+from routes.helpers import require_api_key, require_role, require_permission, threaded_route, get_db_connection, erreur_interne
 
 bp = Blueprint('admin', __name__)
 
@@ -24,6 +24,7 @@ bp = Blueprint('admin', __name__)
 @bp.route('/admin/backups', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_backups():
     from db_backup import list_backups as _list
@@ -33,6 +34,7 @@ def list_backups():
 @bp.route('/admin/backups', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def create_backup():
     from db_backup import create_backup as _create, cleanup_old_backups
@@ -47,6 +49,7 @@ def create_backup():
 @bp.route('/admin/backups/etat', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def etat_backups():
     """Etat de la sauvegarde automatique : derniere reussie, derniere tentative.
@@ -61,6 +64,7 @@ def etat_backups():
 @bp.route('/admin/backups/verify', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def verify_backup_route():
     """Test de restauration non destructif : verifie integrite + lisibilite."""
@@ -108,6 +112,7 @@ def restore_backup_route():
 @bp.route('/server_lifecycle', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def update_server_lifecycle():
     data = request.get_json(silent=True) or {}
@@ -130,6 +135,7 @@ def update_server_lifecycle():
 @bp.route('/exclude_user', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def exclude_user():
     data = request.get_json(silent=True) or {}
@@ -151,7 +157,7 @@ def exclude_user():
 
 @bp.route('/admin/temp_permissions', methods=['GET'])
 @require_api_key
-@require_role(2)
+@require_role(3)  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_temp_permissions():
     """Liste les permissions temporaires actives (non expirees)."""
@@ -226,7 +232,7 @@ def grant_temp_permission():
 
 @bp.route('/admin/temp_permissions/<int:perm_id>', methods=['DELETE'])
 @require_api_key
-@require_role(2)
+@require_role(3)  # Audit 2026-11-24, FRT-1
 @threaded_route
 def revoke_temp_permission(perm_id):
     """Revoque une permission temporaire."""
@@ -250,7 +256,7 @@ VALID_EVENT_TYPES = (
 
 @bp.route('/admin/notification_prefs', methods=['GET'])
 @require_api_key
-@require_role(2)
+@require_role(3)  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_notification_prefs():
     """Liste les preferences de notification de tous les users actifs."""
@@ -329,6 +335,7 @@ VALID_INVENTORY_STATUS = ('managed', 'excluded', 'unmanaged')
 @bp.route('/admin/user_inventory/classify', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def classify_inventory_user():
     """Classifie un user dans l'inventaire serveur."""
@@ -366,6 +373,7 @@ def classify_inventory_user():
 @bp.route('/admin/user_inventory/classify_bulk', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def classify_inventory_bulk():
     """Classifie tous les pending_review d'une machine en un statut."""

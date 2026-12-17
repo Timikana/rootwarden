@@ -216,8 +216,8 @@ class RoutesBackend
          * aucune borne par machine et que le backend garde deja par
          * `@require_role(2)` seul. Un role 1 n'y a jamais eu acces.
          *
-         *   /ssh-audit/scan-all   require_api_key + require_role(2)
-         *   /cve_scan_all         require_api_key + require_role(2)
+         *   /ssh-audit/scan-all   require_api_key + require_role(2)   (+ can_audit_ssh, FRT-1)
+         *   /cve_scan_all         require_api_key + require_role(2)   (+ can_scan_cve, FRT-1)
          *
          * Ce sont des entrees EXACTES : la comparaison par segment fait que
          * `/cve_scan_all` ne couvre pas `/cve_scan`, verifie.
@@ -277,35 +277,25 @@ class RoutesBackend
          * ⚠⚠ CE QUE CETTE FERMETURE NE FERME PAS — A LIRE AVANT DE LA CROIRE
          *
          * `reserveeAdmin()` est teste par `if ($roleId < 2 && …)`
-         * (`PasserelleController.php:69`) : critere de ROLE, pas de PERMISSION.
+         * (`PasserelleController.php:88`) : critere de ROLE, pas de PERMISSION.
          *
          *     role 1  ->  refus a la PASSERELLE au lieu du backend   gain reel
          *     role 2  ->  PASSE, avant comme apres                   INCHANGE
          *
-         * Or le defaut releve est celui du role 2 : **un compte role 2 DEPOURVU
-         * de `can_audit_ssh` atteint `POST /ssh-audit/schedules` par la
-         * passerelle**, et le backend l'accepte puisqu'il ne garde que le role.
-         * Cette route cree une CRON de scan SSH visant TOUT LE PARC par defaut
-         * — l'objet meme d'E-280.
+         * Le defaut du role 2 — un compte role 2 DEPOURVU de `can_audit_ssh`
+         * qui atteint une route d'audit SSH par une requete forgee — ne se
+         * ferme donc pas ICI, et ces trois entrees ne pretendent pas le faire.
+         * Il est ferme COTE BACKEND, la ou il devait l'etre :
          *
-         * **Ces trois entrees ne corrigent pas cela**, et « fermeture par
-         * l'ABSENCE » non plus : elle empeche la PAGE de composer l'appel, pas
-         * une requete forgee d'atteindre la route, puisque le prefixe
-         * `/ssh-audit/` est en liste blanche. Ce qui le corrigerait est
-         * `@require_permission('can_audit_ssh')` sur les routes backend, en plus
-         * du role — dans `backend/`, hors de ce perimetre, et route a la session
-         * qui le detient.
+         *   `POST /ssh-audit/schedules` (et ses sous-chemins) portaient DEJA
+         *   `@require_permission('can_audit_ssh')` quand ce commentaire disait
+         *   le contraire — il etait perime ;
+         *   `/scan-all`, `/fleet`, `/trends`, `/fix`, `/save-config`,
+         *   `/toggle`, `/restore`, `/reload` la portent depuis l'audit du
+         *   2026-11-24 (FRT-1), mesure par
+         *   `backend/tests/test_gardes_alignees_sur_les_pages.py`.
          *
-         * Ecrit ici parce qu'un correctif qui porte une mesure ET une cloture ne
-         * se rouvre jamais : « les routes fermees » se lirait comme « le trou est
-         * ferme ».
-         *
-         * NON MESURE PAR EXECUTION, et delibere : l'eprouver demanderait un
-         * compte role 2 sans `can_audit_ssh`, or `rw-test-admin` porte la
-         * permission — et modifier les droits d'un compte de test changerait
-         * l'etat qu'on veut mesurer. L'argument est de LECTURE, sur trois faits
-         * releves : le prefixe est en liste blanche, ces entrees manquaient a
-         * `ADMIN_SEULEMENT`, et le backend garde en `role(2)`.
+         * Ces entrees restent ce qu'elles sont : un second rempart, de ROLE.
          */
         '/ssh-audit/fleet',
         '/ssh-audit/schedules',
