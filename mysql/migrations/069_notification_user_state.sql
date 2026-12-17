@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration 068 - etat de lecture et de masquage PAR COMPTE des diffusions
+-- Migration 069 - etat de lecture et de masquage PAR COMPTE des diffusions
 -- ============================================================
 -- Une notification de diffusion (notifications.user_id = 0) est UNE ligne
 -- partagee par tous les administrateurs. Marquer lue ou supprimer agissait sur

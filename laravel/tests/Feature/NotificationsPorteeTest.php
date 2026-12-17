@@ -12,7 +12,7 @@ use Tests\TestCase;
  * Notifications in-app : pagination et etat par compte.
  *
  * Schema pose ici, en memoire (SQLite), a la forme de
- * `mysql/migrations/015_notifications.sql` et `068_notification_user_state.sql`.
+ * `mysql/migrations/015_notifications.sql` et `069_notification_user_state.sql`.
  */
 class NotificationsPorteeTest extends TestCase
 {
