@@ -109,12 +109,6 @@ class SuiviCve
         );
     }
 
-    /** Le statut est-il dans l'ENUM ? */
-    public function statutAccepte(string $statut): bool
-    {
-        return in_array($statut, self::STATUTS, true);
-    }
-
     /** Un humain peut-il le choisir ? */
     public function statutChoisissable(string $statut): bool
     {

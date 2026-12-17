@@ -90,20 +90,6 @@ class Bashrc
         'wget | sh'             => '\\bwget[^|]*\\|\\s*(sudo\\s+)?(ba)?sh\\b',
     ];
 
-    /**
-     * Le gabarit en vigueur, lu EN BASE.
-     *
-     * Repli sur le fichier du backend si la table est vide — c'est ce que fait
-     * `_load_template` cote Python, et la table est amorcee a partir de lui.
-     * Rendre une chaine vide ferait croire a un gabarit vide, ce qui est faux.
-     */
-    public function gabarit(string $nom = 'default'): ?string
-    {
-        $lignes = DB::select('SELECT content FROM bashrc_templates WHERE name = ?', [$nom]);
-
-        return $lignes[0]->content ?? null;
-    }
-
     /** Les machines proposables comme cibles.
      *
      * `criticality` est retenue avec le reste : c'est elle qui permet a l'ecran

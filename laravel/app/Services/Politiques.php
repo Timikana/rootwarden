@@ -120,12 +120,6 @@ class Politiques
         'custom'             => 'inconnu',
     ];
 
-    /** Les prereglages dont l'ecran doit dire qu'ils donnent root. */
-    public static function donneRoot(string $prereglage): bool
-    {
-        return (self::PORTEE[$prereglage] ?? 'inconnu') === 'root';
-    }
-
     /** Les machines proposables — les archivees sont hors du choix. */
     public function machines(): array
     {

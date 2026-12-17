@@ -36,7 +36,7 @@ final class ClesPubliques
      * l'algorithme — c'est la que vivent les options d'`authorized_keys`
      * (`command=`, `from=`, `no-pty`), qui changent le sens de la ligne deployee.
      *
-     * Regle remontee de `Comptes::verifieCleSsh`, qui y delegue : une seule regle.
+     * Regle remontee de l'ancien `Comptes::verifieCleSsh` : une seule regle.
      *
      * @return string|null la cle du message d'erreur, ou null si la forme est bonne
      */

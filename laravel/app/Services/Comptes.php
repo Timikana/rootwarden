@@ -268,22 +268,10 @@ class Comptes
         return implode('', $car);
     }
 
-    /* ═══ Clé SSH — la regle de forme ; l ecrivain est ClesPubliques ════════ */
+    /* ═══ Clé SSH — la regle de forme et l ecrivain sont dans ClesPubliques ═ */
 
-    /**
-     * Valide la FORME d'une cle publique : algorithme dans la liste fermee, corps
-     * en base64, commentaire libre. Refuse tout ce qui precede l'algorithme —
-     * c'est la que vivent les options d'`authorized_keys` (`command=`, `from=`,
-     * `no-pty`), qui changent le sens de la ligne deployee.
-     *
-     * @return string|null la cle du message d'erreur, ou null si la forme est bonne
-     */
-    public function verifieCleSsh(string $cle): ?string
-    {
-        return ClesPubliques::verifieForme($cle);
-    }
-
-    // `definitCleSsh` a disparu : l'unique ecrivain des cles est `ClesPubliques`.
+    // `definitCleSsh` et `verifieCleSsh` ont disparu : la forme se verifie par
+    // `ClesPubliques::verifieForme`, et l'unique ecrivain des cles est `ClesPubliques`.
 
     /**
      * Change l'adresse de courriel d'un compte.
@@ -757,13 +745,6 @@ class Comptes
 
             return ['lisible' => false, 'cles_anciennes' => null];
         }
-    }
-
-    public function porteUnSecondFacteur(int $id): bool
-    {
-        $secret = DB::table('users')->where('id', $id)->value('totp_secret');
-
-        return $secret !== null && $secret !== '';
     }
 
     /* ═══ Suppression et anonymisation — sous-lot D4 ═══════════════════════ */
