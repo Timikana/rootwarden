@@ -16,7 +16,7 @@ Ce n'est pas une préférence, c'est une mesure.
 | portail legacy (8443), portail porté (8444), backend Python | **1 chacun** |
 | comptes de test | **3** (`rw-test-user` rôle 1, `rw-test-admin` rôle 2, `rw-test-super` rôle 3) |
 | machine mutable du banc | **1** (`Test-Server-Debian`, id 2) |
-| machine de production, jamais jointe | `srv-zabbix`, id 1 |
+| machine de production, jamais jointe | `srv-prod`, id 1 |
 
 **Et le garde anti-rejeu TOTP est PAR COMPTE et EN BASE.** Deux sessions qui ouvrent une session avec
 `rw-test-super` dans la même fenêtre de 30 s se sabotent — et l'échec ressemble à un compte verrouillé,
@@ -164,7 +164,7 @@ Une session dit **toujours** sur quel identifiant elle travaille.
 |---|---|
 | `git push`, `git merge` | jamais sans son mot explicite |
 | réécrire l'historique (`--amend`, `rebase`) | jamais tant qu'une autre session peut travailler |
-| joindre `srv-zabbix` (id 1) | production |
+| joindre `srv-prod` (id 1) | production |
 | lancer `tests/e2e/go-ssh-audit-scanall.mjs` | **joint la production** |
 | déclencher un scan CVE qui aboutit | **envoie un vrai courriel** (S7b) |
 | déclencher `POST /groups/<id>/run` | scan réel sur **toutes** les machines du groupe, courriel compris |

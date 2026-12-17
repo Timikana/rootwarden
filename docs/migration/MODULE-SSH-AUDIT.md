@@ -162,7 +162,7 @@ SELECT id, name, ip FROM machines
 `sshd_config` et la version.
 
 **État mesuré du parc** : trois machines, **toutes `lifecycle_status = 'active'`**. La requête rend
-donc **1, 2, 3** — dont **`srv-zabbix` (id 1, PRODUCTION)**. Et `srv-zabbix` porte
+donc **1, 2, 3** — dont **`srv-prod` (id 1, PRODUCTION)**. Et `srv-prod` porte
 `platform_key_deployed = 1` **et** `service_account_deployed = 1` : **la session aboutirait.**
 
 > **L'interdit tient donc à la construction de la route, pas à une imprudence de la suite.**
@@ -170,12 +170,12 @@ donc **1, 2, 3** — dont **`srv-zabbix` (id 1, PRODUCTION)**. Et `srv-zabbix` p
 > ne peut le borner** — il n'y a pas de paramètre à restreindre.
 >
 > C'est exactement la forme de `/regenerate_platform_key` : un geste **global**, sans identifiant, que
-> l'on ne peut pas viser ailleurs. La seule façon d'en sortir `srv-zabbix` serait de la passer à
+> l'on ne peut pas viser ailleurs. La seule façon d'en sortir `srv-prod` serait de la passer à
 > `lifecycle_status = 'archived'` — **une modification de l'état d'une machine de production**, donc
 > pire que le problème.
 
 **Ce que le geste fait est une LECTURE** — il ne modifie pas `sshd_config`. Ce n'est pas ce qui le rend
-interdit : c'est la règle permanente *« `srv-zabbix` : jamais jointe »*, et elle ne distingue pas
+interdit : c'est la règle permanente *« `srv-prod` : jamais jointe »*, et elle ne distingue pas
 lecture et écriture.
 
 **Deux notes pour la session 7** :

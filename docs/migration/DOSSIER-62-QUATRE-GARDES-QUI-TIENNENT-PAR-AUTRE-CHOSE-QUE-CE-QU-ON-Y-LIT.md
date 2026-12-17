@@ -315,7 +315,7 @@ trois fichiers). Coût faible, gain : une exemption qui cesse de se recopier.
 
 **③ Durcir `_commande_desinstallation`** — `shlex.quote` sur les paquets, citer
 les services. Non urgent, et il touche l'installation d'agents : donc après un
-redémarrage, éprouvé sur la machine 3 (OpenCVE-Test-OnPrem, 192.168.0.2).
+redémarrage, éprouvé sur la machine 3 (srv-test-3, 192.0.2.2).
 
 **④ Poser `--` avant le nom dans `userdel`** (`routes/ssh.py:2881`). Deux
 caractères, garde par construction, et la parade existe déjà trois lignes plus

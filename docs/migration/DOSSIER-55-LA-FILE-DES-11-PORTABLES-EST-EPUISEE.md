@@ -155,7 +155,7 @@ archivage.
 **Mesure au réseau, avec son témoin :**
 
 ```
-GET https://192.168.0.245:8443/connexion   ->  200, 3838 octets
+GET https://192.0.2.245:8443/connexion   ->  200, 3838 octets
 liens vers :8446 (le port du legacy)       ->  0
 TEMOIN : liens absolus rendus par la page  ->  3
 ```

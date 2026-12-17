@@ -282,7 +282,7 @@ signifier que je comptais autre chose que lui.*
 
 `:843` présente `www/security/health_check.php` comme un *« dashboard diagnostic
 des 11 routes backend »*. C'est le fichier que les consignes interdisent
-d'ouvrir — il écrit sur `srv-zabbix`, la **production**, au chargement.
+d'ouvrir — il écrit sur `srv-prod`, la **production**, au chargement.
 
 **Il n'y a pas de danger vivant, et pour trois raisons cumulées :**
 

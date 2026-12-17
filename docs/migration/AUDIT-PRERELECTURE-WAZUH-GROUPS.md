@@ -24,7 +24,7 @@ utile que de la rouvrir : la sonde précédente s'était trompée du côté qui 
 ### La conséquence compte plus que la classification
 
 **Rien ne confine un rôle 2 à un sous-ensemble de machines sur ces 24 routes.** Un compte de rôle 2
-porteur de `can_manage_wazuh` atteint **toutes** les machines du parc, `srv-zabbix` comprise. Ce
+porteur de `can_manage_wazuh` atteint **toutes** les machines du parc, `srv-prod` comprise. Ce
 n'est **pas un défaut** — c'est la sémantique du rôle 2 dans tout ce dépôt, et elle est cohérente.
 
 **Mais le portage ne doit pas présenter ces écrans comme bornés par machine.** Un `<select>` filtré
@@ -282,7 +282,7 @@ Ici elle est appliquée à un niveau et pas à l'autre : c'est la définition de
 | rôle 2 **sans** `can_audit_ssh` | **refusé** | **admis** |
 
 **La seconde ligne est le trou** : un compte de rôle 2 qui ne peut pas ouvrir la page peut lancer,
-par la passerelle, **un scan SSH sur toute la flotte** — `srv-zabbix` comprise. La route est en liste
+par la passerelle, **un scan SSH sur toute la flotte** — `srv-prod` comprise. La route est en liste
 blanche, et `ADMIN_SEULEMENT` n'y changerait rien puisqu'elle exige le rôle ≥ 2.
 
 **Occupation NON MESURÉE** — la contrainte de lecture pure l'interdit (le LOT tourne). La requête qui

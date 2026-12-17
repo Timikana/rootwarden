@@ -123,7 +123,7 @@ demandé de **finir**. Il restait à choisir entre borner et reproduire.
 ### Ce que ça coûte, mesuré et non estimé
 
     id  compte                machines au perimetre
-     2  opsuser                 1  (srv-zabbix)
+     2  opsuser                 1  (srv-prod)
      3,4,5,10,12  e2e_test_*    0
     14  rw-test-user            0
 
@@ -216,7 +216,7 @@ fais-le. »*
 |---|---|---|---|---|
 | 15 | `rw-test-admin` | 2 | compte d'épreuve, **13 suites en dépendent** | **rien**, et voir l'encadré |
 | 77 | `NOM Prénom` | 2 | compte réel, **aucune ligne dans `permissions`** | **rien** — il ne perd rien, il n'a rien |
-| 2 | `opsuser` | 1 | compte réel, aucune permission, seule machine `srv-zabbix`, **sans second facteur** | **rien** |
+| 2 | `opsuser` | 1 | compte réel, aucune permission, seule machine `srv-prod`, **sans second facteur** | **rien** |
 | 3, 4, 5, 10, 12 | `e2e_test_*` | 1 | résidus d'épreuve, sans second facteur | **rien** |
 | 14 | `rw-test-user` | 1 | **D-5, ne pas toucher** — zéro permission **est** la fixture | **rien** |
 
@@ -596,7 +596,7 @@ que `go-ssh-audit-scanall.mjs`.
 > ensemble ou aucune.
 
 **Et une chose que la session 4 a vérifiée et que je n'avais pas demandée** : bornée à `(2,3)`, la
-requête rend les deux machines de développement et **jamais `srv-zabbix`**. *La borne ne se contente pas
+requête rend les deux machines de développement et **jamais `srv-prod`**. *La borne ne se contente pas
 d'exister : on a mesuré ce qu'elle laisse passer.*
 
 ---
@@ -2414,7 +2414,7 @@ vue.*
 pendant que **sa propre tuile CVE affiche 103 — sur SA machine.** *Deux nombres contradictoires sur un
 seul écran, et le silence du côté qui rassure.* C'est E-235c par l'autre bout.
 
-**Et c'est vérifiable** : `opsuser` a **une** machine, `srv-zabbix`, et **l'unique ligne de `cve_scans` de
+**Et c'est vérifiable** : `opsuser` a **une** machine, `srv-prod`, et **l'unique ligne de `cve_scans` de
 l'installation est sur cette machine.** Son indicateur borné montre donc bien un fait qui le concerne.
 
 > **⚠ Mais sa clause « et alors qu'il a `can_scan_cve` » est FAUSSE.** Mesuré : `opsuser` n'a **aucune
@@ -3449,13 +3449,13 @@ de clés, K4 — n'y figurait pas.**
 
     20:43:07  ===== Demarrage de la configuration des serveurs =====
     20:43:07  Machines transmises pour configuration : ['1', '2']
-    20:43:07  Verification des mots de passe pour la machine: srv-zabbix (ID: 1)
-    20:43:07  ERROR - Probleme de dechiffrement pour srv-zabbix
+    20:43:07  Verification des mots de passe pour la machine: srv-prod (ID: 1)
+    20:43:07  ERROR - Probleme de dechiffrement pour srv-prod
     20:43:07  ERROR - Erreur critique : Echec du dechiffrement: Aucune methode n'a fonctionne
     [RootWarden] ECHEC : code 1. Les gestes deja emis n'ont PAS ete annules.
 
 > **`POST /deploy` a été invoqué le 27 août à 22:43 CEST avec `machines = ['1', '2']`. La machine 1 est
-> `srv-zabbix` — la production, celle que la consigne permanente du chantier interdit de joindre.**
+> `srv-prod` — la production, celle que la consigne permanente du chantier interdit de joindre.**
 
 ### Ce qui a empêché les dégâts, et ce n'est aucune de nos protections
 
@@ -3563,7 +3563,7 @@ parce qu'on m'y a poussée.
 
 ### Ce que la correction NE touche pas
 
-**Le déploiement du 27/08 est intact** : `machines = ['1','2']`, `srv-zabbix` en tête, échec au
+**Le déploiement du 27/08 est intact** : `machines = ['1','2']`, `srv-prod` en tête, échec au
 déchiffrement avant toute session SSH, `code 1`. **Seule son heure change.**
 
 **Et le constat qui compte n'a pas bougé d'un mot** : *`deployment.log` ne consigne ni appelant, ni
@@ -3576,9 +3576,9 @@ un déploiement sur la production ». C'est le constat, pas la limite de l'enqu�
 déchiffrement. »* **Vrai du 27/08. Faux aujourd'hui.**
 
     Encryption().test_decryption()  — la methode de diagnostic du depot lui-meme
-    machine 1  srv-zabbix           password + root_password   DECHIFFRABLE
+    machine 1  srv-prod           password + root_password   DECHIFFRABLE
     machine 2  Test-Server-Debian   password + root_password   DECHIFFRABLE
-    machine 3  OpenCVE-Test-OnPrem  password + root_password   DECHIFFRABLE
+    machine 3  srv-test-3  password + root_password   DECHIFFRABLE
 
 > **Les six secrets se déchiffrent avec la clé actuelle.** *Un `POST /deploy` lancé aujourd'hui
 > franchirait la phase où celui du 27 août s'est arrêté, et passerait aux sessions SSH.*
@@ -3598,7 +3598,7 @@ corrigé ce matin, devient la **seule** chose entre une invocation et une sessio
     id 2  Test-Server-Debian  10.10.10.10  DEV   sa=0  pk=0   port 22 OUVERT
           banniere : SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u10
           compte `testuser`, mot de passe en base, dechiffrable
-    id 1  srv-zabbix          192.168.0.244 PROD  sa=1  pk=1   <- INTERDITE
+    id 1  srv-prod          192.0.2.244 PROD  sa=1  pk=1   <- INTERDITE
 
 **La machine 2 n'a ni compte de service, ni clé de plateforme déployée.** *Un déploiement dessus n'a rien
 à révoquer* — **c'est la seule cible du parc où le geste le plus dangereux du produit ne détruit rien.**
@@ -3610,7 +3610,7 @@ corrigé ce matin, devient la **seule** chose entre une invocation et une sessio
 
 ### ⚠ Révision de l'arbitrage ci-dessus — la machine 3 est une meilleure cible que la 2
 
-**Corrigé par l'exploitant le 2026-09-02** : j'avais classé `OpenCVE-Test-OnPrem` (id 3, `192.168.0.2`)
+**Corrigé par l'exploitant le 2026-09-02** : j'avais classé `srv-test-3` (id 3, `192.0.2.2`)
 comme *« ton vrai OpenCVE, un service dont le produit dépend — pas une cible pour un geste
 destructeur »*. **Faux.** *C'est un serveur de test dédié, qui ne sert qu'à ça.*
 
@@ -3623,9 +3623,9 @@ destructeur »*. **Faux.** *C'est un serveur de test dédié, qui ne sert qu'à 
 
 | cible | pour un test de déploiement |
 |---|---|
-| **id 3** `192.168.0.2` — Debian 13, OpenSSH 10.0, `sa=0` `pk=0` | **la meilleure.** *Machine RÉELLE* : vrai `sshd`, vrais `sudoers`, vrais comptes système |
+| **id 3** `192.0.2.2` — Debian 13, OpenSSH 10.0, `sa=0` `pk=0` | **la meilleure.** *Machine RÉELLE* : vrai `sshd`, vrais `sudoers`, vrais comptes système |
 | id 2 `10.10.10.10` — conteneur, `sa=0` `pk=0` | acceptable, et **jetable** — mais elle ne reproduit pas les pièges d'un hôte réel |
-| id 1 `srv-zabbix` `192.168.0.244` PROD | **jamais** |
+| id 1 `srv-prod` `192.0.2.244` PROD | **jamais** |
 
 **Pourquoi la 3 vaut mieux que la 2, et c'est le fond de la révision** : *les deux défauts que ce dépôt a
 payés sur le déploiement sont des propriétés d'un hôte réel* — `AllowUsers` dans `sshd_config` qui bloque
@@ -4079,8 +4079,8 @@ comparer — `grep -rln "conditions d'utilisation" legacy/` rend **zéro**.
 un ÉTAT, pas comme un vide.*
 
     AGENT                 ID   STATUT        VERSION  GROUPE  ENV
-    srv-zabbix            —    aucun agent   —        —       PROD
-    OpenCVE-Test-OnPrem   —    aucun agent   —        —       DEV
+    srv-prod            —    aucun agent   —        —       PROD
+    srv-test-3   —    aucun agent   —        —       DEV
     Test-Server-Debian    —    aucun agent   —        —       DEV
 
 **Les trois machines sont listées avec « aucun agent ».** *`wazuh_agents` porte zéro ligne, et la page ne
@@ -4381,7 +4381,7 @@ une réécriture, la première non.*
 ### Et son refus de poser la fixture DYNAMIQUE est le bon
 
 > *Poser un groupe dont les filtres sont rejetés ferait exister, même trente secondes, **un objet
-> cliquable dont un scan viserait `srv-zabbix`**.*
+> cliquable dont un scan viserait `srv-prod`**.*
 
 **Le groupe VIDE couvre la branche fail-closed sans ce risque.** *Et elle NOMME ce qui reste non couvert
 au lieu de le taire.*
@@ -6984,7 +6984,7 @@ planification de prendre le parc entier. Ça ajoute un poids réel au `DOSSIER-1
     ssh_audit.py:790   target_type = (data.get('target_type') or 'all')
     ssh_audit.py:798   `all` est la SEULE portee qui n'exige aucun target_value
     -> creer une planification SANS portee explicite arme un relevé SSH
-       sur TOUT LE PARC, `srv-zabbix` (PROD, id 1) comprise
+       sur TOUT LE PARC, `srv-prod` (PROD, id 1) comprise
 
 **Décision : la vue portée offre une LISTE FERMÉE de trois portées — `tag`, `environment`, `machines` — et
 jamais `'all'`.** *Le backend continue de l'accepter, pour les planifications créées avant le portage ; la
@@ -7057,7 +7057,7 @@ renverse la décision que je venais de rendre.**
     ssh_audit_schedules            0 ligne
     cve_scan_schedules             0 ligne
     TEMOIN machines_total          3
-    TEMOIN machines non archivees  3     <- dont `srv-zabbix`, id 1, PROD
+    TEMOIN machines non archivees  3     <- dont `srv-prod`, id 1, PROD
 
 **Mon argument de compatibilité — « le backend continue d'accepter `'all'` pour les planifications créées
 avant le portage » — n'a RIEN à préserver.** *Il n'existe aucune planification, sur aucune des deux
@@ -7256,7 +7256,7 @@ propre.*
 
 ✅ **Décision : le portage ne doit pas offrir l'installation sur le parc sans offrir celle sur une
 machine.** *Le rapport utilité/exposition est mauvais dans les deux sens — installer un paquet et un
-service sur les trois machines, `srv-zabbix` (PROD) comprise, pour un besoin qui vise une machine.*
+service sur les trois machines, `srv-prod` (PROD) comprise, pour un besoin qui vise une machine.*
 
 **⛔ MAIS je ne fais RIEN retirer avant une mesure : l'installation parc est-elle ATTEIGNABLE depuis la
 page portée, ou seulement PRÉSENTE dans le code ?** *Le fichier qui liste un chemin n'est pas celui qui
@@ -7294,7 +7294,7 @@ condition que ni l'une ni l'autre n'avait regardée, et elle change l'ordre des 
                        `all` / champ blanc / liste illisible -> LES 3 MACHINES
 
 > **Créer une planification de scan CVE sans portée explicite, PAR LE PORTAGE, arme un scan sur les trois
-> machines — `srv-zabbix` (PROD) comprise. Le défaut n'est pas au backend : il est aussi dans le portage,
+> machines — `srv-prod` (PROD) comprise. Le défaut n'est pas au backend : il est aussi dans le portage,
 > et c'est son propre défaut par défaut.**
 
 **⛔ ET LE PIÈGE QUE J'AI ATTRAPÉ JUSTE À TEMPS : poser le refus au backend SEUL casserait la
@@ -8156,7 +8156,7 @@ n'avait aucun soupçon.*
 > module : le backend est plus permissif que les deux pages qu'il sert.**
 
 **Et par le forgeur de requêtes du menu (`DOSSIER-21`), un compte de rôle 1 SANS `can_audit_ssh` peut lire
-le `sshd_config` de ses machines assignées — dont `srv-zabbix`.** *`PermitRootLogin`, `AllowUsers`, les
+le `sshd_config` de ses machines assignées — dont `srv-prod`.** *`PermitRootLogin`, `AllowUsers`, les
 ports, les méthodes d'authentification : la carte du serveur de production.*
 
 **✅ `@require_permission('can_audit_ssh')` — miroir exact des deux pages, et non `@require_role(2)` qui
@@ -8261,7 +8261,7 @@ module produisent exactement cette lecture.*
 > rôle 2 qui ne porte pas `can_audit_ssh`.**
 
 **Je l'accepte, et je le dis** : *`health_check.php` est la page que toutes mes consignes interdisent
-d'ouvrir — elle ÉCRIT sur `srv-zabbix` en production AU CHARGEMENT.* **Dégrader une de ses sondes est une
+d'ouvrir — elle ÉCRIT sur `srv-prod` en production AU CHARGEMENT.* **Dégrader une de ses sondes est une
 réduction d'une capacité non désirée, pas une régression. Mais ça doit être écrit, sinon quelqu'un le
 débogue.**
 
@@ -8531,7 +8531,7 @@ une porte d'authentification.*
                     Correctif d'UNE ligne, qui exige un second regard.
                     ⚠ ORDRE CONTRAINT : si l'on veut savoir quelque chose des
                     389 lignes du 12-15 aout, il faut chercher AVANT de sceller.
-    🔴 DOSSIER-21   un compte role 1 (id=2) assigne a `srv-zabbix` peut lancer
+    🔴 DOSSIER-21   un compte role 1 (id=2) assigne a `srv-prod` peut lancer
                     `apt full-upgrade` en PROD par le forgeur du menu.
                     Le correctif backend est POSE ; l'assignation du compte
                     est une donnee de production, donc votre decision.
@@ -9147,7 +9147,7 @@ ici c'est l'inverse exact, des documents qui n'énumèrent que les réussites.*
     🔴 DOSSIER-25   le bouton « Sceller », irreversible, 462 paires
     🔴 DOSSIER-28   `is-ancestor origin/main HEAD` = FAUX, et le bump du
                     jalon precede la poussee
-    🔴 DOSSIER-21   le compte role1 id=2 assigne a `srv-zabbix`
+    🔴 DOSSIER-21   le compte role1 id=2 assigne a `srv-prod`
     📌 DOSSIER-24   le SMTP — canal de PREMIERE delivrance
     📌 DOSSIER-27   `/wazuh/group` : ne pas le porter tel quel
     📌 les deux fusions · le redemarrage · les gestes destructeurs
@@ -12641,11 +12641,11 @@ moitié écrivante d'un couple, et la moitié appelante est restée servie.*
 
 ## E-457
 
-### ⛔ UNE SUITE HORS LOT POSTE UN DÉPLOIEMENT SUDO SUR `srv-zabbix`
+### ⛔ UNE SUITE HORS LOT POSTE UN DÉPLOIEMENT SUDO SUR `srv-prod`
 
     tests/e2e/go-policies.mjs:131   POST /api_proxy.php/policy/sudo/deploy
                                     { machine_id: 1, preset: 'apt_only' }
-    machines id=1                   srv-zabbix   192.168.0.244   ⛔ PRODUCTION
+    machines id=1                   srv-prod   192.0.2.244   ⛔ PRODUCTION
     enrolement                      dans AUCUN des deux tableaux du runner
 
 **Les DEUX propriétés de `go-ssh-audit-schedules`, à nouveau** : *un geste destructeur visant la
@@ -12732,7 +12732,7 @@ question ne l'a pas touchée, et c'était le bon réflexe.**
     ce que le step-up garde (api_proxy.php:56-58)   /policy/{sudo,sftp}/{deploy,remove}
     ce que go-policies.mjs:131 POSTe                /policy/sudo/deploy   -> MATCH
 
-> **Le POST vers `srv-zabbix` n'est refusé aujourd'hui QUE parce que le vérificateur de step-up
+> **Le POST vers `srv-prod` n'est refusé aujourd'hui QUE parce que le vérificateur de step-up
 > est archivé.** *Restaurer le vérificateur — l'une des deux issues que j'avais posées — aurait
 > RÉ-ARMÉ un déploiement sudo sur la production, depuis une suite qu'aucun lot ne joue.*
 
@@ -14849,7 +14849,7 @@ HTTPS_PORT  = 8446                          <- LE LEGACY
    entrees DISTINCTES : 1
 
 le PORTAGE  https://localhost:8443        autorise ? NON
-le PORTAGE  https://192.168.0.245:8443    autorise ? NON
+le PORTAGE  https://192.0.2.245:8443    autorise ? NON
 le LEGACY   https://localhost:8446        autorise ? OUI
 ```
 
@@ -15551,7 +15551,7 @@ a179fa04  fix(config) APP_URL n'etait declaree nulle part
 51bd36c4  feat(extinction) la sequence, armee de ses propres refus
 ```
 
-**Le correctif le plus important de la nuit — une suite qui déployait sur `srv-zabbix` — est
+**Le correctif le plus important de la nuit — une suite qui déployait sur `srv-prod` — est
 compté du côté de la documentation.** *Il vit dans `tests/`.*
 
 ### ⚖ CE QUE JE PROPOSE, ET C'EST UN CHANGEMENT DE CRITÈRE

@@ -358,7 +358,7 @@ précédent, la clé primaire étant `(machine_id, platform)`. Ce serait concevo
 ## 7 nonies. V6 porté — la détection de version, premier SSH du module (2026-08-22)
 
 Suite `go-page-supervision-version` : base rouge **8 PASS / 5 FAIL**, puis **14 PASS** sur le portage et
-**12** sur le legacy. Détail en `PARITE.md` E-78. Cible : Test-Server-Debian (id 2, DEV). `srv-zabbix`
+**12** sur le legacy. Détail en `PARITE.md` E-78. Cible : Test-Server-Debian (id 2, DEV). `srv-prod`
 n'est jamais jointe.
 
 **La commande distante a été lue mot pour mot avant le moindre clic** : `command -v … -V | head -1 ||
@@ -373,7 +373,7 @@ routes de profils ; et la détection écrit **`supervision_agents` seulement** �
 
 **Aucun appel dangereux ne part** — mesuré : sur le legacy le bouton partage sa barre avec « Déployer »,
 « Reconfigurer » et « Désinstaller ». Le portage donne à chaque ligne son bouton et **aucune case à
-cocher** : « tout cocher » embarquerait srv-zabbix, en PRODUCTION.
+cocher** : « tout cocher » embarquerait srv-prod, en PRODUCTION.
 
 **Un message éphémère ne se lit pas après coup** : `toast()` dure 4 s, la session SSH 9. Un
 `MutationObserver` installé avant le clic mesure « le verdict a été énoncé ». Côté portage, le verdict
@@ -419,7 +419,7 @@ qui modifient la machine).
 
 ## 7 undecies. V8 mesuré, non porté — le relevé de parc est une décision, pas un portage (2026-08-22)
 
-**Aucune ligne de portage n'a été écrite**, et c'est le résultat. `scanAllAgents` joint `srv-zabbix`
+**Aucune ligne de portage n'a été écrite**, et c'est le résultat. `scanAllAgents` joint `srv-prod`
 (id 1, PRODUCTION) par construction : la mesure s'est donc faite **par lecture du code et observation du
 réseau**, sans jamais cliquer le bouton. Détail en `PARITE.md` E-80 et E-81.
 
@@ -474,7 +474,7 @@ l'échec `publickey` visible avant le mot de passe n'est pas un drapeau de compt
 `service_account_deployed = 0` pour cette machine, la base dit vrai.
 
 **LE COÛT S'ÉNONCE AVANT LE GESTE, ET LA PRODUCTION EST NOMMÉE.** Le bouton ouvre un panneau de décision
-rendu par le serveur : trois nombres, puis `Machines de PRODUCTION concernées : srv-zabbix.` Nommer plutôt
+rendu par le serveur : trois nombres, puis `Machines de PRODUCTION concernées : srv-prod.` Nommer plutôt
 que compter est le point. **Le corps de la requête est vide** : la portée vient du serveur, jamais d'une
 liste lue dans le tableau — le défaut même du legacy, dont la liste ne correspond plus à l'écran dès qu'on
 filtre.
@@ -722,7 +722,7 @@ désinstallation avait effacée. L'inventaire finit juste parce que la vérifica
 se voit qu'en base.
 
 **NOMMER LA PRODUCTION**, vu à l'image : le panneau nommait la machine sans dire qu'elle était en
-production. Mesuré dans les deux sens — caché sur DEV, nommant `srv-zabbix` sinon — et ouvrir ce panneau
+production. Mesuré dans les deux sens — caché sur DEV, nommant `srv-prod` sinon — et ouvrir ce panneau
 n'émet rien.
 
 **DEUX DÉFAUTS DE MA SUITE** : elle assertait la chaîne brute du faux binaire alors que la route extrait

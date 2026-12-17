@@ -83,9 +83,9 @@ Seules les deux dernières allument un PTY, et un PTY **fait écho** de ce qu'on
 
 | Machine | `service_account_deployed` | Branche |
 |---|---:|---|
-| `srv-zabbix` (production) | 1 | compte de service — **aucun mot de passe envoyé** |
+| `srv-prod` (production) | 1 | compte de service — **aucun mot de passe envoyé** |
 | `Test-Server-Debian` | 0 | mot de passe + PTY |
-| `OpenCVE-Test-OnPrem` | 0 | mot de passe + PTY |
+| `srv-test-3` | 0 | mot de passe + PTY |
 
 **Correction de ce qui avait été signalé** : la fuite n'atteint pas « les serveurs réels » sans
 distinction. Elle concerne les machines dont le **compte de service n'est pas déployé**. Là où

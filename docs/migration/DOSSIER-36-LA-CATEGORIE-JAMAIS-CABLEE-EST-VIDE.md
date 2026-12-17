@@ -107,7 +107,7 @@ offert.** *Les deux portent la même garde — `require_api_key`, `require_role(
    la page. *Il manque le geste, pas la vue.*
 2. ⛔ **Aucune suite ne doit EXERCER l'écriture contre une machine.** *Le geste
    modifie un `authorized_keys` distant.* **Si un banc doit le toucher, c'est la
-   machine 3 (`192.168.0.2`), et sur le mot de l'exploitant — pas avant.**
+   machine 3 (`192.0.2.2`), et sur le mot de l'exploitant — pas avant.**
 
 ### ⚠ TROISIÈME CORRECTION — un QUATRIÈME paramètre, et c'est une escalade
 
@@ -321,7 +321,7 @@ de tri, un portage décidé, un câblage refusé.*
 
 **Le seul geste qui demande votre mot reste celui qui l'a toujours demandé :**
 si `/server_user_remove_key` doit être ÉPROUVÉ contre une machine, c'est la 3
-(`192.168.0.2`) et sur votre parole. **Le porter ne le demande pas ; l'exercer,
+(`192.0.2.2`) et sur votre parole. **Le porter ne le demande pas ; l'exercer,
 si.**
 
 

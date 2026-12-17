@@ -59,7 +59,7 @@ from flask import Flask
 
 # ── Le parc factice ──────────────────────────────────────────────────────────
 #
-# Aucune machine reelle n'est nommee. `srv-zabbix` (id 1) est la production et
+# Aucune machine reelle n'est nommee. `srv-prod` (id 1) est la production et
 # n'a rien a faire dans un test, meme mocke : une ligne de fixture qui la nomme
 # finit par etre recopiee dans un test qui, lui, joindrait quelque chose.
 

@@ -58,7 +58,7 @@ fichiers sont postérieurs. **Ils ne protègent rien tant que le `DOSSIER-01` n'
     ssh.py:808   >  /home/<sa>/.ssh/authorized_keys     compte de service ECRASE
 
 **Étendre le geste aux trois rendrait RootWarden incapable de joindre la machine autrement que par mot de
-passe.** Et le parc mesuré rend ce coût concret : `srv-zabbix` porte
+passe.** Et le parc mesuré rend ce coût concret : `srv-prod` porte
 `service_account_deployed = 1`, `platform_key_deployed = 1`, et ses deux mots de passe **ont été
 ressaisis par l'exploitant**. Sur une machine où ils ne l'auraient pas été, une révocation étendue serait
 **un verrouillage définitif** — la classe E-201 / E-202, atteinte par le bouton censé protéger.

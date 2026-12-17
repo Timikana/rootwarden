@@ -612,7 +612,7 @@ SELECT uma.user_id, m.name, m.environment FROM user_machine_access uma
 
 | compte | rôle | actif | second facteur | machines détenues |
 |---|---|---|---|---|
-| **`opsuser`** (2) | 1 | **oui** | **NON** | **`srv-zabbix` — PRODUCTION** |
+| **`opsuser`** (2) | 1 | **oui** | **NON** | **`srv-prod` — PRODUCTION** |
 | `e2e_test_*` ×5 (3, 4, 5, 10, 12) | 1 | oui | non | **aucune** |
 | `rw-test-user` (14) | 1 | oui | oui | aucune |
 

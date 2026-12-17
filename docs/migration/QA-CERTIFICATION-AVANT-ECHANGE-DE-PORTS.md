@@ -23,9 +23,9 @@ la clé est `url_legacy`. *Un zéro produit par mon propre motif, et du côté q
 
 ### ⛔ MAIS LA VALEUR VIT DANS DEUX FICHIERS, ET C'EST LE MOINS ATTENDU QUI SERT
 
-    /var/www/html/.env         LEGACY_URL=https://192.168.0.245:8443   <- CELUI QUI SERT
+    /var/www/html/.env         LEGACY_URL=https://192.0.2.245:8443   <- CELUI QUI SERT
     environnement du PID 1     <absente>
-    srv-docker.env:87          LEGACY_URL=https://192.168.0.245:8443   <- n'atteint PAS le service
+    srv-docker.env:87          LEGACY_URL=https://192.0.2.245:8443   <- n'atteint PAS le service
 
 `srv-docker.env` n'est pas suivi par git (config locale) et son injection par `env_file:` se
 fait **au démarrage du conteneur** : la ligne n'a pas atteint celui qui tourne depuis 11 h.

@@ -5,7 +5,7 @@ production.
 QA-012. `POST /wazuh/install_all` ne prend aujourd'hui **aucun** identifiant de
 machine : il selectionne tous les serveurs sans agent et installe un paquet sur
 chacun. Le tri les ordonne par criticite —
-`ORDER BY … CASE WHEN criticality = 'CRITIQUE'` — donc **`srv-zabbix`, la
+`ORDER BY … CASE WHEN criticality = 'CRITIQUE'` — donc **`srv-prod`, la
 production, passe en tete**.
 
 ┌─ POURQUOI CE FICHIER EXISTE AVANT LE CORRECTIF ─────────────────────────────┐

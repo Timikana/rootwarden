@@ -130,7 +130,7 @@ où il ne mord pas. Son absence ici ne change **rien** : un rôle 2 qui atteint 
 façon viser toutes les machines.
 
 Ce qui reste vrai, et qui est une **décision de conception** et non un défaut : un rôle 2 porteur de
-`can_admin_portal` peut lancer une action de masse sur **la totalité du parc**, `srv-zabbix` comprise,
+`can_admin_portal` peut lancer une action de masse sur **la totalité du parc**, `srv-prod` comprise,
 sans qu'aucune table d'accès par machine n'intervienne. C'est cohérent avec le reste du portail, mais
 c'est à dire dans la page qu'on portera.
 
@@ -217,15 +217,15 @@ distingue en rien de celui d'un groupe voulu.
 
 | id | nom | environment | criticality | network_type | lifecycle |
 |---|---|---|---|---|---|
-| 1 | `srv-zabbix` | PROD | CRITIQUE | INTERNE | active |
+| 1 | `srv-prod` | PROD | CRITIQUE | INTERNE | active |
 | 2 | `Test-Server-Debian` | DEV | NON CRITIQUE | INTERNE | active |
-| 3 | `OpenCVE-Test-OnPrem` | DEV | NON CRITIQUE | INTERNE | active |
+| 3 | `srv-test-3` | DEV | NON CRITIQUE | INTERNE | active |
 
 Chaque règle possible, résolue par la requête qu'emploie `_resolve_dynamic` :
 
 | règle | machines résolues |
 |---|---|
-| **aucun filtre (`1=1`)** | **1, 2, 3** — `srv-zabbix` comprise |
+| **aucun filtre (`1=1`)** | **1, 2, 3** — `srv-prod` comprise |
 | `environment = DEV` | 2, 3 |
 | `criticality = NON CRITIQUE` | 2, 3 |
 | `DEV` **et** `NON CRITIQUE` | 2, 3 |
@@ -334,7 +334,7 @@ de `backend/routes/cve.py:22-111`, qui pour chaque machine :
 (`backend/mail_utils.py:221-224`) : **aucune de ces sorties n'est prise ici.**
 
 Et le volume n'est pas hypothétique. Un seul scan CVE a jamais tourné dans cette installation —
-`SELECT * FROM cve_scans` rend **une** ligne : machine **1** (`srv-zabbix`, production), le
+`SELECT * FROM cve_scans` rend **une** ligne : machine **1** (`srv-prod`, production), le
 2026-07-25, **684 paquets, 1458 CVE dont 103 critiques**, toutes au-dessus de 7.0. Un `cve_scan` de
 masse sur un groupe qui contient la machine 1 rejouerait donc ce scan **et enverrait ce rapport**.
 
@@ -346,7 +346,7 @@ qu'elle rendrait — et par conséquent le déclenchement ou non du courriel —
 **Et la machine 1 n'a pas de mot de passe mais a bien un chemin d'accès** : `password` et
 `root_password` sont vides, mais `platform_key_deployed = 1` **et** `service_account_deployed = 1`.
 Le test de `cve.py:56-60` (`if not ssh_pass and not has_keypair: continue`) **ne l'écarte donc pas** :
-la session SSH vers `192.168.0.244` serait tentée. La règle « `srv-zabbix` jamais jointe » n'a ici
+la session SSH vers `192.0.2.244` serait tentée. La règle « `srv-prod` jamais jointe » n'a ici
 aucun filet dans le code.
 
 ### Le tableau que le portage doit reprendre
@@ -536,7 +536,7 @@ La confirmation existe donc bel et bien — mesuré par lecture de la fonction, 
   carte affiche « Membres : N » à deux centimètres ;
 - **ni leur identité.** Pour un groupe dynamique, l'ensemble n'est pas lisible du tout : la carte ne
   montre que le résumé des filtres, et il faut cliquer « Voir membres » pour l'obtenir ;
-- **ni le fait que `srv-zabbix` en fasse partie.** Rien ne distingue la production ;
+- **ni le fait que `srv-prod` en fasse partie.** Rien ne distingue la production ;
 - **ni la différence de nature entre les deux actions.** Le même texte sert pour un geste sans effet
   distant et pour un geste qui ouvre N sessions SSH et envoie N courriels. Seul le libellé change.
 
@@ -779,7 +779,7 @@ La section la plus utile du rapport, et elle est courte parce que l'essentiel a 
 - **Le nombre de CVE que rendrait la machine 2** n'est pas mesuré : elle n'a jamais été scannée. Donc
   **on ne sait pas** si un `cve_scan` sur elle seule franchirait le seuil de 7.0 et déclencherait
   `send_cve_report`. Ne pas en déduire qu'il serait sans effet.
-- **La joignabilité de `srv-zabbix` (192.168.0.244) et de `OpenCVE-Test-OnPrem` (192.168.0.2) n'a pas
+- **La joignabilité de `srv-prod` (192.0.2.244) et de `srv-test-3` (192.0.2.2) n'a pas
   été sondée** — délibérément : la première est interdite, et la seconde est un hôte réel. Ce qui est
   mesuré est que `cve.py:56-60` ne les écarte ni l'une ni l'autre (la première par sa paire de clés, la
   seconde par son mot de passe).

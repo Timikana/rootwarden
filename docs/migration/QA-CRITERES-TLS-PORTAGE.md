@@ -62,7 +62,7 @@ tout navigateur l'ayant visité force `https://` sur `http://localhost:8444`, **
 *Le portage est déjà inatteignable pour qui a ouvert le legacy dans le même navigateur.*
 
 **Borne, et elle tient** : les navigateurs n'appliquent pas HSTS à une adresse IP littérale.
-En production (`192.168.0.245`) l'en-tête est ignoré — **ça mord sur `localhost`, donc sur les
+En production (`192.0.2.245`) l'en-tête est ignoré — **ça mord sur `localhost`, donc sur les
 postes de développement, pas sur les utilisateurs.**
 
 **Et aucune suite ne peut le voir** : Puppeteer part d'un contexte neuf, donc sans état HSTS.
@@ -109,12 +109,12 @@ dégrade sans que la barre d'adresse le dise.*
   mesuré ici** — il faudrait approuver le certificat, ce que je n'ai pas fait. *Signalé par
   `c1`, qui marque la même limite.*
 
-  **Et `LARAVEL_URL` pointe désormais sur `192.168.0.245`** — que `CN=localhost` ne couvrirait
+  **Et `LARAVEL_URL` pointe désormais sur `192.0.2.245`** — que `CN=localhost` ne couvrirait
   de toute façon jamais. *L'étape 3 a fermé l'exposition en clair et déplacé toutes les
   entrées du menu vers une adresse que ce certificat ne peut pas certifier.*
 
   **Ce qu'il faut donc, si la confiance est visée** : un certificat neuf portant des SAN pour
-  `localhost`, `192.168.0.245` **et** tout nom d'hôte servi — une adresse IP exigeant une
+  `localhost`, `192.0.2.245` **et** tout nom d'hôte servi — une adresse IP exigeant une
   entrée de type `IP:` et non `DNS:`, subtilité qui mordra celui qui le régénérera. Pour les
   **deux** portails, puisqu'ils partagent le même fichier.
 - **L'état HSTS des navigateurs déjà empoisonnés.** Il vit dans le poste, pas dans le dépôt.
@@ -220,7 +220,7 @@ Mesuré aujourd'hui sur le portage servi :
     Set-Cookie: rootwarden-session=…   HttpOnly=OUI   Secure=⛔ NON
     Set-Cookie: XSRF-TOKEN=…           HttpOnly=NON   Secure=⛔ NON
 
-Et `LARAVEL_URL=http://192.168.0.245:8444` — **en HTTP** — est lu par **19 sites du legacy
+Et `LARAVEL_URL=http://192.0.2.245:8444` — **en HTTP** — est lu par **19 sites du legacy
 VIVANT**, surtout le menu latéral (`legacy/menu.php`), avec un repli `http://localhost:8444`.
 
 Après reconstruction, chaque clic du menu legacy vers le portage part donc en **clair**, puis
@@ -258,7 +258,7 @@ mieux qu'un chiffre faux, parce qu'il résiste au premier contrôle.*
 
     1. l'exploitant reconstruit            -> 8446 ecoute en TLS
     2. je verifie T1 (200 + session)       -> la cible existe VRAIMENT
-    3. LARAVEL_URL -> https://192.168.0.245:8446
+    3. LARAVEL_URL -> https://192.0.2.245:8446
        => plus AUCUN saut en clair depuis le menu legacy ; le cookie ne part plus nu
     4. SESSION_SECURE_COOKIE=true          -> T3
 

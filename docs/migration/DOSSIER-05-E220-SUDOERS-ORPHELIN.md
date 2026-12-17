@@ -84,9 +84,9 @@ parc lancé en masse.
 `service_account_deployed = 1 »`. C'était faux, et la mesure le dit :**
 
     id  machine                sa  pk  pwreq  password  root_password
-     1  srv-zabbix              1   1    0        1          1
+     1  srv-prod              1   1    0        1          1
      2  Test-Server-Debian      0   0    1        1          1
-     3  OpenCVE-Test-OnPrem     0   0    1        1          1
+     3  srv-test-3     0   0    1        1          1
 
 **Une seule machine porte `sa = 1`.** Les deux autres portent `sa = 0` — **et c'est exactement
 l'ambiguïté qu'E-220 décrit** : `service_account_deployed = 0` signifie *« jamais déployé »* **ou**
