@@ -317,7 +317,7 @@ function pagePareFeu() {
         ${html}`, ['pare-feu-gabarits.js', 'pare-feu-ssh-ouvert.js', 'pare-feu-retour-visible.js', 'pare-feu.js']);
 }
 
-const RELEVE_A = { success: true, current_rules_v4: '-A INPUT -s 10.0.0.1 -j ACCEPT # A',
+const RELEVE_A = { success: true, current_rules_v4: '-A INPUT -s 192.0.2.1 -j ACCEPT # A',
     current_rules_v6: '', file_rules_v4: '-A INPUT -j ACCEPT # regles-de-A', file_rules_v6: '' };
 
 scenario('JS-3', 'un releve de A arrive apres le passage a B ne s\'enregistre pas sous B', async () => {
