@@ -29,6 +29,19 @@ use Illuminate\Support\Facades\DB;
  * adossent. Il ne peut plus y avoir de branche oubliee, parce qu'il n'y a plus
  * de branche.
  *
+ * ══ UNE DIFFUSION EST PARTAGEE : SON ETAT NE L'EST PAS ═════════════════════
+ *
+ * Une diffusion (`user_id = 0`) est UNE ligne pour tous les administrateurs.
+ * Marquer lue ou supprimer ecrivait sur cette ligne : un administrateur
+ * effacait l'alerte pour TOUS, superadmins compris (audit 2026-11-24, AUTH-8).
+ *
+ * L'etat d'un compte sur une diffusion vit dans `notification_user_state`
+ * (migration 068) : `read_at` (lue PAR LUI), `hidden_at` (retiree de SA liste).
+ * La ligne partagee n'est plus jamais ecrite par le portail. Une notification
+ * INDIVIDUELLE garde son comportement : `notifications.read_at`, et la
+ * suppression retire la ligne. Un `read_at` pose sur une diffusion AVANT la
+ * migration reste lu comme « lue pour tous » : rien ne reapparait.
+ *
  * ══ LES DOUZE TYPES, ET LES DEUX CHEMINS QUI LES PRODUISENT ════════════════
  *
  * `notifications.type` est un `varchar(50)` sans contrainte, et QUATRE endroits
@@ -94,22 +107,39 @@ class Notifications
             return $q->whereRaw('1 = 0');
         }
         if ($roleId >= 2) {
-            return $q->where(static fn ($w) => $w->where('user_id', $userId)->orWhere('user_id', 0));
+            return $q->where(static fn ($w) => $w->where('n.user_id', $userId)->orWhere('n.user_id', 0));
         }
 
-        return $q->where('user_id', $userId);
+        return $q->where('n.user_id', $userId);
     }
 
+    /**
+     * La date de lecture VUE PAR CE COMPTE : la sienne pour une diffusion (ou
+     * l'ancienne date partagee, posee avant la migration 068), celle de la
+     * ligne pour une notification individuelle.
+     */
+    private const LUE_LE = 'CASE WHEN n.user_id = 0 THEN COALESCE(s.read_at, n.read_at) ELSE n.read_at END';
+
+    /**
+     * Les notifications dans la portee du compte, avec SON etat sur chaque
+     * diffusion, sans celles qu'il a retirees de sa liste.
+     */
     private function base(int $userId, int $roleId): \Illuminate\Database\Query\Builder
     {
-        return $this->portee(DB::table('notifications'), $userId, $roleId);
+        $q = DB::table('notifications as n')
+            ->leftJoin('notification_user_state as s', static function ($j) use ($userId): void {
+                $j->on('s.notification_id', '=', 'n.id')->where('s.user_id', '=', $userId);
+            })
+            ->whereNull('s.hidden_at');
+
+        return $this->portee($q, $userId, $roleId);
     }
 
     /* ═══ Lecture ═══════════════════════════════════════════════════════════ */
 
     public function nonLues(int $userId, int $roleId): int
     {
-        return (int) $this->base($userId, $roleId)->whereNull('read_at')->count();
+        return (int) $this->base($userId, $roleId)->whereRaw(self::LUE_LE . ' IS NULL')->count();
     }
 
     public function compte(int $userId, int $roleId, array $filtres): int
@@ -120,11 +150,12 @@ class Notifications
     public function liste(int $userId, int $roleId, array $filtres, int $page): array
     {
         return $this->filtre($this->base($userId, $roleId), $filtres)
-            ->select('id', 'type', 'title', 'message', 'link', 'read_at', 'created_at')
+            ->select('n.id', 'n.type', 'n.title', 'n.message', 'n.link', 'n.created_at')
+            ->selectRaw(self::LUE_LE . ' as read_at')
             // `id` departage deux notifications de la meme seconde (une diffusion
             // en emet plusieurs d'un coup) : sans lui, la pagination peut en
             // montrer une deux fois et en perdre une autre.
-            ->orderByDesc('created_at')->orderByDesc('id')
+            ->orderByDesc('n.created_at')->orderByDesc('n.id')
             ->offset(max(0, ($page - 1) * self::PAR_PAGE))->limit(self::PAR_PAGE)
             ->get()->map(static fn ($n) => (array) $n)->all();
     }
@@ -144,13 +175,13 @@ class Notifications
     private function filtre(\Illuminate\Database\Query\Builder $q, array $filtres): \Illuminate\Database\Query\Builder
     {
         if ($filtres['type'] !== '') {
-            $q->where('type', $filtres['type']);
+            $q->where('n.type', $filtres['type']);
         }
         if ($filtres['etat'] === 'unread') {
-            $q->whereNull('read_at');
+            $q->whereRaw(self::LUE_LE . ' IS NULL');
         }
         if ($filtres['etat'] === 'read') {
-            $q->whereNotNull('read_at');
+            $q->whereRaw(self::LUE_LE . ' IS NOT NULL');
         }
 
         return $q;
@@ -158,22 +189,75 @@ class Notifications
 
     /* ═══ Ecriture — MEME portee ════════════════════════════════════════════ */
 
-    /** Rend le nombre de lignes reellement touchees : 0 dit « hors de ta portee ». */
+    /**
+     * Rend le nombre de notifications reellement touchees : 0 dit « hors de ta
+     * portee » (ou deja lue).
+     */
     public function marqueLue(int $id, int $userId, int $roleId): int
     {
-        return $this->base($userId, $roleId)
-            ->where('id', $id)->whereNull('read_at')
-            ->update(['read_at' => now()]);
+        return $this->marqueLues(
+            $this->base($userId, $roleId)->where('n.id', $id)->whereRaw(self::LUE_LE . ' IS NULL'),
+            $userId
+        );
     }
 
     public function marqueToutLu(int $userId, int $roleId): int
     {
-        return $this->base($userId, $roleId)->whereNull('read_at')->update(['read_at' => now()]);
+        return $this->marqueLues(
+            $this->base($userId, $roleId)->whereRaw(self::LUE_LE . ' IS NULL'),
+            $userId
+        );
     }
 
+    /**
+     * Les lignes INDIVIDUELLES recoivent `read_at` ; les diffusions, un etat
+     * PROPRE AU COMPTE. La ligne partagee n'est jamais ecrite.
+     */
+    private function marqueLues(\Illuminate\Database\Query\Builder $visees, int $userId): int
+    {
+        $lignes = $visees->select('n.id', 'n.user_id')->get();
+        $individuelles = $lignes->where('user_id', '!=', 0)->pluck('id')->all();
+        $diffusions = $lignes->where('user_id', 0)->pluck('id')->all();
+        $maintenant = now();
+
+        $touchees = $individuelles === [] ? 0 : DB::table('notifications')
+            ->whereIn('id', $individuelles)->where('user_id', $userId)->whereNull('read_at')
+            ->update(['read_at' => $maintenant]);
+
+        if ($diffusions !== []) {
+            DB::table('notification_user_state')->upsert(
+                array_map(static fn ($id): array => [
+                    'notification_id' => (int) $id, 'user_id' => $userId, 'read_at' => $maintenant,
+                ], $diffusions),
+                ['notification_id', 'user_id'],
+                ['read_at']
+            );
+            $touchees += count($diffusions);
+        }
+
+        return $touchees;
+    }
+
+    /**
+     * Une notification individuelle est SUPPRIMEE ; une diffusion est seulement
+     * retiree de la liste DE CE COMPTE — les autres la gardent.
+     */
     public function supprime(int $id, int $userId, int $roleId): int
     {
-        return $this->base($userId, $roleId)->where('id', $id)->delete();
+        $ligne = $this->base($userId, $roleId)->where('n.id', $id)->select('n.id', 'n.user_id')->first();
+        if ($ligne === null) {
+            return 0;
+        }
+        if ((int) $ligne->user_id !== 0) {
+            return DB::table('notifications')->where('id', $id)->where('user_id', $userId)->delete();
+        }
+        DB::table('notification_user_state')->upsert(
+            [['notification_id' => $id, 'user_id' => $userId, 'hidden_at' => now()]],
+            ['notification_id', 'user_id'],
+            ['hidden_at']
+        );
+
+        return 1;
     }
 
     /* ═══ Preferences ═══════════════════════════════════════════════════════ */

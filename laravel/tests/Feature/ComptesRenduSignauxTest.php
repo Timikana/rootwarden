@@ -128,7 +128,15 @@ class ComptesRenduSignauxTest extends TestCase
             $table->integer('user_id')->nullable();
             $table->integer('role_min')->nullable();
             $table->dateTime('lue_le')->nullable();
+            $table->dateTime('read_at')->nullable();
             $table->dateTime('created_at')->nullable();
+        });
+        // Migration 068 : l'etat de lecture des diffusions, par compte.
+        Schema::create('notification_user_state', function (Blueprint $table) {
+            $table->integer('notification_id');
+            $table->integer('user_id');
+            $table->dateTime('read_at')->nullable();
+            $table->dateTime('hidden_at')->nullable();
         });
         Schema::create('user_logs', function (Blueprint $table) {
             $table->increments('id');
@@ -143,6 +151,7 @@ class ComptesRenduSignauxTest extends TestCase
     protected function tearDown(): void
     {
         Schema::dropIfExists('user_logs');
+        Schema::dropIfExists('notification_user_state');
         Schema::dropIfExists('notifications');
         Schema::dropIfExists('machines');
         Schema::dropIfExists('notification_preferences');
