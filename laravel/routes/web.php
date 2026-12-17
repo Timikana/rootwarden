@@ -880,8 +880,10 @@ Route::middleware(['memorisation', 'session.authentifiee', 'compte.en.vigueur', 
      * portage la LIT en deux endroits — `MotDePasse::expirationApres()` et
      * l'export RGPD. *Son seul ecrivain vivant etait le fichier qu'on eteint.*
      */
+    // `whereNumber` comme toutes ses voisines (AUTH-11, audit du 2026-11-24) :
+    // sans lui, `/comptes/abc/expiration` atteignait un `int $id` et rendait 500.
     Route::post('/comptes/{id}/expiration', [ComptesController::class, 'expiration'])
-        ->middleware(['role:3', 'perm:can_admin_portal'])->name('comptes.expiration');
+        ->whereNumber('id')->middleware(['role:3', 'perm:can_admin_portal'])->name('comptes.expiration');
     /*
      * Suppression et anonymisation — sous-lot D4. Role 3 sur la ROUTE : le
      * legacy exige le meme role, mais dans le corps du fichier.

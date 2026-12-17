@@ -582,6 +582,15 @@ class ComptesController extends Controller
         }
 
         $brut = $requete->input('override');
+        /*
+         * UN ENTIER DECIMAL, RIEN D'AUTRE — audit du 2026-11-24, AUTH-11.
+         * `(int) 'abc'` vaut 0, et 0 signifie « EXEMPTE » : une valeur mal
+         * formee posait donc l'exemption la plus large au lieu d'etre refusee.
+         */
+        if ($brut !== null && $brut !== '' && ! is_int($brut)
+            && ! (is_string($brut) && preg_match('/^\d{1,6}$/', $brut) === 1)) {
+            return response()->json(['success' => false, 'message' => __('comptes.exp_valeur')], 422);
+        }
         $override = ($brut === null || $brut === '') ? null : (int) $brut;
 
         if (! $this->motDePasse->poseOverride($id, $override)) {
