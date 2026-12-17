@@ -484,6 +484,7 @@ CREATE TABLE IF NOT EXISTS ssh_audit_results (
     findings_json TEXT,
     scanned_by INT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    audited_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
     FOREIGN KEY (scanned_by) REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_machine_date (machine_id, created_at DESC)

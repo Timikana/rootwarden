@@ -97,8 +97,8 @@ def _save_audit_result(machine_id, result, config_raw, ssh_version, audited_by):
             cur.execute(
                 "INSERT INTO ssh_audit_results "
                 "(machine_id, score, grade, critical_count, high_count, medium_count, low_count, "
-                "findings_json, config_raw, ssh_version, audited_by) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "findings_json, config_raw, ssh_version, audited_by, audited_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())",
                 (int(machine_id), result['score'], result['grade'],
                  result['counts']['critical'], result['counts']['high'],
                  result['counts']['medium'], result['counts']['low'],

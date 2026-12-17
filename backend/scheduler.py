@@ -425,8 +425,8 @@ def _run_scheduled_ssh_audit(schedule: dict):
                     # Save result
                     cur.execute(
                         "INSERT INTO ssh_audit_results (machine_id, score, grade, critical_count, high_count, "
-                        "medium_count, low_count, findings_json, config_raw, ssh_version, audited_by) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        "medium_count, low_count, findings_json, config_raw, ssh_version, audited_by, "
+                        "audited_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())",
                         (m['id'], result['score'], result['grade'],
                          result['counts']['critical'], result['counts']['high'],
                          result['counts']['medium'], result['counts']['low'],
