@@ -413,7 +413,14 @@ class JournalAudit
                 DB::table('user_logs')->insert([
                     'user_id' => $auteur,
                     'action' => $action,
-                    'created_at' => date('Y-m-d H:i:s', $ts),
+                    // `created_at` est pose PAR LA BASE depuis `$ts`, comme le fait
+                    // `backend/audit_chain.py` : `parcourt()` relit
+                    // `UNIX_TIMESTAMP(created_at)` dans le fuseau de la SESSION
+                    // MySQL. Un `date()` PHP l'ecrivait dans le fuseau de PHP : des
+                    // que les deux different, l'empreinte ne se reverifie plus.
+                    // `FROM_UNIXTIME` rend l'aller-retour exact quel que soit le
+                    // fuseau de l'un ou de l'autre. `$ts` est un entier.
+                    'created_at' => DB::raw('FROM_UNIXTIME(' . (int) $ts . ')'),
                     'prev_hash' => $tete,
                     'self_hash' => $this->empreinte($tete, $auteur, $action, $ts),
                 ]);
