@@ -126,10 +126,9 @@ class NotificationsController extends Controller
     public function reglages(): View
     {
         $comptes = $this->notifications->comptes();
-        $prefs = [];
-        foreach ($comptes as $compte) {
-            $prefs[$compte['id']] = $this->notifications->preferences($compte['id']);
-        }
+        // Une requete pour tous les comptes, et non une par compte.
+        $prefs = $this->notifications->preferencesDe(
+            array_map(static fn ($c) => (int) $c['id'], $comptes));
 
         return view('notifications-reglages', [
             'comptes' => $comptes,

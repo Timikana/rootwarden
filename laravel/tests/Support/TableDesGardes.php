@@ -32,8 +32,8 @@ namespace Tests\Support;
  *
  *     ComptesController:671      compte_supprimer
  *     ComptesController:696      compte_anonymiser
- *     PermissionsController:181  permission_definir
- *     PermissionsController:317  cle_ssh_poser
+ *     PermissionsController:178  permission_definir
+ *     PermissionsController:314  cle_ssh_poser
  *     PortailController:234      profil_effacement      (E-449)
  *     PasserelleController:89    generique, action DERIVEE du chemin
  *

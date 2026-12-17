@@ -265,12 +265,32 @@ class Notifications
     /** @return array<string, bool> les types reglables, avec leur etat. */
     public function preferences(int $userId): array
     {
-        $lues = DB::table('notification_preferences')
-            ->where('user_id', $userId)->pluck('enabled', 'event_type');
+        return $this->preferencesDe([$userId])[$userId];
+    }
+
+    /**
+     * Les preferences de PLUSIEURS comptes, en une requete : la page de
+     * reglages lisait compte par compte.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array<string, bool>>
+     */
+    public function preferencesDe(array $ids): array
+    {
+        $lues = [];
+        if ($ids !== []) {
+            foreach (DB::table('notification_preferences')->whereIn('user_id', $ids)
+                ->select('user_id', 'event_type', 'enabled')->get() as $l) {
+                $lues[(int) $l->user_id][(string) $l->event_type] = $l->enabled;
+            }
+        }
 
         $sortie = [];
-        foreach (self::TYPES_REGLABLES as $type) {
-            $sortie[$type] = (bool) ($lues[$type] ?? false);
+        foreach ($ids as $id) {
+            $sortie[(int) $id] = [];
+            foreach (self::TYPES_REGLABLES as $type) {
+                $sortie[(int) $id][$type] = (bool) ($lues[(int) $id][$type] ?? false);
+            }
         }
 
         return $sortie;
