@@ -1043,6 +1043,33 @@ scenario('JS-10', 'graylog : le gabarit ouvert en premier ne remplace pas celui 
         p.rw('graylog-gabarit-nom').value);
 });
 
+/* ═══ JS-11 — docker.js : un bilan du parc, pas une pile ══════════════════ */
+
+function pageDocker() {
+    return page(`
+        ${ilot('docker-libelles', libellesDe('docker.js'))}
+        ${fixtureParAncres('docker.js', {
+            'docker-machine': '<select data-rw="docker-machine"><option value="">--</option><option value="1">a</option></select>',
+            'docker-message': '<div><p data-rw="docker-message"></p></div>',
+            'docker-scan-sans-fin': '', 'docker-scan-echecs': '',
+            'docker-scan-un': '<button data-rw="docker-scan-un">un</button>',
+            'docker-scan-tout': '<button data-rw="docker-scan-tout">tout</button>' })}`, 'docker.js');
+}
+
+const FLUX_PARC = '{"type":"done","machine_id":1}\n{"type":"error","machine_id":2,"name":"srv-b"}\n';
+
+scenario('JS-11', 'docker : deux scans du parc laissent UN bilan, pas deux', async () => {
+    const p = pageDocker();
+    for (let i = 0; i < 2; i += 1) {
+        p.rw('docker-scan-tout').click();
+        p.dernier('/docker/scan_all').repond(reponse(200, FLUX_PARC));
+        await laisse(20);
+    }
+    const n = (a) => p.fenetre.document.querySelectorAll('[data-rw="' + a + '"]').length;
+    verifie('une seule borne', n('docker-scan-sans-fin') === 1, n('docker-scan-sans-fin'));
+    verifie('une seule liste d\'echecs', n('docker-scan-echecs') === 1, n('docker-scan-echecs'));
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();
