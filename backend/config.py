@@ -151,11 +151,14 @@ class Config:
     # avait pas. Pour un outil auto-heberge en environnement clos, « aucun trafic
     # sortant » n'etait donc pas exprimable sur ce geste, sauf a ne pas s'en servir.
     #
-    # Defaut `'true'` : ISO-COMPORTEMENT. On ne change pas le produit sous les
-    # pieds de qui met a jour. (Les drapeaux a `'false'` — CHATOPS, TICKETING,
-    # MAIL — le sont parce qu'ils exigent une configuration pour fonctionner ;
-    # la geolocalisation, elle, marche sans reglage.)
-    GEOIP_ENABLED = os.getenv('GEOIP_ENABLED', 'true').lower() == 'true'
+    # Defaut `'false'` (SEC-PY-15, audit 2026-11-24). Le defaut etait `'true'`
+    # par iso-comportement ; or ce geste envoie a un tiers, EN CLAIR, des
+    # adresses IP — une donnee personnelle — sans que personne ne l'ait
+    # decide. Un appel sortant de cette nature s'ALLUME, il ne s'eteint pas.
+    # Rallumer : `GEOIP_ENABLED=true` dans srv-docker.env (documente la-bas) ;
+    # la fonction elle-meme est inchangee. Eteinte, l'ecran affiche
+    # « desactivee » (code `OFF`), distinct d'une panne du service (`??`).
+    GEOIP_ENABLED = os.getenv('GEOIP_ENABLED', 'false').lower() == 'true'
 
     # Clé d'API pour authentifier les requêtes du frontend - obligatoire
     API_KEY = _require_env('API_KEY')
