@@ -733,6 +733,63 @@ scenario('JS-7', 'audit SSH : le panneau « parc » ouvert apres « Relever » n
     verifie('aucun releve ne part', p.enAttente('/ssh-audit/scan').length === 0);
 });
 
+/* ═══ JS-8 — la confirmation envoie ce que le panneau a annonce ════════════ */
+
+function pagePolitiques() {
+    return page(`
+        ${ilot('politiques-libelles', libellesDe('politiques.js', { portee: { borne: 'borne', root_all: 'root' }, aide: {},
+            portee_borne: 'portee_borne', portee_root: 'portee_root' }))}
+        <form data-rw="politique-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
+            <select data-rw="politique-prereglage"><option value="borne">b</option><option value="root_all">r</option></select>
+            <div data-rw="politique-portee"></div><div data-rw="politique-aide"></div>
+            <div data-rw="politique-bloc-regles"></div><div data-rw="politique-bloc-services"></div>
+            <input type="checkbox" data-rw="politique-nopasswd"><input data-rw="politique-runas" value="root">
+            <button type="button" data-rw="politique-deployer">d</button><button type="button" data-rw="politique-auditer">a</button><button type="button" data-rw="politique-retirer">r</button>
+        </form>
+        <div data-rw="politique-panneau" hidden><h2 data-rw="politique-panneau-titre"></h2>
+            <p data-rw="politique-panneau-texte"></p><p data-rw="politique-panneau-detail"></p>
+            <button data-rw="politique-confirmer">ok</button><button data-rw="politique-annuler">non</button></div>
+        <div data-rw="politique-resultat" hidden><pre data-rw="politique-sortie"></pre></div>`, 'politiques.js');
+}
+
+scenario('JS-8', 'politiques : un prereglage change panneau ouvert ne part pas', async () => {
+    const p = pagePolitiques();
+    p.rw('politique-deployer').click();
+    const annonce = p.rw('politique-panneau-detail').textContent;
+    p.choisit(p.rw('politique-prereglage'), 'root_all');
+    p.rw('politique-confirmer').click();
+    const envoi = p.dernier('/policy/sudo/deploy');
+    verifie('temoin : le panneau annoncait la portee bornee', annonce.includes('portee_borne'), annonce);
+    verifie('le prereglage envoye est celui du panneau', envoi && envoi.corps.preset === 'borne',
+        envoi && JSON.stringify(envoi.corps));
+});
+
+function pageSftp() {
+    return page(`
+        ${ilot('sftp-libelles', libellesDe('acces-sftp.js'))}
+        <form data-rw="sftp-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
+            <input data-rw="sftp-chroot" value="/srv/sftp"><input data-rw="sftp-working" value="">
+            <label><input type="checkbox" name="allow_shell" data-effet="ouvre"><span data-rw="sftp-titre-shell">shell</span></label>
+            <button type="button" data-rw="sftp-deployer">d</button><button type="button" data-rw="sftp-auditer">a</button><button type="button" data-rw="sftp-retirer">r</button>
+        </form>
+        <div data-rw="sftp-panneau" hidden><h2 data-rw="sftp-panneau-titre"></h2>
+            <p data-rw="sftp-panneau-texte"></p><p data-rw="sftp-panneau-detail"></p>
+            <button data-rw="sftp-confirmer">ok</button><button data-rw="sftp-annuler">non</button></div>
+        <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
+}
+
+scenario('JS-8', 'acces SFTP : un reglage coche panneau ouvert ne part pas', async () => {
+    const p = pageSftp();
+    p.rw('sftp-deployer').click();
+    const annonce = p.rw('sftp-panneau-detail').textContent;
+    p.q('input[name="allow_shell"]').click();
+    p.rw('sftp-confirmer').click();
+    const envoi = p.dernier('/policy/sftp/deploy');
+    verifie('temoin : le panneau annoncait qu\'aucun reglage n\'elargit', annonce.includes('aucun_reglage_ouvert'), annonce);
+    verifie('le reglage non annonce ne part pas', envoi && envoi.corps.allow_shell === false,
+        envoi && JSON.stringify(envoi.corps));
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();

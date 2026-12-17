@@ -12,7 +12,7 @@
     "illisible": 0
   },
   "empreintes": {
-    "acces-sftp.js": "69eb38cae7e53aba",
+    "acces-sftp.js": "0ea825208058984b",
     "approbations.js": "94f38616f9111a66",
     "audit-ssh.js": "3c9d91279271eb78",
     "bashrc.js": "aea8cc1a02aed3d9",
@@ -43,7 +43,7 @@
     "pare-feu.js": "674d7e700320a3df",
     "permissions.js": "b52ba1b99bf97e1a",
     "planification-cve.js": "2d00c03005a1dea3",
-    "politiques.js": "c399496ab0ae02cc",
+    "politiques.js": "3091d442148c437d",
     "recherche-menu.js": "8d8d2070eae2c159",
     "recherche.js": "a1c577b222c05fbc",
     "sauvegardes.js": "8fa92cb269d32a40",
