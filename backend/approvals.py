@@ -11,6 +11,9 @@ session). Modele "store-and-replay" :
   3. L'admin A rejoue exactement la meme action -> gate() trouve une demande
      'approved' correspondante -> la marque 'executed' -> l'action s'execute.
 
+« Exactement la meme action » veut dire le meme CONTENU, pas seulement la meme
+cle (action, machine, cible, demandeur) : voir `empreinte_contenu`.
+
 Regle 4-eyes : approved_by != requested_by (impose cote route d'approbation).
 
 Opt-in : desactive par defaut (APPROVAL_ENABLED=false) pour ne pas bloquer les
@@ -18,6 +21,7 @@ deploiements mono-admin. La liste des actions concernees est configurable.
 Best-effort : toute erreur BDD -> fail-open (on autorise l'action) pour ne pas
 bloquer l'exploitation a cause d'un incident d'infra.
 """
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -79,14 +83,67 @@ def is_required(action_type):
     return action_type in Config.APPROVAL_ACTIONS
 
 
-def find_request(cur, action_type, machine_id, target, requested_by, status):
-    """Retourne la demande la plus recente correspondant a la cle, ou None."""
+# ══ UNE APPROBATION PORTE SUR UN CONTENU, PAS SUR UNE CLE ═════════════════
+#
+# Audit 2026-11-24, SEC-PY-4. Le rapprochement se faisait sur (action, machine,
+# cible, demandeur) seulement. Le `payload` etait STOCKE — l'approbateur le voit —
+# mais jamais COMPARE au moment de consommer. Trois rejeux en decoulaient :
+#
+#   revoke_service_account   approuve pour `machine_ids: [5]`, rejoue avec tout
+#                            le parc (la cle ne retient que `machine_ids[0]`, la
+#                            cible est le texte fixe 'compte de service') ;
+#   delete_remote_user       approuve avec `remove_home: false`, rejoue avec true ;
+#   reboot_server            approuve avec `delay_minutes: 1440`, rejoue avec 0.
+#
+# Le second administrateur approuvait donc un geste et en autorisait un autre.
+#
+# L'empreinte est calculee sur le JSON CANONIQUE (cles triees, sans espaces) du
+# contenu demande. A la consommation, celui de la demande stockee est recalcule
+# depuis la colonne `payload` elle-meme : c'est ce que l'approbateur a vu qui
+# fait foi, et aucune seconde colonne ne peut diverger de lui. Un contenu
+# different n'est PAS une erreur : c'est une NOUVELLE demande.
+#
+# Une demande dont le `payload` est illisible ou absent ne correspond a rien :
+# elle ne peut plus etre consommee (fail-closed), seulement expirer.
+_CANDIDATS_MAX = 50
+
+
+def empreinte_contenu(payload):
+    """SHA-256 du JSON canonique de `payload` (None vaut {})."""
+    canon = json.dumps(payload if payload is not None else {}, sort_keys=True,
+                       separators=(',', ':'), ensure_ascii=False, default=str)
+    return hashlib.sha256(canon.encode('utf-8')).hexdigest()
+
+
+def _empreinte_stockee(valeur):
+    """Empreinte du `payload` tel qu'il est en base, ou None s'il est illisible."""
+    if valeur is None:
+        return None
+    if isinstance(valeur, (bytes, bytearray)):
+        valeur = bytes(valeur).decode('utf-8', 'replace')
+    if isinstance(valeur, str):
+        try:
+            valeur = json.loads(valeur)
+        except ValueError:
+            return None
+    return empreinte_contenu(valeur)
+
+
+def find_request(cur, action_type, machine_id, target, requested_by, status, empreinte=None):
+    """Retourne la demande la plus recente correspondant a la cle ET au contenu.
+
+    `empreinte` : celle de `empreinte_contenu(payload)`. None = la cle seule
+    (lecture, jamais pour decider d'executer).
+    """
     cur.execute(
         "SELECT * FROM approval_requests WHERE action_type=%s AND "
         "(machine_id <=> %s) AND target=%s AND (requested_by <=> %s) AND status=%s "
-        "ORDER BY id DESC LIMIT 1",
+        "ORDER BY id DESC LIMIT " + str(_CANDIDATS_MAX),
         (action_type, machine_id, target, requested_by, status))
-    return cur.fetchone()
+    for ligne in cur.fetchall() or []:
+        if empreinte is None or _empreinte_stockee(ligne.get('payload')) == empreinte:
+            return ligne
+    return None
 
 
 def _compte_approbateurs_eligibles(cur, requested_by):
@@ -143,7 +200,8 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
 
     target : chaine identifiant la cible exacte (username, 'reboot'...). Le
     rapprochement demande<->retentative se fait sur (action, machine, target,
-    requested_by).
+    requested_by) ET sur l'empreinte du `payload` : une approbation ne vaut que
+    pour le contenu exact qui a ete approuve (SEC-PY-4).
 
     Le SUPERADMIN (role 3) contourne l'approbation : sur un deploiement avec un
     seul administrateur, la regle 4-eyes (approbation par un 2e admin) ne pourrait
@@ -160,6 +218,7 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
         return None
 
     target = (target or '')[:255]
+    empreinte = empreinte_contenu(payload)
     try:
         conn = _conn()
         try:
@@ -171,7 +230,8 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
                 "WHERE status='pending' AND expires_at IS NOT NULL AND expires_at < NOW()")
 
             # 1) Une approbation valide existe-t-elle ? -> consomme et autorise
-            appr = find_request(cur, action_type, machine_id, target, requested_by, 'approved')
+            appr = find_request(cur, action_type, machine_id, target, requested_by, 'approved',
+                                empreinte)
             if appr:
                 cur.execute("UPDATE approval_requests SET status='executed' WHERE id=%s", (appr['id'],))
                 conn.commit()
@@ -179,7 +239,8 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
                 return None
 
             # 2) Une demande est-elle deja en attente ? -> on ne duplique pas
-            pend = find_request(cur, action_type, machine_id, target, requested_by, 'pending')
+            pend = find_request(cur, action_type, machine_id, target, requested_by, 'pending',
+                                empreinte)
             if pend:
                 return {'status': 'pending', 'id': pend['id']}
 

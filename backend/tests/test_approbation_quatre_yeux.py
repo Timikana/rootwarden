@@ -27,6 +27,7 @@ machine n'est nommee — `machine_id` vaut 0 (la flotte) ou un identifiant
 volontairement inexistant.
 """
 
+import json
 import logging
 import sys
 from unittest.mock import MagicMock, patch
@@ -103,6 +104,17 @@ class _Curseur:
             statut = self._params[-1] if self._params else None
             return {'approved': self.approuvee, 'pending': self.en_attente}.get(statut)
         return None
+
+    def fetchall(self):
+        """SEC-PY-4 : `find_request` lit les CANDIDATS et compare leur contenu.
+
+        `approuvee` / `en_attente` peuvent etre une ligne ou une LISTE de lignes,
+        pour poser plusieurs demandes de meme cle et de contenus differents.
+        """
+        ligne = self.fetchone()
+        if ligne is None:
+            return []
+        return list(ligne) if isinstance(ligne, list) else [ligne]
 
     def close(self):
         pass
@@ -430,7 +442,7 @@ class TestUneDemandeDejaEnAttenteNEstPasDupliquee:
 
     def test_la_demande_existante_est_rendue_sans_insertion(self, approbation_active,
                                                             base_disponible):
-        base_disponible.en_attente = {'id': 3}
+        base_disponible.en_attente = {'id': 3, 'payload': '{}'}
 
         verdict = approvals.gate('regenerate_platform_key', 0, 'flotte', {},
                                  requested_by=1, role=3)
@@ -442,7 +454,7 @@ class TestUneDemandeDejaEnAttenteNEstPasDupliquee:
                                                          base_disponible):
         """`None` veut dire « passe » : c'est le seul chemin par lequel un geste
         de flotte s'execute, et il exige qu'un second administrateur ait valide."""
-        base_disponible.approuvee = {'id': 5}
+        base_disponible.approuvee = {'id': 5, 'payload': '{}'}
 
         verdict = approvals.gate('regenerate_platform_key', 0, 'flotte', {},
                                  requested_by=1, role=3)
@@ -451,3 +463,115 @@ class TestUneDemandeDejaEnAttenteNEstPasDupliquee:
         consommations = [r for r in base_disponible.requetes
                          if "status='executed'" in r[0]]
         assert consommations, "une approbation utilisee doit etre MARQUEE, sinon elle resservirait"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 6. SEC-PY-4 — une approbation porte sur un CONTENU, pas sur une cle
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _ligne(payload, id_=5):
+    """Une demande telle que la base la rend : `payload` est du JSON en TEXTE."""
+    return {'id': id_, 'payload': json.dumps(payload)}
+
+
+# Les trois rejeux de l'audit : la cle (action, machine, cible, demandeur) est
+# la MEME, seul le contenu change — et c'est lui qui porte le danger.
+_REJEUX = [
+    ('revoke_service_account',
+     {'machine_ids': [5], 'reason': 'incident'},
+     {'machine_ids': [5, 6, 7, 8], 'reason': 'incident'}),
+    ('delete_remote_user',
+     {'username': 'alice', 'remove_home': False},
+     {'username': 'alice', 'remove_home': True}),
+    ('reboot_server',
+     {'delay_minutes': 1440},
+     {'delay_minutes': 0}),
+]
+
+
+class TestUneApprobationPorteSurLeContenu:
+
+    @pytest.mark.parametrize('action, approuve, rejoue', _REJEUX)
+    def test_un_contenu_different_ne_CONSOMME_PAS(self, action, approuve, rejoue,
+                                                  approbation_active, base_disponible):
+        base_disponible.approuvee = _ligne(approuve)
+
+        verdict = approvals.gate(action, 5, 'cible', rejoue, requested_by=1, role=2)
+
+        assert verdict == {'status': 'created', 'id': 7}, (
+            f"{action} : l'approbation de {approuve} a autorise {rejoue}")
+        assert not [r for r in base_disponible.requetes if "status='executed'" in r[0]], (
+            "l'approbation d'un AUTRE contenu a ete consommee")
+        # Une NOUVELLE demande, qui porte le contenu reellement demande : c'est
+        # elle que le second administrateur verra.
+        assert len(base_disponible.insertions) == 1
+        assert json.loads(base_disponible.insertions[0][1][3]) == rejoue
+
+    @pytest.mark.parametrize('action, approuve, rejoue', _REJEUX)
+    def test_le_MEME_contenu_consomme(self, action, approuve, rejoue,
+                                      approbation_active, base_disponible):
+        """L'autre moitie : un correctif qui ne consommerait plus jamais rien
+        rendrait le quatre-yeux impraticable."""
+        base_disponible.approuvee = _ligne(approuve)
+
+        verdict = approvals.gate(action, 5, 'cible', dict(approuve), requested_by=1, role=2)
+
+        assert verdict is None
+        assert [r for r in base_disponible.requetes if "status='executed'" in r[0]]
+
+    def test_l_ORDRE_des_cles_ne_compte_pas(self, approbation_active, base_disponible):
+        """La base (colonne JSON) peut rendre les cles dans un autre ordre que
+        celui de l'insertion : l'empreinte est canonique."""
+        base_disponible.approuvee = {'id': 5, 'payload': '{"remove_home": false, "username": "alice"}'}
+
+        verdict = approvals.gate('delete_remote_user', 5, 'alice',
+                                 {'username': 'alice', 'remove_home': False},
+                                 requested_by=1, role=2)
+
+        assert verdict is None
+
+    def test_la_bonne_demande_est_retrouvee_parmi_plusieurs(self, approbation_active,
+                                                            base_disponible):
+        """Deux approbations de meme cle : seule celle du contenu demande sert."""
+        base_disponible.approuvee = [_ligne({'delay_minutes': 1440}, 9),
+                                     _ligne({'delay_minutes': 0}, 4)]
+
+        verdict = approvals.gate('reboot_server', 5, 'reboot', {'delay_minutes': 0},
+                                 requested_by=1, role=2)
+
+        assert verdict is None
+        consommees = [r for r in base_disponible.requetes if "status='executed'" in r[0]]
+        assert consommees and consommees[0][1] == (4,)
+
+    def test_une_demande_EN_ATTENTE_d_un_autre_contenu_n_est_pas_rendue(
+            self, approbation_active, base_disponible):
+        base_disponible.en_attente = _ligne({'delay_minutes': 1440}, 3)
+
+        verdict = approvals.gate('reboot_server', 5, 'reboot', {'delay_minutes': 0},
+                                 requested_by=1, role=2)
+
+        assert verdict == {'status': 'created', 'id': 7}
+
+    @pytest.mark.parametrize('stocke', [None, '', 'pas du json'])
+    def test_un_payload_ILLISIBLE_ne_consomme_rien(self, stocke, approbation_active,
+                                                    base_disponible):
+        base_disponible.approuvee = {'id': 5, 'payload': stocke}
+
+        verdict = approvals.gate('reboot_server', 5, 'reboot', {}, requested_by=1, role=2)
+
+        assert verdict is not None
+
+    def test_la_ROUTE_de_revocation_ne_s_etend_pas_au_parc(
+            self, client, superadmin_headers, mock_db, approbation_active, base_disponible):
+        """Le scenario de l'audit, de bout en bout : approuvee pour [5], rejouee
+        avec quatre machines. Aucune session SSH ne doit partir."""
+        base_disponible.approuvee = _ligne({'machine_ids': [5], 'reason': 'incident'})
+        session = MagicMock()
+
+        with patch('routes.ssh.ssh_session', session):
+            reponse = client.post('/revoke_service_account', headers=superadmin_headers,
+                                  json={'machine_ids': [5, 6, 7, 8], 'reason': 'incident'})
+
+        assert reponse.status_code == 202
+        assert reponse.get_json()['pending_approval'] is True
+        session.assert_not_called()
