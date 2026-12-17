@@ -51,7 +51,7 @@
  *
  * ══ SURETE ══
  *
- * Cible : **Test-Server-Debian (id 2**, DEV). **`srv-zabbix` (id 1) est en
+ * Cible : **Test-Server-Debian (id 2**, DEV). **`srv-prod` (id 1) est en
  * PRODUCTION et n'est jamais jointe.** Deux fixtures, toutes deux nettoyees dans
  * un `finally` avec l'etat restaure ANNONCE : une ligne `supervision_config` en
  * base, et deux fichiers dans le conteneur `rootwarden_test_server`. Verifie en

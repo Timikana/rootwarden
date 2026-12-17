@@ -62,7 +62,11 @@ Les scripts vivent dans `tests/e2e/go-<sujet>.mjs`. Un script de regression est
 - Operations asynchrones (centre de taches) : poll toutes les 5 s avec garde-fou
   de duree max, jamais d'attente infinie.
 - Mutations : UNIQUEMENT sur la stack locale (localhost:8443) ou test-server
-  (machine id=2). JAMAIS de mutation sur srv-zabbix (id=1, PROD).
+  (machine id=2). JAMAIS de mutation sur srv-prod (id=1, PROD).
+- La machine de production (id 1) se NOMME par `machineDeProduction()`
+  (`lib-identifiants.mjs`) : `PROD.nom`, `PROD.ip`, `PROD.motif*`. Son nom et son
+  adresse reels se posent dans `E2E_PROD_NOM`/`E2E_PROD_IP`, jamais dans une
+  suite ; sans eux, une suite qui la garde refuse de tourner.
 - Le backend Python est monte en bind : apres modification backend,
   `docker restart rootwarden_python` avant de lancer l'E2E. Le PHP/JS est servi
   direct (pas de restart necessaire).

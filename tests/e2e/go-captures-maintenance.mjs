@@ -13,7 +13,7 @@
  * DIRECTEMENT en base — les gestes sont deja mesures par
  * `go-page-maintenance.mjs`, ici on ne veut qu'un etat a photographier.
  *
- * Sa portee est `machine` sur `srv-zabbix` (id 1), la machine qu'aucune suite ne
+ * Sa portee est `machine` sur `srv-prod` (id 1), la machine qu'aucune suite ne
  * mute et que la regle permanente interdit de joindre. `is_allowed` filtre
  * `enabled = 1 AND (scope = 'global' OR machine_id = ?)` : cette ligne ne peut
  * donc bloquer que ce qui est **deja interdit**. NOMMER cette machine dans une

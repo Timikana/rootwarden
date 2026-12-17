@@ -1,5 +1,9 @@
 import puppeteer from 'puppeteer';
 import { login, BASE_URL, sleep } from './helpers.mjs';
+import { machineDeProduction, valeurDeBanc } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 /*
  * ═══ DESARMEE LE 2026-09-08 — ELLE DEPLOYAIT SUR LA PRODUCTION ════════════
@@ -23,7 +27,7 @@ import { login, BASE_URL, sleep } from './helpers.mjs';
  *
  * CE QU'ELLE FAISAIT, en clair :
  *
- *   deploySingle(1)    ->  machine id 1 = srv-zabbix, PRODUCTION
+ *   deploySingle(1)    ->  machine id 1 = srv-prod, PRODUCTION
  *   detectVersion(1)   ->  meme machine
  *   saveGlobalConfig() ->  ecrit la configuration GLOBALE de supervision,
  *                          tls_connect et tls_accept a 'unencrypted'
@@ -61,7 +65,7 @@ import { login, BASE_URL, sleep } from './helpers.mjs';
  *     lancee dans un lot, elle tiendrait le banc indefiniment.
  */
 const CIBLE_DEPLOI = (() => {
-    const PRODUCTION = new Map([[1, 'srv-zabbix']]);
+    const PRODUCTION = new Map([[1, PROD.nom]]);
     const brut = process.env.RW_DEPLOY_CIBLE;
 
     if (brut === undefined || brut === '') {
@@ -117,7 +121,9 @@ await sleep(500);
 // Remplir le formulaire
 await page.select('#cfg-agent-type', 'zabbix-agent2');
 await page.select('#cfg-agent-version', '7.0');
-await page.evaluate(() => { document.getElementById('cfg-zabbix-server').value = '192.168.0.2'; });
+// L'adresse du serveur Zabbix est celle d'une machine reelle : lue hors du depot.
+await page.evaluate((v) => { document.getElementById('cfg-zabbix-server').value = v; },
+    valeurDeBanc('E2E_ZABBIX_SERVEUR'));
 await page.evaluate(() => { document.getElementById('cfg-listen-port').value = '10050'; });
 await page.evaluate(() => { document.getElementById('cfg-hostname-pattern').value = '{machine.name}'; });
 await page.select('#cfg-tls-connect', 'unencrypted');
@@ -130,7 +136,7 @@ await page.evaluate(() => { document.getElementById('cfg-host-metadata').value =
  *
  * `RW_DEPLOY_CIBLE` filtre un IDENTIFIANT DE MACHINE. `saveGlobalConfig()` n'a
  * pas d'identifiant : il ecrit la configuration GLOBALE de supervision, celle
- * qui s'applique a srv-zabbix comme au reste du parc.
+ * qui s'applique a srv-prod comme au reste du parc.
  *
  * Donc `RW_DEPLOY_CIBLE=2` — la valeur sure que le garde du haut RECOMMANDE
  * dans son propre message d'erreur — franchissait ce point et ecrivait quand

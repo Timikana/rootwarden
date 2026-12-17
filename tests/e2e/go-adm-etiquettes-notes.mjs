@@ -76,7 +76,7 @@
  * ══ SURETE ════════════════════════════════════════════════════════════════
  *
  *   - etiquettes et notes sont purement en base : aucun effet distant ;
- *   - la machine visee est `Test-Server-Debian` (id 2), jamais `srv-zabbix` ;
+ *   - la machine visee est `Test-Server-Debian` (id 2), jamais `srv-prod` ;
  *   - la machine forgee porte une adresse lien-local et est retiree
  *     IMMEDIATEMENT ; le parc n'est parcouru que par une planification, et il
  *     n'y en a aucune — mesure refaite a chaque execution, fail-closed.
@@ -89,7 +89,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -145,7 +148,7 @@ const SECRET = secretDe('rw-test-super');
 const COMPTE_ROLE = 'rw-test-admin';
 const SECRET_ROLE = secretDe('rw-test-admin');
 
-/** Machine d'essai du parc — jamais `srv-zabbix` (id 1, PRODUCTION). */
+/** Machine d'essai du parc — jamais `srv-prod` (id 1, PRODUCTION). */
 const MACHINE_ID = 2;
 const MACHINE_NOM = 'Test-Server-Debian';
 
@@ -727,9 +730,9 @@ try {
     } catch (e) { note(`FAIL  retrait : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

@@ -15,10 +15,10 @@
  *
  *   - **machine 2** (Test-Server-Debian) a `users_scanned_at` a NULL -> premiere
  *     porte, `scan_required`, **aucun SSH** ;
- *   - **machine 3** (OpenCVE-Test-OnPrem) est scannee mais porte un utilisateur
+ *   - **machine 3** (srv-test-3) est scannee mais porte un utilisateur
  *     en `pending_review` -> deuxieme porte, **aucun SSH**.
  *
- * Seule la machine 1 irait jusqu'a la session SSH — et c'est `srv-zabbix`, en
+ * Seule la machine 1 irait jusqu'a la session SSH — et c'est `srv-prod`, en
  * PRODUCTION. Elle n'est donc JAMAIS visee.
  *
  * ET LE BOUTON DE DEPLOIEMENT N'EST JAMAIS CLIQUE. Cote legacy, le preflight et

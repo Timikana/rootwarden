@@ -63,10 +63,10 @@
  * Cinq routes de ce module partent sur la machine ou ecrivent : `/iptables`
  * (releve SSH), `/iptables-validate`, `/iptables-apply`, `/iptables-restore`,
  * `/pare-feu/copie/enregistrer`. **Toutes sont AVORTEES sans condition**, et
- * toute requete citant la machine 1 ou `srv-zabbix` l'est aussi. Le filet est
+ * toute requete citant la machine 1 ou `srv-prod` l'est aussi. Le filet est
  * mesure a la fin : il ne se suppose pas.
  *
- * Seule machine choisie : Test-Server-Debian (id 2). `srv-zabbix` (id 1) n'est
+ * Seule machine choisie : Test-Server-Debian (id 2). `srv-prod` (id 1) n'est
  * jamais selectionnee, et son intacte est relue en base au verdict.
  */
 import puppeteer from 'puppeteer';
@@ -74,7 +74,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -317,7 +320,7 @@ async function connecte(compte) {
         }
         if (new RegExp(`"(machine_id|server_id)"\\s*:\\s*${MACHINE_PRODUCTION}\\b`).test(corps)
             || new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(url)
-            || /srv-zabbix/.test(corps)) {
+            || PROD.motif.test(corps)) {
             avortees.push({ route: chemin, motif: 'vise la PRODUCTION', corps });
             r.abort('blockedbyclient').catch(() => {});
 
@@ -738,13 +741,13 @@ try {
                 `${passees.length} requete(s) laissee(s) passer`);
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)
-                    || /srv-zabbix/.test(p.corps || '')),
-                'une requete a vise `srv-zabbix`');
+                    || PROD.motif.test(p.corps || '')),
+                'une requete a vise `srv-prod`');
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
         /*
          * L'HISTORIQUE N'A PAS BOUGE. La suite ne fait que LIRE ; si le compte

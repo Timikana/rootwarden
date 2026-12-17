@@ -11,7 +11,7 @@
  *
  * ══ SURETE : LA PROPRIETE « JAMAIS LA PRODUCTION » SE PROUVE AU RESEAU ════
  *
- * La page propose LES TROIS machines du parc, `srv-zabbix` comprise — c'est le
+ * La page propose LES TROIS machines du parc, `srv-prod` comprise — c'est le
  * defaut que B1 a corrige a l'ecran, mais le legacy le porte toujours. Une suite
  * qui cocherait « Tout » joindrait donc la production.
  *
@@ -20,7 +20,7 @@
  * 2. La propriete devient alors mesurable — on compte ce qui est parti, et vers
  * ou — au lieu d'etre affirmee par la construction du test.
  *
- * `srv-zabbix` est id 1, PRODUCTION. `OpenCVE-Test-OnPrem` est id 3 : hors
+ * `srv-prod` est id 1, PRODUCTION. `srv-test-3` est id 3 : hors
  * perimetre aussi, faute de raison d'y toucher.
  *
  * ══ CE QUE B2 LAISSE ABOUTIR, ET POURQUOI C'EST SUR ══════════════════════
@@ -43,7 +43,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -96,7 +99,7 @@ const MDP = motDePasseDeBanc();
 const COMPTE = 'rw-test-super';
 const SECRET = secretDe('rw-test-super');
 
-/** `Test-Server-Debian`. JAMAIS 1 (`srv-zabbix`, PRODUCTION) ni 3. */
+/** `Test-Server-Debian`. JAMAIS 1 (`srv-prod`, PRODUCTION) ni 3. */
 const MACHINE_ID = 2;
 
 /** Les deux lectures autorisees. Tout le reste part au filet. */
@@ -489,9 +492,9 @@ try {
     } catch (e) { note(`FAIL  controle du journal : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

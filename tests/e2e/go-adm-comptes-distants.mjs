@@ -21,7 +21,7 @@
  *
  * Le seul geste qui aboutit est `/scan_server_users` — une ENUMERATION, qui
  * ouvre une session SSH en LECTURE et ne modifie rien. Il vise la machine 2
- * (`test-server`), jamais `srv-zabbix`.
+ * (`test-server`), jamais `srv-prod`.
  *
  * ══ LE DEFAUT : LA PAGE EST PLUS PERMISSIVE QUE TOUT CE QU'ELLE OFFRE ═════
  *
@@ -56,7 +56,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -112,7 +115,7 @@ const SECRET = secretDe('rw-test-super');
 const COMPTE_USER = 'rw-test-user';
 const SECRET_USER = secretDe('rw-test-user');
 
-/** `test-server`. JAMAIS `srv-zabbix` (id 1, PRODUCTION). */
+/** `test-server`. JAMAIS `srv-prod` (id 1, PRODUCTION). */
 const MACHINE_ID = 2;
 const MACHINE_NOM = 'Test-Server-Debian';
 
@@ -543,7 +546,7 @@ try {
             interdites.every((r) => ROUTES_INTERDITES.test(r.url)));
 
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix n\'a pas ete visee', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod n\'a pas ete visee', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
     });
 
@@ -579,7 +582,7 @@ try {
         constate('machines au parc a la sortie', String(parc));
         const zabbix = litEnBase(
             "SELECT CONCAT(name,'|',ip,'|',IFNULL(online_status,'')) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0].startsWith('srv-zabbix|192.168.0.244'),
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0].startsWith(`${PROD.nom}|${PROD.ip}`),
             zabbix[0] || '(absente)');
     } catch (e) { note(`FAIL  controle du parc : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }

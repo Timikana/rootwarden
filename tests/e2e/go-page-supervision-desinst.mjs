@@ -9,7 +9,7 @@
  * ══ POURQUOI CETTE SUITE PEUT CLIQUER UN GESTE DESTRUCTEUR ══════════════════
  *
  * Le geste porte sur UNE machine, celle de la ligne : **Test-Server-Debian
- * (id 2, DEV)**. `srv-zabbix` n'est jamais visee. Et le perimetre a ete MESURE
+ * (id 2, DEV)**. `srv-prod` n'est jamais visee. Et le perimetre a ete MESURE
  * AVANT d'etre paye : `apt-get autoremove --dry-run` y rend « 0 to remove », et
  * `autoremove` a de toute facon ete retire des quatre commandes (v1.37.44). La
  * purge, elle, ne porte que sur ce que `dpkg-query` trouve installe — donc rien
@@ -50,7 +50,10 @@ import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { execFileSync } from 'child_process';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const MDP = motDePasseDeBanc();
@@ -319,7 +322,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais visee`);
+    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais visee`);
     constate('etat a l\'entree', nettoie());
     constate('perimetre du geste, mesure AVANT de le payer',
         surLaMachine('sh', '-c', 'apt-get autoremove --dry-run 2>/dev/null | tail -1').trim());
@@ -425,7 +428,7 @@ try {
         /*
          * NOMMER LA PRODUCTION, SUR LE GESTE QUI DETRUIT. Le panneau ouvert sur
          * la machine DEV ne doit PAS crier a la production ; celui ouvert sur
-         * `srv-zabbix` doit le faire. La propriete se mesure donc dans les deux
+         * `srv-prod` doit le faire. La propriete se mesure donc dans les deux
          * sens — un avertissement toujours affiche ne previent de rien.
          */
         const prodSurDev = await page.evaluate(() =>
@@ -439,7 +442,7 @@ try {
 
         /* ══ 3bis. LE MEME PANNEAU, OUVERT SUR LA PRODUCTION ═══════════════
          * On OUVRE seulement — ouvrir n'envoie rien, c'est deja mesure. Jamais de
-         * confirmation ici : `srv-zabbix` est en production et ne doit pas etre
+         * confirmation ici : `srv-prod` est en production et ne doit pas etre
          * jointe. Ce que l'on mesure est l'AVERTISSEMENT, pas le geste. */
         await page.click('[data-rw="superv-desinst-annuler"]');
         await dors(400);
@@ -451,11 +454,11 @@ try {
 
             return { cache: p?.hidden, texte: p?.textContent.trim() || '' };
         });
-        constate('panneau ouvert sur srv-zabbix (PROD)',
+        constate('panneau ouvert sur srv-prod (PROD)',
             surProd.cache === false ? `« ${surProd.texte.slice(0, 90)} »` : 'aucun avertissement');
         verifie('la PRODUCTION est NOMMEE quand le geste la viserait',
             surProd.cache === false && /production/i.test(surProd.texte)
-            && surProd.texte.includes('srv-zabbix'),
+            && surProd.texte.includes(PROD.nom),
             surProd.texte.slice(0, 100) || 'rien');
         verifie('et ouvrir ce panneau n\'a rien envoye a la production',
             appels.length === 0, appels.join(' | ') || 'aucune requete');

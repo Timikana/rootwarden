@@ -17,7 +17,7 @@
  * confirmation — `ouvreConfirmation` ne fait que rendre du DOM, il n'emet
  * aucune requete. Le bouton « Confirmer » n'est JAMAIS clique.
  *
- * Et la ligne choisie est celle de `test-server`, jamais celle de `srv-zabbix` :
+ * Et la ligne choisie est celle de `test-server`, jamais celle de `srv-prod` :
  * meme si ouvrir un panneau est inerte, viser la production pour une capture
  * serait prendre l'habitude inverse de celle qu'on veut.
  *
@@ -36,7 +36,7 @@ const COMPTE = 'rw-test-super';
 const SECRET = secretDe('rw-test-super');
 const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/graylog';
-/** La machine du banc. Jamais `srv-zabbix` (id 1). */
+/** La machine du banc. Jamais `srv-prod` (id 1). */
 const MACHINE_SURE = /test-server/i;
 
 const LARGEURS = [

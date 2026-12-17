@@ -15,7 +15,7 @@
  * `configure_servers.py` sur CHAQUE machine selectionnee, en root, cinq en
  * parallele : il installe `sudo` par `apt-get`, cree des comptes UNIX, ECRASE des
  * `authorized_keys`, installe des politiques sudoers — et **REVOQUE** les cles de
- * tout compte ayant perdu son habilitation. `srv-zabbix` est en PRODUCTION.
+ * tout compte ayant perdu son habilitation. `srv-prod` est en PRODUCTION.
  *
  * Cette suite ne clique donc JAMAIS le bouton de deploiement. Qu'il declenche
  * immediatement se LIT dans son attribut `onclick` : un portail qui agit au clic
@@ -436,7 +436,7 @@ try {
     constate('deploiement declenche',
         'NON, et il ne le sera pas : `configure_servers.py` ecrit sur CHAQUE machine '
         + 'selectionnee, en root — installation de paquet, creation de comptes, '
-        + 'ecrasement ET REVOCATION d\'authorized_keys. srv-zabbix est en PRODUCTION.');
+        + 'ecrasement ET REVOCATION d\'authorized_keys. srv-prod est en PRODUCTION.');
     verifiePortage('le deploiement est precede d\'une decision, pas declenche au clic',
         bouton.present && bouton.panneau,
         `aucun panneau : \`onclick="${bouton.onclick.slice(0, 20)}"\` appelle la cascade `

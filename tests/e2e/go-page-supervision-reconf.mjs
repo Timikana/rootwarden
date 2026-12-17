@@ -9,7 +9,7 @@
  * ══ POURQUOI CETTE SUITE PEUT CLIQUER DES DEUX COTES ════════════════════════
  *
  * Le geste porte sur UNE machine, celle de la ligne : **Test-Server-Debian
- * (id 2, DEV)**. `srv-zabbix` n'est jamais visee. Ce que le geste ecrit et rien
+ * (id 2, DEV)**. `srv-prod` n'est jamais visee. Ce que le geste ecrit et rien
  * de plus : `/etc/zabbix/zabbix_agent2.conf` et ses copies datees. Fixtures — une
  * ligne `supervision_config` (0 a l'entree) et les fichiers — nettoyees a
  * l'entree et dans un `finally`, etat RELU pour etre PROUVE.
@@ -328,7 +328,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais visee`);
+    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais visee`);
     constate('etat a l\'entree', nettoie());
 
     const { ctx, page } = await connecte('fr');

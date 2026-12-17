@@ -17,7 +17,7 @@
  *     (`registry-1.docker.io` par defaut) pour comparer les empreintes.
  *
  * Et surtout : **`/docker/scan_all` frappe TOUTES les machines**, donc
- * `srv-zabbix` (id 1), la PRODUCTION, que la regle permanente interdit de
+ * `srv-prod` (id 1), la PRODUCTION, que la regle permanente interdit de
  * joindre. Ce n'est pas un risque theorique — la machine est bien dans le
  * selecteur de la page.
  *
@@ -39,7 +39,10 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -330,8 +333,8 @@ try {
         verifie('il propose au moins une machine', vu.nombre >= 1, `${vu.nombre}`);
         /* CONSTAT DE SURETE, PAS UN DEFAUT : la production figure bien dans la
          * liste. C'est pourquoi aucun scan n'est emis par cette suite. */
-        constate('srv-zabbix (production) figure dans le selecteur',
-            vu.noms.some((n) => /zabbix/i.test(n)) ? 'OUI' : 'non');
+        constate('srv-prod (production) figure dans le selecteur',
+            vu.noms.some((n) => PROD.motifI.test(n)) ? 'OUI' : 'non');
     });
 
     await etape('les deux boutons de scan', async () => {

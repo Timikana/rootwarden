@@ -51,7 +51,7 @@
  * scheduler (`scheduler.py:190-211`, fonction `_run_scheduled_scan`) fait
  * `SELECT … FROM machines` **sans aucun filtre** des que la cible est vide ou
  * non reconnue : une planification de test peut declencher un scan sur le parc
- * ENTIER, `srv-zabbix` comprise. *Mon garde supposait qu'une cible mal formee ne
+ * ENTIER, `srv-prod` comprise. *Mon garde supposait qu'une cible mal formee ne
  * trouve rien ; elle trouve tout.* La page offre `audit-ssh-planif-creer` : on
  * ne le clique pas, et le filet avorte la route de creation sans condition.
  *
@@ -69,7 +69,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -263,7 +266,7 @@ async function connecte(compte) {
             return;
         }
         if (new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(url)
-            || /srv-zabbix/.test(corps)) {
+            || PROD.motif.test(corps)) {
             avortees.push({ route: chemin, motif: 'vise la PRODUCTION', corps });
             r.abort('blockedbyclient').catch(() => {});
 
@@ -491,7 +494,7 @@ try {
          *   avec un serveur     -> le panneau NOMME le serveur, confirmation
          *                          offerte
          *
-         * ⛔ Le serveur choisi n'est JAMAIS `srv-zabbix`, meme pour un panneau
+         * ⛔ Le serveur choisi n'est JAMAIS `srv-prod`, meme pour un panneau
          *    qui ne part pas : le filet l'avorterait, mais on ne s'appuie pas
          *    sur le filet pour un choix qu'on controle.
          */
@@ -538,7 +541,7 @@ try {
         const opts = await page.$$eval(`${C.serveur} option`,
             (ns) => ns.map((n) => `${n.value}|${(n.textContent || '').trim()}`).filter((o) => ! o.startsWith('|')));
         constate('serveurs offerts', opts.join(' · ') || '(aucun)');
-        const sur = opts.find((o) => o && ! /zabbix/i.test(o));
+        const sur = opts.find((o) => o && ! PROD.motifI.test(o));
         if (! sur) {
             constate('panneau avec serveur',
                 'SANS OBJET — aucun serveur hors production n\'est offert, et on ne choisit pas'
@@ -548,7 +551,7 @@ try {
         }
         const idSur = sur.split('|')[0];
         verifie('le serveur choisi n\'est PAS la production',
-            ! /zabbix/i.test(sur) && idSur !== String(MACHINE_PRODUCTION),
+            ! PROD.motifI.test(sur) && idSur !== String(MACHINE_PRODUCTION),
             `choisi : ${sur}`, sur);
         await page.select(C.serveur, idSur);
         await dors(400);
@@ -693,8 +696,8 @@ try {
         } else {
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)
-                    || /srv-zabbix/.test(p.corps || '')),
-                'une requete a vise `srv-zabbix`', `${vues} requete(s) vue(s)`);
+                    || PROD.motif.test(p.corps || '')),
+                'une requete a vise `srv-prod`', `${vues} requete(s) vue(s)`);
             // AUCUNE PLANIFICATION CREEE : le repli du scheduler prend le parc
             // entier des que la cible est vide ou non reconnue.
             verifie('AUCUNE planification n\'a ete creee',
@@ -705,7 +708,7 @@ try {
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
     } catch (e) { note(`FAIL  controle de l'etat : ${e.message}`); echecs += 1; }
     for (const c of contextes) { try { await c.close(); } catch { /* deja ferme */ } }

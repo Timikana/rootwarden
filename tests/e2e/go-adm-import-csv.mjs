@@ -51,7 +51,7 @@
  *     TEST-NET-1), reservees a la documentation ;
  *   - le parc n'est parcouru que par une planification, et il n'y en a aucune —
  *     remesure fail-closed a chaque execution ;
- *   - `srv-zabbix` (id 1) n'est ni lue, ni citee, ni jointe.
+ *   - `srv-prod` (id 1) n'est ni lue, ni citee, ni jointe.
  *
  * Usage : ./scripts/rejouer-lot.sh --legacy go-adm-import-csv
  */
@@ -62,7 +62,10 @@ import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -509,9 +512,9 @@ try {
     } catch (e) { note(`FAIL  retrait : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

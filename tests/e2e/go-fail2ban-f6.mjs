@@ -9,7 +9,7 @@
  *
  * Ce sont les deux seules routes du module qui ne prennent **aucun**
  * `machine_id` : elles choisissent elles-memes leurs cibles en base, et elles
- * les joignent TOUTES — `srv-zabbix` comprise. Le filet les avorte sans
+ * les joignent TOUTES — `srv-prod` comprise. Le filet les avorte sans
  * exception, et une assertion de surete le verifie a la fin.
  *
  * Ce qui reste mesurable, et c'est l'essentiel :

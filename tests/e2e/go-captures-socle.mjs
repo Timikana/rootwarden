@@ -173,7 +173,7 @@ for (const format of LARGEURS) {
         window.rwJournal.ajoute('Lecture de la version Linux...', 'info', 'Test-Server-Debian');
         window.rwJournal.ajoute('Debian GNU/Linux 12 (bookworm)', 'ok', 'Test-Server-Debian');
         window.rwJournal.ajoute('Progression : 2/3 paquets', 'progress', 'Test-Server-Debian');
-        window.rwJournal.ajoute('Machine injoignable sur le port 22.', 'error', 'OpenCVE-Test-OnPrem');
+        window.rwJournal.ajoute('Machine injoignable sur le port 22.', 'error', 'srv-test-3');
     });
     // Amener le journal dans le champ : sans cela, la capture s'arrete au pli
     // et ne montre rien de ce qu'on vient de porter.

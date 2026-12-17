@@ -27,7 +27,7 @@
  *   - fenetre **toujours ouverte** (7 jours, 00:00->23:59) : `start <= t <= end`
  *     laisse les **59 dernieres secondes de chaque jour** hors fenetre — un 423
  *     possible, rare et inexplicable. Ecartee ;
- *   - **retenue** : fenetre **activee, de portee `machine`, sur `srv-zabbix`**.
+ *   - **retenue** : fenetre **activee, de portee `machine`, sur `srv-prod`**.
  *     `is_allowed` filtre `scope = 'global' OR machine_id = ?`, et **aucune suite
  *     ne mute cette machine** — la regle permanente l'interdit. La fixture ne
  *     peut donc bloquer que ce qui est **deja interdit**.

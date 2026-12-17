@@ -10,7 +10,7 @@
  *
  * **LE GESTE DU LEGACY N'EST JAMAIS DECLENCHE.** `scanAllAgents` itere
  * `#deploy-table-body tr[data-machine-id]` — TOUTES les lignes, filtre ignore —
- * et lance quatre requetes par machine. `srv-zabbix` (id 1) etant en PRODUCTION
+ * et lance quatre requetes par machine. `srv-prod` (id 1) etant en PRODUCTION
  * et presente dans ce tableau, un seul clic la joindrait. Cote legacy, cette
  * suite ne clique donc RIEN : elle LIT ce que le clic aurait vise, et prouve au
  * reseau qu'aucune requete n'est partie.
@@ -68,7 +68,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const MDP = motDePasseDeBanc();
@@ -127,7 +130,7 @@ const GESTE_AUTORISE = CIBLE === 'laravel';
 /** La seule machine que le contrat de mise en file peut atteindre. */
 const MACHINE_DEV = 2;
 /** Le nom que le parc porte pour la machine de PRODUCTION. */
-const NOM_PROD = 'srv-zabbix';
+const NOM_PROD = PROD.nom;
 
 function b32(s){const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let b='';for(const c of s.toUpperCase().replace(/=+$/,'')){const v=a.indexOf(c);if(v===-1)continue;b+=v.toString(2).padStart(5,'0')}const r=[];for(let i=0;i+8<=b.length;i+=8)r.push(parseInt(b.slice(i,i+8),2));return Buffer.from(r)}
 function totp(s){const k=b32(s);const c=Math.floor(Date.now()/1000/30);const buf=Buffer.alloc(8);buf.writeBigUInt64BE(BigInt(c));const h=createHmac('sha1',k).update(buf).digest();const o=h[h.length-1]&0x0f;return((h.readUInt32BE(o)&0x7fffffff)%1000000).toString().padStart(6,'0')}

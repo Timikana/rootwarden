@@ -87,7 +87,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -287,7 +290,7 @@ async function connecte(compte) {
             return;
         }
         if (new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(url)
-            || /srv-zabbix/.test(corps)) {
+            || PROD.motif.test(corps)) {
             avortees.push({ route: chemin, motif: 'vise la PRODUCTION', corps });
             r.abort('blockedbyclient').catch(() => {});
 
@@ -912,8 +915,8 @@ try {
         } else {
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)
-                    || /srv-zabbix/.test(p.corps || '')),
-                'une requete a vise `srv-zabbix`', `${vues} requete(s) vue(s)`);
+                    || PROD.motif.test(p.corps || '')),
+                'une requete a vise `srv-prod`', `${vues} requete(s) vue(s)`);
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
@@ -945,7 +948,7 @@ try {
                 `${apres} agent(s), inchange`);
         }
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
     } catch (e) { note(`FAIL  controle de l'etat : ${e.message}`); echecs += 1; }
     for (const c of contextes) { try { await c.close(); } catch { /* deja ferme */ } }

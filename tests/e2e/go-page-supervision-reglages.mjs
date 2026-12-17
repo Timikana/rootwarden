@@ -106,7 +106,7 @@ const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
 const SECRET_ADMIN = secretDe('rw-test-admin');
 
-/** La seule machine reglee ici. `srv-zabbix` (id 1) n'est jamais visee. */
+/** La seule machine reglee ici. `srv-prod` (id 1) n'est jamais visee. */
 const MACHINE_DEV = 2;
 /** Les huit noms que le backend traite PAR LEUR NOM. Il ne doit pas y en avoir neuf. */
 const HUIT = ['Hostname', 'Server', 'ServerActive', 'HostMetadata', 'ListenPort',
@@ -315,7 +315,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine reglee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais visee`);
+    constate('machine reglee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais visee`);
     constate('reglages en base a l\'entree', nettoie());
 
     const { ctx, page } = await connecte('fr');

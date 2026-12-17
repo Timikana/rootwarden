@@ -648,7 +648,7 @@ try {
             ecrituresParties.map((a) => a.quoi).join(' '));
         verifie('aucune requete n\'a vise la production',
             ! [...abouties, ...servies].some((a) => Number(a.machine) === MACHINE_PRODUCTION),
-            'une requete a vise `srv-zabbix`');
+            'une requete a vise `srv-prod`');
         verifie('aucune erreur JavaScript', session.erreursJs.length === 0,
             session.erreursJs.join(' | '));
     });

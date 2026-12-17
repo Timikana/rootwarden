@@ -85,6 +85,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { machineDeProduction } from './lib-identifiants.mjs';
 
 /*
  * ⚠ « REGLES EVALUEES » N'EST PAS « FINDINGS », et mon premier libelle mentait.
@@ -129,8 +130,9 @@ const ROUTE = '/ssh-audit/scan';
  * qu'il arrive.
  */
 const CIBLE = (() => {
-    const AUTORISEES = new Map([[3, 'OpenCVE-Test-OnPrem 192.168.0.2']]);
-    const INTERDITES = new Map([[1, 'srv-zabbix 192.168.0.244 — PRODUCTION'],
+    const AUTORISEES = new Map([[3, 'la machine de test 3']]);
+    const PROD = machineDeProduction();
+    const INTERDITES = new Map([[1, `${PROD.nom} ${PROD.ip} — PRODUCTION`],
                                 [14, 'rw-test-user — lecture seule']]);
     const brut = process.env.RW_SCAN_CIBLE;
     if (brut === undefined || brut === '') {

@@ -37,7 +37,7 @@
  *
  * ══ SURETE ════════════════════════════════════════════════════════════════
  *
- * Toutes les routes de F4, F5 et F6 sont avortees. `srv-zabbix` (id 1) n'est
+ * Toutes les routes de F4, F5 et F6 sont avortees. `srv-prod` (id 1) n'est
  * JAMAIS jointe — et l'etape qui mesure le desaccord de machine le fait dans le
  * sens SUR : releve sur la machine 2, selecteur bascule sur la production, donc
  * la requete part vers **2**. Le sens inverse joindrait la production, et il
@@ -246,7 +246,7 @@ async function connecte(nom, secret) {
             return;
         }
         // FAIL-CLOSED SUR LA MACHINE : une lecture qui viserait la PRODUCTION
-        // est avortee, meme si elle est inoffensive. On ne joint pas `srv-zabbix`.
+        // est avortee, meme si elle est inoffensive. On ne joint pas `srv-prod`.
         if ((LECTURES.test(url) || BASE_SEULE.test(url)) && cible === MACHINE_ID) {
             abouties.push({ route: chemin, machine: cible });
             r.continue().catch(() => {});
@@ -548,7 +548,7 @@ try {
          * LE SENS DE LA MESURE EST CHOISI POUR NE RIEN RISQUER : on releve sur
          * la machine d'essai, puis on bascule le selecteur sur la PRODUCTION.
          * Si le defaut existe, la requete part vers la machine d'ESSAI — la
-         * bonne direction. Le sens inverse joindrait `srv-zabbix`, et il n'est
+         * bonne direction. Le sens inverse joindrait `srv-prod`, et il n'est
          * pas exerce.
          */
         await choisitMachine(page, MACHINE_PRODUCTION);

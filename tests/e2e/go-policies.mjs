@@ -24,7 +24,7 @@ import { valeurDeBanc } from './lib-identifiants.mjs';
 /*
  * ══ E-457 — CE POST VISAIT LA PRODUCTION ═════════════════════════════════
  *
- * `machine_id: 1` est `srv-zabbix`, 192.168.0.244. L'assertion qui suit exige
+ * `machine_id: 1` est `srv-prod`, 192.0.2.244. L'assertion qui suit exige
  * un 403 `step_up_required` : elle verifie que le deploiement sudo est garde
  * par un second facteur. **L'intention est juste, la cible ne l'etait pas.**
  *

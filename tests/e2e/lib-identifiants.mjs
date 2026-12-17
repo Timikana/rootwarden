@@ -84,3 +84,42 @@ export function secretDe(compte) {
     }
     return valeurDeBanc(variable);
 }
+
+/*
+ * ══ LA MACHINE DE PRODUCTION DU PARC ═════════════════════════════════════
+ *
+ * Beaucoup de suites verifient qu'on N'Y TOUCHE PAS : sa ligne en base doit
+ * rester intacte, aucune requete ne doit la nommer. Il leur faut donc son nom
+ * et son adresse — qui sont ceux d'une machine reelle, et n'ont rien a faire
+ * dans un depot public (audit 2026-11-24, INF-10).
+ *
+ * `E2E_PROD_NOM` et `E2E_PROD_IP` se posent comme les identifiants ci-dessus.
+ * AUCUN DEFAUT : un garde-fou qui comparerait a une valeur inventee passerait
+ * sans rien garder — il refuse donc de tourner. L'identifiant (1) n'est pas
+ * une information : il reste ecrit dans les suites.
+ */
+function echappe(texte) {
+    return texte.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+let production = null;
+
+/** `{ id, nom, ip, motif, motifI, motifLigne }` de la machine de production. */
+export function machineDeProduction() {
+    if (production === null) {
+        const nom = valeurDeBanc('E2E_PROD_NOM');
+        const ip = valeurDeBanc('E2E_PROD_IP');
+        production = Object.freeze({
+            id: 1,
+            nom,
+            ip,
+            /** Le nom, n'importe ou dans un texte. */
+            motif: new RegExp(echappe(nom)),
+            /** Idem, sans tenir compte de la casse. */
+            motifI: new RegExp(echappe(nom), 'i'),
+            /** Une ligne `nom|...` relue en base. */
+            motifLigne: new RegExp(`^${echappe(nom)}\\|`),
+        });
+    }
+    return production;
+}

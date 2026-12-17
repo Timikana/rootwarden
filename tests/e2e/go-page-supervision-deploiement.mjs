@@ -9,7 +9,7 @@
  * == POURQUOI CETTE SUITE PEUT CLIQUER LE GESTE QUI INSTALLE ==================
  *
  * Le geste porte sur UNE machine, celle de la ligne : **Test-Server-Debian
- * (id 2, DEV)**. `srv-zabbix` (id 1, PROD) n'est jamais visee — et la suite
+ * (id 2, DEV)**. `srv-prod` (id 1, PROD) n'est jamais visee — et la suite
  * OUVRE pourtant le panneau sur sa ligne, pour mesurer que la production est
  * NOMMEE. Ouvrir n'envoie rien : la propriete est mesuree AU RESEAU, en
  * comptant les requetes vers `/deploy`, pas en regardant le DOM.
@@ -62,7 +62,10 @@ import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { execFileSync } from 'child_process';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const MDP = motDePasseDeBanc();
@@ -358,7 +361,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais deployee`);
+    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais deployee`);
     constate('etat a l\'entree', nettoie());
     /*
      * LE PERIMETRE, MESURE AVANT D'ETRE PAYE. Un chemin destructeur se simule
@@ -476,7 +479,7 @@ try {
         return { porte: true, texte };
     }, MACHINE_PROD);
     verifiePortage('le panneau NOMME la production quand la ligne en est une',
-        surProd.porte && /srv-zabbix/i.test(surProd.texte) && /production/i.test(surProd.texte),
+        surProd.porte && PROD.motifI.test(surProd.texte) && /production/i.test(surProd.texte),
         surProd.porte ? (surProd.texte || 'aucun avertissement') : 'pas de bouton par ligne');
     verifie('ouvrir un panneau n\'envoie AUCUNE requete de deploiement',
         requetesDeploy === requetesAvant,

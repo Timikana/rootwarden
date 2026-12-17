@@ -9,7 +9,7 @@
  *
  * ══ POURQUOI CETTE SUITE PEUT CLIQUER, LA OU CELLE DE V8 NE POUVAIT PAS ══════
  *
- * Le geste de V8 (« relever tout le parc ») joignait `srv-zabbix` PAR
+ * Le geste de V8 (« relever tout le parc ») joignait `srv-prod` PAR
  * CONSTRUCTION : il fallait donc intercepter et avorter. Ici le geste porte sur
  * UNE machine, celle qu'on a choisie dans la liste — **Test-Server-Debian
  * (id 2, DEV)**. La production n'est jamais selectionnee, donc jamais jointe, et
@@ -122,7 +122,7 @@ const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
 const SECRET_ADMIN = secretDe('rw-test-admin');
 
-/** La SEULE machine que cette suite joint. `srv-zabbix` (id 1) n'est jamais choisie. */
+/** La SEULE machine que cette suite joint. `srv-prod` (id 1) n'est jamais choisie. */
 const MACHINE_DEV = 2;
 const CONTENEUR = 'rootwarden_test_server';
 const REPERTOIRE = '/etc/zabbix';
@@ -360,7 +360,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine jointe', `id ${MACHINE_DEV} (Test-Server-Debian, DEV) — srv-zabbix jamais choisie`);
+    constate('machine jointe', `id ${MACHINE_DEV} (Test-Server-Debian, DEV) — srv-prod jamais choisie`);
     constate('etat du repertoire a l\'entree', nettoie());
 
     const { ctx, page } = await connecte('fr');

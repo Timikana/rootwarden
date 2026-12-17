@@ -42,7 +42,7 @@ const SECRET = secretDe('rw-test-super');
 const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/fail2ban';
 
-/** Machine 2 = `Test-Server-Debian`, le banc. Jamais la 1 (`srv-zabbix`, PROD). */
+/** Machine 2 = `Test-Server-Debian`, le banc. Jamais la 1 (`srv-prod`, PROD). */
 const MACHINE_BANC = 2;
 const MACHINE_SENSIBLE = 1;
 

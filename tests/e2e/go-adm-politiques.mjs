@@ -58,7 +58,10 @@ import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { execFileSync } from 'child_process';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
-import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -114,7 +117,7 @@ const SECRET = secretDe('rw-test-super');
 const COMPTE_ROLE = 'rw-test-admin';
 const SECRET_ROLE = secretDe('rw-test-admin');
 
-/** `test-server`. JAMAIS `srv-zabbix` (id 1, PRODUCTION). */
+/** `test-server`. JAMAIS `srv-prod` (id 1, PRODUCTION). */
 const MACHINE_ID = 2;
 
 /**
@@ -611,9 +614,9 @@ try {
     } catch (e) { note(`FAIL  controle final : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

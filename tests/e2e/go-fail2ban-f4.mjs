@@ -15,7 +15,7 @@
  *     fail2ban-client set <jail> unbanip --all
  *
  * SURETE, et chaque point est une decision :
- *   — `srv-zabbix` (id 1) n'est JAMAIS jointe. Le filet avorte toute requete
+ *   — `srv-prod` (id 1) n'est JAMAIS jointe. Le filet avorte toute requete
  *     qui la vise, meme une lecture ;
  *   — l'adresse bannie est `203.0.113.7`, dans TEST-NET-3 (RFC 5737), reservee
  *     a la documentation. Elle n'appartient a personne, et surtout pas au
@@ -630,7 +630,7 @@ try {
             abouties.map((a) => `${a.route}→${a.machine}`).join(' '));
         verifie('aucun ban n\'a vise la production',
             ! abouties.some((a) => /\/ban(\?|$)/.test(a.route) && a.machine === MACHINE_PRODUCTION),
-            'un ban a vise `srv-zabbix`');
+            'un ban a vise `srv-prod`');
 
         const vu = await page.evaluate((sels, adr) => {
             const j = document.querySelector(sels.journal);

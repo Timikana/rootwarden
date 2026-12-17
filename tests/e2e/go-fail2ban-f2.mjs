@@ -50,7 +50,7 @@
  *
  * ══ SURETE ════════════════════════════════════════════════════════════════
  *
- * `srv-zabbix` (id 1) n'est jamais choisie. Toutes les routes de F4, F5 et F6
+ * `srv-prod` (id 1) n'est jamais choisie. Toutes les routes de F4, F5 et F6
  * sont avortees. Aucune ecriture ne part vers une machine.
  *
  * Usage : ./scripts/rejouer-lot.sh --legacy go-fail2ban-f2

@@ -167,7 +167,7 @@ planification arme le scheduler — demarre **sans condition** par
 tourne donc comme thread dans `rootwarden_python`, **invisible a `ps`**, se
 reveille toutes les 60 s et prend toute ligne
 `enabled = 1 AND (next_run IS NULL OR next_run <= now)`. Un test qui cree une
-planification par minute **declenche un vrai scan SSH** — sur `srv-zabbix`, qui
+planification par minute **declenche un vrai scan SSH** — sur `srv-prod`, qui
 est en production.
 
 La parade n'est pas un nettoyage rapide : c'est une cible **inoffensive par
@@ -605,7 +605,7 @@ passe ne vaut rien.
 
 Le legacy coche des machines puis clique une barre d'outils partagee entre
 « Detecter », « Deployer », « Reconfigurer » et « Desinstaller » — et son « Tout
-cocher » embarque `srv-zabbix`, en PRODUCTION. Donner a chaque LIGNE son propre
+cocher » embarque `srv-prod`, en PRODUCTION. Donner a chaque LIGNE son propre
 bouton rend l'erreur impossible au lieu de compter sur la prudence de qui clique.
 Et cote test : collecter les requetes emises et **asserter qu'aucune ne contient
 `deploy`, `uninstall` ni `reconfigure`** — le voisinage d'un bouton dangereux se
@@ -775,7 +775,7 @@ qui a tort. Asserter ce que la couche AFFICHE, pas ce qu'on a injecte.
 
 ## Nommer la production sur le geste qui detruit
 
-`srv-zabbix` et `Test-Server-Debian` se lisent exactement pareil dans une phrase.
+`srv-prod` et `Test-Server-Debian` se lisent exactement pareil dans une phrase.
 Un exploitant a le droit de desinstaller un agent d'un serveur de production —
 ce n'est pas au portail de le lui interdire — mais le lui DIRE au moment ou il
 decide, oui.
