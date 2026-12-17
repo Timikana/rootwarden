@@ -1041,6 +1041,15 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                        'message': 'Enrichissement EPSS / CISA KEV...'}
                 from cve_enrich import enrich_findings
                 stats = enrich_findings(findings)
+                if stats.get('kev_echoue') or stats.get('epss_echoue'):
+                    # BUG-PY-2 : l'echec est desormais signale ; le dire au lieu
+                    # de laisser croire qu'aucune CVE n'est exploitee.
+                    sources = [n for n, k in (('CISA KEV', 'kev_echoue'), ('EPSS', 'epss_echoue'))
+                               if stats.get(k)]
+                    yield {'type': 'progress', 'machine_id': machine_id,
+                           'step': 'enrich',
+                           'message': 'Enrichissement incomplet (' + ', '.join(sources)
+                                      + ' indisponible) : priorites calculees sans ce signal'}
                 if stats.get('kev'):
                     yield {'type': 'progress', 'machine_id': machine_id,
                            'step': 'enrich',

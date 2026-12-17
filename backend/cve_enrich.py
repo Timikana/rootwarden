@@ -36,6 +36,10 @@ from cve_scanner import _safe_get, _url_is_safe_external
 _log = logging.getLogger(__name__)
 
 
+class EnrichissementIndisponible(Exception):
+    """Une source d'enrichissement n'a rien pu fournir (jamais chargee, refusee)."""
+
+
 # ────────────────────────────────────────────────────────────────────────────
 # Client EPSS (FIRST.org)
 # ────────────────────────────────────────────────────────────────────────────
@@ -68,6 +72,18 @@ class EPSSClient:
         Retourne {cve_id: {'epss': float, 'percentile': float}} pour les CVE
         ayant un score EPSS publie. Les CVE sans score sont absentes du dict.
         """
+        return self.get_scores_et_echecs(cve_ids)[0]
+
+    def get_scores_et_echecs(self, cve_ids: list[str]) -> tuple[dict[str, dict], int]:
+        """
+        Comme `get_scores`, et rend aussi le NOMBRE de CVE qu'on n'a pas pu
+        demander (lot en erreur reseau/HTTP, ou URL refusee par le garde SSRF).
+
+        Audit 2026-11-24, BUG-PY-2 : ces erreurs etaient avalees en DEBUG et
+        l'appelant recevait un dict vide, indiscernable de « aucune CVE n'a de
+        score publie ». `enrich_findings` annoncait alors un enrichissement
+        reussi, et `/cve_reprioritize` ecrivait epss_score = NULL partout.
+        """
         now = time.time()
         out: dict[str, dict] = {}
         to_fetch: list[str] = []
@@ -80,12 +96,13 @@ class EPSSClient:
                 to_fetch.append(cid)
 
         if not to_fetch:
-            return out
+            return out, 0
 
         if not _url_is_safe_external(self.url):
             _log.warning("EPSS URL refusee (SSRF guard) : %s", self.url)
-            return out
+            return out, len(to_fetch)
 
+        echecs = 0
         for i in range(0, len(to_fetch), self._BATCH):
             batch = to_fetch[i:i + self._BATCH]
             fetched: set[str] = set()
@@ -109,16 +126,17 @@ class EPSSClient:
                     out[cid] = rec
                     fetched.add(cid)
             except Exception as e:
-                _log.debug("EPSS batch fetch failed (%d CVE): %s", len(batch), e)
+                _log.warning("EPSS : lot de %d CVE en echec : %s", len(batch), e)
                 # Pas de mise en cache negative en cas d'erreur reseau (on
                 # reessaiera au prochain scan).
+                echecs += len(batch)
                 continue
             # CVE du batch sans score publie -> cache negatif (None)
             for cid in batch:
                 if cid not in fetched:
                     self._cache[cid] = (now, None)
 
-        return out
+        return out, echecs
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -141,10 +159,11 @@ class KEVCatalog:
         self._ts = 0.0
         self._map: dict[str, str] = {}
 
-    def _refresh(self) -> None:
+    def _refresh(self) -> str | None:
+        """Recharge le catalogue ; rend None si c'est fait, sinon la cause."""
         if not _url_is_safe_external(self.url):
             _log.warning("KEV URL refusee (SSRF guard) : %s", self.url)
-            return
+            return 'URL refusee par le garde SSRF'
         try:
             resp = _safe_get(self.url, timeout=30)
             resp.raise_for_status()
@@ -154,17 +173,32 @@ class KEVCatalog:
                 cid = v.get('cveID')
                 if cid:
                     new_map[cid] = v.get('dateAdded') or ''
-            if new_map:
-                self._map = new_map
-                self._ts = time.time()
-                _log.info("Catalogue CISA KEV charge : %d CVE", len(new_map))
+            if not new_map:
+                _log.warning("Catalogue CISA KEV recu VIDE : ignore")
+                return 'catalogue recu vide'
+            self._map = new_map
+            self._ts = time.time()
+            _log.info("Catalogue CISA KEV charge : %d CVE", len(new_map))
+            return None
         except Exception as e:
-            _log.debug("KEV catalogue fetch failed: %s", e)
+            _log.warning("Catalogue CISA KEV indisponible : %s", e)
+            return str(e)[:200] or type(e).__name__
 
     def get_map(self) -> dict[str, str]:
-        """Retourne {cve_id: date_added}, rafraichi si le cache est expire."""
+        """Retourne {cve_id: date_added}, rafraichi si le cache est expire.
+
+        Audit 2026-11-24, BUG-PY-2 : un catalogue JAMAIS charge rendait un dict
+        vide, lu comme « aucune CVE n'est exploitee » — et `/cve_reprioritize`
+        ecrivait kev = 0 sur tout le dernier scan. Desormais il leve
+        `EnrichissementIndisponible`. Un catalogue deja charge dont le
+        rafraichissement echoue reste servi (il etait juste, il est un peu vieux) :
+        l'echec est journalise.
+        """
         if time.time() - self._ts >= self.cache_ttl or not self._map:
-            self._refresh()
+            cause = self._refresh()
+            if not self._map:
+                raise EnrichissementIndisponible(
+                    f"catalogue CISA KEV jamais charge ({cause})")
         return self._map
 
 
@@ -253,7 +287,14 @@ def enrich_findings(findings: list[dict]) -> dict:
     kev_map: dict[str, str] = {}
     epss_echoue = kev_echoue = False
     try:
-        epss_map = get_epss_client().get_scores(cve_ids)
+        epss_map, epss_manquants = get_epss_client().get_scores_et_echecs(cve_ids)
+        if epss_manquants:
+            # Echec PARTIEL : les scores obtenus sont gardes (un scan les ecrit
+            # sur des findings neufs), mais l'appelant qui reecrit des findings
+            # deja enrichis doit pouvoir refuser.
+            _log.warning("Enrichissement EPSS partiel : %d CVE non demandee(s)",
+                         epss_manquants)
+            epss_echoue = True
     except Exception as e:
         # WARNING et non DEBUG : une panne d'enrichissement change ce que l'ecran
         # affiche et ce que l'appelant peut persister sans detruire. La journaliser
