@@ -119,13 +119,15 @@ class JetonMemorisation
         }
 
         /*
-         * ⛔ LE SEUL ENDROIT OU LES DEUX CHEMINS DIVERGENT — et aucun des deux
-         * ne mene au portail. Le legacy n'a PAS de branche `else` ici, et c'est
-         * tout le defaut.
+         * ⛔ UN COMPTE SANS SECOND FACTEUR EST REFUSE — audit du 2026-11-24,
+         * AUTH-10. Il menait a l'ENROLEMENT : un cookie vole suffisait alors a
+         * poser SON propre TOTP sur le compte, sans mot de passe. Enroler un
+         * facteur demande d'avoir presente le premier ; la restauration ne le
+         * remplace pas.
          */
         return ($compte->totp_secret ?? '') !== ''
             ? DecisionRestauration::Defi
-            : DecisionRestauration::Enrolement;
+            : DecisionRestauration::Refus;
     }
 
     /**

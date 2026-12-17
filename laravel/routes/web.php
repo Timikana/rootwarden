@@ -134,7 +134,7 @@ Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
  * `session.authentifiee` renvoie vers la connexion des que `utilisateur_id`
  * manque : place apres lui, l'aiguillage de restauration ne serait jamais
  * atteint. Place avant, il ne fait que POSER `compte_temporaire` et rediriger
- * vers le second facteur ou l'enrolement — **il n'ouvre aucune session**, donc
+ * vers le second facteur — **il n'ouvre aucune session**, donc
  * il ne court-circuite pas le garde qu'il precede.
  *
  * `compte.en.vigueur` vient JUSTE APRES `session.authentifiee` (audit du

@@ -177,7 +177,7 @@ class SecondFacteurController extends Controller
         ]);
         $requete->session()->forget(['enrolement_secret', 'enrolement_compte']);
 
-        return $this->ouvreLaSession($requete, $idCompte);
+        return $this->ouvreLaSession($requete, $temporaire);
     }
 
     /**
@@ -263,7 +263,7 @@ class SecondFacteurController extends Controller
             return back()->withErrors(['2fa_code' => __('auth.erreur_code_invalide')]);
         }
 
-        return $this->ouvreLaSession($requete, (int) $compte->id);
+        return $this->ouvreLaSession($requete, $temporaire);
     }
 
     /**
@@ -276,9 +276,15 @@ class SecondFacteurController extends Controller
      * Le compte est RELU en base a cet instant — role et exigences comprises —
      * plutot que repris d'un objet charge plus tot : entre le mot de passe et
      * ici, un role a pu changer.
+     *
+     * Recoit le `compte_temporaire` ENTIER, lu par l'appelant AVANT que cette
+     * methode ne l'oublie : c'est lui qui porte l'intention de memorisation.
+     *
+     * @param  array{id:int,nom:string,role:int,memoriser?:bool}  $temporaire
      */
-    private function ouvreLaSession(Request $requete, int $idCompte): RedirectResponse
+    private function ouvreLaSession(Request $requete, array $temporaire): RedirectResponse
     {
+        $idCompte = (int) $temporaire['id'];
         $compte = DB::table('users')
             ->select('id', 'name', 'role_id', 'active', 'force_password_change')
             ->where('id', $idCompte)
@@ -321,6 +327,19 @@ class SecondFacteurController extends Controller
          * saisie du mot de passe, pas depuis la derniere visite. Une expiration
          * glissante ferait vivre un porteur d'identite indefiniment sans qu'on
          * ait jamais reverifie quoi que ce soit.
+         */
+        /*
+         * ⚠ CETTE LIGNE LISAIT UNE VARIABLE QUI N'EXISTAIT PAS — audit du
+         * 2026-11-24, AUTH-10 / BUG-PHP-1. `$temporaire` n'etait pas defini dans
+         * cette methode, et `compte_temporaire` venait d'etre oublie plus haut :
+         * `memoriser` valait toujours `false`, et « Se souvenir de moi » n'a
+         * jamais rien emis. Le tableau est desormais PASSE par l'appelant.
+         *
+         * Reparer l'emission rouvrait un chemin qu'elle fermait par accident :
+         * un jeton survivant a la reinitialisation du second facteur menait a
+         * l'ENROLEMENT d'un TOTP sans mot de passe. Ferme AVANT : la
+         * restauration refuse un compte sans secret (`JetonMemorisation`), et
+         * les gestes d'administration purgent les jetons (`Comptes`).
          */
         $memoriser = (bool) ($temporaire['memoriser'] ?? false);
 
