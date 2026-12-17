@@ -63,7 +63,7 @@
                         </span>
                         <strong>{{ $n['title'] }}</strong>
                     </div>
-                    <span class="rw-tableau__discret">{{ $n['created_at'] }}</span>
+                    <span class="rw-tableau__discret" title="{{ \App\Support\Horodatage::nomFuseau() }}">{{ \App\Support\Horodatage::affiche($n['created_at']) }}</span>
                 </div>
                 <p class="rw-prose">{{ $n['message'] }}</p>
                 <div class="rw-actions">

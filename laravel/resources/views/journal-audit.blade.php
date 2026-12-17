@@ -91,7 +91,7 @@
                          porte le sens d'un journal d'audit. Meme motif que la
                          colonne IP du rapport de conformite. --}}
                     <th class="rw-colonne-secondaire">{{ __('audit.col_id') }}</th>
-                    <th>{{ __('audit.col_date') }}</th>
+                    <th>{{ __('audit.col_date') }} <span class="rw-tableau__discret" data-rw="audit-fuseau">({{ \App\Support\Horodatage::nomFuseau() }})</span></th>
                     <th>{{ __('audit.col_utilisateur') }}</th>
                     <th>{{ __('audit.col_action') }}</th>
                 </tr>
@@ -100,7 +100,7 @@
                 @forelse ($lignes as $ligne)
                     <tr>
                         <td class="rw-tableau__discret rw-colonne-secondaire">#{{ $ligne['id'] }}</td>
-                        <td class="rw-tableau__fort">{{ $ligne['created_at'] }}</td>
+                        <td class="rw-tableau__fort">{{ \App\Support\Horodatage::affiche($ligne['created_at']) }}</td>
                         <td>{{ $ligne['utilisateur'] }}</td>
                         <td>{{ $ligne['action'] }}</td>
                     </tr>

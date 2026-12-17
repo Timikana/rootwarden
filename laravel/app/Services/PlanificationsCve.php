@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\Horodatage;
 use Cron\CronExpression;
 use Illuminate\Support\Facades\DB;
 
@@ -89,6 +90,16 @@ class PlanificationsCve
                      'u.name as auteur')
             ->orderByDesc('s.created_at')
             ->get()
+            // `next_run` et `last_run` sont stockes en UTC par le planificateur
+            // Python : ils s'affichent dans le fuseau d'AFFICHAGE, le meme que
+            // celui de l'apercu, sans quoi les deux colonnes et l'apercu se
+            // contrediraient de l'ecart entre les fuseaux.
+            ->map(static function ($p) {
+                $p->next_run = $p->next_run === null ? null : Horodatage::affiche((string) $p->next_run);
+                $p->last_run = $p->last_run === null ? null : Horodatage::affiche((string) $p->last_run);
+
+                return $p;
+            })
             ->all();
     }
 
@@ -105,6 +116,11 @@ class PlanificationsCve
      * traduisible par aucun mecanisme du portage. Les cinq dates reelles, mises
      * en forme dans la langue de la session, disent la meme chose et davantage.
      *
+     * DEUX FUSEAUX, ET L'ECRAN LES NOMME. L'expression est evaluee dans celui du
+     * planificateur (UTC, comme `app.timezone`) ; les dates rendues le sont dans
+     * le fuseau d'AFFICHAGE (`Horodatage`). « 0 3 * * * » s'annonce donc 04:00
+     * ou 05:00 a Paris — c'est l'heure a laquelle le scan partira vraiment.
+     *
      * @return array{valide:bool,prochaines:list<string>,intervalle:?int}
      */
     public function apercu(string $expression): array
@@ -118,7 +134,7 @@ class PlanificationsCve
         $depuis = new \DateTime();
         for ($i = 0; $i < 5; $i++) {
             $depuis = $cron->getNextRunDate($depuis);
-            $prochaines[] = $depuis->format('Y-m-d H:i:s');
+            $prochaines[] = Horodatage::instant($depuis);
         }
 
         return [

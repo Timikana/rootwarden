@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\Horodatage;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -163,11 +164,14 @@ class JournalAudit
         if ($filtres['action'] !== '') {
             $q->whereRaw("l.action LIKE ? ESCAPE '!'", ['%' . self::litteral($filtres['action']) . '%']);
         }
+        // Les jours saisis sont ceux du fuseau d'AFFICHAGE : leurs bornes sont
+        // converties vers le fuseau du stockage (UTC) avant la comparaison.
+        // Sans cela, « le 3 mars » commencait a 1 h ou 2 h, heure de Paris.
         if ($filtres['du'] !== '') {
-            $q->where('l.created_at', '>=', $filtres['du'] . ' 00:00:00');
+            $q->where('l.created_at', '>=', Horodatage::versStockage($filtres['du'] . ' 00:00:00'));
         }
         if ($filtres['au'] !== '') {
-            $q->where('l.created_at', '<=', $filtres['au'] . ' 23:59:59');
+            $q->where('l.created_at', '<=', Horodatage::versStockage($filtres['au'] . ' 23:59:59'));
         }
 
         return $q;

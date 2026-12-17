@@ -281,7 +281,7 @@
                                         </form>
                                     </details>
                                 </td>
-                                <td>{{ $c['created_at'] }}</td>
+                                <td title="{{ \App\Support\Horodatage::nomFuseau() }}">{{ \App\Support\Horodatage::affiche($c['created_at']) }}</td>
                                 <td>
                                     <form method="POST" action="{{ route('profil.cles-ssh.retirer', ['cle' => $c['id']]) }}">
                                         @csrf

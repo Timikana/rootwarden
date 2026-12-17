@@ -246,6 +246,12 @@ class ScanCveController extends Controller
             // fabrique pas de pluriel par concatenation.
             $libelles[$c] = __('planif.' . $c, ['nombre' => '{nombre}']);
         }
+        // L'apercu NOMME ses deux fuseaux : celui de ses dates (affichage) et
+        // celui dans lequel le planificateur evalue l'expression (UTC).
+        $libelles['apercu_titre'] = __('planif.apercu_titre', [
+            'fuseau' => \App\Support\Horodatage::nomFuseau(),
+            'fuseau_planificateur' => \App\Support\Horodatage::fuseauStockage()->getName(),
+        ]);
         $libelles['url_planifs'] = route('scan-cve.planifs');
         $libelles['url_apercu'] = route('scan-cve.apercu-cron');
         $libelles['langue'] = app()->getLocale();
