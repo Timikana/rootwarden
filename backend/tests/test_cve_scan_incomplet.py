@@ -244,3 +244,24 @@ def test_plafond_de_duree_rend_le_scan_incomplet(cs):
     assert len(opencve.appels) < len(paquets)
     assert enr[0]['status'] == 'failed'
     assert base.resolues() == []
+
+
+# ── BUG-PY-21 : caches bornes ───────────────────────────────────────────────
+
+def test_les_caches_opencve_et_nvd_sont_bornes(cs):
+    for client, maximum in ((cs.OpenCVEClient(), cs._CACHE_OPENCVE_MAX),
+                            (cs.NVDClient(), cs._CACHE_NVD_MAX)):
+        for i in range(maximum + 50):
+            client._cache[f'k{i}'] = (0.0, i)
+        assert len(client._cache) == maximum
+
+
+def test_cache_borne_retire_le_moins_recemment_utilise(cs):
+    c = cs._CacheBorne(2)
+    c['a'] = 1
+    c['b'] = 2
+    assert c.get('a') == 1        # 'a' devient le plus recent
+    c['c'] = 3
+    assert 'b' not in c and c['a'] == 1 and c['c'] == 3
+    with pytest.raises(KeyError):
+        c['b']

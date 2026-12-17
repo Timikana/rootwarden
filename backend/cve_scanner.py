@@ -36,6 +36,8 @@ import json
 import ipaddress
 import socket
 import logging
+import threading
+from collections import OrderedDict
 from urllib.parse import urlparse
 
 import mysql.connector
@@ -172,6 +174,65 @@ def best_cvss(cvss_dict: dict) -> float:
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# Cache memoire borne
+# ────────────────────────────────────────────────────────────────────────────
+
+class _CacheBorne:
+    """Dictionnaire LRU de taille maximale, sur pour plusieurs threads.
+
+    Audit 2026-11-24, BUG-PY-21 : les caches OpenCVE et NVD etaient des dict
+    sans borne. Le TTL ne purge rien (une entree expiree n'est remplacee qu'a sa
+    prochaine lecture) : sur un worker qui vit des semaines, le cache NVD
+    (7 jours de TTL, une entree par CVE) et celui d'OpenCVE (une page JSON
+    entiere par entree) ne faisaient que croitre. Au-dela de `maximum`, la
+    moins recemment utilisee est retiree.
+    """
+
+    def __init__(self, maximum: int):
+        self.maximum = max(1, int(maximum))
+        self._d: OrderedDict = OrderedDict()
+        self._verrou = threading.Lock()
+
+    def get(self, cle, defaut=None):
+        with self._verrou:
+            if cle not in self._d:
+                return defaut
+            self._d.move_to_end(cle)
+            return self._d[cle]
+
+    def __contains__(self, cle):
+        with self._verrou:
+            return cle in self._d
+
+    def __getitem__(self, cle):
+        valeur = self.get(cle, _ABSENT)
+        if valeur is _ABSENT:
+            raise KeyError(cle)
+        return valeur
+
+    def __setitem__(self, cle, valeur):
+        with self._verrou:
+            self._d[cle] = valeur
+            self._d.move_to_end(cle)
+            while len(self._d) > self.maximum:
+                self._d.popitem(last=False)
+
+    def __len__(self):
+        with self._verrou:
+            return len(self._d)
+
+
+_ABSENT = object()
+
+# Une entree OpenCVE est une PAGE de resultats (jusqu'a CVE_PAGE_LIMIT CVE) :
+# 2 000 pages couvrent largement un scan de parc dans le TTL d'une heure.
+_CACHE_OPENCVE_MAX = 2000
+# Une entree NVD est la liste des configurations CPE d'UNE CVE : 50 000 couvrent
+# les CVE du noyau (plusieurs milliers) et celles des paquets du parc.
+_CACHE_NVD_MAX = 50000
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # Client OpenCVE
 # ────────────────────────────────────────────────────────────────────────────
 
@@ -195,7 +256,7 @@ class OpenCVEClient:
         self.base_url = Config.OPENCVE_URL.rstrip('/')
         self.token = Config.OPENCVE_TOKEN
         self.auth = (Config.OPENCVE_USERNAME, Config.OPENCVE_PASSWORD) if not self.token else None
-        self._cache: dict[str, tuple[float, dict]] = {}
+        self._cache = _CacheBorne(_CACHE_OPENCVE_MAX)   # cle -> (ts, dict)
         self.cache_ttl: int = Config.CVE_CACHE_TTL
         self._auth_mode = 'bearer' if self.token else 'basic'
 
@@ -221,8 +282,9 @@ class OpenCVEClient:
         """
         cache_key = f"{path}#{json.dumps(sorted((params or {}).items()))}"
         now = time.time()
-        if cache_key in self._cache:
-            ts, data = self._cache[cache_key]
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            ts, data = cached
             if now - ts < self.cache_ttl:
                 return data
 
@@ -470,7 +532,7 @@ class NVDClient:
         self.url = Config.NVD_API_URL
         self.api_key = Config.NVD_API_KEY
         self.cache_ttl = Config.NVD_CACHE_TTL
-        self._cache: dict[str, tuple[float, list[dict]]] = {}
+        self._cache = _CacheBorne(_CACHE_NVD_MAX)   # cve_id -> (ts, list[dict])
         self._last_call = 0.0
         # Rate-limit : on espace au minimum 6s (sans cle) ou 0.6s (avec cle)
         self._min_interval = 0.6 if self.api_key else 6.0
