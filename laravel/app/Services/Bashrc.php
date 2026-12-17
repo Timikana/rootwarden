@@ -187,12 +187,19 @@ class Bashrc
      */
     public function derniersDeploiements(): array
     {
-        $lignes = DB::select(
-            'SELECT l.action, l.created_at, u.name AS auteur '
-            . 'FROM user_logs l LEFT JOIN users u ON u.id = l.user_id '
-            . "WHERE l.action LIKE '[bashrc] deploy%' "
-            . 'ORDER BY l.created_at DESC LIMIT 200'
-        );
+        /*
+         * PAS DE BORNE GLOBALE. Un `LIMIT 200` sur tout le parc faisait afficher
+         * « jamais deploye » a une machine des que 200 lignes de deploiement plus
+         * recentes concernaient les AUTRES — le legacy, lui, cherche par machine.
+         * Toutes les lignes `[bashrc] deploy` sont lues, par lots d'`id`
+         * decroissant (memoire bornee a un lot), et la premiere vue par couple
+         * (machine, nature) est retenue.
+         */
+        $lignes = DB::table('user_logs as l')
+            ->leftJoin('users as u', 'u.id', '=', 'l.user_id')
+            ->where('l.action', 'like', '[bashrc] deploy%')
+            ->select('l.id', 'l.action', 'l.created_at', 'u.name as auteur')
+            ->lazyByIdDesc(1000, 'l.id', 'id');
 
         $parMachine = [];
         foreach ($lignes as $l) {
@@ -204,8 +211,8 @@ class Bashrc
             // Le legacy teste `dry_run=True` litteralement ; on fait de meme
             // plutot que d'inventer une autre forme.
             $cle = str_contains($action, 'dry_run=True') ? 'simulation' : 'deploiement';
-            // La requete est triee du plus recent au plus ancien : la premiere
-            // vue pour un couple (machine, nature) est la bonne.
+            // Le parcours va du plus recent (id le plus grand) au plus ancien : la
+            // premiere vue pour un couple (machine, nature) est la bonne.
             if (! isset($parMachine[$id][$cle])) {
                 $parMachine[$id][$cle] = [
                     'date'   => $l->created_at,
