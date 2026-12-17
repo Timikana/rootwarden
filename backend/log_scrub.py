@@ -31,6 +31,12 @@ _SECRET_PATTERNS = [
     (re.compile(r"(api[_-]?key['\"]?\s*[:=]\s*['\"]?)([^'\"\s,}]+)", re.IGNORECASE), r"\1***SCRUBBED***"),
     (re.compile(r"(authorization:\s*bearer\s+)(\S+)", re.IGNORECASE), r"\1***SCRUBBED***"),
     (re.compile(r"(opc_org\.[A-Za-z0-9_.-]+)"), "***OPENCVE-TOKEN-SCRUBBED***"),
+    # Charge base64 d'une commande shell (`printf '%s' '<b64>' | base64 -d | chpasswd`
+    # porte « compte:mot de passe »). Audit 2026-11-24, SEC-PY-9 : les commandes
+    # sensibles ne sont plus journalisees (`sensible=True`) ; ceci est la derniere
+    # ligne de defense, et un apercu tronque a 60 caracteres n'a plus sa fin
+    # `| chpasswd` pour le reconnaitre — toute charge `printf %s` est donc masquee.
+    (re.compile(r"(printf\s+'?%s'?\s+'?)([A-Za-z0-9+/]{12,}={0,2})"), r"\1***SCRUBBED***"),
     # Cles SSH inline (BEGIN ... PRIVATE KEY ... END)
     (re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----.*?-----END [A-Z ]+PRIVATE KEY-----", re.DOTALL),
      "-----SCRUBBED PRIVATE KEY-----"),

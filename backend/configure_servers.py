@@ -903,7 +903,10 @@ class ServerConfigurator:
                         import base64 as _b64
                         random_password = generate_random_password()
                         _payload = _b64.b64encode(f"{username}:{random_password}".encode()).decode()
-                        execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd", logger=self.logger)
+                        # sensible : le base64 de « compte:mot de passe » ne va
+                        # dans aucun journal (SEC-PY-9).
+                        execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd",
+                                                logger=self.logger, sensible=True)
                         self.logger.info(f"[{username}] Mot de passe réinitialisé.")
                         remove_from_sudoers(channel, username, logger=self.logger)
                     except Exception as inner_e:
@@ -1079,7 +1082,10 @@ class ServerConfigurator:
                 import base64 as _b64
                 random_password = generate_random_password()
                 _payload = _b64.b64encode(f"{username}:{random_password}".encode()).decode()
-                execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd", logger=self.logger)
+                # sensible : le base64 de « compte:mot de passe » ne va dans
+                # aucun journal (SEC-PY-9).
+                execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd",
+                                        logger=self.logger, sensible=True)
                 self.logger.info(f"[{username}] Mot de passe réinitialisé pour utilisateur inactif.")
                 remove_from_sudoers(channel, username, logger=self.logger)
         except Exception as e:
