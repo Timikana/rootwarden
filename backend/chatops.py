@@ -136,6 +136,14 @@ def _decide(req_id, decision, actor_id, actor_role):
             return f"Demande #{req_id} introuvable."
         if req['status'] != 'pending':
             return f"Demande #{req_id} deja traitee ({req['status']})."
+        # SEC-PY-13 : meme regle que la route web — l'echeance passee, on ne
+        # decide plus.
+        from approvals import est_expiree
+        if est_expiree(req):
+            cur.execute("UPDATE approval_requests SET status='expired' "
+                        "WHERE id=%s AND status='pending'", (req_id,))
+            conn.commit()
+            return f"Demande #{req_id} expiree : le demandeur doit relancer l'action."
         if decision == 'approved' and req.get('requested_by') == actor_id:
             return ":no_entry: Vous ne pouvez pas approuver votre propre demande (regle 4-eyes)."
         cur2 = conn.cursor()

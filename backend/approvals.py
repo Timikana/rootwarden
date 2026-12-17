@@ -129,6 +129,34 @@ def _empreinte_stockee(valeur):
     return empreinte_contenu(valeur)
 
 
+# ══ UNE APPROBATION A UNE DATE DE PEREMPTION ═════════════════════════════════
+#
+# Audit 2026-11-24, SEC-PY-13. Seules les demandes `pending` passaient a
+# `expired`, et ni la decision ni la consommation ne regardaient `expires_at` :
+# une demande approuvee restait utilisable SANS LIMITE de temps, et une demande
+# en attente pouvait encore etre approuvee si personne n'avait appele `gate()`
+# depuis son echeance.
+#
+# Une seule echeance, posee a la creation (`APPROVAL_TTL_HOURS`) : il faut
+# DECIDER et CONSOMMER avant elle. La comparaison se fait en Python, contre
+# l'horloge qui a ECRIT l'echeance (`gate()` la calcule par `datetime.now()`).
+# Une demande sans echeance est tenue pour expiree : aucun chemin du code n'en
+# cree, et une approbation sans fin est precisement le defaut corrige.
+def est_expiree(demande, maintenant=None):
+    """True si la demande a depasse son echeance, ou n'en a pas."""
+    echeance = (demande or {}).get('expires_at')
+    if isinstance(echeance, str):
+        try:
+            echeance = datetime.fromisoformat(echeance)
+        except ValueError:
+            return True
+    if not isinstance(echeance, datetime):
+        return True
+    if echeance.tzinfo is not None:
+        echeance = echeance.replace(tzinfo=None)
+    return echeance <= (maintenant or datetime.now())
+
+
 def find_request(cur, action_type, machine_id, target, requested_by, status, empreinte=None):
     """Retourne la demande la plus recente correspondant a la cle ET au contenu.
 
@@ -141,6 +169,8 @@ def find_request(cur, action_type, machine_id, target, requested_by, status, emp
         "ORDER BY id DESC LIMIT " + str(_CANDIDATS_MAX),
         (action_type, machine_id, target, requested_by, status))
     for ligne in cur.fetchall() or []:
+        if est_expiree(ligne):
+            continue   # SEC-PY-13 : une demande perimee ne sert plus a rien
         if empreinte is None or _empreinte_stockee(ligne.get('payload')) == empreinte:
             return ligne
     return None
@@ -224,10 +254,13 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
         try:
             cur = conn.cursor(dictionary=True)
 
-            # Purge defensive des demandes expirees (pending au-dela du TTL)
+            # Purge defensive des demandes expirees : en attente OU approuvees
+            # au-dela du TTL (SEC-PY-13 — une approbation non consommee perime
+            # aussi). `find_request` re-verifie l'echeance de chaque candidat.
             cur.execute(
                 "UPDATE approval_requests SET status='expired' "
-                "WHERE status='pending' AND expires_at IS NOT NULL AND expires_at < NOW()")
+                "WHERE status IN ('pending','approved') AND expires_at IS NOT NULL "
+                "AND expires_at < NOW()")
 
             # 1) Une approbation valide existe-t-elle ? -> consomme et autorise
             appr = find_request(cur, action_type, machine_id, target, requested_by, 'approved',

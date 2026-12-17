@@ -30,6 +30,7 @@ volontairement inexistant.
 import json
 import logging
 import sys
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -37,6 +38,10 @@ import pytest
 import approvals
 from config import Config
 
+
+# Une echeance encore a venir : celle d'une demande valide.
+_DANS_UNE_HEURE = datetime.now() + timedelta(hours=1)
+_IL_Y_A_UNE_HEURE = datetime.now() - timedelta(hours=1)
 
 # Les deux gestes de FLOTTE : leur portee n'est pas une machine, c'est le parc.
 FLOTTE = ('regenerate_platform_key', 'revoke_service_account')
@@ -442,7 +447,7 @@ class TestUneDemandeDejaEnAttenteNEstPasDupliquee:
 
     def test_la_demande_existante_est_rendue_sans_insertion(self, approbation_active,
                                                             base_disponible):
-        base_disponible.en_attente = {'id': 3, 'payload': '{}'}
+        base_disponible.en_attente = {'id': 3, 'payload': '{}', 'expires_at': _DANS_UNE_HEURE}
 
         verdict = approvals.gate('regenerate_platform_key', 0, 'flotte', {},
                                  requested_by=1, role=3)
@@ -454,7 +459,7 @@ class TestUneDemandeDejaEnAttenteNEstPasDupliquee:
                                                          base_disponible):
         """`None` veut dire « passe » : c'est le seul chemin par lequel un geste
         de flotte s'execute, et il exige qu'un second administrateur ait valide."""
-        base_disponible.approuvee = {'id': 5, 'payload': '{}'}
+        base_disponible.approuvee = {'id': 5, 'payload': '{}', 'expires_at': _DANS_UNE_HEURE}
 
         verdict = approvals.gate('regenerate_platform_key', 0, 'flotte', {},
                                  requested_by=1, role=3)
@@ -469,9 +474,10 @@ class TestUneDemandeDejaEnAttenteNEstPasDupliquee:
 # 6. SEC-PY-4 — une approbation porte sur un CONTENU, pas sur une cle
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _ligne(payload, id_=5):
+def _ligne(payload, id_=5, echeance=None):
     """Une demande telle que la base la rend : `payload` est du JSON en TEXTE."""
-    return {'id': id_, 'payload': json.dumps(payload)}
+    return {'id': id_, 'payload': json.dumps(payload),
+            'expires_at': echeance or _DANS_UNE_HEURE}
 
 
 # Les trois rejeux de l'audit : la cle (action, machine, cible, demandeur) est
@@ -522,7 +528,8 @@ class TestUneApprobationPorteSurLeContenu:
     def test_l_ORDRE_des_cles_ne_compte_pas(self, approbation_active, base_disponible):
         """La base (colonne JSON) peut rendre les cles dans un autre ordre que
         celui de l'insertion : l'empreinte est canonique."""
-        base_disponible.approuvee = {'id': 5, 'payload': '{"remove_home": false, "username": "alice"}'}
+        base_disponible.approuvee = {'id': 5, 'payload': '{"remove_home": false, "username": "alice"}',
+                                     'expires_at': _DANS_UNE_HEURE}
 
         verdict = approvals.gate('delete_remote_user', 5, 'alice',
                                  {'username': 'alice', 'remove_home': False},
@@ -555,7 +562,7 @@ class TestUneApprobationPorteSurLeContenu:
     @pytest.mark.parametrize('stocke', [None, '', 'pas du json'])
     def test_un_payload_ILLISIBLE_ne_consomme_rien(self, stocke, approbation_active,
                                                     base_disponible):
-        base_disponible.approuvee = {'id': 5, 'payload': stocke}
+        base_disponible.approuvee = {'id': 5, 'payload': stocke, 'expires_at': _DANS_UNE_HEURE}
 
         verdict = approvals.gate('reboot_server', 5, 'reboot', {}, requested_by=1, role=2)
 
@@ -575,3 +582,105 @@ class TestUneApprobationPorteSurLeContenu:
         assert reponse.status_code == 202
         assert reponse.get_json()['pending_approval'] is True
         session.assert_not_called()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 7. SEC-PY-13 — une approbation accordee perime
+# ═════════════════════════════════════════════════════════════════════════════
+
+class _CurseurDecision:
+    """Curseur des deux chemins de DECISION (route web, ChatOps)."""
+
+    def __init__(self, demande):
+        self.demande = demande
+        self.requetes = []
+        self.rowcount = 1
+
+    def execute(self, sql, params=None):
+        self.requetes.append((' '.join(sql.split()), params))
+
+    def fetchone(self):
+        return self.demande
+
+    @property
+    def decisions(self):
+        return [r for r in self.requetes
+                if r[0].startswith('UPDATE') and 'approved_by' in r[0]]
+
+    @property
+    def peremptions(self):
+        return [r for r in self.requetes if "status='expired'" in r[0]]
+
+
+class _ConnexionDecision(_Connexion):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+
+def _demande_en_attente(echeance):
+    return {'id': 12, 'status': 'pending', 'requested_by': 99, 'payload': '{}',
+            'expires_at': echeance}
+
+
+class TestUneApprobationPerime:
+
+    def test_une_approbation_PERIMEE_ne_se_consomme_pas(self, approbation_active,
+                                                        base_disponible):
+        base_disponible.approuvee = _ligne({'delay_minutes': 0}, echeance=_IL_Y_A_UNE_HEURE)
+
+        verdict = approvals.gate('reboot_server', 5, 'reboot', {'delay_minutes': 0},
+                                 requested_by=1, role=2)
+
+        assert verdict == {'status': 'created', 'id': 7}
+        assert not [r for r in base_disponible.requetes if "status='executed'" in r[0]]
+
+    @pytest.mark.parametrize('echeance', [None, 'pas une date'])
+    def test_une_approbation_SANS_echeance_ne_se_consomme_pas(self, echeance,
+                                                               approbation_active,
+                                                               base_disponible):
+        base_disponible.approuvee = {'id': 5, 'payload': '{}', 'expires_at': echeance}
+
+        assert approvals.gate('reboot_server', 5, 'reboot', {}, requested_by=1, role=2) is not None
+
+    def test_la_purge_couvre_aussi_les_approuvees(self, approbation_active, base_disponible):
+        approvals.gate('reboot_server', 5, 'reboot', {}, requested_by=1, role=2)
+
+        purges = [r for r in base_disponible.requetes if "SET status='expired'" in r[0]]
+        assert purges and "'approved'" in purges[0][0]
+
+    @pytest.mark.parametrize('route', ['approve', 'reject'])
+    def test_la_route_web_refuse_de_DECIDER_une_demande_perimee(
+            self, route, client, admin_headers, mock_db):
+        curseur = _CurseurDecision(_demande_en_attente(_IL_Y_A_UNE_HEURE))
+
+        with patch('routes.approvals.get_db_connection',
+                   return_value=_ConnexionDecision(curseur)):
+            reponse = client.post(f'/approvals/12/{route}', headers=admin_headers, json={})
+
+        assert reponse.status_code == 409
+        assert curseur.decisions == []
+        assert curseur.peremptions, 'la demande perimee doit etre marquee expired'
+
+    def test_la_route_web_decide_encore_une_demande_valide(self, client, admin_headers,
+                                                           mock_db):
+        curseur = _CurseurDecision(_demande_en_attente(_DANS_UNE_HEURE))
+
+        with patch('routes.approvals.get_db_connection',
+                   return_value=_ConnexionDecision(curseur)):
+            reponse = client.post('/approvals/12/approve', headers=admin_headers, json={})
+
+        assert reponse.status_code == 200
+        assert len(curseur.decisions) == 1
+
+    def test_le_chatops_refuse_de_DECIDER_une_demande_perimee(self):
+        import chatops
+        curseur = _CurseurDecision(_demande_en_attente(_IL_Y_A_UNE_HEURE))
+
+        with patch.object(chatops, '_conn', return_value=_ConnexionDecision(curseur)):
+            reponse = chatops._decide('12', 'approved', actor_id=1, actor_role=2)
+
+        assert 'expiree' in reponse
+        assert curseur.decisions == []

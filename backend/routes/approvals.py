@@ -15,6 +15,8 @@ import logging
 
 from flask import Blueprint, jsonify, request
 
+from approvals import est_expiree
+
 from routes.helpers import (
     require_api_key, require_role, require_permission, threaded_route,
     get_db_connection, get_current_user, logger,
@@ -68,6 +70,14 @@ def _decide(request_id, decision):
             return jsonify({'success': False, 'message': 'Demande introuvable'}), 404
         if req['status'] != 'pending':
             return jsonify({'success': False, 'message': 'Demande deja traitee'}), 409
+        # SEC-PY-13 : une demande dont l'echeance est passee ne se decide plus.
+        # Elle est marquee comme telle ici, sans attendre le prochain `gate()`.
+        if est_expiree(req):
+            cur.execute("UPDATE approval_requests SET status='expired' "
+                        "WHERE id=%s AND status='pending'", (request_id,))
+            conn.commit()
+            return jsonify({'success': False,
+                            'message': "Demande expiree : le demandeur doit relancer l'action."}), 409
         # Regle 4-eyes : interdit d'approuver SA PROPRE demande
         if decision == 'approved' and req.get('requested_by') == uid:
             logger.warning("4-eyes viole : user %s tente d'approuver sa propre demande #%s", uid, request_id)
