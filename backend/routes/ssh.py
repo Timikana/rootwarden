@@ -29,7 +29,7 @@ import time
 import traceback
 import paramiko
 from flask import Blueprint, jsonify, request, Response
-from routes.helpers import require_api_key, require_role, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
+from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
 from configure_servers import (
     _motif_nom_invalide,
     _valid_username as _valid_username_decouvert,
@@ -411,9 +411,37 @@ def _journalise_verdict_deploiement(texte: str) -> None:
         logging.error("[deploy] verdict non journalise : %s", e)
 
 
+def _identifiants_de_machines(valeurs):
+    """Rend la liste des identifiants en entiers positifs, ou `None` si UNE seule
+    valeur n'en est pas un (audit 2026-11-24, FRT-2).
+
+    Acceptes : un `int` positif, ou une chaine de chiffres ASCII. Refuses : tout
+    le reste — liste vide, booleen (`True` est un `int` en Python), flottant,
+    chaine signee ou portant autre chose que des chiffres (`"--log"`, `"5 "`,
+    `"0x5"`). Fail-closed : on ne trie pas les bonnes des mauvaises.
+    """
+    if not isinstance(valeurs, list) or not valeurs:
+        return None
+    ids = []
+    for v in valeurs:
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, int):
+            n = v
+        elif isinstance(v, str) and re.fullmatch(r'[0-9]+', v):
+            n = int(v)
+        else:
+            return None
+        if n <= 0:
+            return None
+        ids.append(n)
+    return ids
+
+
 @bp.route('/deploy', methods=['POST'])
 @require_api_key
 @require_role(2)             # E-191
+@require_permission('can_deploy_keys')   # Audit 2026-11-24, FRT-2
 @require_machine_access      # E-191
 @threaded_route
 def deploy():
@@ -440,10 +468,14 @@ def deploy():
     par une raison sans rapport est plus couteux qu'un silence : il decourage la
     question. Il est retire.
 
-    ══ POURQUOI `role(2)` ET PAS `@require_permission('can_deploy_keys')` ═══
+    ══ `role(2)` ET `@require_permission('can_deploy_keys')` — FRT-2 ════════
 
-    La permission serait le miroir exact de la page. `role(2)` ferme l'ecart
-    mesure, et il le fait sans dependre d'une colonne de permission.
+    La permission est le miroir exact de la page (`role:2` + `can_deploy_keys`
+    sur `POST /cles-ssh/deployer`). Le `role(2)` seul laissait un compte role 2
+    DEPOURVU de la permission deployer par une requete directe (audit
+    2026-11-24, FRT-2) : la page le refusait, la route l'acceptait. Les deux
+    gardes sont donc posees. Le paragraphe ci-dessous explique pourquoi la
+    permission n'avait pas ete posee ; son objection est tombee.
 
     ⚠ CE PARAGRAPHE PORTAIT UNE OBJECTION QUI N'EST PLUS VRAIE, ET DONT LE
     MECANISME ETAIT DEJA FAUX QUAND ELLE A ETE ECRITE.
@@ -462,8 +494,7 @@ def deploy():
        `helpers.get_current_user` charge desormais les octrois temporaires non
        expires, comme les deux portails. **L'objection est sans objet.**
 
-    On garde `role(2)` — mais parce que c'est la garde mesuree comme suffisante,
-    plus parce qu'une permission casserait un chemin legitime.
+    La permission ne cassait donc aucun chemin legitime : elle est posee.
 
     *Une trouvaille juste peut etre expliquee faux, et l'explication est ce qu'on
     reutilise* : celle-ci a servi d'argument pendant une journee entiere.
@@ -491,13 +522,26 @@ def deploy():
         if not data or 'machines' not in data:
             return jsonify({"success": False, "message": "Aucune machine selectionnee."}), 400
 
+        # ══ AUDIT 2026-11-24, FRT-2 : UN IDENTIFIANT EST UN ENTIER, RIEN D'AUTRE ══
+        #
+        # `[str(m) for m in data['machines']]` partait tel quel dans l'argv de
+        # `configure_servers.py`, qui declare `--log` et `--workers`. Au role 2,
+        # `check_machine_access` rend vrai SANS lire la valeur : `["5", "--log",
+        # "/app/x"]` redirigeait le journal du deploiement ou en changeait le
+        # parallelisme. Chaque valeur est donc convertie STRICTEMENT en entier
+        # positif — une seule valeur douteuse refuse tout, sans rien lancer — et
+        # `--` ferme les options avant les identifiants : meme une valeur qui
+        # passerait ce filtre ne pourrait plus etre lue comme une option.
+        machine_ids = _identifiants_de_machines(data['machines'])
+        if machine_ids is None:
+            return jsonify({"success": False,
+                            "message": "Identifiants de machines invalides."}), 400
+
         # Verifier l'acces a chaque machine pour les users role < 2
-        from routes.helpers import check_machine_access
-        for mid in data['machines']:
+        for mid in machine_ids:
             if not check_machine_access(mid):
                 return jsonify({"success": False, "message": f"Acces refuse a la machine {mid}"}), 403
 
-        machine_ids = [str(machine) for machine in data['machines']]
         logging.debug(f"Machines selectionnees pour le deploiement : {machine_ids}")
         # Rotation eventuelle des logs avant le lancement du deploiement
         rotate_logs_deployment()
@@ -525,7 +569,8 @@ def deploy():
             try:
                 with open(deployment_log_file, "w") as log_file:
                     process = subprocess.Popen(
-                        ["python3", "/app/configure_servers.py"] + machine_ids,
+                        ["python3", "/app/configure_servers.py", "--"]
+                        + [str(mid) for mid in machine_ids],
                         stdout=log_file,
                         stderr=subprocess.STDOUT
                     )
@@ -555,6 +600,7 @@ def deploy():
 @bp.route('/logs')
 @require_api_key
 @require_role(2)  # Patch A01-NEW-04 : SSE logs reservees admin (info disclosure)
+@require_permission('can_deploy_keys')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def stream_logs():
     """
@@ -684,6 +730,7 @@ def _audit_impact(machine_id):
 
 @bp.route('/preflight_check', methods=['POST'])
 @require_api_key
+@require_permission('can_deploy_keys')  # Audit 2026-11-24, FRT-4
 @threaded_route
 def preflight_check():
     """
@@ -844,6 +891,7 @@ def get_platform_key():
 @bp.route('/deploy_platform_key', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : deploiement de cle plateforme reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def deploy_platform_key():
@@ -1377,6 +1425,7 @@ def revoke_service_account():
 @bp.route('/deploy_service_account', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : deploiement compte service NOPASSWD:ALL reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def deploy_service_account():
@@ -1538,6 +1587,7 @@ def deploy_service_account():
 
 @bp.route('/test_platform_key', methods=['POST'])
 @require_api_key
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def test_platform_key():
@@ -1599,6 +1649,7 @@ def test_platform_key():
 @bp.route('/remove_ssh_password', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : effacement des credentials SSH reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def remove_ssh_password():
@@ -1632,6 +1683,7 @@ def remove_ssh_password():
 @bp.route('/reenter_ssh_password', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : reecriture des credentials SSH reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def reenter_ssh_password():
@@ -1708,6 +1760,7 @@ def regenerate_platform_key_route():
 @bp.route('/server_users_inventory', methods=['GET'])
 @require_api_key
 @require_role(2)  # aligne sur la page portee, qui exige role:2 (voir ComptesDistantsController)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def server_users_inventory():
@@ -2043,6 +2096,7 @@ def _synchronise_cles_ssh(conn_inv, cur, mid, scanned_users, purge_autorisee):
 @bp.route('/scan_server_users', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : enumeration des comptes distants reservee admin
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def scan_server_users():
@@ -2324,6 +2378,7 @@ def scan_server_users():
 @bp.route('/sshd_allow_user', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def sshd_allow_user():
@@ -2398,6 +2453,8 @@ def sshd_allow_user():
 
 @bp.route('/server_user_keys', methods=['GET'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-4
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def server_user_keys():
@@ -2573,6 +2630,7 @@ echo "removed=$avant"
 @bp.route('/server_user_remove_key', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def server_user_remove_key():
@@ -2695,6 +2753,7 @@ def server_user_remove_key():
 @bp.route('/remove_user_keys', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : suppression de toutes les cles d'un user reservee admin
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def remove_user_keys():
@@ -2840,6 +2899,7 @@ def remove_user_keys():
 @bp.route('/delete_remote_user', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : userdel distant irreversible reserve admin
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def delete_remote_user():
@@ -3048,6 +3108,7 @@ def _cleanup_user_inventory(machine_id, username):
 
 @bp.route('/machines/credential-status', methods=['GET'])
 @require_api_key
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-4
 @threaded_route
 def machines_credential_status():
     """Dit, par machine, si le secret stocke DECHIFFRE EN VIDE — sans jamais le rendre.

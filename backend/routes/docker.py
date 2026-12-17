@@ -101,6 +101,7 @@ def _persist(machine_id, containers):
 
 @bp.route('/docker/scan', methods=['POST'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def docker_scan():
@@ -152,6 +153,7 @@ def docker_scan_all():
 
 @bp.route('/docker/results', methods=['GET'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def docker_results():

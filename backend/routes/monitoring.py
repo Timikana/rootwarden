@@ -16,7 +16,7 @@ import re
 import socket
 from flask import Blueprint, jsonify, request
 
-from routes.helpers import require_api_key, require_role, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, erreur_interne
+from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, erreur_interne
 
 from ssh_utils import ssh_session, validate_machine_id
 from server_checks import parse_os_release
@@ -63,6 +63,7 @@ def list_machines():
 @bp.route('/server_status', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_admin_portal', 'can_update_linux')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def server_status():
@@ -125,6 +126,7 @@ def server_status():
 
 @bp.route('/linux_version', methods=['POST'])
 @require_api_key
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def check_linux_version():
@@ -190,6 +192,7 @@ def check_linux_version():
 
 @bp.route('/last_reboot', methods=['POST'])
 @require_api_key
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def last_reboot():
@@ -230,6 +233,7 @@ def last_reboot():
 @bp.route('/reboot_server', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def reboot_server():
@@ -405,6 +409,16 @@ def filter_servers_route():
 @require_api_key
 @threaded_route
 def cve_trends():
+    # ══ BORNE AU PERIMETRE DE L'APPELANT — audit 2026-11-24, FRT-5 ══════════
+    #
+    # La route n'avait que `@require_api_key` : tout compte connecte, role 1
+    # compris, lisait les totaux CVE de TOUT le parc. Un role >= 2 voit tout
+    # (meme regle que `check_machine_access` et que `machinesVisibles` cote
+    # portail) ; en dessous, seules les machines de `user_machine_access`
+    # comptent. Sans compte (role 0), la sous-requete ne rend rien : refus par
+    # le vide, pas par une erreur. Une seule requete statique, deux parametres :
+    # aucune chaine SQL assemblee.
+    user_id, role_id = get_current_user()
     conn = get_db_connection()
     try:
         cur = conn.cursor(dictionary=True)
@@ -428,11 +442,14 @@ def cve_trends():
                 FROM cve_scans
                 WHERE status = 'completed'
                   AND scan_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+                  AND (%s >= 2 OR machine_id IN (
+                        SELECT machine_id FROM user_machine_access
+                        WHERE user_id = %s))
             ) latest_per_day
             WHERE rn = 1
             GROUP BY day
             ORDER BY day
-        """)
+        """, (role_id, user_id))
         trends = cur.fetchall()
         for t in trends:
             t['day'] = t['day'].isoformat() if hasattr(t['day'], 'isoformat') else str(t['day'])

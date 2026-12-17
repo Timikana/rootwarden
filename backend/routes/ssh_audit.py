@@ -238,6 +238,7 @@ def _spawn_scan_all_thread(machines, audited_by, task_id):
 @bp.route('/ssh-audit/scan-all', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_scan_all():
     """Lance l'audit SSH de TOUT le parc en arriere-plan (centre de taches).
@@ -281,6 +282,7 @@ def ssh_audit_scan_all():
 @bp.route('/ssh-audit/fleet', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_fleet():
     """Dernier resultat d'audit par machine (DB uniquement, aucun SSH).
@@ -411,6 +413,7 @@ def ssh_audit_config():
 @bp.route('/ssh-audit/fix', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def ssh_audit_fix():
@@ -625,6 +628,7 @@ def ssh_audit_policies_set():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_save_config():
     """Remplace sshd_config avec un nouveau contenu (backup + validation)."""
@@ -658,6 +662,7 @@ def ssh_audit_save_config():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_toggle():
     """Active ou desactive une directive dans sshd_config."""
@@ -717,6 +722,7 @@ def ssh_audit_backups():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_restore():
     """Restaure un backup sshd_config."""
@@ -750,6 +756,7 @@ def ssh_audit_restore():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_reload():
     """Recharge le service sshd."""
@@ -1014,6 +1021,7 @@ def toggle_ssh_schedule(schedule_id):
 @bp.route('/ssh-audit/trends', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_trends():
     """Retourne l'evolution des scores SSH Audit sur les 30 derniers jours."""

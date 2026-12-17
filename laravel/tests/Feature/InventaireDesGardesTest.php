@@ -355,7 +355,11 @@ class InventaireDesGardesTest extends TestCase
             //    RELUS : le step-up y est inchange.
             'ComptesController.php:655',      // compte_supprimer
             'ComptesController.php:680',      // compte_anonymiser
-            'PasserelleController.php:89',    // generique, action DERIVEE du chemin
+            // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
+            //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
+            //    place : le step-up y est inchange, et il voit desormais un
+            //    chemin dont `?` et `#` ont ete refuses avant lui.
+            'PasserelleController.php:107',   // generique, action DERIVEE du chemin
             // ⚠ 174 -> 181 le 2026-11-19 : injection de `ClesPubliques` et cles
             //    passees a la vue, plus haut (portee des cles). RELU.
             'PermissionsController.php:181',  // permission_definir

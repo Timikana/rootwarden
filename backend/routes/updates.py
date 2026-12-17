@@ -207,6 +207,7 @@ def _dpkg_configure(client, root_password):
 @bp.route('/apt_check_lock', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def apt_check_lock():
@@ -1044,6 +1045,7 @@ update_log_file = "/app/logs/update_servers.log"
 @bp.route('/update-logs')
 @require_api_key
 @require_role(2)  # Patch A01-NEW-04 : SSE logs reservees admin (info disclosure)
+@require_permission('can_update_linux')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def stream_update_logs():
     """
