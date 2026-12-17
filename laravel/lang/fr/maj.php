@@ -101,8 +101,8 @@ return [
     'btn_save_sched' => 'Enregistrer la planification',
     'tip_save_sched' => "Écrit le fichier cron sur la machine, en root, et redémarre cron.",
 
-    'titre_secu'    => "Planifier une mise à jour des paquets",
-    'desc_secu'     => "Sur :machine — apt-get update puis apt-get upgrade (tous les paquets installés, sans filtre de sécurité), journalisé dans /var/log/auto_security_update.log. La date apparaît dans la colonne « Planification ».",
+    'titre_secu'    => "Planifier les mises à jour de sécurité",
+    'desc_secu'     => "Sur :machine — apt-get update puis installation des seules mises à jour venues d'un dépôt de sécurité, journalisé dans /var/log/auto_security_update.log. La date apparaît dans la colonne « Planification ».",
 
     'apercu_incomplet' => 'Choisissez une date et une heure pour voir ce qui sera écrit sur la machine.',
     'apercu_daily'     => 'Tous les jours à :heure',
@@ -170,12 +170,12 @@ return [
     // Simulation et mises a jour de securite
     'btn_simulation' => 'Simuler',
     'tip_simulation' => "Montre ce qu'une mise à jour changerait, sans rien installer. Rafraîchit l'index des paquets.",
-    'btn_secu_action' => "Mettre à jour les paquets",
-    'tip_secu_action' => 'Met à jour les paquets installés (apt-get upgrade), sans en retirer.',
+    'btn_secu_action' => "Mises à jour de sécurité",
+    'tip_secu_action' => "Applique les seules mises à jour venues d'un dépôt de sécurité, sans retirer de paquet.",
 
-    'secu_titre'        => "Mettre à jour les paquets installés",
+    'secu_titre'        => "Appliquer les mises à jour de sécurité",
     'secu_machines'     => ':nombre machine(s) : :machines',
-    'secu_consequences' => "Les paquets ayant une version plus récente sont mis à jour, sans en retirer aucun ni redémarrer la machine. Un service peut être relancé.",
+    'secu_consequences' => "Seuls les paquets dont la nouvelle version vient d'un dépôt de sécurité (Debian-Security, *-security) sont mis à jour, avec leurs dépendances, sans en retirer aucun ni redémarrer la machine. Un service peut être relancé.",
     'secu_verrous'      => "Si apt ou dpkg tourne déjà, la mise à jour attend jusqu'à 2 minutes que le verrou se libère. S'il reste tenu, elle s'arrête sans rien interrompre : utilisez alors « Réparation dpkg ».",
     'secu_consigne'     => "Recopiez PAQUETS pour activer le bouton",
     'secu_mot'          => "PAQUETS",
@@ -189,8 +189,8 @@ return [
     'simulation_en_cours' => 'Simulation en cours...',
     'simulation_fin'      => "Simulation terminée sur :nombre machine(s). Rien n'a été installé.",
 
-    'secu_en_cours' => "Mise à jour des paquets en cours...",
-    'secu_fin'      => "Paquets mis à jour sur :nombre machine(s).",
+    'secu_en_cours' => "Mises à jour de sécurité en cours...",
+    'secu_fin'      => "Mises à jour de sécurité appliquées sur :nombre machine(s).",
 
     // Mise a jour complete et reparation dpkg
     'btn_autres'   => 'Autres actions',

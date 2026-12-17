@@ -421,6 +421,63 @@ def update_zabbix():
     return redirect('/supervision/zabbix/deploy', code=307)
 
 
+# ══ Audit 2026-11-24, BUG-PY-10 : « SECURITE » VOULAIT DIRE « TOUT » ══════════
+#
+# `/security_updates`, la methode 'security' de `/apt_update` et le cron de
+# securite lancaient `apt-get upgrade --with-new-pkgs --only-upgrade -y` : AUCUN
+# filtre de depot, donc toutes les mises a jour en attente. `--only-upgrade`
+# empeche seulement d'installer un paquet absent.
+#
+# Methode retenue, sans paquet a installer et identique sur Debian et Ubuntu :
+# simuler `dist-upgrade` puis ne garder que les lignes `Inst` dont l'ORIGINE
+# nomme un depot de securite, et installer ces paquets-la par
+# `apt-get install --only-upgrade`. Les origines lues dans `apt-get -s` :
+#
+#     Debian 11+ : (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])
+#     Debian 10  : (1.1.1n-0+deb10u6 Debian-Security:10/oldoldstable [amd64])
+#     Ubuntu     : (2.39-0ubuntu8.3 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+#
+# « -security » en minuscules couvre les trois. Le NOM du paquet n'entre pas
+# dans le filtre : seule la partie entre parentheses est lue.
+#
+# Ecartes : `unattended-upgrade` (absent des installations minimales, et sa
+# liste d'origines est une configuration de la machine, pas de ce module) ;
+# `-o Dir::Etc::SourceList=` (il faudrait ecrire une liste de sources par
+# distribution, et un depot de securite deja configure en .sources deb822 y
+# echapperait).
+#
+# Une simulation en echec n'est pas « rien a installer » : `|| echo` pose un
+# marqueur que le programme awk transforme en code de sortie 1, ce qui arrete
+# la chaine. Le marqueur part dans le tube, jamais dans la sortie lue.
+#
+# Ni `%` (le cron le transformerait en saut de ligne) ni saut de ligne : la
+# meme chaine sert dans `/etc/cron.d`.
+_ENV_APT = "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive"
+_DPKG_OPTS = "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
+_FILTRE_SECURITE_AWK = (
+    '/^Inst / { p = tolower(substr($0, index($0, "("))); if (p ~ /-security/) print $2 } '
+    '/^__RW_SIM_KO__$/ { ko = 1 } '
+    'END { if (ko) exit 1 }'
+)
+
+
+def _chaine_securite(apt_get):
+    """La chaine shell qui n'applique QUE les mises a jour de securite."""
+    return (
+        apt_get + " update && "
+        "paquets=$({ " + apt_get + " -s dist-upgrade || echo __RW_SIM_KO__; } "
+        "| awk '" + _FILTRE_SECURITE_AWK + "') && "
+        "if [ -n \"$paquets\" ]; then "
+        + apt_get + " install --only-upgrade -y " + _DPKG_OPTS + " $paquets; "
+        "else echo 'Aucune mise a jour de securite en attente'; fi"
+    )
+
+
+_COMMANDE_SECURITE = _ENV_APT + " && " + _chaine_securite('apt-get')
+# Le cron garde les chemins absolus : son PATH n'est pas celui d'une session.
+_COMMANDE_SECURITE_CRON = _ENV_APT + " && " + _chaine_securite('/usr/bin/apt-get')
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Full update (apt full-upgrade)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -520,11 +577,7 @@ def apply_security_updates():
         ssh_user     = row['user']
         ssh_password = server_decrypt_password(row['password'], logger=logger)
         root_password= server_decrypt_password(row['root_password'], logger=logger)
-        command = (
-            "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive && "
-            "apt-get update && apt-get upgrade --with-new-pkgs --only-upgrade -y "
-            "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
-        )
+        command = _COMMANDE_SECURITE
         _log_cmd(machine_id, command, 'security_update')
 
         def generate():
@@ -593,7 +646,7 @@ def apt_update():
     """
     Lance une mise à jour APT ciblée selon la méthode choisie :
       - 'full'     : apt full-upgrade (tous les paquets)
-      - 'security' : apt-get upgrade --with-new-pkgs --only-upgrade (sécurité seulement)
+      - 'security' : les seules mises a jour venues d'un depot de securite
       - 'specific' : apt install <packages> (liste de paquets fournie)
     Les noms de paquets sont validés via liste blanche (regex) avant injection dans la commande.
     """
@@ -633,7 +686,7 @@ def apt_update():
         if method == 'full':
             command = f"{env_prefix} && apt-get update && apt-get full-upgrade -y {dpkg_opts}"
         elif method == 'security':
-            command = f"{env_prefix} && apt-get update && apt-get upgrade --with-new-pkgs --only-upgrade -y {dpkg_opts}"
+            command = _COMMANDE_SECURITE
         else:  # specific
             pkg_str = ' '.join(packages)
             command = f"{env_prefix} && apt-get update && apt-get install -y {dpkg_opts} {pkg_str}"
@@ -832,11 +885,11 @@ def schedule_advanced_security_update():
         else:  # 'none'
             cron_time = f"{_minute} {_heure} {_jour} {_mois} *"
 
-        # Commande de mise à jour de sécurité
+        # Commande de mise à jour de sécurité (BUG-PY-10). Le sous-shell porte
+        # la redirection sur TOUTE la chaine : avant, seul le dernier maillon
+        # ecrivait dans le journal.
         security_command = (
-            "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive && "
-            "/usr/bin/apt-get update && /usr/bin/apt-get upgrade --with-new-pkgs --only-upgrade -y "
-            "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef' "
+            "( " + _COMMANDE_SECURITE_CRON + " ) "
             ">> /var/log/auto_security_update.log 2>&1"
         )
         # Appel curl pour notifier le backend après exécution
