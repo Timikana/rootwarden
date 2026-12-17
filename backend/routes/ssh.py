@@ -34,7 +34,7 @@ from configure_servers import (
     _motif_nom_invalide,
     _valid_username as _valid_username_decouvert,
 )
-from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote
+from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
 from identite_distante import en_tant_que
 from config import Config
 
@@ -1586,6 +1586,14 @@ def test_platform_key():
             'auth_method': 'none',
             'message': f"Cle non deployee sur {label} - clique 'Deployer' d'abord."
         })
+
+    # Meme garde que `connect_ssh` (A10-SSRF-N4) : cette route est la seule a
+    # ouvrir une connexion paramiko sans passer par lui. Sans elle, une machine
+    # enregistree sur 127.0.0.1 ou 169.254.x.x faisait sonder par le backend
+    # ses propres services locaux (audit 2026-11-24).
+    if not _is_safe_ssh_host(str(m.get('ip') or '')):
+        return jsonify({'success': False, 'auth_method': 'none',
+                        'message': f"Adresse refusee pour {label} (boucle locale ou lien local)"}), 400
 
     try:
         from ssh_key_manager import get_platform_private_key
