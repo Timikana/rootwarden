@@ -224,6 +224,9 @@ class Comptes
                 'password' => password_hash($mdp, PASSWORD_BCRYPT, ['cost' => $this->cout()]),
                 'force_password_change' => $forceChangement ? 1 : 0,
             ]);
+            // AUTH-1 : l'ancien mot de passe ne laisse derriere lui ni session
+            // ouverte ni jeton « se souvenir de moi ». Voir `purgeLesAcces()`.
+            $this->purgeLesAcces($id);
         });
 
         return null;
@@ -508,7 +511,11 @@ class Comptes
         if ($roleCible === 3 && $role < 3 && ! $this->resteUnSuperadminActifSans($id)) {
             return 'comptes.err_dernier_superadmin';
         }
-        DB::table('users')->where('id', $id)->update(['role_id' => $role]);
+        DB::transaction(function () use ($id, $role): void {
+            DB::table('users')->where('id', $id)->update(['role_id' => $role]);
+            // AUTH-1 : la session ouverte sous l'ancien role ne lui survit pas.
+            $this->purgeLesAcces($id);
+        });
 
         return null;
     }
@@ -585,7 +592,13 @@ class Comptes
             && ! $this->resteUnSuperadminActifSans($id)) {
             return 'comptes.err_dernier_superadmin';
         }
-        DB::table('users')->where('id', $id)->update(['active' => $actif ? 1 : 0]);
+        DB::transaction(function () use ($id, $actif): void {
+            DB::table('users')->where('id', $id)->update(['active' => $actif ? 1 : 0]);
+            // AUTH-1 : SUSPENDRE ferme ce qui est ouvert. Reactiver n'ouvre rien.
+            if (! $actif) {
+                $this->purgeLesAcces($id);
+            }
+        });
 
         return null;
     }
@@ -597,7 +610,36 @@ class Comptes
      */
     public function reinitialiseTotp(int $id): void
     {
-        DB::table('users')->where('id', $id)->update(['totp_secret' => null]);
+        DB::transaction(function () use ($id): void {
+            DB::table('users')->where('id', $id)->update(['totp_secret' => null]);
+            /*
+             * AUTH-1 et AUTH-10 : un second facteur retire ferme les sessions ET
+             * tue les jetons « se souvenir de moi ». Un jeton survivant menait,
+             * sur un compte sans secret, a l'ENROLEMENT d'un nouveau TOTP par
+             * le seul porteur du cookie — sans mot de passe.
+             */
+            $this->purgeLesAcces($id);
+        });
+    }
+
+    /**
+     * Ferme tout ce qui est ouvert pour ce compte : sessions et jetons
+     * « se souvenir de moi » — audit du 2026-11-24, AUTH-1.
+     *
+     * Appelee DANS la transaction du geste qui la motive (mot de passe redefini
+     * par un administrateur, role change, suspension, second facteur
+     * reinitialise), et sans `try/catch` : un geste qui ne pourrait pas fermer
+     * les acces qu'il invalide echoue en entier plutot que de reussir a moitie.
+     * C'est la forme de `MotDePasse::applique()` pour `remember_tokens` et
+     * d'`anonymise()` pour les six tables qu'il vide.
+     *
+     * `active_sessions` est la liste que `session.revoquee` lit a CHAQUE
+     * requete : retirer la ligne ferme reellement la session du portage.
+     */
+    private function purgeLesAcces(int $id): void
+    {
+        DB::table('active_sessions')->where('user_id', $id)->delete();
+        DB::table('remember_tokens')->where('user_id', $id)->delete();
     }
 
     /**
