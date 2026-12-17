@@ -236,6 +236,12 @@
      */
     function ouvrePanneau(texte, effets, titre) {
         if (! panneau) { return; }
+        // JS-7 : chaque ouverture repart DESARMEE. Le panneau est partage ;
+        // sans cela, ouvrir un geste non porte apres « Relever » laissait le
+        // bouton de confirmation visible, arme sur le releve precedent — et
+        // un panneau arme ensuite heritait du libelle et du ton du precedent.
+        // Les gestes portes arment APRES cet appel.
+        desarme();
         pTitre.textContent = titre || t('np_titre');
         pTexte.textContent = texte;
 
@@ -263,6 +269,11 @@
         panneau.hidden = true;
         pEffets.hidden = true;
         pEffets.textContent = '';
+        desarme();
+    }
+
+    /** Le bouton partage revient a son repos, et aucun geste n'y reste attache. */
+    function desarme() {
         var c = document.querySelector('[data-rw="audit-ssh-panneau-confirmer"]');
         if (c) {
             c.hidden = true;

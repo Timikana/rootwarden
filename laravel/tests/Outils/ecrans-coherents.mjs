@@ -621,6 +621,118 @@ function creeLigneMachine(p, id, nom) {
     return [tr];
 }
 
+/* ═══ JS-7 — un panneau partage s'ouvre toujours desarme ═══════════════════ */
+
+function pageGroupes() {
+    const p = page(`
+        ${ilot('groupes-libelles', {})}
+        <p data-rw="groupes-annonce"></p>
+        <div data-rw="groupes-liste"></div>
+        <div data-rw="groupes-panneau" hidden>
+            <h2 data-rw="groupes-panneau-titre"></h2><p data-rw="groupes-panneau-texte"></p>
+            <ul data-rw="groupes-panneau-effets"></ul>
+            <a data-rw="groupes-panneau-legacy">legacy</a>
+            <button data-rw="groupes-panneau-fermer">fermer</button>
+            <button data-rw="groupes-panneau-confirmer" hidden>confirmer</button>
+        </div>`, 'groupes.js');
+    p.dernier('/groups').repond(reponse(200, { success: true,
+        groups: [{ id: 1, name: 'g-un', group_type: 'static' }, { id: 2, name: 'g-deux', group_type: 'static' }] }));
+    return p;
+}
+
+const MEMBRES = { success: true, members: [{ id: 5, name: 'm5', environment: 'DEV' }] };
+const nieme = (p, ancre, i) => p.fenetre.document.querySelectorAll('[data-rw="' + ancre + '"]')[i];
+
+scenario('JS-7', 'groupes : le panneau CVE ouvert apres la derive n\'offre pas « Lancer »', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-derive', 0).click();
+    p.dernier('/groups/1/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    const c = p.rw('groupes-panneau-confirmer');
+    verifie('temoin : la derive de g-un est armee', ! c.hidden && c.textContent === 'der_lancer', c.textContent);
+    nieme(p, 'groupes-cve', 1).click();
+    verifie('le panneau CVE ne montre pas de confirmation', c.hidden);
+    p.dernier('/groups/2/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    verifie('...ni apres la lecture des membres', c.hidden);
+    c.click();
+    await laisse();
+    verifie('aucun lancement ne part', p.enAttente('/run').length === 0,
+        JSON.stringify(p.enAttente('/run').map((a) => a.url)));
+});
+
+scenario('JS-7', 'groupes : une lecture lente ne rouvre pas son panneau par-dessus un autre', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-supprimer', 0).click();
+    const lectureUn = p.dernier('/groups/1/members');
+    nieme(p, 'groupes-derive', 1).click();
+    p.dernier('/groups/2/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    lectureUn.repond(reponse(200, MEMBRES));
+    await laisse();
+    verifie('le panneau reste celui de la derive', p.rw('groupes-panneau-titre').textContent === 'der_titre',
+        p.rw('groupes-panneau-titre').textContent);
+    p.rw('groupes-panneau-confirmer').click();
+    await laisse();
+    const parti = p.enAttente('/groups/');
+    verifie('la confirmation lance la derive de g-deux, pas la suppression de g-un',
+        parti.length === 1 && parti[0].methode === 'POST' && parti[0].url.includes('/groups/2/run'),
+        JSON.stringify(parti.map((a) => a.methode + ' ' + a.url)));
+});
+
+scenario('JS-7', 'groupes : une derive illisible apres un panneau arme ne garde pas son bouton', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-derive', 0).click();
+    p.dernier('/groups/1/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    nieme(p, 'groupes-derive', 1).click();
+    p.dernier('/groups/2/members').repond(reponse(500, { success: false }));
+    await laisse();
+    verifie('aucune confirmation sur une portee illisible', p.rw('groupes-panneau-confirmer').hidden);
+});
+
+function pageAuditSsh() {
+    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
+        'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
+    return page(`
+        ${ilot('audit-ssh-libelles', {})}
+        <select data-rw="audit-ssh-serveur"><option value="">--</option>
+            <option value="1">srv-a</option><option value="2">srv-b</option></select>
+        <button data-rw="audit-ssh-relever">relever</button><button data-rw="audit-ssh-config">config</button>
+        <button data-rw="audit-ssh-parc">parc</button>
+        <input data-rw="audit-ssh-planif-nom"><select data-rw="audit-ssh-planif-portee"><option value="all">all</option></select>
+        <select data-rw="audit-ssh-planif-freq"><option value="0 3 * * *">q</option></select>
+        <input data-rw="audit-ssh-planif-valeur">
+        <button data-rw="audit-ssh-planif-creer">c</button><button data-rw="audit-ssh-planif-annuler">a</button>
+        <button data-rw="audit-ssh-planif-valider">v</button>
+        ${ancres.map((a) => `<div data-rw="audit-ssh-${a}"></div>`).join('')}
+        <div data-rw="audit-ssh-panneau" hidden>
+            <h2 data-rw="audit-ssh-panneau-titre"></h2><p data-rw="audit-ssh-panneau-texte"></p>
+            <ul data-rw="audit-ssh-panneau-effets"></ul>
+            <a data-rw="audit-ssh-panneau-legacy">legacy</a>
+            <button data-rw="audit-ssh-panneau-fermer">fermer</button>
+            <button data-rw="audit-ssh-panneau-confirmer" hidden>confirmer</button>
+        </div>`, 'audit-ssh.js');
+}
+
+scenario('JS-7', 'audit SSH : le panneau « parc » ouvert apres « Relever » n\'offre rien a confirmer', async () => {
+    const p = pageAuditSsh();
+    p.choisit(p.rw('audit-ssh-serveur'), '1');
+    await laisse();
+    p.rw('audit-ssh-relever').click();
+    const c = p.rw('audit-ssh-panneau-confirmer');
+    verifie('temoin : le releve est arme', ! c.hidden && c.textContent === 'relever_lancer', c.textContent);
+    p.rw('audit-ssh-parc').click();
+    verifie('le panneau « parc » ne montre pas de confirmation', c.hidden);
+    verifie('son lien vers l\'ancien portail revient', ! p.rw('audit-ssh-panneau-legacy').hidden);
+    c.click();
+    await laisse();
+    verifie('aucun releve ne part', p.enAttente('/ssh-audit/scan').length === 0);
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();

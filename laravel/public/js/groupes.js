@@ -73,11 +73,25 @@
     }
 
     // ── LE PANNEAU ───────────────────────────────────────────────────────
+    /*
+     * JS-7 : le numero de l'ouverture COURANTE. Trois panneaux se rouvrent
+     * quand leur lecture des membres rend (suppression, derive, CVE) : une
+     * lecture lente qui rendait apres l'ouverture d'un AUTRE panneau, ou apres
+     * la fermeture, rouvrait le sien par-dessus — et l'armait.
+     */
+    var generationPanneau = 0;
+
     function fermePanneau() {
         if (! panneau) { return; }
+        generationPanneau += 1;
         panneau.hidden = true;
         panneauEffets.hidden = true;
         panneauEffets.textContent = '';
+        desarme();
+    }
+
+    /** Le bouton partage revient a son repos, et aucun geste n'y reste attache. */
+    function desarme() {
         // Sans cela, le bouton reste visible sur le panneau SUIVANT — celui
         // d'un geste non porte, qui n'a rien a confirmer.
         var c = document.querySelector('[data-rw="groupes-panneau-confirmer"]');
@@ -98,6 +112,11 @@
 
     function ouvrePanneau(titre, texte, effets) {
         if (! panneau) { return; }
+        // JS-7 : chaque ouverture repart DESARMEE. Ouvrir le panneau CVE apres
+        // celui de la derive laissait « Lancer » visible, arme sur la derive
+        // de l'AUTRE groupe. Les gestes portes arment APRES cet appel.
+        generationPanneau += 1;
+        desarme();
         panneauTitre.textContent = titre;
         panneauTexte.textContent = texte;
 
@@ -388,7 +407,10 @@
         ouvrePanneau(t('supprimer_titre'), t('np_supprimer_detail'), [surGroupe(groupe)]);
         if (panneauLegacy) { panneauLegacy.hidden = true; }
 
+        var mienne = generationPanneau;
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
+            // Un autre panneau a ete ouvert, ou celui-ci ferme : on ne rouvre rien.
+            if (mienne !== generationPanneau) { return; }
             var membres = (r.ok && r.corps && r.corps.success === true && Array.isArray(r.corps.members))
                 ? r.corps.members
                 : null;
@@ -475,7 +497,10 @@
         ouvrePanneau(t('der_titre'), t('der_texte'), [surGroupe(groupe)]);
         if (panneauLegacy) { panneauLegacy.hidden = true; }
 
+        var mienne = generationPanneau;
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
+            // Un autre panneau a ete ouvert, ou celui-ci ferme : on ne rouvre rien.
+            if (mienne !== generationPanneau) { return; }
             var membres = (r.ok && r.corps && r.corps.success && Array.isArray(r.corps.members))
                 ? r.corps.members
                 : null;
@@ -572,7 +597,10 @@
     function panneauCve(groupe) {
         ouvrePanneau(t('np_titre'), t('np_cve'), [surGroupe(groupe), t('np_cve_detail')]);
 
+        var mienne = generationPanneau;
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
+            // Un autre panneau a ete ouvert, ou celui-ci ferme : on ne rouvre rien.
+            if (mienne !== generationPanneau) { return; }
             var membres = (r.ok && r.corps && r.corps.success && Array.isArray(r.corps.members))
                 ? r.corps.members : null;
 

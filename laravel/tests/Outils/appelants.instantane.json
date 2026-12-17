@@ -14,7 +14,7 @@
   "empreintes": {
     "acces-sftp.js": "69eb38cae7e53aba",
     "approbations.js": "94f38616f9111a66",
-    "audit-ssh.js": "72e73376ed5896a8",
+    "audit-ssh.js": "3c9d91279271eb78",
     "bashrc.js": "aea8cc1a02aed3d9",
     "chatops.js": "607141666c99b287",
     "cle-plateforme.js": "429200f32707151f",
@@ -26,7 +26,7 @@
     "docker.js": "9dd84e29d334ce14",
     "fail2ban.js": "f4a17f534cd85586",
     "graylog.js": "d784a97fbfc1885a",
-    "groupes.js": "eb529d80d9d4e39c",
+    "groupes.js": "b55d774762594d04",
     "journal-audit.js": "b6605a328e06b3d8",
     "journal-commandes.js": "08b632c466f896d2",
     "journal-execution.js": "2ef18e23c29006cc",
