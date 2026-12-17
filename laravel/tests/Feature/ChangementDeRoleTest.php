@@ -161,6 +161,20 @@ class ChangementDeRoleTest extends TestCase
     }
 
     /**
+     * GARDE 3 ELARGIE — audit du 2026-11-24, AUTH-2 : un administrateur ne
+     * retrograde pas un AUTRE administrateur. La garde portee du legacy ne
+     * protegeait que le role 3.
+     */
+    public function test_garde3_un_role2_ne_retrograde_pas_un_PAIR(): void
+    {
+        $this->pose(5, 'admin', 2);
+        $this->pose(6, 'autre-admin', 2);
+
+        $this->assertSame('comptes.err_rang', $this->comptes->definitRole(6, 1, 5, 2));
+        $this->assertSame(2, $this->role(6));
+    }
+
+    /**
      * GARDE 4 — un non-superadmin n'assigne qu'un role STRICTEMENT inferieur.
      *
      * Le legacy porte la trace de son propre defaut a `:154` : « Patch A01 :
@@ -191,7 +205,8 @@ class ChangementDeRoleTest extends TestCase
     public function test_garde4_un_role2_peut_assigner_le_role_1(): void
     {
         $this->pose(5, 'admin', 2);
-        $this->pose(9, 'jean', 2);
+        // Role 1 et non 2 : depuis AUTH-2, un role 2 ne touche plus un PAIR.
+        $this->pose(9, 'jean', 1);
 
         $this->assertNull($this->comptes->definitRole(9, 1, 5, 2),
             'sans ce cas, une garde 4 qui refuse TOUT passerait les deux precedents');

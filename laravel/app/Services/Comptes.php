@@ -449,6 +449,25 @@ class Comptes
         return $roleAuteur < 3 && $role >= $roleAuteur;
     }
 
+    /**
+     * La cible est-elle HORS DE PORTEE de l'auteur ? — audit du 2026-11-24, AUTH-2.
+     *
+     * Un non-superadmin n'agit (mot de passe, lien d'acces, role, second
+     * facteur) que sur un compte de rang STRICTEMENT inferieur au sien. La garde
+     * portee du legacy (`manage_roles.php:80`) ne protegeait que la cible de
+     * role 3 : un administrateur fixait donc le mot de passe d'un AUTRE
+     * administrateur, ou le retrogradait — une prise de compte entre pairs. La
+     * parite ne justifie pas de la reproduire ; c'est la regle que
+     * `refusePourquoi()` applique deja a la suppression.
+     *
+     * Le superadmin reste libre ici : ses propres limites (soi-meme, dernier
+     * superadmin) sont portees par chaque geste.
+     */
+    public static function horsDeRang(int $roleCible, int $roleAuteur): bool
+    {
+        return $roleAuteur < 3 && $roleCible >= $roleAuteur;
+    }
+
     private function resteUnSuperadminActifSans(int $id): bool
     {
         return DB::table('users')
@@ -472,7 +491,9 @@ class Comptes
      *   1. role >= 2                 `:31`  -> la ROUTE
      *   2. le role cible EXISTE      `:131` -> ici, contre la table `roles`
      *   3. un role 2 ne touche pas
-     *      un role 3                 `:148` -> ici
+     *      un role 3                 `:148` -> ici, ELARGIE (AUTH-2) : un
+     *                                 non-superadmin ne touche qu'un rang
+     *                                 STRICTEMENT inferieur, pairs compris
      *   4. un non-superadmin
      *      n'assigne qu'un role
      *      STRICTEMENT inferieur     `:154` -> ici. Le legacy porte la trace de
@@ -502,8 +523,8 @@ class Comptes
             return 'comptes.err_inconnu';
         }
         $roleCible = (int) $cible->role_id;
-        if ($roleAuteur === 2 && $roleCible === 3) {
-            return 'comptes.err_role_superadmin_intouchable';
+        if (self::horsDeRang($roleCible, $roleAuteur)) {
+            return $roleCible >= 3 ? 'comptes.err_role_superadmin_intouchable' : 'comptes.err_rang';
         }
         if ($this->assigneUnRoleTropHaut($role, $roleAuteur)) {
             return 'comptes.err_role_trop_haut';

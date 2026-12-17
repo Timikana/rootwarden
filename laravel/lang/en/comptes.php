@@ -114,7 +114,7 @@ return [
     'err_nom' => 'The name is required and cannot exceed 255 characters.',
     'err_nom_pris' => 'That name is already used by another account.',
     'err_inconnu' => 'That account does not exist.',
-    'err_hierarchie' => 'An administrator cannot modify a super administrator.',
+    'err_hierarchie' => 'An administrator can only act on an account whose role is below theirs.',
     'err_mdp_vide' => 'Type a password, or use "Generate".',
     'err_mdp_longueur' => 'The password must be at least :minimum characters long.',
     'err_mdp_classes' => 'The password must mix lower case, upper case, digits and symbols.',

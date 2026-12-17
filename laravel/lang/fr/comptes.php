@@ -127,7 +127,7 @@ return [
     'err_nom' => "Le nom est obligatoire et ne peut dépasser 255 caractères.",
     'err_nom_pris' => 'Ce nom est déjà utilisé par un autre compte.',
     'err_inconnu' => "Ce compte n'existe pas.",
-    'err_hierarchie' => "Un administrateur ne peut pas modifier un super-administrateur.",
+    'err_hierarchie' => "Un administrateur n'agit que sur un compte de rôle inférieur au sien.",
     'err_mdp_vide' => 'Saisissez un mot de passe, ou utilisez « Générer ».',
     'err_mdp_longueur' => 'Le mot de passe doit faire au moins :minimum caractères.',
     'err_mdp_classes' => 'Le mot de passe doit mêler minuscules, majuscules, chiffres et symboles.',

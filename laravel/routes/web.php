@@ -764,8 +764,14 @@ Route::middleware(['memorisation', 'session.authentifiee', 'compte.en.vigueur', 
      * Comptes du portail — module `adm/`, sous-lot D3.
      *
      * Garde relevee du legacy : role 2 + `can_admin_portal` (`admin_page.php:40-41`).
-     * La GARDE HIERARCHIQUE — un role 2 ne touche pas un role 3 — vit dans le
-     * controleur, parce qu'elle depend de la CIBLE et pas seulement de l'auteur.
+     * La GARDE HIERARCHIQUE — un non-superadmin n'agit que sur un rang
+     * STRICTEMENT inferieur au sien — vit dans le controleur et les services
+     * (`Comptes::horsDeRang`), parce qu'elle depend de la CIBLE.
+     *
+     * ⚠ AUDIT DU 2026-11-24, AUTH-2. Le legacy ne protegeait que le role 3 : un
+     * role 2 fixait le mot de passe d'un AUTRE role 2, ou le retrogradait. La
+     * parite ne justifie pas une prise de compte entre pairs ; la regle est
+     * celle que la suppression appliquait deja (`refusePourquoi`).
      */
     Route::get('/comptes', ComptesController::class)
         ->middleware(['role:2', 'perm:can_admin_portal'])->name('comptes');
@@ -780,7 +786,8 @@ Route::middleware(['memorisation', 'session.authentifiee', 'compte.en.vigueur', 
      *
      *   `manage_roles.php:31`      role 2 et 3   -> mot de passe, second facteur
      *                              + garde HIERARCHIQUE `:80` (un role < 3 ne
-     *                                touche pas un role >= 3)
+     *                                touche pas un role >= 3), ELARGIE ici aux
+     *                                pairs : rang strictement inferieur (AUTH-2)
      *   `api/unlock_user.php:23`   role 3 SEUL   -> deverrouillage
      *   `api/update_user.php:31`   role 3 SEUL   -> pose de la cle SSH
      *   `api/delete_user.php`      role 2 et 3   -> suppression
@@ -838,8 +845,9 @@ Route::middleware(['memorisation', 'session.authentifiee', 'compte.en.vigueur', 
      *   frappe : `manage_roles.php:31` pose `checkAuth([ROLE_ADMIN,
      *   ROLE_SUPERADMIN])`, donc le legacy l'ouvrait au role 2. Ce qui borne un
      *   role 2 n'est pas la route, ce sont DEUX gardes du service — il ne touche
-     *   pas un role 3, et il n'assigne qu'un role STRICTEMENT inferieur au sien,
-     *   c'est-a-dire role 1 seulement.
+     *   qu'un compte de rang STRICTEMENT inferieur au sien (ni role 3, ni un
+     *   autre role 2 : AUTH-2), et il n'assigne qu'un role STRICTEMENT inferieur
+     *   au sien, c'est-a-dire role 1 seulement.
      *
      *   Mettre `role:3` ici serait un DURCISSEMENT silencieux : il retirerait a
      *   un administrateur une capacite qu'il avait, sans que rien ne le dise.

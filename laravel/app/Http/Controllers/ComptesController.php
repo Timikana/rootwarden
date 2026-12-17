@@ -331,9 +331,10 @@ class ComptesController extends Controller
         if (! $cible) {
             return response()->json(['success' => false, 'message' => __('comptes.err_inconnu')], 404);
         }
-        // GARDE HIERARCHIQUE, relevee du legacy (`manage_roles.php:80`) : un
-        // role 2 ne touche pas au mot de passe d'un role 3.
-        if ($roleId < 3 && (int) $cible['role_id'] >= 3) {
+        // GARDE HIERARCHIQUE. Le legacy (`manage_roles.php:80`) ne protegeait
+        // que le role 3 : un role 2 fixait le mot de passe d'un AUTRE role 2.
+        // Audit 2026-11-24, AUTH-2 : rang STRICTEMENT inferieur seulement.
+        if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
             return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
         }
 
@@ -701,7 +702,7 @@ class ComptesController extends Controller
         if (! $cible) {
             return response()->json(['success' => false, 'message' => __('comptes.err_inconnu')], 404);
         }
-        if ($roleId < 3 && (int) $cible['role_id'] >= 3) {
+        if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
             return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
         }
         $this->comptes->reinitialiseTotp($id);
