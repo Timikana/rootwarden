@@ -790,6 +790,83 @@ scenario('JS-8', 'acces SFTP : un reglage coche panneau ouvert ne part pas', asy
         envoi && JSON.stringify(envoi.corps));
 });
 
+/* ═══ JS-9 — un fetch qui rejette ne fige aucun bouton ═════════════════════ */
+
+/*
+ * Une seule propriete, mesuree sur les sept scripts : la passerelle est
+ * INJOIGNABLE (chaque `fetch` rejette), on joue chaque bouton de la page, et
+ * a la fin (1) aucune promesse rejetee n'a echappe au script, (2) aucun bouton
+ * n'est reste desactive.
+ */
+const FIXTURES_JS9 = {
+    'tickets.js': () => `
+        ${ilot('tickets-libelles', libellesDe('tickets.js'))}
+        <p id="tickets-annonce"></p><p id="tickets-status"></p>
+        <table><tbody id="tickets-tbody"></tbody></table>
+        <button id="new-ticket-btn">nouveau</button>
+        <div id="ticket-form" hidden>
+            <select id="t-machine"><option value="">--</option><option value="3">m3</option></select>
+            <input id="t-summary" value="un resume"><textarea id="t-desc"></textarea><p id="t-collision"></p>
+            <button id="t-save">creer</button><button id="t-cancel">annuler</button>
+        </div>`,
+    'approbations.js': () => `
+        ${ilot('appr-libelles', libellesDe('approbations.js'))}
+        <table><tbody id="appr-tbody"></tbody></table>`,
+    'taches.js': () => `
+        ${ilot('task-libelles', libellesDe('taches.js'))}
+        <p id="task-annonce"></p><div id="task-stats"></div>
+        <select id="task-filter"><option value="">tout</option></select><input type="checkbox" id="task-autorefresh">
+        <table><tbody id="task-tbody"></tbody></table>`,
+    'derive-config.js': () => `
+        ${ilot('drift-libelles', libellesDe('derive-config.js'))}
+        <p id="drift-annonce"></p><div id="drift-summary"></div>
+        <table><tbody id="drift-tbody"></tbody></table>
+        <button id="scan-all-btn">scanner</button>`,
+    'sauvegardes.js': () => `
+        ${ilot('backup-libelles', libellesDe('sauvegardes.js'))}
+        ${ilot('backup-superadmin', true)}
+        <p id="backup-annonce"></p>
+        <table><tbody id="backup-tbody"></tbody></table>
+        <button id="create-btn">creer</button>`,
+    'recherche.js': () => `
+        ${ilot('search-libelles', libellesDe('recherche.js'))}
+        ${ilot('search-liens', {})}
+        <input id="search-input" value="srv"><p id="search-meta"></p><div id="search-results"></div>`,
+    'journal-commandes.js': () => `
+        ${ilot('cmdlog-libelles', libellesDe('journal-commandes.js'))}
+        <select id="f-context"><option value="">tout</option></select>
+        <select id="f-machine"><option value="">tout</option></select>
+        <table><tbody id="cmdlog-tbody"></tbody></table>
+        <button id="refresh-btn">rafraichir</button>`,
+};
+
+for (const [nomJs, fixture] of Object.entries(FIXTURES_JS9)) {
+    scenario('JS-9', `${nomJs} : passerelle injoignable, aucun bouton fige, aucune promesse perdue`, async () => {
+        const echappees = [];
+        const ecoute = (raison) => { echappees.push(String(raison && raison.message || raison)); };
+        process.on('unhandledRejection', ecoute);
+        try {
+            const scripts = nomJs === 'recherche.js' ? ['liens-legacy.js', nomJs] : [nomJs];
+            const p = page(fixture(), scripts, { fetchAuto: (a) => { a.rejette(); return null; } });
+            await laisse(40);
+            const boutons = p.fenetre.document.querySelectorAll('button');
+            for (const b of boutons) { b.click(); await laisse(40); }
+            // `ticket-form` : « nouveau » l'a ouvert, « creer » a donc ete joue.
+            await laisse(40);
+            await new Promise((r) => setTimeout(r, 350));       // debounce de la recherche
+            await laisse(40);
+            const figes = [...p.fenetre.document.querySelectorAll('button')]
+                .filter((b) => b.disabled).map((b) => b.id || b.getAttribute('data-rw') || b.textContent);
+            verifie('temoin : au moins un appel est parti', p.dernier('') !== null);
+            verifie('aucune promesse rejetee n\'echappe au script', echappees.length === 0, JSON.stringify(echappees));
+            verifie('aucun bouton ne reste desactive', figes.length === 0, JSON.stringify(figes));
+        } finally {
+            await new Promise((r) => setTimeout(r, 5));
+            process.off('unhandledRejection', ecoute);
+        }
+    });
+}
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();
