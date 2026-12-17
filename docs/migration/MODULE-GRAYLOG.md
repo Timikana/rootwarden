@@ -129,7 +129,7 @@ elle porte ce qui l'établit.**
 
 ### La cible
 
-**`test-server` (machine 2)** pour tout geste mutant. **`srv-zabbix` (id 1) : jamais jointe** — règle
+**`test-server` (machine 2)** pour tout geste mutant. **`srv-prod` (id 1) : jamais jointe** — règle
 permanente. Même forme que les sous-lots V de `supervision/`, qui ont déjà installé et désinstallé des
 agents sur cette machine.
 
@@ -162,7 +162,7 @@ d'épreuve est borné par son nom pour la même raison.
 
 **Ce que G1 a mesuré et qui vaut d'être rappelé avant G2** : la suite de G1 ouvre l'onglet Machines et
 **lit** le tableau, sans cliquer aucun bouton de ligne — `glTest` n'a pas de `confirm()` côté legacy et
-ouvrirait une session SSH sur la machine de la ligne, `srv-zabbix` comprise. G2 est précisément le
+ouvrirait une session SSH sur la machine de la ligne, `srv-prod` comprise. G2 est précisément le
 sous-lot qui lèvera cette réserve, et il ne peut le faire qu'en nommant sa cible.
 
 ---
@@ -258,7 +258,7 @@ appelle `uninstall` dans un `finally` — ce geste retire les fichiers RootWarde
 C'est donc un écart à porter **avec** son correctif backend — la convention 2 l'autorise — et non un
 écart de parité entre les deux portails.
 
-**`srv-zabbix` (id 1) : jamais.** Et le gabarit invalide doit porter le nom d'épreuve, pour que le
+**`srv-prod` (id 1) : jamais.** Et le gabarit invalide doit porter le nom d'épreuve, pour que le
 nettoyage reste borné : un `DELETE FROM graylog_templates` emporterait les quatre gabarits réels.
 
 ---
@@ -405,7 +405,7 @@ de portée.
 | `menu.php:107`, `:242` · `index.php:378` | points d'entrée | **à basculer** — §7.2 |
 | `api_proxy.php:135` `'/graylog/'` | liste blanche du **proxy** | devient **surface morte**, comme `/supervision/` et `/services/`. **Laisser** — on ne soigne pas ce qu'on démonte |
 | `adm/api_keys.php:372` `'^/graylog/'` | portée de clé d'API | **reste valide** — désigne les routes backend, pas la page |
-| `adm/health_check.php:146-148` | trois routes backend | **restent valides**. *(Page par ailleurs interdite : elle écrit sur `srv-zabbix` au chargement.)* |
+| `adm/health_check.php:146-148` | trois routes backend | **restent valides**. *(Page par ailleurs interdite : elle écrit sur `srv-prod` au chargement.)* |
 | `adm/includes/import_csv.php:64` | **commentaire** citant `/graylog/test` | mention périmée — **se relève, ne se corrige pas**, comme le `/docker/` en `<code>` |
 
 **Aucun lien de déblocage, aucun chemin injecté par `innerHTML`.** `graylog/` n'est donc **pas

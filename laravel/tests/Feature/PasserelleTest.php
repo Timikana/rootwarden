@@ -35,7 +35,7 @@ use Tests\TestCase;
  *
  * `Http::fake()` intercepte tout : aucun backend n'est joint, aucune machine
  * n'est touchée. Les chemins employés sont volontairement inoffensifs, et
- * `srv-zabbix` n'est nommée nulle part — une ligne de fixture qui nomme la
+ * `srv-prod` n'est nommée nulle part — une ligne de fixture qui nomme la
  * production finit par être recopiée dans un test qui, lui, joindrait quelque
  * chose.
  */

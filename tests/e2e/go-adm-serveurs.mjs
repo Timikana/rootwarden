@@ -43,7 +43,7 @@
  *     mesure du 2026-08-26 : `cve_scan_schedules` et `ssh_audit_schedules` sont
  *     vides. Une machine ajoutee est donc inerte.
  *
- * `srv-zabbix` (id 1) n'est ni lue, ni citee, ni jointe.
+ * `srv-prod` (id 1) n'est ni lue, ni citee, ni jointe.
  *
  * ══ LE SECOND DEFAUT : UNE CONFIRMATION QUI NE S'EXECUTE PAS ══════════════
  *
@@ -80,6 +80,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -127,13 +131,13 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 /** Role 2 SANS `can_admin_portal` — le seul compte qui mesure cette garde. */
 const COMPTE_ROLE = 'rw-test-admin';
-const SECRET_ROLE = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ROLE = secretDe('rw-test-admin');
 
 const EPREUVE = 'epreuve-e2e-d6a';
 /** RFC 5737 TEST-NET-1 : reservee a la documentation, ne route nulle part. */
@@ -745,11 +749,11 @@ try {
             compteEnBase(`SELECT COUNT(*) FROM rootwarden.machines WHERE name = '${EPREUVE}'`) === 0);
     } catch (e) { note(`FAIL  retrait : ${e.message}`); echecs += 1; }
     try {
-        // `srv-zabbix` (id 1) n'a pas ete touchee : on le PROUVE.
+        // `srv-prod` (id 1) n'a pas ete touchee : on le PROUVE.
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

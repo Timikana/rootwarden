@@ -30,8 +30,8 @@ cet ordre :
 
 | ordre | machine | criticité |
 |---|---|---|
-| **1** | **`srv-zabbix`** | **CRITIQUE** ← la production |
-| 2 | `OpenCVE-Test-OnPrem` | NON CRITIQUE |
+| **1** | **`srv-prod`** | **CRITIQUE** ← la production |
+| 2 | `srv-test-3` | NON CRITIQUE |
 | 3 | `Test-Server-Debian` | NON CRITIQUE |
 
 L'`ORDER BY … CASE WHEN criticality = 'CRITIQUE' THEN 0` **place la production en tête**.
@@ -98,7 +98,7 @@ sécurité se dérive de sa source ; elle ne s'invente pas depuis une colonne de
 2. ou bien retirer l'entrée du `health_check` **d'abord**, puis corriger.
 
 **Jamais le SQL seul.** Entre les deux livraisons, ouvrir une page d'administration installerait un
-paquet sur `srv-zabbix`.
+paquet sur `srv-prod`.
 
 `legacy/adm/health_check.php` **n'est pas mon périmètre** : la ligne 154 est à retirer ou à borner
 par quelqu'un d'autre. Je la signale, je ne la touche pas.

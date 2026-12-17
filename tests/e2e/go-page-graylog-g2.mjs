@@ -11,7 +11,7 @@
  * G1 a mesure la configuration, les gabarits, les onglets et les gardes. Elle
  * ouvrait l'onglet Machines et LISAIT le tableau sans cliquer aucun bouton de
  * ligne : `glTest` (legacy, js:100) n'a pas de `confirm()`, donc un seul clic y
- * ouvre une session SSH sur la machine de la ligne — et `srv-zabbix` figure dans
+ * ouvre une session SSH sur la machine de la ligne — et `srv-prod` figure dans
  * ce tableau. G2 est le sous-lot qui leve cette reserve, et il ne peut le faire
  * qu'en NOMMANT sa cible.
  *
@@ -57,7 +57,7 @@
  *
  * ══ LA CIBLE, ET CE QUI EST INTERDIT ══════════════════════════════════════
  *
- * `test-server` (machine 2) pour tout clic qui aboutit. `srv-zabbix` (id 1) :
+ * `test-server` (machine 2) pour tout clic qui aboutit. `srv-prod` (id 1) :
  * JAMAIS. La suite refuse de demarrer si elle ne trouve pas la ligne du banc, et
  * elle verifie a chaque geste que l'identifiant vise est bien le sien — un
  * tableau reordonne ne doit pas pouvoir deplacer un clic sur la production.
@@ -70,6 +70,7 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -117,11 +118,11 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /** Role 3 : il contourne `checkPermission`, donc il atteint la page. */
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 
 /** La machine du banc. Le nom est un MOTIF : le tableau affiche `Test-Server-Debian`. */
 const MACHINE_ID = 2;
@@ -330,7 +331,7 @@ async function attendTableau(page) {
  * LE POINT IMPORTANT : on ne clique pas « le premier bouton `test` de la page ».
  * On retrouve la LIGNE par le nom de la machine, puis le bouton DANS cette ligne,
  * et on relit l'identifiant que le bouton porte. Un tableau reordonne ne peut donc
- * pas deplacer un clic sur `srv-zabbix`.
+ * pas deplacer un clic sur `srv-prod`.
  */
 function cliqueSurLeBanc(page, geste) {
     if (CIBLE === 'laravel') {

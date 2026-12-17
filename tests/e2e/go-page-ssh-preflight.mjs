@@ -15,10 +15,10 @@
  *
  *   - **machine 2** (Test-Server-Debian) a `users_scanned_at` a NULL -> premiere
  *     porte, `scan_required`, **aucun SSH** ;
- *   - **machine 3** (OpenCVE-Test-OnPrem) est scannee mais porte un utilisateur
+ *   - **machine 3** (srv-test-3) est scannee mais porte un utilisateur
  *     en `pending_review` -> deuxieme porte, **aucun SSH**.
  *
- * Seule la machine 1 irait jusqu'a la session SSH — et c'est `srv-zabbix`, en
+ * Seule la machine 1 irait jusqu'a la session SSH — et c'est `srv-prod`, en
  * PRODUCTION. Elle n'est donc JAMAIS visee.
  *
  * ET LE BOUTON DE DEPLOIEMENT N'EST JAMAIS CLIQUE. Cote legacy, le preflight et
@@ -44,9 +44,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -95,8 +96,8 @@ const CIBLE = (() => {
 const PAGE = CIBLE === 'laravel' ? '/cles-ssh' : '/ssh/';
 const ROUTE = CIBLE === 'laravel' ? '/api/gateway/preflight_check' : '/api_proxy.php/preflight_check';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
-const SECRET_USER = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_ADMIN = secretDe('rw-test-admin');
+const SECRET_USER = secretDe('rw-test-user');
 
 /** Jamais la machine 1 : elle est en production et passerait la porte SSH. */
 const MACHINE_JAMAIS_SCANNEE = 2;

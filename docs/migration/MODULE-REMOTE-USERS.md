@@ -130,7 +130,7 @@ vaut mieux le dire que le faire.
 | `_valid_username_decouvert` | le nom `..` — un défaut « corrigé à un endroit et pas ici », qui avait **atteint une session SSH** |
 | liste des utilisateurs système protégés | `root`, `daemon`… refusés en 400 |
 | refus de l'**utilisateur SSH de connexion** | supprimer le compte par lequel RootWarden entre |
-| refus du **compte de service** | mesuré sur le parc : `srv-zabbix` le porte, et rien ne l'empêchait avant |
+| refus du **compte de service** | mesuré sur le parc : `srv-prod` le porte, et rien ne l'empêchait avant |
 | **`gate('delete_remote_user', …)`** | approbation à quatre yeux — **réellement appelée**, contrairement aux deux routes de `platform_key` avant leur correctif |
 
 **Et le piège `userdel` est correctement traité.** La parade documentée du dépôt — *Debian 12+ rend un
@@ -177,9 +177,9 @@ SELECT machine_id, status, COUNT(*) FROM server_user_inventory GROUP BY machine_
 
 | machine | `managed` | `pending_review` | `excluded` |
 |---|---|---|---|
-| 1 `srv-zabbix` (PROD) | **2** | 0 | 26 |
+| 1 `srv-prod` (PROD) | **2** | 0 | 26 |
 | **2 `Test-Server-Debian` (le banc)** | **0** | **0** | **20** |
-| 3 `OpenCVE-Test-OnPrem` | 0 | **1** | 23 |
+| 3 `srv-test-3` | 0 | **1** | 23 |
 
 Deux conséquences directes, et la première a **déjà coûté** :
 

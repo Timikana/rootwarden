@@ -37,7 +37,7 @@
  *
  * ══ SURETE ════════════════════════════════════════════════════════════════
  *
- * Toutes les routes de F4, F5 et F6 sont avortees. `srv-zabbix` (id 1) n'est
+ * Toutes les routes de F4, F5 et F6 sont avortees. `srv-prod` (id 1) n'est
  * JAMAIS jointe — et l'etape qui mesure le desaccord de machine le fait dans le
  * sens SUR : releve sur la machine 2, selecteur bascule sur la production, donc
  * la requete part vers **2**. Le sens inverse joindrait la production, et il
@@ -51,6 +51,7 @@ import { createHmac } from 'crypto';
 import { litEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -98,10 +99,10 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 
 const MACHINE_ID = 2;
 const MACHINE_PRODUCTION = 1;
@@ -245,7 +246,7 @@ async function connecte(nom, secret) {
             return;
         }
         // FAIL-CLOSED SUR LA MACHINE : une lecture qui viserait la PRODUCTION
-        // est avortee, meme si elle est inoffensive. On ne joint pas `srv-zabbix`.
+        // est avortee, meme si elle est inoffensive. On ne joint pas `srv-prod`.
         if ((LECTURES.test(url) || BASE_SEULE.test(url)) && cible === MACHINE_ID) {
             abouties.push({ route: chemin, machine: cible });
             r.continue().catch(() => {});
@@ -547,7 +548,7 @@ try {
          * LE SENS DE LA MESURE EST CHOISI POUR NE RIEN RISQUER : on releve sur
          * la machine d'essai, puis on bascule le selecteur sur la PRODUCTION.
          * Si le defaut existe, la requete part vers la machine d'ESSAI — la
-         * bonne direction. Le sens inverse joindrait `srv-zabbix`, et il n'est
+         * bonne direction. Le sens inverse joindrait `srv-prod`, et il n'est
          * pas exerce.
          */
         await choisitMachine(page, MACHINE_PRODUCTION);

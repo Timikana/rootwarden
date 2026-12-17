@@ -17,7 +17,7 @@
  * confirmation — `ouvreConfirmation` ne fait que rendre du DOM, il n'emet
  * aucune requete. Le bouton « Confirmer » n'est JAMAIS clique.
  *
- * Et la ligne choisie est celle de `test-server`, jamais celle de `srv-zabbix` :
+ * Et la ligne choisie est celle de `test-server`, jamais celle de `srv-prod` :
  * meme si ouvrir un panneau est inerte, viser la production pour une capture
  * serait prendre l'habitude inverse de celle qu'on veut.
  *
@@ -29,13 +29,14 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { mkdirSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { litEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const SECRET = secretDe('rw-test-super');
+const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/graylog';
-/** La machine du banc. Jamais `srv-zabbix` (id 1). */
+/** La machine du banc. Jamais `srv-prod` (id 1). */
 const MACHINE_SURE = /test-server/i;
 
 const LARGEURS = [

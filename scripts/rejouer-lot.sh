@@ -15,6 +15,11 @@
 # CE SCRIPT EXISTE PARCE QUE SIX PREALABLES SONT NECESSAIRES ET QU'AUCUN NE SE
 # DEVINE. Chacun a coute au moins une seance de diagnostic :
 #
+#  0. (avant tout) les identifiants du banc — mot de passe et graines TOTP des
+#     comptes `rw-test-*`, nom et adresse de la machine de production — ne
+#     sont PAS dans le depot, qui est public. Les poser
+#     dans l'environnement ou dans `tests/e2e/banc.env` (non suivi), d'apres
+#     `tests/e2e/banc.env.example`. Sans eux, le script s'arrete en les nommant ;
 #  1. le compte de developpement n'est pas forcement dans le groupe `docker`.
 #     On passe par `sudo -n docker` plutot que d'accorder au compte une
 #     appartenance au groupe, qui vaut un acces root permanent ;
@@ -559,7 +564,7 @@ declare -A REF_LARAVEL=(
   # RESEAU et pas au DOM. Un panneau peut s'ouvrir et l'appel partir quand meme.
   #     requetes AVORTEES : (aucune)
   #     laissees passer   : 6 GET de lecture
-  # Et elle relit L'ETAT DE DEPLOIEMENT DU PARC, pas seulement `srv-zabbix` : c'est
+  # Et elle relit L'ETAT DE DEPLOIEMENT DU PARC, pas seulement `srv-prod` : c'est
   # LUI que la rotation remettrait a zero. Prouver qu'un geste n'a pas eu lieu se
   # fait sur ce qu'il aurait CHANGE, pas sur ce qu'on craint qu'il detruise.
   # Le filet lui-meme est assere en fin de suite — un filet non mesure est une croyance.
@@ -585,7 +590,7 @@ declare -A REF_LARAVEL=(
   # D'OBJET. Remplacee par « l'ecran concorde-t-il avec la base ? », qui a un objet
   # dans les deux cas (nommer quand il y en a, ENONCER L'ABSENCE sinon) et qui
   # bascule d'elle-meme au premier effacement de mot de passe, sans reecriture.
-  # La liste attendue est DERIVEE avec le predicat du portage : coder `srv-zabbix`
+  # La liste attendue est DERIVEE avec le predicat du portage : coder `srv-prod`
   # aurait mesure le presse-papier de l'auteur, pas le parc.
   # 21 -> 29 le 2026-09-03 00:28 (`b8fbd2a`), meme fenetre relevee aux deux bouts.
   # legacy INCHANGEE a 15.
@@ -758,7 +763,7 @@ declare -A REF_LARAVEL=(
   # un gabarit et un `alert()` pour rendre le resultat.
   # G1 ne clique AUCUN bouton de ligne du tableau des machines : `glTest` (js:100)
   # n'a pas de `confirm()` et ouvrirait une session SSH sur la machine de la
-  # ligne, et `srv-zabbix` figure dans ce tableau. Les gestes mutants sont G2.
+  # ligne, et `srv-prod` figure dans ce tableau. Les gestes mutants sont G2.
   [go-page-graylog-g1]=28
   # go-page-pare-feu — PREMIERE couverture navigateur de cette page. Mesuree seule
   # au repos le 2026-09-01 : 23 PASS / 0 FAIL, 14:49:18 -> 14:50:43 CEST (commit 2d191a3).
@@ -851,7 +856,7 @@ declare -A REF_LARAVEL=(
   # filtre doit afficher le PARC, pas du vide » n'a AUCUN OBJET. Une suite ecrite
   # sur l'etat vide serait VERTE sans jamais toucher la propriete.
   # La fixture est REFUSEE, pas reportee (E-301) : un groupe sans filtre resout
-  # vers les 3 machines vivantes, `srv-zabbix` COMPRISE, et l'action groupee
+  # vers les 3 machines vivantes, `srv-prod` COMPRISE, et l'action groupee
   # `cve_scan` sur ce groupe envoie de VRAIS courriels (`groups.py:269` importe
   # `_stream_cve_scan` ; les 4 variables SMTP sont definies : chemin ARME).
   # *Le danger est l'OBJET, pas le geste* — un `finally` protege la session qui
@@ -1177,12 +1182,12 @@ declare -A REF_LEGACY=(
   # LE SENS DE LA MESURE D'E-162 EST CHOISI POUR NE RIEN RISQUER : releve sur la
   # machine d'essai, puis selecteur bascule sur la production. Le defaut envoie
   # alors la requete vers la machine d'ESSAI. Le sens inverse joindrait
-  # `srv-zabbix`, et il n'est pas exerce.
+  # `srv-prod`, et il n'est pas exerce.
   [go-fail2ban-f3]=16
   # `fail2ban/` sous-lot F4 : bannir et debannir. 14 sur le legacy.
   #
   # PREMIER SOUS-LOT DU MODULE QUI ECRIT. Surete, point par point :
-  #   — `srv-zabbix` (id 1) n'est JAMAIS jointe, meme en lecture ;
+  #   — `srv-prod` (id 1) n'est JAMAIS jointe, meme en lecture ;
   #   — l'adresse bannie est `203.0.113.7`, TEST-NET-3 (RFC 5737), reservee a la
   #     documentation : elle n'appartient a personne, et surtout pas au portail ;
   #   — `/fail2ban/ban_all_servers` est AVORTEE — elle bannit sur TOUTES les
@@ -1220,13 +1225,13 @@ declare -A REF_LEGACY=(
   #
   # AUCUN DE CES DEUX GESTES N'EST LAISSE PARTIR, JAMAIS. Ce sont les deux
   # seules routes du module qui ne prennent aucun `machine_id` : elles
-  # choisissent leurs cibles en base et les joignent TOUTES, `srv-zabbix`
+  # choisissent leurs cibles en base et les joignent TOUTES, `srv-prod`
   # comprise. Le filet les avorte sans exception, et une assertion le verifie.
   #
   # LA PORTEE SE CALCULE EN BASE, avec le SQL exact des deux routes. C'est une
   # LECTURE : elle ne joint personne. C'est la seule facon de savoir ce que le
   # bouton toucherait sans le laisser toucher — et c'est ainsi qu'E-172 a ete
-  # mesure : `srv-zabbix` (PROD) est dans la portee d'une installation de masse
+  # mesure : `srv-prod` (PROD) est dans la portee d'une installation de masse
   # PARCE QU'ELLE N'A JAMAIS ETE RELEVEE.
   #
   # Le detail d'une jail est SERVI : sans lui le panneau ne s'ouvre pas, le
@@ -1246,7 +1251,7 @@ declare -A REF_LEGACY=(
   # `graylog/` G1 : 25 sur le legacy, mesure le 2026-08-26 du premier coup. La
   # suite ouvre l'onglet des machines et LIT le tableau, sans cliquer aucun
   # bouton de ligne — `glTest` (js:100) n'a pas de `confirm()` et ouvrirait une
-  # session SSH sur la machine de la ligne, `srv-zabbix` comprise.
+  # session SSH sur la machine de la ligne, `srv-prod` comprise.
   [go-page-graylog-g1]=27
   # go-page-pare-feu, cible legacy : 17 PASS / 0 FAIL, 14:47:11 -> 14:48:36 CEST.
   # UN FAUX ROUGE a ete eteint EN CORRIGEANT LA MESURE, pas l'objet : l'assertion
@@ -1281,7 +1286,7 @@ declare -A REF_LEGACY=(
 # POURQUOI ELLE RESTE DEHORS AUJOURD'HUI, et ce n'est pas la raison qu'on croit.
 # Son nettoyage est SAIN — par NOM EXACT (trois constantes litterales), a
 # l'entree ET dans un `finally`, chaque etape dans son propre `try`, avec une
-# assertion de sortie et un controle que `srv-zabbix` est intacte, nom ET adresse.
+# assertion de sortie et un controle que `srv-prod` est intacte, nom ET adresse.
 # Elle n'est PAS de la famille de `02-admin-users.test.mjs`, et la difference est
 # STRUCTURELLE : ce dernier nomme son compte `e2e_test_${Date.now()}`, donc un nom
 # NEUF a chaque execution, qu'aucun nettoyage d'entree ne peut rattraper — d'ou
@@ -1336,11 +1341,38 @@ SUITES_LEGACY=(go-socle-auth go-page-commandlog go-page-approvals go-page-drift
   go-page-update-u2 go-page-update-u3 go-page-update-u4 go-page-update-u5
   go-page-update-u6 go-page-update-u6b go-page-pare-feu go-page-accueil)
 
-# Le secret TOTP de `rw-test-super`, LU dans la suite ou il vit deja — il ne se
-# recopie pas ici. Meme regle que `tests/e2e/code-totp.mjs`.
-secretRole3() {
-  sed -n "s/.*'rw-test-super'.*secret: '\([A-Z2-7]*\)'.*/\1/p" "$E2E/go-socle-auth.mjs" | head -1
+# ══ LES IDENTIFIANTS DU BANC NE SONT PAS DANS LE DEPOT ═════════════════════
+#
+# Le depot est PUBLIC (audit du 2026-11-24, INF-1) : mots de passe et graines
+# TOTP des comptes `rw-test-*` viennent de l'environnement, ou du fichier local
+# `tests/e2e/banc.env` (NON SUIVI ; modele `tests/e2e/banc.env.example`).
+#
+# UN SEUL LECTEUR : `tests/e2e/lib-identifiants.mjs`. Le lanceur l'interroge
+# plutot que de relire le fichier a sa facon — deux lecteurs finiraient par ne
+# pas lire la meme chose. La valeur sort sur stdout, jamais dans un argv.
+valeurDeBanc() {
+  node --input-type=module -e '
+    const m = await import(process.argv[1]);
+    try { process.stdout.write(m.valeurDeBanc(process.argv[2])); }
+    catch (e) { console.error(e.message); process.exit(1); }' \
+    "$E2E/lib-identifiants.mjs" "$1"
 }
+
+# ── Prealable 0 : les identifiants, AVANT tout le reste ─────────────────────
+# Sans eux, chaque suite tomberait a son chargement : on le dit une fois, ici,
+# en nommant ce qui manque, plutot que 90 fois dans les journaux.
+_manquent=0
+# `E2E_PROD_NOM`/`E2E_PROD_IP` : la machine de PRODUCTION, que des suites
+# verifient intacte — son nom et son adresse ne sont pas publies non plus.
+for _v in E2E_TEST_PASS E2E_TOTP_RW_TEST_USER E2E_TOTP_RW_TEST_ADMIN E2E_TOTP_RW_TEST_SUPER \
+          E2E_PROD_NOM E2E_PROD_IP; do
+  valeurDeBanc "$_v" >/dev/null || _manquent=1
+done
+if [ "$_manquent" -ne 0 ]; then
+  echo "Rien n'est joue : pose les identifiants du banc ci-dessus (environnement, ou" >&2
+  echo "tests/e2e/banc.env d'apres tests/e2e/banc.env.example)." >&2
+  exit 1
+fi
 
 # ── Prealable 1 : docker, sans accorder le groupe ────────────────────────────
 RELAIS="$JOURNAUX/bin"
@@ -1434,8 +1466,8 @@ joue() {
   # Prealable 6 : le cas particulier de vague 0.
   if [ "$suite" = go-vague0-legacy ]; then
     export E2E_USER=rw-test-super
-    export E2E_PASS="${E2E_TEST_PASS:-RootWarden@2026-Test!}"
-    export E2E_TOTP_SECRET="$(secretRole3)"
+    export E2E_PASS="$(valeurDeBanc E2E_TEST_PASS)"
+    export E2E_TOTP_SECRET="$(valeurDeBanc E2E_TOTP_RW_TEST_SUPER)"
   else
     unset E2E_USER E2E_PASS E2E_TOTP_SECRET
   fi

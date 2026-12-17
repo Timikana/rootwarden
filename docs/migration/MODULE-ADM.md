@@ -2,7 +2,7 @@
 
 Mesuré le **2026-08-25**, en lecture seule. Aucune page de ce module n'a été chargée pendant
 l'inventaire, et §3 dit pourquoi : **charger `/adm/health_check.php` ouvre des sessions SSH vers
-`srv-zabbix`**.
+`srv-prod`**.
 
 `adm/` est le plus gros morceau restant : **37 fichiers, 8 421 lignes**, **6 entrées de menu** sur les
 16 qui restent à porter. C'est aussi le seul module dont des morceaux sont consommés par **tout le
@@ -190,7 +190,7 @@ $stmt = $pdo->query("SELECT id FROM machines LIMIT 1");
 $machineId = $stmt->fetchColumn() ?: 0;
 ```
 
-Mesuré en base : la première machine est **`id = 1`, `srv-zabbix`, `192.168.0.244`** — celle que §6 du
+Mesuré en base : la première machine est **`id = 1`, `srv-prod`, `192.0.2.244`** — celle que §6 du
 plan interdit de joindre.
 
 Le fichier déclare **106 routes** testées au **simple chargement de la page**, dont **36 pointées sur
@@ -198,7 +198,7 @@ Le fichier déclare **106 routes** testées au **simple chargement de la page**,
 `$mutId = 0` — c'est vrai pour la famille `update` / `services` / `ssh-audit` / `reboot`, et **faux
 pour la famille SSH** :
 
-| ligne | route | ce qu'elle fait sur `srv-zabbix` |
+| ligne | route | ce qu'elle fait sur `srv-prod` |
 |---|---|---|
 | `:78` | `POST /deploy_platform_key` | **écrit** la clé publique de plateforme dans `authorized_keys` |
 | `:80` | `POST /deploy_service_account` | **crée** le compte Unix de service et son `sudoers.d` |
@@ -214,7 +214,7 @@ Deux conséquences immédiates :
 
 1. **`/adm/health_check.php` rejoint `go-ssh-audit-scanall.mjs` sur la liste des choses à ne jamais
    déclencher** — ni en test, ni en capture, ni « juste pour voir la page ». Une capture de cette page
-   est une modification de `srv-zabbix` ;
+   est une modification de `srv-prod` ;
 2. `documentation.php:1592` annonce que la page « teste les 11 routes backend ». Mesuré : **106**. La
    documentation se trompe d'un ordre de grandeur, et dans le sens qui rassure.
 
@@ -804,7 +804,7 @@ délai — une sonde TCP, **pas** une session SSH — puis un `UPDATE machines S
 émettre une notification `server_offline`, qui est un `INSERT` en base et **n'envoie aucun courriel**.
 
 Conséquence pour la suite de D6d : le geste est **mesurable au clic**, à condition de ne jamais viser
-`srv-zabbix` (id 1). C'est la machine 2 qui sert de cible, comme partout ailleurs.
+`srv-prod` (id 1). C'est la machine 2 qui sert de cible, comme partout ailleurs.
 
 **Ce que `@threaded_route` fait vraiment**, parce que j'avais posé la question à l'envers :
 `helpers.py` fait `future = executor.submit(run)` puis `return future.result()`. **Il bloque.** La

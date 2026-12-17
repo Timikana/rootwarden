@@ -57,7 +57,7 @@ for uname in revoked:
 > **« Ne déploierait rien » se lit « ne ferait rien ». C'est la moitié rassurante d'un constat dont
 > l'autre moitié est destructrice.** Un déploiement lancé aujourd'hui, avec zéro compte porteur de
 > clé, ne déploierait effectivement rien — **et supprimerait quand même les `authorized_keys` de
-> `claude-agent` et de `Timikana` sur `srv-zabbix`** (mesure : `AUDIT-RELECTURE-E183.md`, addendum
+> `claude-agent` et de `Timikana` sur `srv-prod`** (mesure : `AUDIT-RELECTURE-E183.md`, addendum
 > §C).
 
 Ce n'est pas un texte approximatif : c'est la **seule** phrase de synthèse que l'écran met en avant,

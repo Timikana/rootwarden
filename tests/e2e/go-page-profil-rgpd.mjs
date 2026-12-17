@@ -52,9 +52,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { mkdirSync, readFileSync } from 'fs';
 import { litEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -116,8 +117,8 @@ const PROFIL = CIBLE === 'laravel' ? '/profil' : '/profile.php';
  * indiscernable d'un defaut de la page.
  */
 const COMPTES = {
-    'rw-test-admin': { id: 15, role: 2, secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX' },
-    'rw-test-super': { id: 16, role: 3, secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW' },
+    'rw-test-admin': { id: 15, role: 2, secret: secretDe('rw-test-admin') },
+    'rw-test-super': { id: 16, role: 3, secret: secretDe('rw-test-super') },
 };
 /* Le sujet qu'on tentera de se faire servir en forgeant un parametre. */
 const AUTRUI = 14;

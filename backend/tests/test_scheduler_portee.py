@@ -13,7 +13,7 @@ du correctif `1d99a23`, et c'est celle qui protege la production :
 Rendre `all` explicite ne ferme rien a soi seul : **ce qui ferme, c'est que le
 repli REFUSE au lieu de tout prendre.** Une planification « scanner les machines
 du tag X » dont le champ est reste blanc devenait un scan RECURRENT de tout le
-parc, `srv-zabbix` comprise, sur une cron, sans personne devant l'ecran.
+parc, `srv-prod` comprise, sur une cron, sans personne devant l'ecran.
 
 ┌─ POURQUOI CE FICHIER EXISTE ALORS QUE LE CORRECTIF EST EXERCE ──────────────┐
 │ La session qui l'a pose declare l'avoir exerce sur NEUF cas. **Neuf cas      │

@@ -30,6 +30,7 @@ import { execFileSync } from 'child_process';
 import { readdirSync } from 'node:fs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy, sondeLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 /**
@@ -59,7 +60,7 @@ function baseLegacyConfiguree() {
     return 'https://localhost:8443';
 }
 const LEGACY = baseLegacyConfiguree();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -108,9 +109,9 @@ const CIBLE = (() => {
 const PAGE = CIBLE === 'laravel' ? '/recherche' : '/search/';
 
 const COMPTES = {
-    'rw-test-user':  { role: 1, secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW', attendu: 'refuse' },
-    'rw-test-admin': { role: 2, secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX', attendu: 'refuse' },
-    'rw-test-super': { role: 3, secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW', attendu: 'autorise' },
+    'rw-test-user':  { role: 1, secret: secretDe('rw-test-user'), attendu: 'refuse' },
+    'rw-test-admin': { role: 2, secret: secretDe('rw-test-admin'), attendu: 'refuse' },
+    'rw-test-super': { role: 3, secret: secretDe('rw-test-super'), attendu: 'autorise' },
 };
 
 function b32(s){const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let b='';for(const c of s.toUpperCase().replace(/=+$/,'')){const v=a.indexOf(c);if(v===-1)continue;b+=v.toString(2).padStart(5,'0')}const r=[];for(let i=0;i+8<=b.length;i+=8)r.push(parseInt(b.slice(i,i+8),2));return Buffer.from(r)}

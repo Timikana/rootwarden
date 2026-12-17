@@ -9,7 +9,7 @@
  *
  * ══ POURQUOI CETTE SUITE PEUT CLIQUER, LA OU CELLE DE V8 NE POUVAIT PAS ══════
  *
- * Le geste de V8 (« relever tout le parc ») joignait `srv-zabbix` PAR
+ * Le geste de V8 (« relever tout le parc ») joignait `srv-prod` PAR
  * CONSTRUCTION : il fallait donc intercepter et avorter. Ici le geste porte sur
  * UNE machine, celle qu'on a choisie dans la liste — **Test-Server-Debian
  * (id 2, DEV)**. La production n'est jamais selectionnee, donc jamais jointe, et
@@ -69,9 +69,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { execFileSync } from 'child_process';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -119,9 +120,9 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
-/** La SEULE machine que cette suite joint. `srv-zabbix` (id 1) n'est jamais choisie. */
+/** La SEULE machine que cette suite joint. `srv-prod` (id 1) n'est jamais choisie. */
 const MACHINE_DEV = 2;
 const CONTENEUR = 'rootwarden_test_server';
 const REPERTOIRE = '/etc/zabbix';
@@ -359,7 +360,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine jointe', `id ${MACHINE_DEV} (Test-Server-Debian, DEV) — srv-zabbix jamais choisie`);
+    constate('machine jointe', `id ${MACHINE_DEV} (Test-Server-Debian, DEV) — srv-prod jamais choisie`);
     constate('etat du repertoire a l\'entree', nettoie());
 
     const { ctx, page } = await connecte('fr');

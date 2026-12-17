@@ -46,6 +46,12 @@ il faut savoir qu'ils existent pour comprendre un échec.
    celui qu'attend la suite et dont `force_password_change` vaut 1. Le script le
    joue avec `rw-test-super`.
 
+**Et avant les six : les identifiants du banc.** Ils ne sont PAS dans le dépôt
+(public). Poser `E2E_TEST_PASS` et `E2E_TOTP_RW_TEST_USER|ADMIN|SUPER` dans
+l'environnement, ou dans `tests/e2e/banc.env` (non suivi) d'après
+`tests/e2e/banc.env.example`. Sans eux, le lanceur s'arrête avant la première
+suite en nommant ce qui manque.
+
 ## L'exécution parallèle est impossible, et ce n'est pas une question de mémoire
 
 C'est le préalable 5. Deux suites concurrentes utilisant le même compte se

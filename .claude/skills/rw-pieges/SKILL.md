@@ -101,9 +101,12 @@ lanceur :
 - **Le mot de passe de `superadmin` en base n'est pas celui qu'attendent les
   suites**, et son `force_password_change` vaut 1. Ne pas y toucher : utiliser un
   compte `rw-test-*`.
-- **Les secrets TOTP des comptes `rw-test-*` sont EN DUR** dans
-  `go-socle-auth.mjs` (vecteurs déterministes). `tests/e2e/code-totp.mjs` les y
-  lit pour imprimer un code : le secret ne circule pas.
+- **Les identifiants des comptes `rw-test-*` ne sont PAS dans le dépôt** (public) :
+  mot de passe et graines TOTP se posent dans l'environnement ou dans
+  `tests/e2e/banc.env` (non suivi, modèle `banc.env.example`), et se lisent par
+  `tests/e2e/lib-identifiants.mjs` — y compris par `code-totp.mjs` et
+  `rejouer-lot.sh`. Les anciennes valeurs ont été publiées (audit 2026-11-24,
+  INF-1) : elles doivent avoir été CHANGÉES sur tout banc joignable.
 - **Un `sshd` frais authentifie AVANT d'être prêt à servir.** Sur un conteneur qui
   vient d'être créé, la première session est acceptée, authentifiée, puis fermée
   par le serveur (`EOF in transport thread` juste après `userauth is OK`). C'est
@@ -164,7 +167,7 @@ planification arme le scheduler — demarre **sans condition** par
 tourne donc comme thread dans `rootwarden_python`, **invisible a `ps`**, se
 reveille toutes les 60 s et prend toute ligne
 `enabled = 1 AND (next_run IS NULL OR next_run <= now)`. Un test qui cree une
-planification par minute **declenche un vrai scan SSH** — sur `srv-zabbix`, qui
+planification par minute **declenche un vrai scan SSH** — sur `srv-prod`, qui
 est en production.
 
 La parade n'est pas un nettoyage rapide : c'est une cible **inoffensive par
@@ -602,7 +605,7 @@ passe ne vaut rien.
 
 Le legacy coche des machines puis clique une barre d'outils partagee entre
 « Detecter », « Deployer », « Reconfigurer » et « Desinstaller » — et son « Tout
-cocher » embarque `srv-zabbix`, en PRODUCTION. Donner a chaque LIGNE son propre
+cocher » embarque `srv-prod`, en PRODUCTION. Donner a chaque LIGNE son propre
 bouton rend l'erreur impossible au lieu de compter sur la prudence de qui clique.
 Et cote test : collecter les requetes emises et **asserter qu'aucune ne contient
 `deploy`, `uninstall` ni `reconfigure`** — le voisinage d'un bouton dangereux se
@@ -772,7 +775,7 @@ qui a tort. Asserter ce que la couche AFFICHE, pas ce qu'on a injecte.
 
 ## Nommer la production sur le geste qui detruit
 
-`srv-zabbix` et `Test-Server-Debian` se lisent exactement pareil dans une phrase.
+`srv-prod` et `Test-Server-Debian` se lisent exactement pareil dans une phrase.
 Un exploitant a le droit de desinstaller un agent d'un serveur de production —
 ce n'est pas au portail de le lui interdire — mais le lui DIRE au moment ou il
 decide, oui.

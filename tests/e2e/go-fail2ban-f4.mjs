@@ -15,7 +15,7 @@
  *     fail2ban-client set <jail> unbanip --all
  *
  * SURETE, et chaque point est une decision :
- *   — `srv-zabbix` (id 1) n'est JAMAIS jointe. Le filet avorte toute requete
+ *   — `srv-prod` (id 1) n'est JAMAIS jointe. Le filet avorte toute requete
  *     qui la vise, meme une lecture ;
  *   — l'adresse bannie est `203.0.113.7`, dans TEST-NET-3 (RFC 5737), reservee
  *     a la documentation. Elle n'appartient a personne, et surtout pas au
@@ -52,6 +52,7 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -99,10 +100,10 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 
 const MACHINE_ID = 2;
 const MACHINE_PRODUCTION = 1;
@@ -629,7 +630,7 @@ try {
             abouties.map((a) => `${a.route}→${a.machine}`).join(' '));
         verifie('aucun ban n\'a vise la production',
             ! abouties.some((a) => /\/ban(\?|$)/.test(a.route) && a.machine === MACHINE_PRODUCTION),
-            'un ban a vise `srv-zabbix`');
+            'un ban a vise `srv-prod`');
 
         const vu = await page.evaluate((sels, adr) => {
             const j = document.querySelector(sels.journal);

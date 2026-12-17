@@ -156,7 +156,7 @@ d'un garde masque son inertie.
 
 | compte de rôle 1 | actif | second facteur | machines détenues |
 |---|---|---|---|
-| **`opsuser`** (id 2) | oui | **NON** | **`srv-zabbix` — PRODUCTION** |
+| **`opsuser`** (id 2) | oui | **NON** | **`srv-prod` — PRODUCTION** |
 | `e2e_test_*` ×5 (3, 4, 5, 10, 12) | oui | non | **aucune** |
 | `rw-test-user` (14) | oui | oui | aucune |
 

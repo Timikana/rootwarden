@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 const PY = 'rootwarden_python';
 const DB = 'rootwarden_db';
 const RO_USER = 'e2e_docker_ro';   // user role=1, acces machine 2 uniquement
-const M_PROD = 1;                  // srv-zabbix (jamais scanne ici, seulement seed DB)
+const M_PROD = 1;                  // srv-prod (jamais scanne ici, seulement seed DB)
 const M_TEST = 2;                  // Test-Server-Debian
 const MARK = '__e2e_didor__';
 

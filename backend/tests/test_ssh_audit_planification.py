@@ -12,7 +12,7 @@ nui — il attendait la premiere personne qui utiliserait l'ecran.
 
 Une portee `tag` dont le champ reste BLANC n'entre dans aucune branche
 restreinte : elle sort par le `else` final, c'est-a-dire SUR TOUT LE PARC —
-`srv-zabbix` compris — en sessions SSH reelles, repetees, sans personne devant
+`srv-prod` compris — en sessions SSH reelles, repetees, sans personne devant
 l'ecran. Par une case laissee vide.
 
 CE QUE CE FICHIER MESURE : LA COUCHE SERVEUR, ET ELLE SEULE.
@@ -35,7 +35,7 @@ import pytest
 CRON_VALIDE = '0 3 * * *'          # 3 h du matin, au-dessus du plancher de 10 min
 # ⚠ `'all'` N'EST PLUS DANS LA LISTE — decision du 2026-09-04 (`1d99a23`).
 # Elle etait la seule portee n'exigeant aucune valeur, et le planificateur la
-# traduisait par « tout le parc non archive » : les TROIS machines, `srv-zabbix`
+# traduisait par « tout le parc non archive » : les TROIS machines, `srv-prod`
 # comprise. `tag` rend le meme service en exigeant un geste EXPLICITE.
 PORTEES = ('tag', 'environment', 'machines')
 

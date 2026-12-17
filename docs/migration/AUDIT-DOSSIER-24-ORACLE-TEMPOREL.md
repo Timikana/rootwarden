@@ -28,8 +28,8 @@ que l'exploitant la connaisse, parce que je ne l'ai pas vu la rendre.**
 
 ### 1.1 Les destinataires ne sont pas de test
 
-    MAIL_FROM   test@timikana-heero.fr
-    MAIL_TO     timi.du.10@gmail.com      <- boite personnelle reelle
+    MAIL_FROM   expediteur@example.org    <- domaine personnel reel
+    MAIL_TO     destinataire@example.org  <- boite personnelle reelle
     MAIL_SMTP_HOST  ssl0.ovh.net          <- fournisseur externe reel
 
 **Une page PUBLIQUE (`/mot-de-passe-oublie`, liee depuis l'ecran de connexion)

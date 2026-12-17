@@ -48,6 +48,7 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -96,9 +97,9 @@ const CIBLE = (() => {
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
 const PAGE = CIBLE === 'laravel' ? '/profil' : '/profile.php';
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const COMPTE = 'rw-test-admin';
-const SECRET = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET = secretDe('rw-test-admin');
 /** Un mot de passe qui satisfait les quatre classes et les 15 caracteres. */
 const NOUVEAU = 'Migration-A2-2026!x';
 

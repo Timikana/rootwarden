@@ -40,5 +40,5 @@ A derouler AVANT chaque commit de feature ou de fix. Aucune etape n'est optionne
 - **NE PAS pousser** sans feu vert explicite de l'utilisateur.
 
 ## 6. Perimetre machines
-- `srv-zabbix` (machine id=1) = PROD : JAMAIS d'action mutante (deploy, reboot, install, sudoers, iptables).
+- `srv-prod` (machine id=1) = PROD : JAMAIS d'action mutante (deploy, reboot, install, sudoers, iptables).
 - `test-server` (machine id=2, DEV) : cible de tous les tests mutants.

@@ -26,7 +26,7 @@ concernées par le choix de la cible.** Quelle que soit la machine, elles lisent
 ```
 
 **`apt-get update` réécrit les listes de paquets, en root.** Cette entrée vise `$machineId`, donc
-`srv-zabbix`, **à chaque chargement de la page**.
+`srv-prod`, **à chaque chargement de la page**.
 
 > **E-227 a corrigé « les sept routes mutantes ». Il en restait une huitième, classée parmi les
 > lectures.** Et le commentaire qui documente E-227, dans ce même fichier, dit exactement pourquoi ça
@@ -46,7 +46,7 @@ et ça mélange deux outils :
 | | ce qu'on veut savoir | cible pertinente |
 |---|---|---|
 | **diagnostiquer le PORTAIL** | les routes répondent-elles ? le backend est-il joignable ? | **n'importe laquelle** — et la moins chère |
-| **diagnostiquer le PARC** | `srv-zabbix` est-elle saine ? | la production, forcément |
+| **diagnostiquer le PARC** | `srv-prod` est-elle saine ? | la production, forcément |
 
 **`health_check.php` fait le premier.** Il boucle sur une liste de routes et affiche un code HTTP et
 une durée. Il ne rend aucun verdict sur l'état d'un serveur. **Une route qui répond « machine
@@ -70,7 +70,7 @@ HEALTH_CHECK_MACHINE_ID=   (vide par défaut  ->  0)
    diagnostique les routes, ce qui est son objet — **sans qu'aucune valeur par défaut ne désigne une
    victime**. *Un défaut de configuration ne doit pas choisir une machine à notre place* ;
 2. **viser la production redevient une DÉCISION.** L'exploitant qui veut que son diagnostic touche
-   `srv-zabbix` écrit `1` et l'assume. Aujourd'hui il l'obtient **par un ordre de tri**. *Un
+   `srv-prod` écrit `1` et l'assume. Aujourd'hui il l'obtient **par un ordre de tri**. *Un
    diagnostic peut viser la production ; ça doit être une décision, pas un accident de `LIMIT 1`* ;
 3. **c'est le motif de configuration du produit** — 80 variables dans `srv-docker.env.example`, et
    toute nouvelle variable y est documentée puis récupérée automatiquement. Aucune mécanique nouvelle
@@ -79,7 +79,7 @@ HEALTH_CHECK_MACHINE_ID=   (vide par défaut  ->  0)
 ### Ce que j'écarte, et pourquoi
 
 **`WHERE environment <> 'PROD'` ou `criticality <> 'CRITIQUE'`.** La colonne existe et elle est juste
-aujourd'hui (`srv-zabbix` = `PROD` / `CRITIQUE`, les deux autres = `DEV`). **Mais rien ne garantit
+aujourd'hui (`srv-prod` = `PROD` / `CRITIQUE`, les deux autres = `DEV`). **Mais rien ne garantit
 qu'elle soit tenue à jour**, et une machine nouvellement ajoutée sans étiquette deviendrait la cible
 silencieusement. C'est le même raisonnement que pour E-224 : *une étiquette d'inventaire n'est pas une
 autorisation*, et ici elle ne doit pas non plus tenir lieu de garde-fou.

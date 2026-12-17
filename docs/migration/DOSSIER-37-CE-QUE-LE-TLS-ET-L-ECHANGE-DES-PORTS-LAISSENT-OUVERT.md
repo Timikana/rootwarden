@@ -213,8 +213,8 @@ d'environnement est partagé. *Base intacte : 10 comptes, 3 machines, 63 tables.
 ### ✅ Le repli de `_sortie.php` ne s'arme pas — vérifié DANS le conteneur
 
 ```
-rootwarden_php   LARAVEL_URL=https://192.168.0.245:8443    <- le PORTAGE, juste
-                 LEGACY_URL=https://192.168.0.245:8446     <- le LEGACY, juste
+rootwarden_php   LARAVEL_URL=https://192.0.2.245:8443    <- le PORTAGE, juste
+                 LEGACY_URL=https://192.0.2.245:8446     <- le LEGACY, juste
 ```
 
 **La variable est définie, donc `?: 'http://localhost:8444'` ne joue pas.**

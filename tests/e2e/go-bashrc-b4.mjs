@@ -24,7 +24,7 @@
  * ══ CE QUI N'EST PAS MESURE AU NAVIGATEUR, ET POURQUOI ═══════════════════
  *
  * La propriete qui compte le plus est : **une machine de PRODUCTION cochee
- * serait-elle deployee ?** La mesurer exigerait de cocher `srv-zabbix`. Le filet
+ * serait-elle deployee ?** La mesurer exigerait de cocher `srv-prod`. Le filet
  * l'avorterait — mais un trou dans le filet, du cote « laisse passer », ferait
  * partir un deploiement reel sur la production. Deux filets de cette session ont
  * eu des trous.
@@ -37,7 +37,7 @@
  *     }
  *
  * Aucun filtre. La boucle du multi-deploiement envoie un `/bashrc/deploy` par
- * entree. Cocher `srv-zabbix` enverrait `machine_id: 1`.
+ * entree. Cocher `srv-prod` enverrait `machine_id: 1`.
  *
  * Ce que la suite mesure, c'est le MECANISME — une requete par machine cochee —
  * sur les machines 2 et 3, jamais la 1.
@@ -50,6 +50,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage } from './archive.mjs';
 import { mkdirSync } from 'node:fs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -97,14 +101,14 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 
-/** `Test-Server-Debian`. La 1 est `srv-zabbix`, PRODUCTION : jamais cochee. */
+/** `Test-Server-Debian`. La 1 est `srv-prod`, PRODUCTION : jamais cochee. */
 const MACHINE_ID = 2;
-/** `OpenCVE-Test-OnPrem`. Seconde machine du multi-deploiement, hors production. */
+/** `srv-test-3`. Seconde machine du multi-deploiement, hors production. */
 const MACHINE_SECONDE = 3;
 const MACHINE_PRODUCTION = 1;
 
@@ -474,9 +478,9 @@ try {
     } catch (e) { note(`FAIL  controle du journal : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

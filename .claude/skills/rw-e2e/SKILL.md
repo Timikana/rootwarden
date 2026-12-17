@@ -17,9 +17,17 @@ Les scripts vivent dans `tests/e2e/go-<sujet>.mjs`. Un script de regression est
 ## Harnais (identique partout)
 - Base `https://localhost:8443`, viewport **1400x900**, `headless: 'new'`,
   args `--ignore-certificate-errors --allow-insecure-localhost`.
-- Login : `superadmin` + mot de passe (defaut du script, surchargable `E2E_USER`/`E2E_PASS`),
-  TOTP calcule a la volee depuis **`E2E_TOTP_SECRET` (variable d'env, JAMAIS en dur
-  dans le script — gitleaks est bloquant en CI)**. Gerer les redirections
+- **AUCUN identifiant dans une suite : le depot est PUBLIC.** Mots de passe et
+  graines TOTP se lisent par `tests/e2e/lib-identifiants.mjs` — `motDePasseDeBanc()`,
+  `secretDe('rw-test-admin')`, `valeurDeBanc('E2E_PASS')` —, qui les prend dans
+  l'environnement ou dans `tests/e2e/banc.env` (NON SUIVI ; modele
+  `tests/e2e/banc.env.example`). Variables : `E2E_TEST_PASS`,
+  `E2E_TOTP_RW_TEST_USER|ADMIN|SUPER` pour les comptes `rw-test-*` ;
+  `E2E_PASS`, `E2E_TOTP_SECRET` pour `superadmin`. Une valeur absente fait tomber
+  la suite AU CHARGEMENT en la nommant ; aucun repli en dur (`|| '...'`) :
+  `IdentifiantsPubliesTest` le refuse, et gitleaks est bloquant en CI.
+- Login : `superadmin` (surchargable `E2E_USER`) ou un compte `rw-test-*`, TOTP
+  calcule a la volee depuis la graine lue ci-dessus. Gerer les redirections
   `/second-facteur` et `/cgu` (voir boilerplate des modeles).
 - Si le secret 2FA a change (apres `docker compose down -v`), le regenerer via
   l'enrollment puis mettre a jour l'env.
@@ -54,7 +62,11 @@ Les scripts vivent dans `tests/e2e/go-<sujet>.mjs`. Un script de regression est
 - Operations asynchrones (centre de taches) : poll toutes les 5 s avec garde-fou
   de duree max, jamais d'attente infinie.
 - Mutations : UNIQUEMENT sur la stack locale (localhost:8443) ou test-server
-  (machine id=2). JAMAIS de mutation sur srv-zabbix (id=1, PROD).
+  (machine id=2). JAMAIS de mutation sur srv-prod (id=1, PROD).
+- La machine de production (id 1) se NOMME par `machineDeProduction()`
+  (`lib-identifiants.mjs`) : `PROD.nom`, `PROD.ip`, `PROD.motif*`. Son nom et son
+  adresse reels se posent dans `E2E_PROD_NOM`/`E2E_PROD_IP`, jamais dans une
+  suite ; sans eux, une suite qui la garde refuse de tourner.
 - Le backend Python est monte en bind : apres modification backend,
   `docker restart rootwarden_python` avant de lancer l'E2E. Le PHP/JS est servi
   direct (pas de restart necessaire).
@@ -190,7 +202,8 @@ et les trois signatures d'echec qui ont deja trompe y vivent, et nulle part
 ailleurs.
 
 Pour se connecter A LA MAIN a un portail : `node tests/e2e/code-totp.mjs <compte>`
-imprime le code a six chiffres.
+imprime le code a six chiffres (graine lue par `lib-identifiants.mjs`, jamais dans
+le depot).
 
 ## Pieges d'attente et de mesure (sous-lot V12, 2026-08-23)
 

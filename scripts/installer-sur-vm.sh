@@ -64,19 +64,19 @@ echo "   srv-docker.env pose en 600"
 
 MDP_ROOT=$(grep -m1 '^MYSQL_ROOT_PASSWORD=' "$CIBLE/srv-docker.env" | cut -d= -f2-)
 
-# ── La memoire du projet ────────────────────────────────────────────────────
+# ── Les notes de projet (facultatif) ────────────────────────────────────────
 #
-# Le dossier de projet de Claude Code est derive du CHEMIN du depot. Il est
-# calcule ici plutot que code en dur : si `CIBLE` change, le nom suit.
-titre "memoire du projet"
-if [ -d "$ATELIER/memory" ]; then
-    encode=$(echo "$CIBLE" | sed 's|[/_.]|-|g')
-    dest="$HOME/.claude/projects/$encode/memory"
+# Leur destination est un PARAMETRE (`MEMOIRE_DEST`, transmis par
+# migrer-vers-vm.sh) : elle depend de l'outil qui les lit, et rien de propre a
+# un poste ou a un outil n'est ecrit dans ce depot public.
+titre "notes de projet"
+if [ -d "$ATELIER/memory" ] && [ -n "${MEMOIRE_DEST:-}" ]; then
+    dest="$MEMOIRE_DEST"
     mkdir -p "$dest"
     cp -r "$ATELIER/memory/." "$dest/"
     echo "   $(ls "$dest" | wc -l) fichiers dans $dest"
 else
-    echo "   aucune memoire a poser"
+    echo "   aucune note a poser (rien d'emporte, ou MEMOIRE_DEST vide)"
 fi
 
 # ── La pile ─────────────────────────────────────────────────────────────────

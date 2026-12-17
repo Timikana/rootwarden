@@ -4,7 +4,7 @@
  * Le 2026-09-06 a 01 h, la session 94 a trouve `go-ssh-audit-schedules.mjs` en
  * lisant le fichier pour autre chose. Elle armait une planification de scan SSH
  * sur TOUT LE PARC, puis une seconde sur `machines.slice(0, 2)` — c'est-a-dire
- * `srv-zabbix`, 192.168.0.244, la PRODUCTION.
+ * `srv-prod`, 192.0.2.244, la PRODUCTION.
  *
  * **Aucun lot ne pouvait la reveler : elle n'est dans aucune liste du runner.**
  *
@@ -41,7 +41,7 @@
  * verdict. Une suite peut ecrire legitimement dans une fixture qu'elle nettoie.
  *
  * Et il ne distingue pas une CIBLE d'une GARDE : `go-adm-import-csv` cite
- * `192.168.0.244` dans un `SELECT` qui verifie que `srv-zabbix` est INTACTE.
+ * `192.0.2.244` dans un `SELECT` qui verifie que `srv-prod` est INTACTE.
  * L'etiquette dit donc « mentionne », jamais « vise ». **Un outil qui nomme sa
  * propre limite se fait relire ; un outil qui affirme se fait croire.**
  *
@@ -135,7 +135,7 @@ function inspecte(fichier) {
      * ⚠ TROIS FORMES D'ECRITURE, PAS UNE. Le premier jet ne cherchait que
      * `method: 'POST'` — la forme de `fetch`. Le 2026-09-06, un pair a trouve
      * `go-policies.mjs:131` qui deploie un sudo sur `machine_id: 1`
-     * (`srv-zabbix`, la PRODUCTION) par `xhr.open('POST', ...)`.
+     * (`srv-prod`, la PRODUCTION) par `xhr.open('POST', ...)`.
      * **Mon inventaire l'avait declaree NON armee.** Un motif qui ne connait
      * qu'une syntaxe rend un faux negatif — et celui-la se trompe du cote qui
      * DEDOUANE, donc personne ne le rouvre.
@@ -149,7 +149,9 @@ function inspecte(fichier) {
     return {
         nonGet: ecritures.length,
         filet: /setRequestInterception/.test(code),
-        production: (code.match(/machine_id: *1[^0-9]|192\.168\.0\.244/g) || []).length,
+        // La production se nomme desormais par `PROD` (lib-identifiants.mjs) : son
+        // adresse n'est plus ecrite dans les suites (audit 2026-11-24, INF-10).
+        production: (code.match(/machine_id: *1[^0-9]|\bPROD\.(nom|ip|motif)/g) || []).length,
         portee: /target_type: *['"]all['"]/.test(code),
         gestes: [...new Set((code.match(/deploy|scan-all|scan_all|rotate|revoke|purge|schedules/g) || []))],
     };
@@ -170,7 +172,7 @@ if (enrolees === null || enrolees.size === 0) {
  * surveille.** Il portait 11 routes archivees et ouvrait une route interdite.
  *
  * Pire, `test-full-deploy.mjs` — qui deployait un agent sur la machine 1,
- * srv-zabbix, la PRODUCTION — echappait a la population pour la meme raison :
+ * srv-prod, la PRODUCTION — echappait a la population pour la meme raison :
  * son nom ne commence pas par `go`. Il a fallu le trouver a la main.
  *
  * Elargir le prefixe a `/^go.*\.mjs$/` aurait rattrape `go.mjs` et RATE
@@ -376,8 +378,8 @@ for (const s of horsListe) {
     if (!i.filet) alertes.push('AUCUN FILET');
     /*
      * ⚠ « MENTIONNE », PAS « VISE » — et la nuance est le fruit d'un faux
-     * positif immediat. `go-adm-import-csv` cite `192.168.0.244` dans un
-     * `SELECT` de son `finally` : « srv-zabbix est intacte ». C'est une garde,
+     * positif immediat. `go-adm-import-csv` cite l'adresse de production dans un
+     * `SELECT` de son `finally` : « srv-prod est intacte ». C'est une garde,
      * pas une cible. **Cet outil ne sait pas distinguer une ecriture d'une
      * verification, et une etiquette qui l'affirmerait mentirait.**
      */

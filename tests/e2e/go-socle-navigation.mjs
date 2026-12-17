@@ -24,6 +24,7 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { execFileSync } from 'child_process';
 import { createHmac } from 'crypto';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 /**
@@ -52,12 +53,12 @@ function baseLegacyConfiguree() {
     return 'https://localhost:8443';
 }
 const LEGACY = baseLegacyConfiguree();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTES = [
-    { nom: 'rw-test-user',  role: 1, secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW' },
-    { nom: 'rw-test-admin', role: 2, secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX' },
-    { nom: 'rw-test-super', role: 3, secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW' },
+    { nom: 'rw-test-user',  role: 1, secret: secretDe('rw-test-user') },
+    { nom: 'rw-test-admin', role: 2, secret: secretDe('rw-test-admin') },
+    { nom: 'rw-test-super', role: 3, secret: secretDe('rw-test-super') },
 ];
 
 /** Nombre total d'entrees declarees dans App\Support\Navigation. */
