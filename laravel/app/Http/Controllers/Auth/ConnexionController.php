@@ -56,6 +56,14 @@ class ConnexionController extends Controller
     /** Nombre d'echecs consecutifs avant verrouillage du compte. */
     private const ECHECS_AVANT_VERROU = 5;
 
+    /**
+     * Un hache bcrypt LEURRE, au cout courant (12), d'un secret aleatoire jete.
+     * Audit du 2026-11-24, AUTH-5 : verifie quand le compte est inconnu ou
+     * verrouille, pour que ces deux refus coutent le meme temps qu'un mauvais
+     * mot de passe — sans quoi la duree de la reponse dit si le compte existe.
+     */
+    private const HACHE_LEURRE = '$2y$12$CsNU3omQGNznXKn6Su8cxexlvay8LoUUEV/gAZ1bCOTx.LZXaeIk.';
+
     public function formulaire(Request $requete): View|RedirectResponse
     {
         if ($requete->session()->has('utilisateur_id')) {
@@ -72,16 +80,33 @@ class ConnexionController extends Controller
             'password' => ['required', 'string'],
         ]);
 
+        /*
+         * LE COMPTEUR PAR IP EST LU — audit du 2026-11-24, AUTH-5. Les echecs de
+         * cette etape etaient inscrits dans `login_attempts` et lus par personne :
+         * le seul frein etait le verrou PAR COMPTE, qu'on contourne en essayant
+         * un mot de passe courant sur beaucoup de comptes. Avant toute lecture
+         * du compte, pour ne rien en reveler.
+         */
+        if ($this->ipBloquee($requete)) {
+            return back()->withErrors(['username' => __('auth.erreur_trop_d_echecs')])->onlyInput('username');
+        }
+
         $compte = DB::table('users')
             ->select('id', 'name', 'password', 'role_id', 'totp_secret', 'active', 'failed_attempts', 'locked_until')
             ->where('name', $donnees['username'])
             ->first();
 
-        // Compte verrouille : on refuse avant meme de verifier le mot de passe.
+        /*
+         * Compte verrouille : refuse sans regarder le mot de passe, mais avec le
+         * MEME message et le MEME cout qu'un mauvais mot de passe (AUTH-5). Un
+         * message propre au verrou disait que le compte existe — cinq essais
+         * suffisaient a le faire apparaitre pour n'importe quel identifiant.
+         */
         if ($compte && $compte->locked_until !== null && strtotime((string) $compte->locked_until) > time()) {
+            password_verify($donnees['password'], self::HACHE_LEURRE);
             $this->journalise($requete, $donnees['username'], false);
 
-            return back()->withErrors(['username' => __('auth.erreur_verrouille')])->onlyInput('username');
+            return back()->withErrors(['username' => __('auth.erreur_identifiants')])->onlyInput('username');
         }
 
         // EN PRODUCTION, UN COMPTE DE BANC N'ENTRE PAS (C-1). Ses deux facteurs
@@ -96,7 +121,13 @@ class ConnexionController extends Controller
             return back()->withErrors(['username' => __('auth.erreur_identifiants')])->onlyInput('username');
         }
 
-        $motDePasseValide = $compte && password_verify($donnees['password'], (string) $compte->password);
+        if ($compte) {
+            $motDePasseValide = password_verify($donnees['password'], (string) $compte->password);
+        } else {
+            // Compte inconnu : le meme calcul qu'un compte connu (AUTH-5).
+            password_verify($donnees['password'], self::HACHE_LEURRE);
+            $motDePasseValide = false;
+        }
 
         if (! $motDePasseValide || ! $compte->active) {
             if ($compte) {
@@ -245,10 +276,17 @@ class ConnexionController extends Controller
             ->withoutCookie(\App\Services\JetonMemorisation::COOKIE);
     }
 
-    /** Incremente les echecs et verrouille au-dela du seuil. */
+    /**
+     * Incremente les echecs et verrouille au-dela du seuil.
+     *
+     * L'INCREMENT EST FAIT PAR LA BASE — audit du 2026-11-24, AUTH-5
+     * (BUG-PHP-13a). Il etait calcule ici a partir de la valeur LUE en debut de
+     * requete : N essais paralleles lisaient tous 0 et ecrivaient tous 1, et le
+     * verrou des cinq echecs ne tombait jamais sous une rafale. Le seuil se
+     * juge sur la valeur RELUE apres l'increment.
+     */
     private function compteEchec(object $compte): void
     {
-        $echecs = ((int) ($compte->failed_attempts ?? 0)) + 1;
 
         /*
          * `last_failed_login_at` DANS LA MEME ECRITURE. Le legacy la pose aux
@@ -261,12 +299,35 @@ class ConnexionController extends Controller
          * legacy. *Une colonne exportee que plus personne n'ecrit devient un
          * champ qui dit « jamais » pour tout le monde.*
          */
-        $maj = ['failed_attempts' => $echecs, 'last_failed_login_at' => now()];
-        if ($echecs >= self::ECHECS_AVANT_VERROU) {
-            $maj['locked_until'] = date('Y-m-d H:i:s', time() + self::VERROU_SECONDES);
-        }
+        DB::table('users')->where('id', $compte->id)
+            ->increment('failed_attempts', 1, ['last_failed_login_at' => now()]);
 
-        DB::table('users')->where('id', $compte->id)->update($maj);
+        $echecs = (int) DB::table('users')->where('id', $compte->id)->value('failed_attempts');
+        if ($echecs >= self::ECHECS_AVANT_VERROU) {
+            DB::table('users')->where('id', $compte->id)
+                ->update(['locked_until' => date('Y-m-d H:i:s', time() + self::VERROU_SECONDES)]);
+        }
+    }
+
+    /**
+     * Trop d'echecs de mot de passe depuis cette adresse sur dix minutes ?
+     * Meme forme que le compteur du second facteur, et meme FAIL-OPEN : une
+     * panne de base ne doit pas fermer la porte a tout le monde.
+     */
+    private function ipBloquee(Request $requete): bool
+    {
+        try {
+            $echecs = DB::table('login_attempts')
+                ->where('ip_address', $requete->ip() ?? '0.0.0.0')
+                ->where('step', 'password')
+                ->where('success', 0)
+                ->where('attempted_at', '>', now()->subMinutes(10))
+                ->count();
+
+            return $echecs >= (int) config('rootwarden.connexion.max_echecs_ip_mot_de_passe', 20);
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** Trace la tentative pour le compteur par IP, partage avec le legacy. */

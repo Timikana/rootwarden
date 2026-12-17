@@ -61,6 +61,11 @@ return [
         // Audit 2026-10-13, B-7 : echecs du second facteur par COMPTE, toutes IP
         // confondues, sur dix minutes.
         'max_echecs_compte' => 10,
+        // Audit 2026-11-24, AUTH-5 : echecs de MOT DE PASSE par IP sur dix
+        // minutes, tous comptes confondus. Plus large que celui du second
+        // facteur : un bureau derriere un NAT partage une adresse, et une faute
+        // de frappe au mot de passe est plus banale qu'un code faux.
+        'max_echecs_ip_mot_de_passe' => 20,
     ],
 
     /*
