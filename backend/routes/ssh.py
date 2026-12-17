@@ -35,6 +35,7 @@ from configure_servers import (
     _valid_username as _valid_username_decouvert,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote
+from identite_distante import en_tant_que
 from config import Config
 
 bp = Blueprint('ssh', __name__)
@@ -2474,7 +2475,15 @@ def server_user_keys():
 
 
 def _script_retrait_par_empreintes(username, empreintes):
-    """Script root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
+    """Commande root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
+
+    ══ SOUS L'IDENTITE DU COMPTE (audit 2026-11-24, SEC-PY-1) ════════════════
+
+    Le script s'execute avec les droits de `username`, pas ceux de root. En
+    root, un `~/.ssh` lie a `/root/.ssh` faisait reecrire les cles de ROOT
+    (`mv "$tmp" "$ak"`) puis les donnait au compte (`chown`) : le compte
+    devenait root. Avec ses droits, un lien ne mene qu'ou il pouvait deja
+    ecrire — aucune verification prealable, donc aucune course.
 
     ══ POURQUOI CE HELPER EXISTE (E-215) ════════════════════════════════════
 
@@ -2501,7 +2510,7 @@ def _script_retrait_par_empreintes(username, empreintes):
     """
     user_q = shlex.quote(username)
     liste = ' '.join(shlex.quote(e) for e in empreintes)
-    return f"""
+    script = f"""
 set -e
 home=$(getent passwd {user_q} | cut -d: -f6)
 ak="$home/.ssh/authorized_keys"
@@ -2536,10 +2545,15 @@ chown $(stat -c '%U:%G' "$home") "$ak" 2>/dev/null || true
 chmod 600 "$ak"
 echo "removed=$removed"
 """
+    return en_tant_que(username, script)
 
 
 def _script_vidage_complet(username):
-    """Script root qui VIDE `authorized_keys`, avec la meme prudence que le retrait cible.
+    """Commande root qui VIDE `authorized_keys`, avec la meme prudence que le retrait cible.
+
+    Sous l'identite du compte, pour la meme raison que
+    `_script_retrait_par_empreintes` (SEC-PY-1) : en root, `printf '' > "$ak"`
+    a travers `~/.ssh -> /root/.ssh` vidait les cles de root.
 
     Meme exigences que `_script_retrait_par_empreintes` : sauvegarde avant, code
     de sortie qui distingue, et une VERIFICATION que le fichier est bien vide
@@ -2551,7 +2565,7 @@ def _script_vidage_complet(username):
         3  le fichier n'est PAS vide apres l'operation
     """
     user_q = shlex.quote(username)
-    return f"""
+    script = f"""
 set -e
 home=$(getent passwd {user_q} | cut -d: -f6)
 ak="$home/.ssh/authorized_keys"
@@ -2568,6 +2582,7 @@ if [ -s "$ak" ]; then
 fi
 echo "removed=$avant"
 """
+    return en_tant_que(username, script)
 
 
 @bp.route('/server_user_remove_key', methods=['POST'])

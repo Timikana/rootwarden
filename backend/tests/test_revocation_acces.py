@@ -387,8 +387,11 @@ class TestCleRetireeAuCompteInactif:
                                              'ssh_keys': [{'cle': cle, 'toutes': True, 'machines': set()}]},
                                   logger=logging.getLogger('epreuve.inactif'), machine_id=1)
 
-        retraits = [c for c in canal.commandes
-                    if c.startswith('rm -f') and 'authorized_keys' in c]
+        # Le retrait s'execute sous l'identite du compte (SEC-PY-1) : on lit le
+        # script enveloppe.
+        from tests.test_ecritures_sous_identite import deballe
+        retraits = [deballe(c)[1] for c in canal.commandes
+                    if deballe(c) and deballe(c)[1].startswith('rm -f') and 'authorized_keys' in c]
         assert retraits, (
             "la cle d'un compte inactif doit etre retiree — sans ce geste, chaque "
             f"compte desactive du parc garde son acces : {canal.commandes}")
