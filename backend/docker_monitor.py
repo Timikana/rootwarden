@@ -8,19 +8,43 @@ depot git clone a cote - le nombre de commits en retard + le changelog
 cote backend par docker_registry.py (le serveur n'a pas forcement Internet).
 
 Les commandes docker sont lancees en root (un conteneur n'est pas listable par
-un user hors du groupe docker). git est lance avec safe.directory='*' pour eviter
-l'erreur "dubious ownership" quand le depot appartient au user de deploiement.
+un user hors du groupe docker). git est lance SOUS L'IDENTITE du proprietaire du
+depot (voir `_GIT`).
 Best-effort : toute erreur -> le champ concerne reste vide, jamais d'exception.
 """
+import re
 import json
 import shlex
 import logging
 
 from ssh_utils import execute_as_root
+from identite_distante import en_tant_que
 
 _log = logging.getLogger(__name__)
 
 _DELIM = '|;|'
+
+
+# ══ GIT SOUS L'IDENTITE DU PROPRIETAIRE (audit 2026-11-24, SEC-PY-3) ══════════
+#
+# Le dossier vient du label `com.docker.compose.project.working_dir` d'un
+# conteneur distant ; son `.git/config` appartient au compte qui a clone le
+# depot. Root lancait `git -c safe.directory='*'` dedans : `core.fsmonitor`,
+# `core.sshCommand`, `remote.<nom>.uploadpack`... poses par ce compte
+# s'executaient EN ROOT au premier `/docker/scan`.
+#
+# Correction par construction : git tourne avec les droits du PROPRIETAIRE du
+# dossier, sans `safe.directory` — git refuse alors lui-meme un `.git` qui ne
+# lui appartient pas. Un `.git` d'un autre proprietaire que le dossier n'est
+# pas lu du tout. En defense de plus, les options qui lancent un programme sont
+# neutralisees sur la ligne de commande (elle prime sur `.git/config`), y
+# compris quand le proprietaire est root.
+_GIT = ("git -c core.fsmonitor=false -c core.hooksPath=/dev/null "
+        "-c protocol.ext.allow=never -c protocol.file.allow=never "
+        "-c log.showSignature=false -c credential.helper=")
+
+# Meme garde que `identite_distante` : pas de tiret en tete.
+_COMPTE_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$')
 
 
 def _root(client, root_password, cmd, timeout=30):
@@ -106,18 +130,31 @@ def collect(client, root_password):
     git_info = {}
     for d in git_dirs:
         qd = shlex.quote(d)
+        # Proprietaire du dossier ET de son `.git` : ils doivent concorder.
+        proprios, _, code = _root(client, root_password,
+                                  f"stat -c %U -- {qd} {qd}/.git 2>/dev/null", timeout=10)
+        proprios = [ligne.strip() for ligne in proprios.splitlines() if ligne.strip()]
+        if (code != 0 or len(proprios) != 2 or proprios[0] != proprios[1]
+                or not _COMPTE_RE.fullmatch(proprios[0])):
+            git_info[d] = {'is_git': False}
+            continue
+        proprio = proprios[0]
+
+        def _git(cmd, proprio=proprio):
+            return cmd if proprio == 'root' else en_tant_que(proprio, cmd)
+
         _, _, code = _root(client, root_password,
-                           f"git -c safe.directory='*' -C {qd} rev-parse --is-inside-work-tree 2>/dev/null",
+                           _git(f"{_GIT} -C {qd} rev-parse --is-inside-work-tree 2>/dev/null"),
                            timeout=10)
         if code != 0:
             git_info[d] = {'is_git': False}
             continue
         # fetch best-effort (pas de prompt, timeout) puis comptage + changelog
         _root(client, root_password,
-              f"cd {qd} && GIT_TERMINAL_PROMPT=0 timeout 25 git -c safe.directory='*' fetch --quiet 2>/dev/null || true",
+              _git(f"cd {qd} && GIT_TERMINAL_PROMPT=0 timeout 25 {_GIT} fetch --quiet 2>/dev/null || true"),
               timeout=35)
         cnt, _, _ = _root(client, root_password,
-                          f"git -c safe.directory='*' -C {qd} rev-list --count HEAD..@{{u}} 2>/dev/null || echo 0",
+                          _git(f"{_GIT} -C {qd} rev-list --count HEAD..@{{u}} 2>/dev/null || echo 0"),
                           timeout=10)
         try:
             behind = int((cnt.strip().splitlines() or ['0'])[0])
@@ -126,7 +163,7 @@ def collect(client, root_password):
         changelog = ''
         if behind > 0:
             log, _, _ = _root(client, root_password,
-                              f"git -c safe.directory='*' -C {qd} log --oneline --no-decorate -20 HEAD..@{{u}} 2>/dev/null || true",
+                              _git(f"{_GIT} -C {qd} log --oneline --no-decorate -20 HEAD..@{{u}} 2>/dev/null || true"),
                               timeout=15)
             changelog = log.strip()
         git_info[d] = {'is_git': True, 'behind': behind, 'changelog': changelog}
