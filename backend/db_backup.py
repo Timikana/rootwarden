@@ -64,13 +64,48 @@ def _sha256_file(path):
 _SPECIAUX_SQL = re.compile(r"[';\\]")
 
 
+# Dans une ligne : ce qui ouvre/ferme une chaine ou echappe le caractere suivant.
+_SPECIAUX_CHAINE = re.compile(r"['\\]")
+
+
 def _nettoie_statement(brut):
-    """Retire les lignes de commentaire pures ; rend None si rien ne reste."""
+    """Retire les lignes de commentaire pures ; rend None si rien ne reste.
+
+    Audit 2026-11-24, BUG-PY-1 : une ligne n'est un commentaire que si elle
+    COMMENCE HORS d'une chaine. L'ancien nettoyage retirait toute ligne dont le
+    texte commencait par `--`, y compris au milieu d'une valeur entre
+    apostrophes (les dumps d'avant le correctif y ecrivent les retours a la
+    ligne BRUTS) : une note « Note\\n---\\nfin » perdait sa ligne, ou l'INSERT
+    devenait invalide et la restauration s'arretait au milieu. Il recoupait aussi
+    par `splitlines()`, qui coupe sur \\r, \\x0b, \\u2028... et les rendait en
+    \\n : une valeur « a\\r\\nb » revenait « a\\nb ». On ne coupe plus que sur
+    \\n, et le reste du texte est rendu octet pour octet.
+    """
     stmt = brut.strip()
     if not stmt:
         return None
-    lines = [ln for ln in stmt.splitlines() if not ln.strip().startswith('--')]
-    return '\n'.join(lines).strip() or None
+    if '--' not in stmt:
+        # Le cas de presque toutes les lignes d'un dump : rien a retirer.
+        return stmt
+    gardees, in_str = [], False
+    for ligne in stmt.split('\n'):
+        if not in_str and ligne.lstrip().startswith('--'):
+            continue   # commentaire : ses apostrophes ne comptent pas
+        gardees.append(ligne)
+        echappe = -1
+        for m in _SPECIAUX_CHAINE.finditer(ligne):
+            i, ch = m.start(), m.group()
+            if in_str:
+                if i == echappe:
+                    continue
+                if ch == '\\':
+                    # Un antislash en fin de ligne echappe le \\n lui-meme.
+                    echappe = i + 1
+                else:
+                    in_str = False
+            elif ch == "'":
+                in_str = True
+    return '\n'.join(gardees).strip() or None
 
 
 def _iter_sql(morceaux):
@@ -232,6 +267,20 @@ def _ferme_les_droits():
             _log.warning("Droits de %s non resserres : %s", f.name, e)
 
 
+# Audit 2026-11-24, BUG-PY-1 : les retours a la ligne d'une valeur partaient
+# BRUTS dans le dump. Une ligne de valeur commencant par `--` ressemblait alors a
+# un commentaire. Echappes, ils ne peuvent plus ouvrir une ligne du dump :
+# chaque INSERT tient sur UNE ligne, quelle que soit la donnee.
+_ECHAPPEMENTS_SQL = str.maketrans({
+    '\\': '\\\\', "'": "\\'", '\n': '\\n', '\r': '\\r', '\0': '\\0', '\x1a': '\\Z',
+})
+
+
+def _litteral_sql(v):
+    """Une valeur texte en litteral MySQL entre apostrophes, sur une seule ligne."""
+    return "'" + str(v).translate(_ECHAPPEMENTS_SQL) + "'"
+
+
 def _ouvre_prive(chemin, mode_texte):
     """Ouvre en ecriture un fichier CREE en 0600 — jamais lisible, meme un instant.
 
@@ -323,8 +372,7 @@ def create_backup() -> str:
                             elif isinstance(v, bytes):
                                 vals.append(f"X'{v.hex()}'")
                             else:
-                                escaped = str(v).replace("\\", "\\\\").replace("'", "\\'")
-                                vals.append(f"'{escaped}'")
+                                vals.append(_litteral_sql(v))
                         f.write(f"INSERT INTO `{table}` ({col_names}) VALUES ({', '.join(vals)});\n")
 
             f.write(f"\n-- End of backup {timestamp}\n")
