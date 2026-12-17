@@ -183,6 +183,38 @@ class PasserelleTest extends TestCase
         }
     }
 
+    /**
+     * AUDIT 2026-11-24, FRT-2 — `/deploy` NE PASSE PLUS PAR LA PASSERELLE.
+     *
+     * Le portage le joint par `POST /cles-ssh/deployer`, qui exige un preflight
+     * concluant avant de relayer. Relaye ici, le geste partait SANS ce garde.
+     * Mesure au réseau : rien ne sort. Les voisins dont le nom commence par
+     * `/deploy` restent relayés — la comparaison est par segment.
+     */
+    #[Test]
+    #[DataProvider('cheminsDuDeploiement')]
+    public function le_deploiement_des_cles_ne_passe_plus_par_la_passerelle(string $chemin, bool $relaye): void
+    {
+        $reponse = $this->connecte(3)->appelle($chemin, 'POST', ['machines' => [4242]]);
+
+        if ($relaye) {
+            $reponse->assertOk();
+            Http::assertSentCount(1);
+        } else {
+            $reponse->assertStatus(403);
+            Http::assertNothingSent();
+        }
+    }
+
+    public static function cheminsDuDeploiement(): iterable
+    {
+        yield '/deploy REFUSE'         => ['/deploy', false];
+        yield '/deploy/x REFUSE'       => ['/deploy/x', false];
+        yield '/preflight_check'       => ['/preflight_check', true];
+        yield '/deploy_platform_key'   => ['/deploy_platform_key', true];
+        yield '/deploy_service_account' => ['/deploy_service_account', true];
+    }
+
     public static function cheminsVoisins(): iterable
     {
         yield '/search exact'        => ['/search', true];

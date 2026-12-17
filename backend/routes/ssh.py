@@ -29,7 +29,7 @@ import time
 import traceback
 import paramiko
 from flask import Blueprint, jsonify, request, Response
-from routes.helpers import require_api_key, require_role, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
+from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
 from configure_servers import (
     _motif_nom_invalide,
     _valid_username as _valid_username_decouvert,
@@ -411,9 +411,37 @@ def _journalise_verdict_deploiement(texte: str) -> None:
         logging.error("[deploy] verdict non journalise : %s", e)
 
 
+def _identifiants_de_machines(valeurs):
+    """Rend la liste des identifiants en entiers positifs, ou `None` si UNE seule
+    valeur n'en est pas un (audit 2026-11-24, FRT-2).
+
+    Acceptes : un `int` positif, ou une chaine de chiffres ASCII. Refuses : tout
+    le reste — liste vide, booleen (`True` est un `int` en Python), flottant,
+    chaine signee ou portant autre chose que des chiffres (`"--log"`, `"5 "`,
+    `"0x5"`). Fail-closed : on ne trie pas les bonnes des mauvaises.
+    """
+    if not isinstance(valeurs, list) or not valeurs:
+        return None
+    ids = []
+    for v in valeurs:
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, int):
+            n = v
+        elif isinstance(v, str) and re.fullmatch(r'[0-9]+', v):
+            n = int(v)
+        else:
+            return None
+        if n <= 0:
+            return None
+        ids.append(n)
+    return ids
+
+
 @bp.route('/deploy', methods=['POST'])
 @require_api_key
 @require_role(2)             # E-191
+@require_permission('can_deploy_keys')   # Audit 2026-11-24, FRT-2
 @require_machine_access      # E-191
 @threaded_route
 def deploy():
@@ -440,10 +468,14 @@ def deploy():
     par une raison sans rapport est plus couteux qu'un silence : il decourage la
     question. Il est retire.
 
-    ══ POURQUOI `role(2)` ET PAS `@require_permission('can_deploy_keys')` ═══
+    ══ `role(2)` ET `@require_permission('can_deploy_keys')` — FRT-2 ════════
 
-    La permission serait le miroir exact de la page. `role(2)` ferme l'ecart
-    mesure, et il le fait sans dependre d'une colonne de permission.
+    La permission est le miroir exact de la page (`role:2` + `can_deploy_keys`
+    sur `POST /cles-ssh/deployer`). Le `role(2)` seul laissait un compte role 2
+    DEPOURVU de la permission deployer par une requete directe (audit
+    2026-11-24, FRT-2) : la page le refusait, la route l'acceptait. Les deux
+    gardes sont donc posees. Le paragraphe ci-dessous explique pourquoi la
+    permission n'avait pas ete posee ; son objection est tombee.
 
     ⚠ CE PARAGRAPHE PORTAIT UNE OBJECTION QUI N'EST PLUS VRAIE, ET DONT LE
     MECANISME ETAIT DEJA FAUX QUAND ELLE A ETE ECRITE.
@@ -462,8 +494,7 @@ def deploy():
        `helpers.get_current_user` charge desormais les octrois temporaires non
        expires, comme les deux portails. **L'objection est sans objet.**
 
-    On garde `role(2)` — mais parce que c'est la garde mesuree comme suffisante,
-    plus parce qu'une permission casserait un chemin legitime.
+    La permission ne cassait donc aucun chemin legitime : elle est posee.
 
     *Une trouvaille juste peut etre expliquee faux, et l'explication est ce qu'on
     reutilise* : celle-ci a servi d'argument pendant une journee entiere.
@@ -491,13 +522,26 @@ def deploy():
         if not data or 'machines' not in data:
             return jsonify({"success": False, "message": "Aucune machine selectionnee."}), 400
 
+        # ══ AUDIT 2026-11-24, FRT-2 : UN IDENTIFIANT EST UN ENTIER, RIEN D'AUTRE ══
+        #
+        # `[str(m) for m in data['machines']]` partait tel quel dans l'argv de
+        # `configure_servers.py`, qui declare `--log` et `--workers`. Au role 2,
+        # `check_machine_access` rend vrai SANS lire la valeur : `["5", "--log",
+        # "/app/x"]` redirigeait le journal du deploiement ou en changeait le
+        # parallelisme. Chaque valeur est donc convertie STRICTEMENT en entier
+        # positif — une seule valeur douteuse refuse tout, sans rien lancer — et
+        # `--` ferme les options avant les identifiants : meme une valeur qui
+        # passerait ce filtre ne pourrait plus etre lue comme une option.
+        machine_ids = _identifiants_de_machines(data['machines'])
+        if machine_ids is None:
+            return jsonify({"success": False,
+                            "message": "Identifiants de machines invalides."}), 400
+
         # Verifier l'acces a chaque machine pour les users role < 2
-        from routes.helpers import check_machine_access
-        for mid in data['machines']:
+        for mid in machine_ids:
             if not check_machine_access(mid):
                 return jsonify({"success": False, "message": f"Acces refuse a la machine {mid}"}), 403
 
-        machine_ids = [str(machine) for machine in data['machines']]
         logging.debug(f"Machines selectionnees pour le deploiement : {machine_ids}")
         # Rotation eventuelle des logs avant le lancement du deploiement
         rotate_logs_deployment()
@@ -525,7 +569,8 @@ def deploy():
             try:
                 with open(deployment_log_file, "w") as log_file:
                     process = subprocess.Popen(
-                        ["python3", "/app/configure_servers.py"] + machine_ids,
+                        ["python3", "/app/configure_servers.py", "--"]
+                        + [str(mid) for mid in machine_ids],
                         stdout=log_file,
                         stderr=subprocess.STDOUT
                     )

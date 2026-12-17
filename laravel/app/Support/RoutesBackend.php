@@ -33,7 +33,15 @@ class RoutesBackend
         '/test', '/list_machines', '/filter_servers',
         '/server_status', '/linux_version', '/last_reboot', '/reboot_server',
         '/cve_', '/cron_preview',
-        '/deploy', '/preflight_check',
+        /*
+         * `/deploy` N'EST PLUS RELAYE (audit 2026-11-24, FRT-2). Le portage le
+         * joint par SA route, `POST /cles-ssh/deployer`, qui exige le preflight
+         * avant de relayer (`DeploiementCles`) ; aucun script ne vise
+         * `/api/gateway/deploy`. Le laisser ici offrait le geste SANS ce garde a
+         * toute session : le preflight se contournait par une requete forgee.
+         * `/preflight_check` reste : `cles-ssh.js` l'appelle par la passerelle.
+         */
+        '/preflight_check',
         '/platform_key', '/deploy_platform_key', '/test_platform_key',
         '/deploy_service_account', '/revoke_service_account', '/regenerate_platform_key',
         '/remove_ssh_password', '/reenter_ssh_password',
