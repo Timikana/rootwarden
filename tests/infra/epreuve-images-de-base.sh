@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Audit 2026-11-24, INF-12 et INF-13 : la liste des images de base est
 # derivee (pin-docker-digests.sh), le commentaire du Dockerfile backend dit
-# l'arbitrage reel.
+# l'arbitrage reel, et le mock OpenCVE ne tourne plus en root.
 source "$(dirname "${BASH_SOURCE[0]}")/commun.sh"
 S="$RACINE/scripts/pin-docker-digests.sh"
 
@@ -33,5 +33,13 @@ refute "backend/Dockerfile : plus de TODO d'epinglage jamais fait" \
     grep -qE 'TODO.*(digest|pinned)' "$RACINE/backend/Dockerfile"
 verifie "backend/Dockerfile : l'arbitrage build --pull est ecrit" \
     grep -q 'build --pull' "$RACINE/backend/Dockerfile"
+
+# ── INF-13 : mock-opencve ────────────────────────────────────────────────────
+M="$RACINE/mock-opencve/Dockerfile"
+verifie "mock-opencve : un USER non root est declare" \
+    bash -c 'u=$(awk "toupper(\$1)==\"USER\"{v=\$2} END{print v}" "$1"); [ -n "$u" ] && [ "$u" != root ] && [ "$u" != 0 ]' _ "$M"
+verifie "mock-opencve : flask en version fixe" grep -qE 'pip install .*flask==[0-9]' "$M"
+refute "mock-opencve : aucun paquet pip sans version" \
+    bash -c 'grep -E "pip install" "$1" | tr " " "\n" | grep -vE "^(RUN|pip|install|--no-cache-dir|\\\\|&&|)$" | grep -v "==" | grep -q .' _ "$M"
 
 bilan
