@@ -799,6 +799,15 @@ def execute_as_root(client: paramiko.SSHClient, command: str, root_password: str
         raise
 
 
+def _flux_interrompu(canal, delai):
+    """Ferme le canal d'une commande en flux qui a depasse son delai, et le dit."""
+    try:
+        canal.close()
+    except Exception:
+        pass
+    yield f"\nDélai dépassé ({delai} s) : exécution interrompue.\n"
+
+
 def filtre_echo_mot_de_passe(secret, lignes_surveillees=8, octets_surveilles=4096):
     """
     Filtre les lignes d'ECHO d'un mot de passe en tete d'un flux PTY.
@@ -885,10 +894,22 @@ def filtre_echo_mot_de_passe(secret, lignes_surveillees=8, octets_surveilles=409
     return sans_echo, fin_de_tampon
 
 
+# Delai par defaut d'une commande en flux : une mise a jour complete du parc se
+# compte en minutes, pas en heures. Au-dela, la commande est interrompue et le
+# flux rend un ECHEC (None), jamais un succes.
+DELAI_FLUX_PAR_DEFAUT = 3600
+
+
 def execute_as_root_stream(client: paramiko.SSHClient, command: str,
-                            root_password: str, logger=None):
+                            root_password: str, logger=None,
+                            timeout: int = DELAI_FLUX_PAR_DEFAUT):
     """
     Exécute une commande en root via ``sudo -S`` et renvoie la sortie en streaming.
+
+    ``timeout`` borne la duree TOTALE (BUG-PY-19, audit 2026-11-24) : sans lui,
+    une commande qui attend une saisie (invite dpkg, pager, mot de passe) ou un
+    canal jamais clos tenait un thread du backend indefiniment. Delai depasse :
+    message dans le flux, canal ferme, valeur rendue None (echec).
 
     Si connecté via le compte de service rootwarden (NOPASSWD sudo),
     exécute directement ``sudo sh -c`` sans envoyer de mot de passe, avec PTY.
@@ -917,7 +938,11 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
         try:
             stdin, stdout, stderr = client.exec_command(nopasswd_cmd, get_pty=True)
             yield "Début de l'exécution...\n"
+            limite = time.time() + timeout
             while True:
+                if time.time() >= limite:
+                    yield from _flux_interrompu(stdout.channel, timeout)
+                    return None
                 r, _, _ = select.select([stdout.channel], [], [], 0.5)
                 if r:
                     chunk = stdout.channel.recv(4096)
@@ -934,7 +959,10 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
                             if text.strip():
                                 yield text
                     break
-            code = stdout.channel.recv_exit_status()
+            code = _attendre_fin_canal(stdout.channel, max(0.0, min(5.0, limite - time.time())))
+            if code is None:
+                yield from _flux_interrompu(stdout.channel, timeout)
+                return None
             yield f"\nExécution terminée (code {code}).\n"
 
             # LE CODE DE SORTIE EST RENDU A L'APPELANT, pas seulement affiche.
@@ -995,7 +1023,11 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
         # remontee au niveau module pour etre testable seule.
         _sans_echo, _fin_de_tampon = filtre_echo_mot_de_passe(root_password)
 
+        limite = time.time() + timeout
         while True:
+            if time.time() >= limite:
+                yield from _flux_interrompu(stdout.channel, timeout)
+                return None
             r, _, _ = select.select([stdout.channel], [], [], 0.5)
             if r:
                 chunk = stdout.channel.recv(4096)
@@ -1019,7 +1051,10 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
         if _reste.strip():
             yield _reste
 
-        code = stdout.channel.recv_exit_status()
+        code = _attendre_fin_canal(stdout.channel, max(0.0, min(5.0, limite - time.time())))
+        if code is None:
+            yield from _flux_interrompu(stdout.channel, timeout)
+            return None
         yield f"\nExécution terminée (code {code}).\n"
 
         # Nettoyage du script temp (mode su)

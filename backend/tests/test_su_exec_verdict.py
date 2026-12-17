@@ -79,6 +79,10 @@ class _Select:
         self.h = horloge
 
     def select(self, r, _w, _x, timeout=None):
+        # Garde du banc : un code sans borne tournerait ici sans fin (le temps
+        # simule avance, le temps reel non). On le fait ECHOUER a la place.
+        if self.h.t > 1_000.0 + 100_000:
+            raise AssertionError('aucune borne : plus de 100 000 s simulees')
         canal = r[0]
         if canal._pret() or not canal.ev:
             return r, [], []
