@@ -228,6 +228,76 @@ scenario('JS-1', 'une restauration vise la machine dont la liste a ete lue', asy
         e ? JSON.stringify(e.corps) : 'aucun appel');
 });
 
+/* ═══ JS-2 — wazuh.js ═════════════════════════════════════════════════════ */
+
+function pageWazuh() {
+    return page(`
+        ${ilot('wazuh-libelles', libellesDe('wazuh.js'))}
+        <select data-rw="wazuh-serveur"><option value="">--</option><option value="1">a</option><option value="2">b</option></select>
+        <div data-rw="wazuh-options"></div>
+        <form data-rw="wazuh-options-form" hidden>
+            <select data-rw="wazuh-opt-format"><option value="syslog">syslog</option><option value="json">json</option></select>
+            <input data-rw="wazuh-opt-freq" value="">
+            <textarea data-rw="wazuh-opt-fim"></textarea>
+            <input type="checkbox" data-rw="wazuh-opt-ar"><input type="checkbox" data-rw="wazuh-opt-sca">
+            <input type="checkbox" data-rw="wazuh-opt-rk">
+        </form>
+        <div data-rw="wazuh-options-actions" hidden><button data-rw="wazuh-options-enregistrer">ok</button></div>
+        <p data-rw="wazuh-options-annonce"></p>`, 'wazuh.js');
+}
+
+const OPTIONS_A = { success: true, options: { log_format: 'json', syscheck_frequency: 600,
+    fim_paths: ['/etc-de-A'], active_response_enabled: true, sca_enabled: false, rootcheck_enabled: false } };
+
+scenario('JS-2', 'un echec de lecture sur B masque le formulaire de A, qui ne part pas sur B', async () => {
+    const p = pageWazuh();
+    p.choisit(p.rw('wazuh-serveur'), '1');
+    p.dernier('machine_id=1').repond(reponse(200, OPTIONS_A));
+    await laisse();
+    verifie('temoin : le formulaire de A parait', ! p.rw('wazuh-options-form').hidden);
+    p.choisit(p.rw('wazuh-serveur'), '2');
+    p.dernier('machine_id=2').repond(reponse(500, { success: false }));
+    await laisse();
+    verifie('le formulaire est masque apres l\'echec sur B', p.rw('wazuh-options-form').hidden);
+    p.rw('wazuh-options-enregistrer').click();
+    await laisse();
+    const e = p.appels.find((a) => a.methode === 'POST' && a.url.endsWith('/wazuh/options'));
+    verifie('aucune ecriture des valeurs de A sur B', ! e, e ? JSON.stringify(e.corps) : '');
+});
+
+scenario('JS-2', 'des options VIDES sur B masquent aussi le formulaire', async () => {
+    const p = pageWazuh();
+    p.choisit(p.rw('wazuh-serveur'), '1');
+    p.dernier('machine_id=1').repond(reponse(200, OPTIONS_A));
+    await laisse();
+    p.choisit(p.rw('wazuh-serveur'), '2');
+    p.dernier('machine_id=2').repond(reponse(200, { success: true, options: {} }));
+    await laisse();
+    verifie('le formulaire est masque', p.rw('wazuh-options-form').hidden);
+    p.rw('wazuh-options-enregistrer').click();
+    await laisse();
+    verifie('aucune ecriture', ! p.appels.some((a) => a.methode === 'POST'));
+});
+
+scenario('JS-2', 'la reponse la plus lente ne gagne pas', async () => {
+    const p = pageWazuh();
+    p.choisit(p.rw('wazuh-serveur'), '1');
+    p.choisit(p.rw('wazuh-serveur'), '2');
+    p.dernier('machine_id=2').repond(reponse(200, { success: true, options: { log_format: 'syslog',
+        syscheck_frequency: 900, fim_paths: ['/etc-de-B'] } }));
+    await laisse();
+    p.dernier('machine_id=1').repond(reponse(200, OPTIONS_A));
+    await laisse();
+    verifie('le formulaire porte les valeurs de B', p.rw('wazuh-opt-fim').value === '/etc-de-B',
+        'fim=' + JSON.stringify(p.rw('wazuh-opt-fim').value));
+    p.rw('wazuh-options-enregistrer').click();
+    await laisse();
+    const e = p.dernier('/wazuh/options');
+    verifie('l\'ecriture porte machine 2 et les valeurs de B',
+        e && e.methode === 'POST' && e.corps.machine_id === 2 && e.corps.fim_paths[0] === '/etc-de-B',
+        e ? JSON.stringify(e.corps) : 'aucun appel');
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();
