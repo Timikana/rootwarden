@@ -268,22 +268,10 @@ class Comptes
         return implode('', $car);
     }
 
-    /* ═══ Clé SSH — la regle de forme ; l ecrivain est ClesPubliques ════════ */
+    /* ═══ Clé SSH — la regle de forme et l ecrivain sont dans ClesPubliques ═ */
 
-    /**
-     * Valide la FORME d'une cle publique : algorithme dans la liste fermee, corps
-     * en base64, commentaire libre. Refuse tout ce qui precede l'algorithme —
-     * c'est la que vivent les options d'`authorized_keys` (`command=`, `from=`,
-     * `no-pty`), qui changent le sens de la ligne deployee.
-     *
-     * @return string|null la cle du message d'erreur, ou null si la forme est bonne
-     */
-    public function verifieCleSsh(string $cle): ?string
-    {
-        return ClesPubliques::verifieForme($cle);
-    }
-
-    // `definitCleSsh` a disparu : l'unique ecrivain des cles est `ClesPubliques`.
+    // `definitCleSsh` et `verifieCleSsh` ont disparu : la forme se verifie par
+    // `ClesPubliques::verifieForme`, et l'unique ecrivain des cles est `ClesPubliques`.
 
     /**
      * Change l'adresse de courriel d'un compte.
@@ -446,12 +434,26 @@ class Comptes
         return $roleAuteur < 3 && $role >= $roleAuteur;
     }
 
+    /**
+     * Reste-t-il un superadmin actif AUTRE que `$id` ?
+     *
+     * ⚠ A APPELER DANS UNE TRANSACTION, juste avant l'ecriture qu'elle garde.
+     * Elle VERROUILLE les lignes des superadmins actifs, cible comprise : deux
+     * superadmins qui se retrogradent l'un l'autre au meme instant lisaient
+     * chacun « il en reste un » puis ecrivaient, et le parc n'en avait plus
+     * aucun. Sous le verrou, le second attend le premier et relit l'etat
+     * qu'il a laisse.
+     */
     private function resteUnSuperadminActifSans(int $id): bool
     {
         return DB::table('users')
-            ->where('role_id', 3)->where('active', 1)->where('id', '<>', $id)
-            ->exists();
+            ->where('role_id', 3)->where('active', 1)
+            ->lockForUpdate()->pluck('id')
+            ->contains(static fn ($autre): bool => (int) $autre !== $id);
     }
+
+    /** Tentatives des transactions gardees par le verrou des superadmins. */
+    private const TENTATIVES_VERROU = 3;
 
     /**
      * Change le ROLE d'un compte. Rend une cle d'erreur, ou `null` si c'est fait.
@@ -505,12 +507,16 @@ class Comptes
         if ($this->assigneUnRoleTropHaut($role, $roleAuteur)) {
             return 'comptes.err_role_trop_haut';
         }
-        if ($roleCible === 3 && $role < 3 && ! $this->resteUnSuperadminActifSans($id)) {
-            return 'comptes.err_dernier_superadmin';
-        }
-        DB::table('users')->where('id', $id)->update(['role_id' => $role]);
+        // La verification et l'ecriture sous le MEME verrou (voir
+        // `resteUnSuperadminActifSans`).
+        return DB::transaction(function () use ($id, $role, $roleCible): ?string {
+            if ($roleCible === 3 && $role < 3 && ! $this->resteUnSuperadminActifSans($id)) {
+                return 'comptes.err_dernier_superadmin';
+            }
+            DB::table('users')->where('id', $id)->update(['role_id' => $role]);
 
-        return null;
+            return null;
+        }, self::TENTATIVES_VERROU);
     }
 
     /**
@@ -581,13 +587,17 @@ class Comptes
         if ($cible === null) {
             return 'comptes.err_inconnu';
         }
-        if (! $actif && (int) $cible->role_id === 3
-            && ! $this->resteUnSuperadminActifSans($id)) {
-            return 'comptes.err_dernier_superadmin';
-        }
-        DB::table('users')->where('id', $id)->update(['active' => $actif ? 1 : 0]);
+        // La verification et l'ecriture sous le MEME verrou (voir
+        // `resteUnSuperadminActifSans`).
+        return DB::transaction(function () use ($id, $actif, $cible): ?string {
+            if (! $actif && (int) $cible->role_id === 3
+                && ! $this->resteUnSuperadminActifSans($id)) {
+                return 'comptes.err_dernier_superadmin';
+            }
+            DB::table('users')->where('id', $id)->update(['active' => $actif ? 1 : 0]);
 
-        return null;
+            return null;
+        }, self::TENTATIVES_VERROU);
     }
 
     /**
@@ -737,13 +747,6 @@ class Comptes
         }
     }
 
-    public function porteUnSecondFacteur(int $id): bool
-    {
-        $secret = DB::table('users')->where('id', $id)->value('totp_secret');
-
-        return $secret !== null && $secret !== '';
-    }
-
     /* ═══ Suppression et anonymisation — sous-lot D4 ═══════════════════════ */
 
     /**
@@ -829,11 +832,22 @@ class Comptes
      *
      * Ce qui part : sessions, jetons, preferences, permissions, acces machines.
      * Ce qui reste : `user_logs` et `login_history`, pour la tracabilite.
+     *
+     * Rend `comptes.err_dernier_sa` sans rien ecrire si le compte est le DERNIER
+     * superadmin actif : le controle de l'appelant (effacement en libre-service)
+     * est REJOUE ici sous verrou, sans quoi deux superadmins s'effacant au meme
+     * instant passaient tous deux.
      */
-    public function anonymise(int $id): void
+    public function anonymise(int $id): ?string
     {
         $marque = 'compte-anonymise-' . $id;
-        DB::transaction(function () use ($id, $marque): void {
+
+        return DB::transaction(function () use ($id, $marque): ?string {
+            $superadminActif = DB::table('users')->where('id', $id)
+                ->where('role_id', 3)->where('active', 1)->exists();
+            if ($superadminActif && ! $this->resteUnSuperadminActifSans($id)) {
+                return 'comptes.err_dernier_sa';
+            }
             (new ClesPubliques())->retireTout($id);
             DB::table('users')->where('id', $id)->update([
                 'name' => $marque,
@@ -856,7 +870,9 @@ class Comptes
             }
             // `user_logs` et `login_history` ne sont PAS touches : c'est tout
             // l'objet de ce geste.
-        });
+
+            return null;
+        }, self::TENTATIVES_VERROU);
     }
 
     /** @return int le nombre de comptes de role 3 encore ACTIFS */
@@ -1024,8 +1040,15 @@ class Comptes
             return;
         }
         $courriel = filter_var($data['email'] ?? '', FILTER_VALIDATE_EMAIL);
-        if ($courriel === false) {
+        if ($courriel === false || mb_strlen($courriel) > 255) {
             $bilan['erreurs'][] = ['ligne' => $ligne, 'nom' => $nom, 'texte' => __('comptes.imp_err_courriel')];
+
+            return;
+        }
+        // Une adresse ne sert qu'UN compte (voir `changeCourriel`). Les lignes
+        // etant inserees une a une, un doublon INTERNE au fichier est vu aussi.
+        if (DB::table('users')->where('email', $courriel)->exists()) {
+            $bilan['erreurs'][] = ['ligne' => $ligne, 'nom' => $nom, 'texte' => __('comptes.imp_courriel_pris')];
 
             return;
         }

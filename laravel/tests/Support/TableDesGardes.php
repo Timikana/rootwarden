@@ -30,10 +30,10 @@ namespace Tests\Support;
  * C'est le cas de TOUS les step-up du depot. Releve du 2026-09-06, numeros
  * de ligne remis a jour le 2026-11-19 :
  *
- *     ComptesController:655      compte_supprimer
- *     ComptesController:680      compte_anonymiser
- *     PermissionsController:181  permission_definir
- *     PermissionsController:317  cle_ssh_poser
+ *     ComptesController:671      compte_supprimer
+ *     ComptesController:696      compte_anonymiser
+ *     PermissionsController:178  permission_definir
+ *     PermissionsController:314  cle_ssh_poser
  *     PortailController:234      profil_effacement      (E-449)
  *     PasserelleController:89    generique, action DERIVEE du chemin
  *

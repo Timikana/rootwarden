@@ -83,7 +83,8 @@ class PlanificationsCveController extends Controller
 
     public function update(Request $requete, int $id): JsonResponse
     {
-        if (! $this->planifs->parId($id)) {
+        $existante = $this->planifs->parId($id);
+        if (! $existante) {
             return response()->json(['success' => false,
                                      'message' => __('planif.err_introuvable')], 404);
         }
@@ -93,7 +94,8 @@ class PlanificationsCveController extends Controller
         // LA MEME VALIDATION QU'A LA CREATION, sur les champs presents. C'est tout
         // le sous-lot : le legacy revalide `scan_source` et RIEN d'autre, si bien
         // que le clamp anti-frequence est contournable par une modification.
-        $refus = $this->planifs->valide($donnees, false);
+        // La cible enregistree juge un `target_value` envoye seul.
+        $refus = $this->planifs->valide($donnees, false, (string) ($existante->target_type ?? ''));
         if ($refus !== []) {
             return $this->refuse($refus);
         }

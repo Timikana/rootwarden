@@ -102,12 +102,19 @@ class Supervision
             // La plateforme est dans le filtre, comme pour la configuration : un
             // `id` suffirait, mais une relecture doit constater le cloisonnement
             // sans remonter a la requete qui a choisi cet `id`.
-            $touchees = DB::table('supervision_metadata_profiles')
+            $cible = DB::table('supervision_metadata_profiles')
                 ->where('id', $id)
-                ->where('platform', $plateforme)
-                ->update($valeurs);
+                ->where('platform', $plateforme);
+            // L'EXISTENCE se lit, elle ne se deduit pas du nombre de lignes
+            // touchees : sans `MYSQL_ATTR_FOUND_ROWS`, MySQL rend le nombre de
+            // lignes MODIFIEES, donc 0 pour un profil enregistre sans changement
+            // — qui s'affichait « introuvable ».
+            if (! (clone $cible)->exists()) {
+                return 'inconnu';
+            }
+            $cible->update($valeurs);
 
-            return $touchees > 0 ? 'ok' : 'inconnu';
+            return 'ok';
         } catch (\Illuminate\Database\QueryException $e) {
             // 23000 : violation de contrainte d'integrite — ici, l'unicite du
             // couple (plateforme, nom). Toute autre erreur remonte.

@@ -50,7 +50,7 @@ return [
     'sessions_actuelle' => 'current session',
     'sessions_vue'    => 'seen on :date',
     'sessions_bornee' => 'The :n most recent, out of :total recorded.',
-    'sessions_vestiges' => 'A session that expired without signing out stays listed for up to seven days.',
+    'sessions_expiration' => 'Only sessions active within the last :minutes minutes are listed: older ones have expired.',
     'sessions_revoquer' => 'Close',
     'sessions_empreinte' => 'fingerprint :valeur',
     'sessions_revoquee'  => 'Session closed.',

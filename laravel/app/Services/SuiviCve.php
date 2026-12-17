@@ -87,35 +87,26 @@ class SuiviCve
      */
     public function definirStatut(string $cveId, int $machineId, string $statut): void
     {
-        $existe = DB::table('cve_remediation')
-            ->where('cve_id', $cveId)->where('machine_id', $machineId)
-            ->exists();
-
         $resolu = $statut === 'resolved';
 
-        if ($existe) {
-            DB::table('cve_remediation')
-                ->where('cve_id', $cveId)->where('machine_id', $machineId)
-                ->update([
-                    'status' => $statut,
-                    'resolved_at' => $resolu ? now() : null,
-                ]);
-
-            return;
-        }
-
-        DB::table('cve_remediation')->insert([
-            'cve_id' => $cveId,
-            'machine_id' => $machineId,
-            'status' => $statut,
-            'resolved_at' => $resolu ? now() : null,
-        ]);
-    }
-
-    /** Le statut est-il dans l'ENUM ? */
-    public function statutAccepte(string $statut): bool
-    {
-        return in_array($statut, self::STATUTS, true);
+        /*
+         * UN SEUL ORDRE, PAS « EXISTE ? PUIS INSERE ». Entre les deux, un double
+         * clic (ou un second onglet) inserait la meme paire : la contrainte
+         * `uniq_cve_machine` refusait la seconde, et la requete rendait 500.
+         * `upsert` s'appuie sur cette contrainte au lieu de la heurter, et met
+         * a jour UNIQUEMENT `status` et `resolved_at` — les autres colonnes
+         * gardent leur valeur, comme avant.
+         */
+        DB::table('cve_remediation')->upsert(
+            [[
+                'cve_id' => $cveId,
+                'machine_id' => $machineId,
+                'status' => $statut,
+                'resolved_at' => $resolu ? now() : null,
+            ]],
+            ['cve_id', 'machine_id'],
+            ['status', 'resolved_at'],
+        );
     }
 
     /** Un humain peut-il le choisir ? */

@@ -40,7 +40,7 @@
 
 <h1>{{ $appName }} — {{ __('conformite.title') }}</h1>
 <p class="meta">
-    {{ __('conformite.generated_by') }} {{ $date }}@if ($genereePar !== '') — {{ $genereePar }}@endif
+    {{ __('conformite.generated_by') }} {{ $date }} ({{ \App\Support\Horodatage::nomFuseau() }})@if ($genereePar !== '') — {{ $genereePar }}@endif
 </p>
 
 <h2>{{ __('conformite.section_summary') }}</h2>

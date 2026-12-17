@@ -38,6 +38,21 @@ return [
         'cle_hmac' => env('AUDIT_HMAC_KEY', ''),
     ],
 
+    /*
+     * Fuseau d'AFFICHAGE des heures (`App\Support\Horodatage`). Le STOCKAGE
+     * reste en UTC (`app.timezone`, a ne pas toucher : le backend et son
+     * planificateur ecrivent en UTC). Un nom de fuseau inconnu retombe sur
+     * `Europe/Paris`.
+     */
+    'fuseau_affichage' => env('DISPLAY_TIMEZONE', 'Europe/Paris'),
+
+    /*
+     * Seuil CVSS propose par defaut dans les formulaires de scan. MEME variable
+     * et MEME defaut que le backend (`backend/config.py`, `CVE_MIN_CVSS`,
+     * 7.0) : c'est un REEL, et 7.5 ne doit pas devenir 7.
+     */
+    'cve_min_cvss' => env('CVE_MIN_CVSS', 7.0),
+
     'totp' => [
         /*
          * Tolerance en nombre de periodes de 30 s, de part et d'autre de

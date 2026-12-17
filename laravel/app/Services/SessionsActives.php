@@ -170,11 +170,25 @@ class SessionsActives
      */
     public function pour(int $idCompte): array
     {
+        /*
+         * SEULES LES SESSIONS ENCORE VIVANTES. Une ligne n'est retiree qu'apres
+         * sept jours d'inactivite (`backend/scheduler.py`), alors que la session
+         * expire au bout de `session.lifetime` minutes sans activite : au-dela,
+         * la ligne est un vestige, et l'afficher sous « sessions ouvertes »
+         * serait faux. `last_activity` est touchee au plus une fois par minute,
+         * ce qui reste tres en deca de la duree de vie.
+         */
+        $depuis = now()->subMinutes(max(1, (int) config('session.lifetime', 120)));
+
         try {
-            $total = DB::table('active_sessions')->where('user_id', $idCompte)->count();
+            $total = DB::table('active_sessions')
+                ->where('user_id', $idCompte)
+                ->where('last_activity', '>=', $depuis)
+                ->count();
 
             $lignes = DB::table('active_sessions')
                 ->where('user_id', $idCompte)
+                ->where('last_activity', '>=', $depuis)
                 ->orderByDesc('last_activity')
                 ->limit(self::LIMITE_AFFICHEE)
                 ->get(['session_id', 'ip_address', 'user_agent', 'last_activity', 'created_at'])

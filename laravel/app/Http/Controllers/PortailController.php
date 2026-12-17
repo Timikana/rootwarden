@@ -243,7 +243,11 @@ class PortailController extends Controller
         }
 
         $this->journal->ajoute($idCompte, 'profil: effacement demande par le sujet (anonymisation)');
-        $this->comptes->anonymise($idCompte);
+        if (($refus = $this->comptes->anonymise($idCompte)) !== null) {
+            // Le controle ci-dessus, REJOUE sous verrou : un autre superadmin
+            // s'est efface entre-temps.
+            return redirect()->route('profil')->with('effacement_erreur', __($refus));
+        }
 
         $requete->session()->flush();
         $requete->session()->invalidate();

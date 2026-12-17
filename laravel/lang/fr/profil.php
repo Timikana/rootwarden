@@ -55,9 +55,9 @@ return [
     'sessions_vue'    => 'vue le :date',
     // La liste est bornee, et la borne est dite.
     'sessions_bornee' => 'Les :n plus récentes, sur :total enregistrées.',
-    // Une session expiree sans deconnexion garde sa ligne : le planificateur ne
-    // purge qu'apres sept jours d'inactivite (backend/scheduler.py).
-    'sessions_vestiges' => "Une session expirée sans déconnexion reste listée jusqu'à sept jours.",
+    // Une session expiree sans deconnexion garde sa ligne sept jours
+    // (backend/scheduler.py) : la liste ne montre que celles encore vivantes.
+    'sessions_expiration' => 'Seules les sessions actives dans les :minutes dernières minutes sont listées : au-delà, elles ont expiré.',
     'sessions_revoquer' => 'Fermer',
     // L'identifiant complet ne sort pas du serveur — voir SessionsActives.
     'sessions_empreinte' => 'empreinte :valeur',

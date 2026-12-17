@@ -130,6 +130,11 @@ class ComptesDistantsController extends Controller
     public function classerLesEnAttente(Request $requete, int $machine): RedirectResponse
     {
         $statut = (string) $requete->input('statut', '');
+        // Un statut hors liste n'est pas « aucun compte en attente » : le service
+        // rend 0 dans les deux cas, le refus se dit donc AVANT.
+        if (! in_array($statut, ComptesDistants::STATUTS, true)) {
+            return $this->retour($machine, erreur: __('distants.err_statut'));
+        }
         $n = $this->comptes->classeLesEnAttente(
             $machine, $statut, (int) $requete->session()->get('utilisateur_id', 0),
         );

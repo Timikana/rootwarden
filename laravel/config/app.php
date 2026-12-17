@@ -117,6 +117,9 @@ return [
     |
     */
 
+    // UTC, et PAS `env('APP_TIMEZONE')` : c'est le fuseau du STOCKAGE, partage
+    // avec le backend. Le fuseau d'AFFICHAGE est `rootwarden.fuseau_affichage`
+    // (`DISPLAY_TIMEZONE`, `App\Support\Horodatage`).
     'timezone' => 'UTC',
 
     /*
