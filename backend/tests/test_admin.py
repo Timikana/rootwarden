@@ -22,7 +22,10 @@ class TestBackups:
         assert resp.status_code == 200
         data = resp.get_json()
         assert data['success'] is True
-        assert 'path' in data
+        # FRT-10 : le nom de fichier, jamais le chemin interne du conteneur.
+        assert data['filename'] == 'test.sql.gz'
+        assert 'path' not in data
+        assert '/' not in str(data)
 
     def test_backups_no_api_key(self, client):
         resp = client.get('/admin/backups')

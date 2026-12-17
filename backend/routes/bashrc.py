@@ -49,6 +49,7 @@ from flask import Blueprint, jsonify, request
 from routes.helpers import (
     require_api_key, require_role, require_machine_access, require_permission,
     threaded_route, get_db_connection, server_decrypt_password, get_current_user, logger,
+    erreur_interne,
 )
 from ssh_utils import ssh_session, validate_machine_id, execute_as_root
 
@@ -668,7 +669,7 @@ def get_template():
         })
     except Exception as e:
         logger.exception("Erreur get_template : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 def _validate_bash_syntax(content: str):
@@ -740,7 +741,7 @@ def save_template():
         })
     except Exception as e:
         logger.exception("Erreur save_template : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 @bp.route('/bashrc/backups', methods=['GET'])

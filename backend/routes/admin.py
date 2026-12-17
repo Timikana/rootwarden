@@ -14,6 +14,8 @@ Routes :
     POST /admin/notification_prefs    - Toggle une preference de notification
 """
 
+import os
+
 from flask import Blueprint, jsonify, request
 
 from routes.helpers import (
@@ -42,7 +44,9 @@ def create_backup():
     try:
         path = _create()
         cleanup_old_backups()
-        return jsonify({'success': True, 'path': path})
+        # FRT-10 : le NOM du fichier, pas son chemin dans le conteneur — c'est
+        # le nom que `/admin/backups/verify` et `/restore` attendent.
+        return jsonify({'success': True, 'filename': os.path.basename(str(path))})
     except Exception as e:
         return erreur_interne(e)
 
