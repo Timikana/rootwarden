@@ -99,7 +99,7 @@ service comme le correctif : *un test vert dans l'arbre sur un défaut ouvert da
 le service est plus trompeur qu'une absence de test — l'absence se remarque, le
 vert rassure.*
 
-**② Le mot de passe de la boîte `opnsense@…`**, exposé dans un fil de session par
+**② Le mot de passe de la boîte SMTP du banc**, exposé dans un fil de session par
 un masquage trop étroit de ma part. Pas dans git. À changer.
 
 **③ `MAIL_MAILER` / `APP_URL`** — les étapes 1 à 4 de

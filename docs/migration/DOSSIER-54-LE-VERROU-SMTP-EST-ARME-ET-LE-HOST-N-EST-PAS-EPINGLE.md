@@ -101,7 +101,7 @@ voit immédiatement en production interne. À éprouver avant, pas après.
 réellement, en suivant la forme de `srv-docker.env.example:143`.
 
 **⛔ Et un geste d'hygiène qui n'attend rien** : le mot de passe de la boîte
-`opnsense@…` a été exposé dans un fil de session (par un masquage trop étroit :
+SMTP du banc a été exposé dans un fil de session (par un masquage trop étroit :
 la variable s'appelle `MAIL_SMTP_PASSWORD`, le motif visait `MAIL_PASSWORD`).
 Il n'est **pas** dans git — `srv-docker.env` n'est pas suivi, `.gitignore:23`
 couvre `*.env`, 0 commit dans l'historique. **Le changer reste la bonne réponse.**

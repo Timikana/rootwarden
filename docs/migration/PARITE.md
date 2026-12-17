@@ -22372,7 +22372,7 @@ Elle ecrit que le defaut est *« tenu ferme par `MAIL_MAILER=log` »*. **Mesure 
     mail.default   smtp          transport  smtp
     host           ssl0.ovh.net  port       465
     username       DEFINI        password   DEFINI
-    from           test@timikana-heero.fr
+    from           expediteur@example.org   (domaine personnel reel)
 
 **Le mailer est ARME, avec des identifiants reels et un expediteur reel.** *Ce qui tient le defaut ferme est
 que `route()` se resout EN REQUETE — pas que le courrier ne parte pas.*

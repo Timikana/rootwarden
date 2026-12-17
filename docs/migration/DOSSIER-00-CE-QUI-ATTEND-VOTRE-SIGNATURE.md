@@ -698,7 +698,7 @@ effet sortant : il tourne sur l'infrastructure de GitHub avec un `GITHUB_TOKEN`,
     supprimer `Migration-Laravel`        trois conditions, toujours non reunies
 
     ⚠ ET UNE ACTION DE SECURITE QUI VOUS APPARTIENT, TOUJOURS OUVERTE :
-       `MAIL_SMTP_PASSWORD` (opnsense@timikana-heero.fr) a ete expose en clair
+       `MAIL_SMTP_PASSWORD` (le compte SMTP du banc) a ete expose en clair
        par ma propre commande non filtree. ROTATION recommandee. DOSSIER-24 §5.
 
 ---
