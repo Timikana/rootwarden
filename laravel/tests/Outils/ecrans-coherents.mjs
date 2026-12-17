@@ -371,6 +371,49 @@ scenario('JS-3', 'une copie ou un historique de A arrives apres le passage a B n
     verifie('le bouton de chargement est rendu', ! p.rw('ipt-copie-charger').disabled);
 });
 
+/* ═══ JS-4 — cles-ssh.js ══════════════════════════════════════════════════ */
+
+function pageClesSsh() {
+    const ligne = (id, nom) => `<label class="machine-item"><input type="checkbox" name="selected_machines[]" value="${id}">
+        <span data-rw="ssh-nom">${nom}</span></label>`;
+    return page(`
+        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal' }))}
+        ${ligne(1, 'srv-a')}${ligne(2, 'srv-b')}
+        <p id="ssh-compte-selection"></p>
+        <button id="deploy-btn">deployer</button>
+        <div id="deploy-panneau" hidden><p id="deploy-cibles"></p>
+            <button data-rw="ssh-annuler">non</button><button data-rw="ssh-confirmer">oui</button></div>
+        <button id="journal-btn">journal</button><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+}
+
+scenario('JS-4', 'le deploiement porte sur la selection NOMMEE a l\'ouverture du panneau', async () => {
+    const p = pageClesSsh();
+    const cases = p.document.querySelectorAll('input[name="selected_machines[]"]');
+    cases[0].click();
+    p.q('#deploy-btn').click();
+    verifie('temoin : le panneau nomme srv-a seul', p.q('#deploy-cibles').textContent === 'srv-a',
+        p.q('#deploy-cibles').textContent);
+    cases[1].click();
+    p.rw('ssh-confirmer').click();
+    await laisse();
+    const e = p.dernier('/cles-ssh/deployer');
+    verifie('seule la machine nommee part', e && JSON.stringify(e.corps.machines) === '[1]',
+        e ? JSON.stringify(e.corps) : 'aucun appel');
+});
+
+scenario('JS-4', 'apres un succes, rouvrir le panneau rend le bouton de confirmation', async () => {
+    const p = pageClesSsh();
+    p.document.querySelectorAll('input[name="selected_machines[]"]')[0].click();
+    p.q('#deploy-btn').click();
+    p.rw('ssh-confirmer').click();
+    await laisse();
+    p.dernier('/cles-ssh/deployer').repond(reponse(200, { success: true, message: 'parti' }));
+    await laisse();
+    verifie('temoin : le panneau se referme sur le succes', p.q('#deploy-panneau').hidden);
+    p.q('#deploy-btn').click();
+    verifie('le bouton de confirmation est actif a la reouverture', ! p.rw('ssh-confirmer').disabled);
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();

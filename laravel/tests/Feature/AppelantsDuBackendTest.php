@@ -168,7 +168,10 @@ class AppelantsDuBackendTest extends TestCase
             // plus haut. Site RELU : `declenche()` inchange.
             // 495 -> 493 le 2026-11-15 : lien vers les comptes distants rendu
             // interne, plus haut. Site RELU : `declenche()` inchange.
-            'cles-ssh.js:493',
+            // 493 -> 511 le 2026-12-17 (JS-4) : la selection du panneau est
+            // figee a l'ouverture, plus haut. Site RELU : `declenche()` vise
+            // toujours la route du portage, il envoie la selection FIGEE.
+            'cles-ssh.js:511',
             'journal-audit.js:73',
             /*
              * AJOUTE le 2026-09-07 avec le portage de la liste blanche des CVE.
