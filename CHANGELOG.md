@@ -1956,7 +1956,7 @@ declaree dans `srv-docker.env.example`, donc propagee par `env-merge` et
     docker exec -e APP_URL=https://EPREUVE.invalid:9999 rootwarden_laravel       php artisan tinker --execute='echo config("app.url");'
       -> https://EPREUVE.invalid:9999          <- l'injection l'emporte
     TEMOIN, sans injection
-      -> http://192.168.0.245:8444             <- la valeur de laravel/.env
+      -> http://192.0.2.245:8444             <- la valeur de laravel/.env
 
 **L'environnement du conteneur l'emporte sur `laravel/.env`** (le service porte
 `env_file: - srv-docker.env`). **Renseigner cette ligne CORRIGE donc la valeur en
@@ -1968,7 +1968,7 @@ s'annoncer.*
 
     APP_URL=https://${SERVER_NAME}:${LARAVEL_HTTPS_PORT}
 
-**Ma premiere redaction codait `192.168.0.245:8443` en dur.** *C'est un fichier
+**Ma premiere redaction codait `192.0.2.245:8443` en dur.** *C'est un fichier
 d'EXEMPLE que les deploiements copient : une IP en dur y est fausse partout
 ailleurs qu'ici, et se perime au premier changement de port — le defaut meme
 qu'on repare.* La forme `\${VAR}` a un precedent dans ce fichier
@@ -2918,7 +2918,7 @@ mesurees :
    au niveau d'un portail qu'on eteint.
 3. **⚠ RESTAURER LE VERIFICATEUR RE-ARMERAIT UN GESTE DE PRODUCTION.**
    `tests/e2e/go-policies.mjs:131` POSTe `/api_proxy.php/policy/sudo/deploy` avec
-   `machine_id: 1` — `srv-zabbix`. **Ce POST n'est refuse aujourd'hui que PAR
+   `machine_id: 1` — `srv-prod`. **Ce POST n'est refuse aujourd'hui que PAR
    EFFET DE L'ARCHIVAGE, pas par une garde**, et cette suite n'est dans aucune
    liste du runner : aucun lot ne le revelerait. *Les deux ecarts confies comme
    independants sont le meme fait vu des deux cotes.*
@@ -4496,7 +4496,7 @@ devenu faux, et un commentaire faux sur un garde se lit comme un etat.
 sonde « SSH Audit Backups » de cette page echouera en 403 pour un compte de
 role 2 qui ne porte pas `can_audit_ssh`** (le role 3 court-circuite a `:338`).
 Decision assumee : `health_check.php` est la page que les consignes du chantier
-interdisent d'ouvrir — elle ECRIT sur `srv-zabbix` en production AU CHARGEMENT
+interdisent d'ouvrir — elle ECRIT sur `srv-prod` en production AU CHARGEMENT
 (cf. E-224). Degrader une de ses sondes reduit une capacite non desiree.
 
 **Aucun appelant serveur-a-serveur, verifie.** `AuditSshController.php` mentionne
@@ -4816,7 +4816,7 @@ redemarrage de `rootwarden_python`. `ADMIN_SEULEMENT` du portage et
 ### Securite - E-388 : la portee « tout le parc » des planifications CVE
 
 **Symptome.** Le chemin d'execution CVE du scheduler promouvait QUATRE etats en
-scan recurrent de tout le parc, `srv-zabbix` (production) compris, sans qu'aucun
+scan recurrent de tout le parc, `srv-prod` (production) compris, sans qu'aucun
 d'eux ne soit distinguable des autres ensuite :
 
 | etat de la ligne                | ce qui etait scanne |
@@ -4882,7 +4882,7 @@ d'envoyer `'all'` — l'ordre inverse aurait casse la planification CVE portee.
   (E-387).** Le defaut « tout le parc » vivait a quatre etages dans le portage : dans la liste
   fermee, dans le defaut de la validation, dans celui de l'ecriture, et dans le repli du JS.
   **Omettre le champ suffisait** — et `_run_scheduled_scan` ne filtre pas les machines
-  archivees, donc joignait les trois machines dont `srv-zabbix`, qui est la production.
+  archivees, donc joignait les trois machines dont `srv-prod`, qui est la production.
 - **Une portee est desormais EXIGEE** : une chaine vide, un `null` ou un champ absent tombent
   hors de la liste fermee, donc sont refuses. Du fail-closed sans branche supplementaire.
 - **L'option « tout le parc » est retiree du formulaire**, et son retrait est **declare** sous
@@ -5978,7 +5978,7 @@ reviendrait à changer des droits.
 **La fuite du mot de passe root est plus étroite que ce qui avait été annoncé.**
 `execute_as_root_stream()` a trois branches ; seules celles qui envoient le mot de passe ouvrent
 un PTY, et un PTY fait écho. La branche « compte de service » n'envoie aucun mot de passe.
-`srv-zabbix` (production) a `service_account_deployed = 1` : elle prend cette branche. Les deux
+`srv-prod` (production) a `service_account_deployed = 1` : elle prend cette branche. Les deux
 machines de test ne l'ont pas.
 
 Ce qui avait été signalé — « actif sur les serveurs réels » — était donc trop large : la fuite
@@ -6187,7 +6187,7 @@ bruts lus sur le canal : `'<mot de passe>\r\n'`, `'<mot de passe>\r\n'`, `'0\r\n
 passe est échoté deux fois** ; le correctif n'en jette qu'un.
 
 La branche `service_account` (sudo NOPASSWD, sans PTY ni mot de passe) n'est pas concernée. Seule
-`srv-zabbix` porte `service_account_deployed = 1` : **toutes les autres machines du parc sont dans
+`srv-prod` porte `service_account_deployed = 1` : **toutes les autres machines du parc sont dans
 le cas qui fuit**.
 
 Rien n'a été corrigé — c'est le backend Python, qui reste intact, et c'est une décision de sécurité.
@@ -6349,7 +6349,7 @@ au navigateur. Le legacy dépose chaque ligne de ce flux dans le journal d'exéc
 passe s'affichait donc à l'écran. Reproductible 3 fois sur 3.
 
 Périmètre : toutes les machines dont le compte de service **n'est pas déployé** — soit, sur ce
-parc, toutes sauf `srv-zabbix`. La branche `service_account` (sudo NOPASSWD, sans PTY ni mot de
+parc, toutes sauf `srv-prod`. La branche `service_account` (sudo NOPASSWD, sans PTY ni mot de
 passe) n'a jamais été concernée.
 
 **Cause racine.** `execute_as_root_stream()` portait un correctif — commenté « Patch A09 » — qui
@@ -6642,7 +6642,7 @@ pour un module.
 
 ### Bascule du poste de developpement vers une VM Debian
 
-Le developpement quitte Windows pour une VM Debian 13 (`192.168.0.245`). Deux scripts portent la
+Le developpement quitte Windows pour une VM Debian 13 (`192.0.2.245`). Deux scripts portent la
 bascule : `scripts/migrer-vers-vm.sh` (poste source, avec `--dry-run`) et
 `scripts/installer-sur-vm.sh` (moitie distante).
 
@@ -7319,7 +7319,7 @@ NI ne charge son script en dessous du role 2.
 scheduler, demarre SANS CONDITION par `backend/server.py:240-247` : aucune variable d'environnement ne
 le gouverne, il tourne comme thread dans le conteneur, **invisible a `ps`**, se reveille toutes les
 60 s et prend toute ligne active dont l'echeance est passee. Un test qui cree une planification par
-minute peut donc declencher un vrai scan SSH, sur `srv-zabbix` qui est EN PRODUCTION. La parade n'est
+minute peut donc declencher un vrai scan SSH, sur `srv-prod` qui est EN PRODUCTION. La parade n'est
 pas un nettoyage rapide mais une cible inoffensive PAR CONSTRUCTION : toutes les planifications creees
 visent un tag QUI N'EXISTE PAS, dont la branche fait une jointure interne — zero machine, zero SSH.
 `all` et `machines` sont interdits comme cibles de test, `machines` avec une liste illisible retombant
@@ -7345,7 +7345,7 @@ portage**.
 ## `'all'` est refusé À L'ENTRÉE, pas seulement à l'écran
 
 `'all'` etait la **seule** portee n'exigeant aucun `target_value`, et le planificateur la traite en
-prenant tout le parc non archive. **Mesure du 2026-09-04 : les trois machines du parc, `srv-zabbix`
+prenant tout le parc non archive. **Mesure du 2026-09-04 : les trois machines du parc, `srv-prod`
 (id 1) comprise, dont aucune n'est archivee.** « Tout le parc » n'est pas une abstraction — c'est la
 production.
 
@@ -7957,7 +7957,7 @@ et `config` l'ont perdu, `parc` le garde.
     « Voir sshd_config »            ↗ retire (A3)
     region d'annonce                presente des le chargement, et vide
     A. aucun serveur                le panneau le dit, AUCUNE confirmation
-    B. un serveur choisi            « Serveur vise : OpenCVE-Test-OnPrem — 192.168.0.2 »
+    B. un serveur choisi            « Serveur vise : srv-test-3 — 192.0.2.2 »
                                     la reserve gardee, MOT POUR MOT
                                     + « Le releve est enregistre … Rien n'est envoye
                                        a l'exterieur. »
@@ -8091,7 +8091,7 @@ Trois causes, toutes trouvees en MESURANT plutot qu'en ajustant :
 
     GET /fail2ban                       200
     machine choisie                     Test-Server-Debian — relue AVANT de choisir,
-                                        et ce n'est pas `srv-zabbix`
+                                        et ce n'est pas `srv-prod`
     ligne, bouton                       rendus · libelle « Geolocaliser », sans adresse
     badge pays                          masque avant tout geste
     panneau : ip-api.com                nomme
@@ -8179,7 +8179,7 @@ Les six ancres que cette suite pilote sont verifiees INTACTES, une occurrence ch
     libelle du bouton                 « Voir sshd_config » — marqueur ↗ RETIRE
     bloc de rendu                     masque tant qu'aucune lecture n'a abouti
     A. aucun serveur choisi           le panneau le dit, AUCUNE confirmation offerte
-    B. un serveur choisi              « Serveur vise : OpenCVE-Test-OnPrem — 192.168.0.2 »
+    B. un serveur choisi              « Serveur vise : srv-test-3 — 192.0.2.2 »
                                       « Cette lecture ouvre une session SSH reelle… »
                                       confirmation offerte, libellee « Lire le fichier »
                                       lien vers l'ancien portail MASQUE
@@ -8187,7 +8187,7 @@ Les six ancres que cette suite pilote sont verifiees INTACTES, une occurrence ch
     erreurs JavaScript                []
     parite i18n                       FR=101 EN=101, JEUX DE CLES compares
 
-**`srv-zabbix` n'a pas ete choisie**, meme pour un panneau qui ne part pas : la sonde selectionne le
+**`srv-prod` n'a pas ete choisie**, meme pour un panneau qui ne part pas : la sonde selectionne le
 premier serveur dont le nom ne contient pas « zabbix ».
 
 #### ⛔ CE QUI N'A PAS ETE MESURE, ET C'EST LA MOITIE DU SOUS-LOT
@@ -8275,7 +8275,7 @@ l'opacite quand l'alternative est une carte.*
     selecteurs rendus                  3, un par machine
     options (zabbix)                   « Aucun profil » · LinuxExterne · LinuxInterne
     bascule vers prometheus            re-remplit avec le catalogue de CETTE plateforme
-    rattachement                       « Le serveur OpenCVE-Test-OnPrem porte desormais
+    rattachement                       « Le serveur srv-test-3 porte desormais
                                        le profil "…" sur prometheus. »   rw-annonce--ok
     detachement                        l'annonce le dit, et la ligne est SUPPRIMEE en base
     jetons non substitues a l'ecran    []
@@ -8415,7 +8415,7 @@ le fichier n'a plus est pire qu'un en-tete absent, parce qu'on le croit.*
 #### ⛔ CE QUI N'A PAS ETE EXERCE, ET POURQUOI
 
 **La creation elle-meme.** Le bouton de confirmation est mesure visible et actif ; il n'a pas ete
-clique. Une planification creee arme un scan SSH **recurrent** sur le parc, `srv-zabbix` comprise.
+clique. Une planification creee arme un scan SSH **recurrent** sur le parc, `srv-prod` comprise.
 
 **La borne au role 1.** Le formulaire et ses listes sont dans le bloc `@if ($administration)`
 (lignes 137 et 187, entre 105 et 201), et le controleur rend des listes VIDES sous le role 2. Verifie
@@ -8599,7 +8599,7 @@ portait deja un commentaire disant qu'elle avait ete fausse une fois, pour la cr
     C. LANCEMENT                       requetes /run : ["POST"]  — une seule
                                        « 2 serveur(s) mis en file. » · rw-annonce--ok
                                        panneau ferme
-    D. branche PRODUCTION              « ⚠ La production en fait partie : srv-zabbix. »
+    D. branche PRODUCTION              « ⚠ La production en fait partie : srv-prod. »
                                        la machine est NOMMEE · requetes /run : []  (non lance)
 
     en base, apres le lancement :
@@ -9574,7 +9574,7 @@ que la protection tient.*
 
 **3. La composition** : la clé d'API seule suffit à invoquer la route · les secrets se déchiffrent · le
 geste ouvre une session SSH **root** par machine et **révoque des clés**. *Un porteur de la clé d'API
-atteint le parc entier, `srv-zabbix` comprise.*
+atteint le parc entier, `srv-prod` comprise.*
 
 > **J'ai présenté le redémarrage comme « ce qui débloque `wazuh` ». C'est vrai et secondaire : c'est la
 > seule chose qui mettrait un contrôle de rôle devant un déploiement root sur la production.** J'ai
@@ -9589,7 +9589,7 @@ dans l'arbre, et les trois hunks du diff portent sur `_upsert_agent`, un script 
 la différence ne portait pas sur la lecture.* **Troisième fois que cette inférence coûte une page**, après
 `comptes-distants` et `pare-feu`. Dispatché en R1 lecture seule ; **à sa bascule, 32/32**.
 
-**E-332 — `OpenCVE-Test-OnPrem` est un banc d'essai**, et l'exploitant a démenti la session 8 : *une
+**E-332 — `srv-test-3` est un banc d'essai**, et l'exploitant a démenti la session 8 : *une
 criticité métier déduite d'une dépendance de configuration.* Conséquence inversée — pour un futur test de
 déploiement, **la machine 3 vaut mieux que la 2** : rien à révoquer, mais **une machine réelle**, et les
 deux défauts déjà payés (`AllowUsers`, conflit lexical des `sudoers.d`) sont des propriétés d'un hôte réel
@@ -9628,7 +9628,7 @@ interruption : le compte est **quinze**, rendu avec ses quinze objets.*
 
 **E-326.** Trouvé par la session 8 en partant du `/deploy` absent des filets, **vérifié dans le conteneur
 avec témoins** : `/app/logs/deployment.log.1`, **27/08 20:43 UTC (22:43 CEST)** —
-`Machines transmises pour configuration : ['1', '2']`, et **la machine 1 est `srv-zabbix`, la
+`Machines transmises pour configuration : ['1', '2']`, et **la machine 1 est `srv-prod`, la
 production**. Le geste a **échoué au déchiffrement**, avant toute session SSH, donc rien n'a été émis.
 *Mais aucune garde ne l'a refusé : il a été accepté, il a démarré, et il s'est cassé.*
 
@@ -10292,12 +10292,12 @@ vite.*
 ### v1.38.153 — E-274 ne se mesure qu'en construisant l'objet dangereux : on ne le construit pas
 
 **E-301.** Mesuré : `machine_groups` **0**, `machine_tags` **0**, `machines` **3 toutes vivantes** — et
-**`srv-zabbix` est id 1, `active`, donc dans le parc**. La propriété d'E-274 — *un groupe dynamique sans
+**`srv-prod` est id 1, `active`, donc dans le parc**. La propriété d'E-274 — *un groupe dynamique sans
 filtre doit afficher le parc, pas du vide* — **n'a aujourd'hui aucun objet**. Une suite écrite maintenant
 asserterait l'état vide et serait **verte sans jamais toucher la propriété**.
 
 **La fixture est refusée, pas reportée.** Créer un groupe sans filtre construit l'objet qui rend le geste
-interdit atteignable en un clic : il résout vers les 3 machines **`srv-zabbix` comprise**, et l'action
+interdit atteignable en un clic : il résout vers les 3 machines **`srv-prod` comprise**, et l'action
 groupée `cve_scan` sur ce groupe ouvre une session SSH **et envoie un courriel réel**. *Le danger est
 l'objet, pas le geste* — un `finally` protège la session qui pose la fixture, pas le banc partagé par
 sept sessions pendant la fenêtre où l'objet existe, et il ne s'exécute pas si le processus est tué. Et le
@@ -11054,7 +11054,7 @@ est une promesse fausse.
 **E-280 — ⚠ une planification de scan SSH vise tout le parc par REPLI.** `target_type` n'a aucune
 liste fermée côté route ; côté scheduler, trois branches et **une seule échoue fermée**. Une valeur
 non reconnue tombe dans le `else` qui prend le parc entier — une **cron**, donc des sessions SSH
-réelles, répétées, sans personne devant l'écran, `srv-zabbix` comprise. **Et le repli EN SERVICE
+réelles, répétées, sans personne devant l'écran, `srv-prod` comprise. **Et le repli EN SERVICE
 n'a aucun filtre du tout** (`SELECT … FROM machines`, sans exclusion des archivées) : le défaut est
 plus grave que dans l'arbre, où il exclut au moins les archivées. Nommer le régime aggrave ici, au
 lieu d'atténuer. Enfin, `'all'` étant le défaut documenté, la branche « j'ai choisi tout le parc »
@@ -11094,7 +11094,7 @@ que la convention interdit. Il viendra AVEC sa route.
 
     where = (' AND '.join(clauses)) if clauses else '1=1'
 
-**Zero critere coche ⇒ `WHERE 1=1` ⇒ le parc entier, `srv-zabbix` comprise.** Et
+**Zero critere coche ⇒ `WHERE 1=1` ⇒ le parc entier, `srv-prod` comprise.** Et
 `filtersSummary({})` (`legacy/groups/js/main.js:21-28`) rend **la chaine vide** : l'ancien portail
 presente donc ce groupe-la par une ligne de resume **blanche**, dont le seul indice est un compteur
 qui ne se distingue en rien de celui d'un groupe voulu.
@@ -11114,7 +11114,7 @@ Le panneau du scan CVE **resout les membres avant de demander quoi que ce soit**
     Groupe vise : Parc entier (sans filtre)
     Ce geste ouvre une session SSH reelle sur CHAQUE membre … un rapport par courriel
     Ce groupe resout 3 serveur(s) aujourd'hui.
-    ⚠ La production en fait partie : srv-zabbix.
+    ⚠ La production en fait partie : srv-prod.
     Le nombre affiche est celui d'aujourd'hui — un groupe dynamique est RE-RESOLU au lancement.
 
 C'est la lecture que le legacy ne fait pas avant de demander un consentement.
@@ -11223,7 +11223,7 @@ celui ou la garde demande le plus de soin.*
     groups.py:17   where = (' AND '.join(clauses)) if clauses else '1=1'
     main.js:21     filtersSummary({})  ->  chaine VIDE
 
-**Zero critere coche donne `WHERE 1=1`** — le parc entier, `srv-zabbix` comprise — **et l'ecran le
+**Zero critere coche donne `WHERE 1=1`** — le parc entier, `srv-prod` comprise — **et l'ecran le
 presente sous la forme d'une ligne blanche.** *Le seul indice restant est un compteur qui ne se distingue
 en rien de celui d'un groupe voulu.*
 
@@ -11314,7 +11314,7 @@ garde, non.*
 
 Verifie : **`rejouer-lot.sh` ne la mentionne pas une seule fois.** Son en-tete dit *« lecture seule sur
 les cibles — aucune action mutante »*. **C'est vrai, et c'est la mauvaise condition : elle ecarte la
-MUTATION, pas la PORTEE.** « Tout scanner » joint le parc entier par SSH, `srv-zabbix` comprise.
+MUTATION, pas la PORTEE.** « Tout scanner » joint le parc entier par SSH, `srv-prod` comprise.
 
 > **Une condition formulee sur ce qui est TYPIQUE plutot que sur ce qui rend le geste GRAVE laisse ouvert
 > le cas qu'elle voulait fermer.**
@@ -11411,7 +11411,7 @@ accord : on nomme la machine **des qu'on la connait**, avec repli sans nom si el
 *un libelle ne doit pas rendre « de » suivi d'un trou*.
 
     avant   « 1458 CVE au dernier scan »              <- lu comme un total de parc
-    apres   « 1458 CVE au dernier scan de srv-zabbix » <- le compte d'UNE machine, dit comme tel
+    apres   « 1458 CVE au dernier scan de srv-prod » <- le compte d'UNE machine, dit comme tel
 
 `critiques` ne nomme personne : il somme le dernier scan complete de CHAQUE machine, c'est le seul
 des trois qui porte reellement sur le perimetre. **Deux natures, pas trois.**
@@ -11438,7 +11438,7 @@ par une vue**. *Trois pieces justes peuvent donner un ecran inerte.*
 
     go-page-accueil    41 PASS / 0 FAIL   (3 roles, captures REGARDEES aux 3 largeurs)
     parite i18n        FR=86  EN=86  ecarts=0 dans les deux sens
-    requete reelle     date=2026-07-25 15:56:44  cve=1458  machine='srv-zabbix'
+    requete reelle     date=2026-07-25 15:56:44  cve=1458  machine='srv-prod'
 
 **Repetition a blanc avant d'ecrire** : le correctif a ete joue sur des COPIES hors du depot, ses 8
 assertions verifiees et le PHP produit passe au lint, avant d'etre applique. Une de ses ancres etait
@@ -13036,7 +13036,7 @@ n'est aucune lecture : c'est une mesure qui a nomme l'objet recevant le clic.**
 #### E-243 — une alerte « production en premier » sur une requete qui ne peut pas s'executer
 
 La session 3 a signale en urgence que `/wazuh/install_all` **en service** prendrait tout le parc,
-`srv-zabbix` d'abord. **Sa lecture du SQL etait exacte ; la colonne n'existe pas :**
+`srv-prod` d'abord. **Sa lecture du SQL etait exacte ; la colonne n'existe pas :**
 
     wazuh_agents : machine_id PRIMARY KEY, agent_id, agent_name, version, group_name,
                    status, last_keep_alive, installed_at   ->  AUCUN `id`
@@ -13774,7 +13774,7 @@ croire qu'un seul choix était légitime alors qu'il faut arbitrer entre deux r�
 
 #### Et une réserve de moi, levée par la mesure d'autrui
 
-J'avais annoncé que `/wazuh/install_all` « sélectionne le parc côté backend, donc `srv-zabbix` est dans
+J'avais annoncé que `/wazuh/install_all` « sélectionne le parc côté backend, donc `srv-prod` est dans
 sa portée par construction », et que mon panneau ne tiendrait donc pas. **Faux.** Mesuré :
 `wazuh.py:465` exige `machine_ids` — absent ou vide → **400, aucune machine touchée**, et sa docstring
 la nomme « la seule route de parc du produit qui se borne ».
@@ -14884,7 +14884,7 @@ filtrant `r.servers`, elle la **compte** au lieu de l'envoyer. Le correctif y es
 fait, « Installer sur tous » repond 400 — ce qui est le comportement voulu de la borne, mais qui doit
 etre **corrige dans la meme livraison** et non decouvert.
 
-**Verifie** : bornee a `(2, 3)`, la requete rend les deux machines DEV et **jamais `srv-zabbix`**, qui
+**Verifie** : bornee a `(2, 3)`, la requete rend les deux machines DEV et **jamais `srv-prod`**, qui
 n'est atteignable que si on l'ecrit explicitement. **Inerte jusqu'au redemarrage.**
 
 ### v1.38.67 — ⚠ PREALABLE AU REDEMARRAGE : le backend ignorait les permissions temporaires
@@ -15115,7 +15115,7 @@ figure de ce plan porte sa commande de remesure precisement pour ca — et celle
 
 **52 comptes menaces -> 2 -> 0** : le script batit sa liste **depuis la machine** (`awk $3 >= 1001`), pas depuis
 l'inventaire — **facteur 26, dans le sens qui alarme.** Et **« les trois machines portent `sa=1` »**, ecrit sans
-mesure : **faux, seule `srv-zabbix` le porte.** *Un poste neuf reproduit les fautes du chantier dans son
+mesure : **faux, seule `srv-prod` le porte.** *Un poste neuf reproduit les fautes du chantier dans son
 premier tour — et les declare, ce qui est la seule chose qui compte.*
 
 #### ⚠ Et l'exploitant a parle pendant ce tour
@@ -15192,7 +15192,7 @@ Parité i18n comparée : `services` 68 = 68, zéro clé morte, zéro clé orphel
     health_check.php:114   ['Pending Packages', 'POST', '/pending_packages', ['machine_id' => $machineId], …]
     updates.py             pending_packages -> `apt-get update -qq` en ROOT
 
-**`apt-get update` reecrit les listes de paquets**, et la route visait **`srv-zabbix`, la production, a chaque
+**`apt-get update` reecrit les listes de paquets**, et la route visait **`srv-prod`, la production, a chaque
 chargement de la page.** E-227 a corrige « les sept routes mutantes » ; **il en restait une huitieme, classee
 parmi les lectures.**
 
@@ -15635,13 +15635,13 @@ d'executions font tout le travail** : la ligne dit ce qui s'est passe **et** ce 
     requetes AVORTEES : (aucune)
     laissees passer   : 6 GET de lecture (laravel) · 4 (legacy)
     PASS  aucun geste interdit n'a abouti · aucune requete n'a vise la production
-    PASS  srv-zabbix intacte · l'etat de deploiement du parc intact
+    PASS  srv-prod intacte · l'etat de deploiement du parc intact
 
 > **Le filet n'a rien eu a bloquer — c'est plus fort qu'un avortement reussi** : le clic sur le bouton de
 > rotation **n'emet rien**, mesure **au RESEAU** et pas au DOM. *Un panneau peut s'ouvrir et l'appel partir
 > quand meme.*
 
-**Et la suite relit l'ETAT DE DEPLOIEMENT DU PARC, pas seulement `srv-zabbix`** — c'est LUI que la rotation
+**Et la suite relit l'ETAT DE DEPLOIEMENT DU PARC, pas seulement `srv-prod`** — c'est LUI que la rotation
 remettrait a zero. *Prouver qu'un geste n'a pas eu lieu se fait sur ce qu'il aurait CHANGE, pas sur ce qu'on
 craint qu'il detruise.* Le filet lui-meme est assere en fin de suite : **un filet non mesure est une croyance.**
 
@@ -15737,7 +15737,7 @@ C'est ce qui permet de porter ce geste sans jamais l'exécuter. Mesuré sur le c
                                  /settings/announceable · /machines/credential-status  → quatre LECTURES
 
 **Seul le REFUS est mesurable sur ce geste** : il n'existe qu'une clé, dans un seul fichier, et aucun
-réglage ne la déplace — donc aucune manière de l'exercer sans agir sur le parc réel, `srv-zabbix`
+réglage ne la déplace — donc aucune manière de l'exercer sans agir sur le parc réel, `srv-prod`
 compris. La page **le dit à l'écran**, avec cette raison.
 
 #### ⚠ E-226 — mon panneau affirmait l'inverse de la vérité, sur l'écran qu'on lit pendant un incident
@@ -15841,7 +15841,7 @@ et `remove_user_keys` n'apparaît nulle part dans les catalogues.
 
     health_check.php:49-50
     SELECT id FROM machines LIMIT 1      -- SANS `ORDER BY`
-    -> mesure : id = 1, `srv-zabbix`, criticite CRITIQUE, LA PRODUCTION
+    -> mesure : id = 1, `srv-prod`, criticite CRITIQUE, LA PRODUCTION
 
 **Le fichier portait deja un correctif** (`:52-57`) pointant les routes mutantes sur `$mutId = 0` — « ne
 doivent JAMAIS s'executer sur un vrai serveur au simple chargement ». **Sept y avaient echappe**, dont :
@@ -15871,13 +15871,13 @@ premiere ou la moitie oubliee est la plus grave.**
 - **`/wazuh/install_all` — inerte PAR ACCIDENT** (E-224). Son libelle disait « dry, vide la liste » : **le mot
   decrivait un accident, pas une conception**, et *une conclusion ecrite fait renoncer a mesurer.* Corrigee,
   elle devient la jumelle vivante de la precedente — et son `ORDER BY … CASE WHEN criticality = 'CRITIQUE'`
-  place `srv-zabbix` **en premier**.
+  place `srv-prod` **en premier**.
 
 **Les deux entrees sont retirees**, les sept routes visent `$mutId`, **et l'ordre compte** : retire **AVANT**
 le correctif SQL d'E-224, *le SQL seul etant plus dangereux que le defaut qu'il corrige.*
 
 **Ce qui reste a l'exploitant** : le `LIMIT 1` sans `ORDER BY` designe toujours la production pour les
-**lectures** — dix-sept entrees ouvrent une session SSH vers `srv-zabbix` au chargement. *La regle du chantier
+**lectures** — dix-sept entrees ouvrent une session SSH vers `srv-prod` au chargement. *La regle du chantier
 ne distingue pas lecture et ecriture sur la production*, et **une page de diagnostic n'a pas a choisir la
 machine la plus critique par accident de tri.**
 
@@ -16101,7 +16101,7 @@ aucune categorie du cycle : la cle `'feature' => 'wazuh'` de `Navigation.php:102
 le module n'a jamais servi. `wazuh.py:298` porte le **meme** `LEFT JOIN` sans la faute.
 
 > **Ce n'est pas une protection, c'est un accident.** La requete corrigee, le geste part — **et il trie
-> `CRITIQUE` en premier, donc il commencerait par `srv-zabbix`.** *Un defaut qui protege par accident cesse de
+> `CRITIQUE` en premier, donc il commencerait par `srv-prod`.** *Un defaut qui protege par accident cesse de
 > proteger au moment exact ou on le corrige.*
 
 #### E-225 — `install` ajoute un depot tiers et sa cle GPG ; `uninstall` ne les retire pas
@@ -16777,7 +16777,7 @@ cause** quand aucune élévation utilisable n'existe. Backend, hors périmètre 
   dit maintenant : pas d'échec affirmé · **ne relance pas** · recharge puis utilise « Tester ». Le geste
   de vérification est déjà porté sur la même page.
 - **« une propriété qui tient par l'état du parc n'est pas une propriété »** est inscrite là où
-  `sensibles` se calcule. Aucun geste de parc ne viserait `srv-zabbix` aujourd'hui, mais cela tient à
+  `sensibles` se calcule. Aucun geste de parc ne viserait `srv-prod` aujourd'hui, mais cela tient à
   l'état des colonnes, pas à une règle.
 
 #### Un défaut de mon propre jet, attrapé par le croisement des clés
@@ -17083,12 +17083,12 @@ l'incident** — *elles etaient d'accord aussi, jusqu'a ce qu'une bouge.*
 Seul chemin qui ecrit `password` / `root_password` d'une machine : `manage_servers.php:136,182` — **il ne
 journalise rien**, et `user_logs` ne porte **aucune** entree de modification d'identifiants machine.
 
-Revele en remesurant `srv-zabbix` pour P4 : la session 3 a relance la requete verbatim et dechiffre **en ne
+Revele en remesurant `srv-prod` pour P4 : la session 3 a relance la requete verbatim et dechiffre **en ne
 faisant rendre que les LONGUEURS, jamais les valeurs** — `13 / 13` caracteres, deux mots de passe reels, avec
 `ssh_password_required = 0`. **L'exploitant les avait ressaisis et l'avait dit** : l'ecart n'est pas le
 changement, **c'est qu'aucune trace ne permettrait de le savoir si personne ne l'avait dit.**
 
-**La phrase « RootWarden ne peut plus administrer `srv-zabbix` » sort du vocabulaire.** L'interdiction de P4
+**La phrase « RootWarden ne peut plus administrer `srv-prod` » sort du vocabulaire.** L'interdiction de P4
 tient sur ses autres fondements — `UPDATE` sans `WHERE`, volume non sauvegarde, destruction sans copie — et
 c'est pourquoi il fallait retirer celui-la : *un interdit qui repose sur quatre fondements dont un est faux se
 fait demolir sur le faux.*
@@ -17122,7 +17122,7 @@ precedent qu'E-168 et qu'INF-003.
   transport **differee avec sa raison**, pas classee ;
 - **geste mutant sur la production : fidele + production nommee** tient, un refus dur etant un retrait de
   capacite — arbitrage de l'exploitant. Et *une propriete qui tient par l'etat du parc n'est pas une
-  propriete* : aucun geste ne viserait `srv-zabbix` aujourd'hui, mais c'est un accident d'etat ;
+  propriete* : aucun geste ne viserait `srv-prod` aujourd'hui, mais c'est un accident d'etat ;
 - **`revoke_service_account` recoit une interface — AUTORISE.** *Livrer un octroi de privilege en un clic sans
   revocation en un clic est pire que ne pas livrer l'octroi.* La route existe et n'avait aucun appelant. Deux
   bornes : la confirmation **nomme machine et compte** (E-167) et le resultat se **verifie par effet** — E-214
@@ -17290,7 +17290,7 @@ et on cesse de le croire.*
   — le defaut d'index etait survenu sur des fichiers existants, donc la forme n'a ete verifiee que sur eux ;
 - **une route sans parametre de portee ne se borne pas par une fixture.** `/ssh-audit/scan-all` selectionne
   **tout le parc** (`WHERE lifecycle_status != 'archived'`), sans `machine_id`, sans filtre utilisateur, puis
-  ouvre une session **par machine**. Parc mesure : trois machines actives -> **1, 2, 3**, dont `srv-zabbix`,
+  ouvre une session **par machine**. Parc mesure : trois machines actives -> **1, 2, 3**, dont `srv-prod`,
   qui porte `platform_key_deployed = 1` **et** `service_account_deployed = 1` : **la session aboutirait.**
   *Une fixture borne un argument ; elle ne borne pas une route dont la portee est « tout le parc ».* Et le
   geste est une **LECTURE** — ce n'est pas ce qui l'interdit, la regle du chantier ne distinguant pas lecture
@@ -17906,7 +17906,7 @@ d'infrastructure qui debloquent une session.
   douze fichiers de l'autre convention**, ceux dont les auteurs ecrivent d'habitude quatre arguments,
   donc les plus exposes. *S'en tenir au chiffre du Lead les laissait silencieusement vulnerables* ;
 - **un drapeau et les colonnes qu'il resume sont deux sources.** Le legacy compte « mot de passe
-  supprime » sur `ssh_password_required` et non sur les colonnes ; `srv-zabbix` porte le drapeau a 0 avec
+  supprime » sur `ssh_password_required` et non sur les colonnes ; `srv-prod` porte le drapeau a 0 avec
   ses **deux** mots de passe presents. Consequence favorable : **aucune machine n'est aujourd'hui dans la
   position sans retour**, ce qui abaisse la gravite de P4. Consequence a ne pas perdre : le portail
   **affiche une pastille verte « keypair » sur une machine qui a encore ses deux mots de passe** —
@@ -18253,7 +18253,7 @@ impose `^[a-zA-Z0-9_-]+$` — ni apostrophe, ni `;`, ni `/`. Y poser un `shlex.q
 
 `pytest` : **375 passed, 2 xfailed**, donc vert contre le `test_fail2ban.py` pose le meme jour par la
 session QA. Sonde d'execution : **33 assertions utiles, 33 PASS** — une 34e etait tautologique et a ete
-**ecartee du compte plutot que de le gonfler**. Le cas normal est mesure et non suppose : `192.168.0.1`,
+**ecartee du compte plutot que de le gonfler**. Le cas normal est mesure et non suppose : `192.0.2.1`,
 `8.8.8.8`, `2001:db8::1` passent, `FE80::0001` est normalisee en `fe80::1`, `1.2.3.4;id` reste refusee.
 **Non mesure au navigateur** : le `400` sur `fe80::1%x` reste a etablir au banc.
 
@@ -18354,7 +18354,7 @@ caracterise en entier** ; reste le portage de F6.
 #### Aucun des deux gestes n'est laisse partir. Jamais.
 
 `ban_all_servers` et `install_all` sont les deux seules routes du module qui ne prennent **aucun**
-`machine_id` : elles choisissent leurs cibles en base et les joignent TOUTES, `srv-zabbix` comprise.
+`machine_id` : elles choisissent leurs cibles en base et les joignent TOUTES, `srv-prod` comprise.
 Le filet les avorte sans exception, et une assertion de surete le verifie.
 
 **La portee se calcule EN BASE, avec le SQL exact des deux routes.** C'est une lecture : elle ne
@@ -18370,9 +18370,9 @@ WHERE f.installed IS NULL OR f.installed = 0
 Une machine jamais relevee n'a pas de ligne dans le cache : le `LEFT JOIN` rend `NULL`, et `NULL`
 passe le `WHERE`. Mesure du 2026-08-27 :
 
-> « installer sur tout le parc » toucherait : **`srv-zabbix` (PROD)** · `OpenCVE-Test-OnPrem` (DEV)
+> « installer sur tout le parc » toucherait : **`srv-prod` (PROD)** · `srv-test-3` (DEV)
 
-`srv-zabbix` est la machine que toutes les suites de ce chantier ont consigne de ne jamais joindre.
+`srv-prod` est la machine que toutes les suites de ce chantier ont consigne de ne jamais joindre.
 Elle est dans la portee **parce qu'elle n'a jamais ete relevee**.
 
 `ban_all_servers` fait l'inverse — `INNER JOIN … WHERE f.running = 1` — et toucherait donc
@@ -18674,7 +18674,7 @@ Le panneau de detail affiche « Jail **:name** ». `js.php:56` ecrit `:name`, `m
 `{jail}`. Meme faute que `:count`, sur un troisieme message.
 
 #### La surete, point par point
-`srv-zabbix` n'est jamais jointe, meme en lecture. L'adresse bannie est `203.0.113.7`, dans TEST-NET-3
+`srv-prod` n'est jamais jointe, meme en lecture. L'adresse bannie est `203.0.113.7`, dans TEST-NET-3
 (RFC 5737), reservee a la documentation : elle n'appartient a personne, **et surtout pas au portail**
 — bannir l'adresse du portail couperait son propre acces. `/fail2ban/ban_all_servers` est AVORTEE.
 **Les boites natives sont REFUSEES par defaut** : le drapeau n'est leve que par l'etape qui veut
@@ -18807,9 +18807,9 @@ les journaux. **Un appel contre douze.**
 Relever sur A, changer le selecteur pour B, et **tout agit sur A pendant que l'ecran montre B**.
 
 Mesure du 2026-08-27, dans le sens SUR — releve sur la machine d'essai, selecteur bascule sur
-`srv-zabbix` :
+`srv-prod` :
 
-> le selecteur affiche « srv-zabbix (192.168.0.244:22) » et la requete part vers la machine **2**
+> le selecteur affiche « srv-prod (192.0.2.244:22) » et la requete part vers la machine **2**
 
 Le sens inverse enverrait bannir, desactiver une jail et vider la liste blanche **vers la
 production** alors que l'ecran montrerait la machine d'essai. Il n'a pas ete exerce.
@@ -19471,10 +19471,10 @@ Contrairement a D9a et D9b, ou `deploy` partait au premier clic, ce module-ci ga
 
 #### Ce qui n'est PAS mesure au navigateur, et pourquoi
 La propriete qui compte le plus — **une machine de PRODUCTION cochee serait-elle deployee ?** —
-exigerait de cocher `srv-zabbix`. Le filet l'avorterait, mais un trou du cote « laisse passer »
+exigerait de cocher `srv-prod`. Le filet l'avorterait, mais un trou du cote « laisse passer »
 ferait partir un deploiement reel sur la production, et **deux filets de cette session ont eu des
 trous**. La reponse est donc LUE : `_bashrcSelectedMachines()` n'a aucun filtre, et la boucle envoie
-un `/bashrc/deploy` par entree. Cocher `srv-zabbix` enverrait `machine_id: 1`.
+un `/bashrc/deploy` par entree. Cocher `srv-prod` enverrait `machine_id: 1`.
 
 La suite mesure le MECANISME sur les machines 2 et 3, et asserte qu'aucune requete n'a vise la 1.
 
@@ -19607,7 +19607,7 @@ diff — `571 o → 17814 o`. Aucune ecriture.
 
 #### La propriete « jamais la production » se MESURE, elle n'est pas construite
 
-La page propose les TROIS machines du parc, `srv-zabbix` comprise. Le filet ne se contente donc pas
+La page propose les TROIS machines du parc, `srv-prod` comprise. Le filet ne se contente donc pas
 d'avorter les routes d'ecriture : il **lit le `machine_id` de chaque requete** et avorte tout ce qui
 ne vise pas la machine 2. **Un `machine_id` indetermine est avorte aussi** — sans identifiant on ne
 sait pas ou ca va, donc fail-closed. Le verdict porte sur ce qui a ABOUTI :
@@ -19642,7 +19642,7 @@ sait pas ou ca va, donc fail-closed. Le verdict porte sur ce qui a ABOUTI :
 vues A L'IMAGE, invisibles a toute assertion DOM.
 
 #### Corrige cote portage
-- **`srv-zabbix` ne se fond plus dans la liste.** Le legacy l'affiche avec la meme case a cocher que
+- **`srv-prod` ne se fond plus dans la liste.** Le legacy l'affiche avec la meme case a cocher que
   les machines d'essai — et `_list_users` propose `root` : la page permettait de cocher production
   + `root` et de deployer. Le portage la teinte, lui pose un lisere, un badge « Production », et
   annonce en TETE du tableau qu'une machine de production y figure. La sensibilite se lit sur DEUX
@@ -19653,7 +19653,7 @@ vues A L'IMAGE, invisibles a toute assertion DOM.
   Le legacy affiche « Serveurs cibles 0 », et un `0` se lit comme une donnee, pas comme un etat.
   Quand la selection contient une machine de production, le compteur le DIT.
 - **Une SIMULATION n'est pas un deploiement.** La seule ligne `[bashrc]` de la base est une
-  simulation du 2026-07-25 sur `srv-zabbix`. Le legacy l'exclut de sa colonne — donc « jamais
+  simulation du 2026-07-25 sur `srv-prod`. Le legacy l'exclut de sa colonne — donc « jamais
   deploye », ce qui est vrai mais perd l'information. Le portage la rend **sur sa propre ligne** :
   « simule le … — rien n'a ete ecrit ».
 
@@ -19701,7 +19701,7 @@ l'attendu du milieu changerait sans que rien ne le signale. C'est la seule facon
 garde laisse passer parce que la permission est la » de « parce que le role l'emporte ».
 
 #### Trois defauts vus A L'IMAGE, qu'aucune assertion DOM n'attrape
-- **`srv-zabbix` (PRODUCTION) est une ligne comme les autres** dans le tableau des cibles : meme
+- **`srv-prod` (PRODUCTION) est une ligne comme les autres** dans le tableau des cibles : meme
   case a cocher, aucun marqueur. Avec `root` deployable (§6.4), la page permet de cocher production
   + `root` et de deployer.
 - **« Deployer » est le bouton VERT** — la couleur la moins alarmante de la palette, donnee au geste
@@ -19978,7 +19978,7 @@ clic ouvre une session SSH sur la machine de la ligne. Et c'est celui dont le no
 qu'il touche la machine.
 
 Le tableau liste **toutes** les machines non archivees — la requete n'exclut que
-`lifecycle_status = 'archived'` — donc `srv-zabbix` (production) y figure avec ses trois boutons, et
+`lifecycle_status = 'archived'` — donc `srv-prod` (production) y figure avec ses trois boutons, et
 rien dans le legacy ne distingue sa ligne de celle du banc.
 
 **PORTAGE** : les trois gestes ouvrent une confirmation EN PAGE qui NOMME la machine et son adresse, et
@@ -19987,7 +19987,7 @@ contient les machines de production — le legacy ne l'ecrit nulle part.
 
 **CE QUE LA SUITE NE CLIQUE PAS, ET C'EST ECRIT DANS LE FICHIER.** Elle ouvre l'onglet Machines et LIT
 le tableau ; elle ne clique aucun bouton de ligne. Cliquer « Tester » pour voir ce qu'il fait aurait
-joint une machine pour de vrai, et sur la ligne de `srv-zabbix` cela aurait joint la production.
+joint une machine pour de vrai, et sur la ligne de `srv-prod` cela aurait joint la production.
 
 **DEUX DEFAUTS DE MON PROPRE PORTAGE, VUS A L'IMAGE ET INVISIBLES AU DOM.**
 
@@ -21099,7 +21099,7 @@ supprime. Un resume serveur que la page invalide par ses propres gestes vaut moi
 Sans cette assertion, les deux corrections n'auraient eu **aucun temoin**.
 
 **LA FIXTURE NE POUVAIT PAS EMPOISONNER LE LOT, et c'est mesure et non suppose.** Fenetre activee mais
-de portee `machine` sur `srv-zabbix`, la machine qu'aucune suite ne mute. Le `WHERE` ci-dessus ne la
+de portee `machine` sur `srv-prod`, la machine qu'aucune suite ne mute. Le `WHERE` ci-dessus ne la
 rend jamais pour une autre machine : la fixture ne peut bloquer que ce qui est deja interdit. Nommer
 cette machine dans une ligne d'horaire n'est pas la JOINDRE — aucune requete ne part vers elle. La suite
 RELIT `scope` et `machine_id` juste apres la creation et supprime la ligne a l'instant si la portee
@@ -21253,7 +21253,7 @@ fichiers. Meme suite sur les deux cibles — legacy 16/0, portage 16/0, base rou
 d'ecrire un seul clic : `docker_monitor.py:116` lance un `git fetch` dans le depot de chaque projet
 compose de la machine visee — ca ecrit dans `.git/` et ca fait sortir la MACHINE sur le reseau — et
 `docker_registry.py` interroge le registre distant. Surtout, `/docker/scan_all` frappe TOUTES les
-machines, srv-zabbix (production) comprise ; la machine est bien dans le selecteur, mesure. Le legacy
+machines, srv-prod (production) comprise ; la machine est bien dans le selecteur, mesure. Le legacy
 presente ces boutons comme des gestes anodins ; le portage porte un encart qui nomme la production sur
 le geste qui coute.
 
@@ -21653,7 +21653,7 @@ par une **requete forgee** sans detection apres. **Backend laisse INTACT** faute
 - **le bouton est desactive avec l'explication** quand le backend refuserait — et seulement la :
   `zabbix_deploy` rend **400** sans configuration globale, `generic_deploy` **installe quand meme** ;
 - **aucune case a cocher, aucune action de masse**, et **ouvrir un panneau n'envoie rien** — propriete
-  mesuree au RESEAU, ce qui permet de lire l'avertissement sur la ligne de `srv-zabbix` sans la joindre.
+  mesuree au RESEAU, ce qui permet de lire l'avertissement sur la ligne de `srv-prod` sans la joindre.
 
 **LA 19e CLE CASSEE, ET LA PLUS INSTRUCTIVE.** `confirm_deploy` **existe**, en FR et en EN, correctement
 redigee — dans `lang/{fr,en}/supervision.php`, donc hors de l'espace `js.` que le script charge. Ecrite,
@@ -21720,10 +21720,10 @@ desinstallation avait raison, mais parce que la verification l'a corrigee. Cela 
 une assertion le mesure.
 
 **NOMMER LA PRODUCTION, SUR LE GESTE QUI DETRUIT.** Vu a l'image : le panneau nommait la machine sans dire
-qu'elle etait en production, et « srv-zabbix » se lit comme « Test-Server-Debian » dans une phrase. Un
+qu'elle etait en production, et « srv-prod » se lit comme « Test-Server-Debian » dans une phrase. Un
 exploitant a le droit de desinstaller un agent d'un serveur de production — ce n'est pas au portail de le
 lui interdire — mais le lui DIRE au moment ou il decide, oui. Mesure DANS LES DEUX SENS : avertissement
-cache sur DEV, nommant `srv-zabbix` sinon. Et ouvrir ce panneau n'emet aucune requete : la production
+cache sur DEV, nommant `srv-prod` sinon. Et ouvrir ce panneau n'emet aucune requete : la production
 n'est pas jointe pour mesurer qu'on previent a son sujet.
 
 **LE PERIMETRE A ETE MESURE AVANT D'ETRE PAYE** : `apt-get autoremove --dry-run` rend « 0 to remove » sur
@@ -22108,7 +22108,7 @@ la base dit vrai, c'est la negociation normale de paramiko.
 
 **LE COUT S'ENONCE AVANT LE GESTE, ET LA PRODUCTION EST NOMMEE.** Le bouton n'envoie rien : il ouvre un
 panneau de decision rendu par le SERVEUR — « 3 machine(s), 4 plateforme(s), 3 session(s) SSH — une par
-machine, pas une par plateforme », puis « Machines de PRODUCTION concernees : srv-zabbix. » Nommer
+machine, pas une par plateforme », puis « Machines de PRODUCTION concernees : srv-prod. » Nommer
 plutot que compter est le point : « 3 machines » ne previent personne. **Le corps de la requete est
 vide** : la portee vient du serveur, jamais d'une liste lue dans le tableau.
 
@@ -22167,7 +22167,7 @@ reconception ne repond pas a la vraie question : **le releve joint la PRODUCTION
 
 **CE QU'UN CLIC ENVOIE, COMPTE SANS CLIQUER.** `scanAllAgents` (`main.js:88`) itere
 `#deploy-table-body tr[data-machine-id]` et boucle sur les quatre plateformes. La page charge toutes les
-machines non archivees — `srv-zabbix` (id 1, PROD) comprise. Parc actuel : 3 machines, donc
+machines non archivees — `srv-prod` (id 1, PROD) comprise. Parc actuel : 3 machines, donc
 **3 x 4 = 12 sessions SSH dans la meme boucle synchrone**, sans etalement ni plafond ni file. La mesure a
 ete faite par LECTURE du code et OBSERVATION DU RESEAU : `requetes_envoyees: []`, prouve, le bouton n'a
 pas ete touche.
@@ -22176,7 +22176,7 @@ pas ete touche.
 `Test-Server`, onglet actif :
 
     lignes reellement visibles      : 1   (Test-Server-Debian)
-    lignes visees par scanAllAgents : 3   (OpenCVE-Test-OnPrem, srv-zabbix, Test-Server-Debian)
+    lignes visees par scanAllAgents : 3   (srv-test-3, srv-prod, Test-Server-Debian)
 
 `filterDeployTable` masque par `row.style.display`, que le selecteur du releve ne regarde pas — alors que
 celui de « Tout cocher » le regarde (`tr:not([style*="display: none"])`). Meme tableau, meme barre
@@ -22221,7 +22221,7 @@ ralentit pas, il se bloque. Ce point etait liste « a mesurer » depuis le debut
 **CE QUI ATTEND L'EXPLOITANT.** La decision n'est pas « comment porter » mais « faut-il un releve de
 parc » : les trois options etudiees — ne pas porter, tache de fond, sequentiel borne — **joignent toutes
 la production**, puisque le parc est « toutes les machines non archivees ». Reconcevoir change la charge,
-pas la cible. Sous la regle en vigueur — `srv-zabbix` n'est jamais jointe, meme en lecture — seule la
+pas la cible. Sous la regle en vigueur — `srv-prod` n'est jamais jointe, meme en lecture — seule la
 premiere tient, et la detection PAR LIGNE de V6 la couvre deja. **Rien n'a ete porte sans arbitrage.**
 
 **Reference du LOT** : inchangee. V8 n'ajoute aucune suite — il n'y a rien a caracteriser
@@ -22299,7 +22299,7 @@ avec « Deployer », « Reconfigurer » et « Desinstaller ».
 **Cause racine.** `toast()` s'effacé au bout de 4 s (`head.php:172`) alors qu'une session SSH en demande
 9 : le message a TOUJOURS disparu au moment ou l'effet devient mesurable. Et la selection par cases a
 cocher, partagee entre quatre actions dont trois modifient la machine, met « Tout cocher » — donc
-`srv-zabbix`, en PRODUCTION — a un clic des gestes les plus lourds du module.
+`srv-prod`, en PRODUCTION — a un clic des gestes les plus lourds du module.
 
 **Fix.** Le parc est rendu cote serveur avec ses agents releves, et **chaque ligne porte SON bouton de
 detection** : il n'y a AUCUNE case a cocher, donc une action de masse est structurellement impossible —
@@ -23668,7 +23668,7 @@ jour disponibles côté **image** et côté **git**, avec le changelog.
 - Menu (opérationnel, admin) + tooltips, whitelist `api_proxy.php` (`/docker/`),
   i18n fr+en.
 
-### Vérifié (live, vrai serveur srv-zabbix)
+### Vérifié (live, vrai serveur srv-prod)
 **19 conteneurs réels détectés**, digests résolus, **6 mises à jour d'image
 réelles** signalées (ex glances, homepage), projets compose identifiés, détection
 git correcte (0 stack git ici). Module registre testé contre Docker Hub (token +
@@ -23772,7 +23772,7 @@ Onzième feature de la roadmap.
 
 ### Vérifié
 UI Puppeteer + API : `srv` → 1 serveur, `super` → 1 utilisateur, rendu en cartes
-(srv-zabbix présent), 0 erreur JS.
+(srv-prod présent), 0 erreur JS.
 
 ---
 
@@ -24020,7 +24020,7 @@ sur tout un groupe d'un coup, plutôt que machine par machine.
 - i18n fr+en (`groups.*` + `js.groups.*` + `nav.groups`).
 
 ### Vérifié (Puppeteer live)
-Groupe dynamique `environment=PROD` créé → 1 membre résolu (srv-zabbix) →
+Groupe dynamique `environment=PROD` créé → 1 membre résolu (srv-prod) →
 « Voir membres » OK → « Scan dérive » → tâche `drift_scan` créée dans le centre
 de tâches. 0 erreur JS.
 
@@ -24163,7 +24163,7 @@ des données déjà en base — **aucun nouvel appel SSH** (rapide, sans impact 
 
 ### Vérifié
 Migration appliquée, backend redémarre clean, page 200 + 0 erreur PHP/JS, scan_all
-fonctionnel (srv-zabbix : sudo OK, sshd non audité, fail2ban absent → dérive détectée).
+fonctionnel (srv-prod : sudo OK, sshd non audité, fail2ban absent → dérive détectée).
 
 ---
 
