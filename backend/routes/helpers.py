@@ -60,9 +60,14 @@ def _validate_api_key_from_db(raw_key: str, route_path: str):
             if (cur.fetchone() or {}).get('cnt', 0) == 0:
                 return None, None  # table vide = fallback autorise
             key_hash = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+            # Audit 2026-11-24, FRT-9 : `key_hash` n'est pas UNIQUE. Sans ORDER BY,
+            # deux lignes de meme hachage (une revoquee, une reinseree) rendaient
+            # un verdict laisse au plan d'execution. La REVOCATION l'emporte :
+            # une valeur de cle revoquee une fois est morte, quelle que soit la
+            # ligne qui la porte.
             cur.execute(
                 "SELECT id, name, scope_json, revoked_at, created_by, auto_generated FROM api_keys "
-                "WHERE key_hash = %s LIMIT 1",
+                "WHERE key_hash = %s ORDER BY (revoked_at IS NULL) ASC, id DESC LIMIT 1",
                 (key_hash,)
             )
             row = cur.fetchone()
