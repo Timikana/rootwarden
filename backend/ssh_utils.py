@@ -300,6 +300,19 @@ def politique_cle_hote():
     return PolitiqueTofu()
 
 
+def _ferme_client(client):
+    """Ferme un client paramiko avant de relever : aucun appelant ne le recevra.
+
+    BUG-PY-20 (audit 2026-11-24) : sur un refus (cle d'hote changee, machine
+    injoignable, authentification), `connect_ssh` relevait sans fermer — le
+    transport et son thread restaient ouverts jusqu'au ramasse-miettes.
+    """
+    try:
+        client.close()
+    except Exception:
+        pass
+
+
 def connect_ssh(host: str, username: str, password: str, port: int = 22,
                 logger=None, force_password: bool = False,
                 service_account: bool = False) -> paramiko.SSHClient:
@@ -360,7 +373,9 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
         except (CleHoteChangee, MachineInjoignable):
             # Un refus de cle d'hote, ou une machine injoignable, n'est pas un
             # echec d'authentification : les tentatives suivantes verraient la
-            # meme cle, ou le meme port ferme. On s'arrete ICI.
+            # meme cle, ou le meme port ferme. On s'arrete ICI — en fermant le
+            # client (BUG-PY-20 : son transport restait ouvert).
+            _ferme_client(client)
             raise
         except paramiko.AuthenticationException:
             _logger.debug("SSH service account auth echouee pour %s:%d - fallback", host, port)
@@ -392,6 +407,7 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
                 _logger.info("SSH keypair auth OK → %s:%d (user=%s)", host, port, username)
                 return client
         except (CleHoteChangee, MachineInjoignable):
+            _ferme_client(client)
             raise
         except paramiko.AuthenticationException:
             _logger.debug("SSH keypair auth echouee pour %s:%d - fallback password", host, port)
@@ -413,6 +429,7 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
 
     # Tentative 2 : password (fallback ou force)
     if not password:
+        _ferme_client(client)
         raise paramiko.AuthenticationException(
             f"Pas de password et keypair non deployee pour {host}:{port}"
         )
@@ -426,9 +443,11 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
         return client
     except paramiko.AuthenticationException:
         _logger.error("Erreur d'authentification à %s:%d pour %s", host, port, username)
+        _ferme_client(client)
         raise
     except Exception as e:
         _logger.error("Erreur connexion SSH à %s:%d : %s", host, port, e)
+        _ferme_client(client)
         raise
 
 def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
