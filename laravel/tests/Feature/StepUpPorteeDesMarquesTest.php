@@ -44,9 +44,14 @@ class StepUpPorteeDesMarquesTest extends TestCase
         return app(StepUp::class);
     }
 
-    private function poseMarque(int $idCompte, string $action): void
+    /**
+     * Pose une marque pour la session COURANTE. Depuis l'audit du 2026-11-24
+     * (AUTH-3), la cle porte le porteur de la session, range dans celle-ci.
+     */
+    private function poseMarque(int $idCompte, string $action, string $porteur = 'p-banc'): void
     {
-        Cache::put('step_up:marque:' . $idCompte . ':' . $action, true, 900);
+        session()->put('step_up_porteur', $porteur);
+        Cache::put('step_up:marque:' . $idCompte . ':' . $porteur . ':' . $action, true, 900);
     }
 
     public function test_TEMOIN_la_cle_posee_est_bien_celle_que_valide_LIT(): void

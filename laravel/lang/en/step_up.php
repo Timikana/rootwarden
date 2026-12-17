@@ -8,7 +8,7 @@ return [
     'valide'               => 'Re-authentication accepted.',
     'code_invalide'        => 'Invalid six-digit code.',
     'code_deja_utilise'    => 'That code has already been used. Wait for the next one.',
-    'trop_de_tentatives'   => 'Too many attempts. Wait one minute.',
+    'trop_de_tentatives'   => 'Too many attempts. Wait a few minutes.',
     'action_inconnue'      => 'This action does not require re-authentication.',
     'sans_second_facteur'  => 'No second factor is configured on this account.',
     'revoque'              => 'Privileges released.',

@@ -69,11 +69,13 @@ return [
      */
     'step_up_ttl' => 900,
     /*
-     * Tentatives de re-authentification tolerees par minute et PAR COMPTE. Le
-     * legacy en tolere cinq par SESSION et ne remet pas le compteur a zero sur
-     * succes : cinq step-up legitimes en une minute rendent 429.
+     * Tentatives de re-authentification tolerees sur DIX MINUTES et PAR COMPTE,
+     * remises a zero sur succes. Le legacy en tolere cinq par SESSION et ne remet
+     * pas le compteur a zero : cinq step-up legitimes en une minute rendent 429.
+     * Audit du 2026-11-24, AUTH-3 : la fenetre etait d'une minute, soit 7 200
+     * essais par jour et par compte.
      */
-    'step_up_tentatives' => (int) env('STEP_UP_TENTATIVES', 5),
+    'step_up_tentatives' => (int) env('STEP_UP_TENTATIVES', 10),
 
     /*
      * Drapeaux de fonctionnalite, releves du legacy (feature_enabled()).
