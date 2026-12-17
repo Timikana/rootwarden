@@ -320,13 +320,29 @@ def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> d
             "Composition de la liste blanche refusee : caractere inattendu")
 
     import base64
+    # La section posee en tete quand `[DEFAULT]` manque. Calculee HORS de la
+    # f-string : le saut de ligne y etait ecrit double-echappe, il valait donc
+    # une barre oblique inverse suivie d'un `n`, et `jail.local` recevait
+    # `[DEFAULT]`, `ignoreip` et la fin de ligne sur UNE SEULE ligne — une
+    # section que fail2ban ne reconnait pas.
+    entete_b64 = base64.b64encode(('[DEFAULT]\n' + new_line + '\n').encode()).decode()
     # Supprimer l'ancienne ligne ignoreip et ajouter la nouvelle dans [DEFAULT]
     cmds = [
         "sed -i '/^ignoreip/d' /etc/fail2ban/jail.local 2>/dev/null; touch /etc/fail2ban/jail.local",
         # Ajouter apres [DEFAULT] ou en debut de fichier
         f"grep -q '\\[DEFAULT\\]' /etc/fail2ban/jail.local && "
         f"sed -i '/\\[DEFAULT\\]/a\\{new_line}' /etc/fail2ban/jail.local || "
-        f"printf '%s\\n' '{base64.b64encode(('[DEFAULT]\\n' + new_line + '\\n').encode()).decode()}' | base64 -d | cat - /etc/fail2ban/jail.local > /tmp/f2b_tmp && mv /tmp/f2b_tmp /etc/fail2ban/jail.local",
+        # Fichier temporaire par `mktemp` DANS /etc/fail2ban (SEC-PY-10, audit
+        # 2026-11-24) : `/tmp/f2b_tmp`, chemin fixe dans un dossier ouvert a
+        # tous, pouvait etre pre-cree par un compte local, qui le modifiait
+        # entre l'ecriture et le `mv` — et devenait proprietaire de
+        # `jail.local`, dont les actions s'executent en root. Cree par root
+        # dans un dossier de root : 0644 root:root apres `chmod`, comme avant.
+        # Accolades : sans elles, `A && B || C && D` lance D meme quand A && B
+        # a reussi (le `mv` de l'ancienne forme tournait apres un `sed` reussi).
+        f"{{ t=$(mktemp /etc/fail2ban/.jail.local.XXXXXX) && "
+        f"printf '%s\\n' '{entete_b64}' | base64 -d | cat - /etc/fail2ban/jail.local > \"$t\" && "
+        f"chmod 644 \"$t\" && mv -f \"$t\" /etc/fail2ban/jail.local ; }}",
     ]
     for cmd in cmds:
         execute_as_root(client, cmd, root_password, timeout=10)
