@@ -109,13 +109,23 @@ class ConnexionController extends Controller
             return back()->withErrors(['username' => __('auth.erreur_identifiants')])->onlyInput('username');
         }
 
-        // EN PRODUCTION, UN COMPTE DE BANC N'ENTRE PAS (C-1). Ses deux facteurs
-        // sont publies : s'il existe ici, n'importe qui l'ouvre. Le refus porte
-        // le MEME message qu'un mauvais mot de passe — sinon il revelerait que le
-        // compte existe. Les suites E2E du banc de dev (hors production) l'utilisent.
-        if ($compte && app()->isProduction()
+        /*
+         * UN COMPTE DE BANC N'ENTRE PAS (C-1). Ses deux facteurs sont publies :
+         * s'il existe ici, n'importe qui l'ouvre. Le refus porte le MEME message
+         * (et le meme cout) qu'un mauvais mot de passe — sinon il revelerait que
+         * le compte existe.
+         *
+         * ⚠ FERME PAR DEFAUT, QUEL QUE SOIT `APP_ENV` — audit du 2026-11-24,
+         * INF-1. Le refus ne valait qu'en `production` : une installation
+         * laissee en `APP_ENV=local` (la valeur de `.env.example`) ouvrait ces
+         * comptes. Seul le banc E2E les ouvre, en le DECLARANT
+         * (`RW_COMPTES_DE_BANC=1`) — et jamais en production, drapeau ou non.
+         */
+        $bancOuvert = (bool) config('rootwarden.comptes_de_banc', false) && ! app()->isProduction();
+        if ($compte && ! $bancOuvert
             && str_starts_with((string) $compte->name, self::PREFIXE_COMPTES_DE_TEST)) {
-            Log::warning('connexion refusee : compte de banc en production', ['compte' => $compte->name]);
+            password_verify($donnees['password'], self::HACHE_LEURRE);
+            Log::warning('connexion refusee : compte de banc hors banc declare', ['compte' => $compte->name]);
             $this->journalise($requete, $donnees['username'], false);
 
             return back()->withErrors(['username' => __('auth.erreur_identifiants')])->onlyInput('username');

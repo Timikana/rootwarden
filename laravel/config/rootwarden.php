@@ -73,6 +73,14 @@ return [
      * par action. Identique au legacy.
      */
     'step_up_ttl' => 900,
+
+    /*
+     * Les comptes `rw-test-*` (leurs deux facteurs sont publies dans le depot)
+     * ne se connectent que si ce drapeau vaut 1, et jamais en production.
+     * Audit du 2026-11-24, INF-1 : le refus dependait du seul `APP_ENV`.
+     * Ferme par defaut ; le banc E2E le pose.
+     */
+    'comptes_de_banc' => (bool) env('RW_COMPTES_DE_BANC', false),
     /*
      * Tentatives de re-authentification tolerees sur DIX MINUTES et PAR COMPTE,
      * remises a zero sur succes. Le legacy en tolere cinq par SESSION et ne remet
