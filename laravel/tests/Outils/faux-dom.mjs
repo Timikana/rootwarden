@@ -225,10 +225,21 @@ class Noeud {
     removeEventListener(type, f) {
         this._ecouteurs[type] = (this._ecouteurs[type] || []).filter((x) => x !== f);
     }
+    /* Les evenements REMONTENT (sauf focus, blur, toggle) : la delegation
+     * d'un ecouteur pose sur un <tbody> en depend. */
     dispatchEvent(ev) {
         ev.target = ev.target || this;
-        ev.currentTarget = this;
-        (this._ecouteurs[ev.type] || []).slice().forEach((f) => f.call(this, ev));
+        const remonte = ! ['focus', 'blur', 'toggle', 'DOMContentLoaded'].includes(ev.type);
+        let n = this;
+        while (n) {
+            ev.currentTarget = n;
+            (n._ecouteurs[ev.type] || []).slice().forEach((f) => f.call(n, ev));
+            if (! remonte || ev._arrete) { break; }
+            if (! n.parentNode && n === this.ownerDocument.documentElement) {
+                (this.ownerDocument._ecouteurs[ev.type] || []).slice().forEach((f) => f(ev));
+            }
+            n = n.parentNode;
+        }
         return ! ev.defaultPrevented;
     }
     /* Un clic sur un bouton DESACTIVE ne fait rien, comme dans un navigateur. */
@@ -253,7 +264,7 @@ function evenement(type, extra) {
         type,
         defaultPrevented: false,
         preventDefault() { this.defaultPrevented = true; },
-        stopPropagation() {},
+        stopPropagation() { this._arrete = true; },
     }, extra || {});
 }
 

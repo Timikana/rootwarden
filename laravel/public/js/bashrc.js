@@ -225,9 +225,17 @@
         return tr;
     }
 
+    /*
+     * JS-10 (audit 2026-11-24) : les lectures de comptes sont NUMEROTEES. Cocher
+     * A puis B laissait sinon la reponse la plus lente remplir le tableau — les
+     * comptes de A sous la machine B, avec leurs boutons de restauration.
+     */
+    var lectureComptes = 0;
+
     function chargeComptes() {
         var mid = machineUnique();
         var choisies = cases.filter(function (c) { return c.checked; }).length;
+        var mien = ++lectureComptes;
         if (choisies === 0) { videComptes(textes.choisir || ''); return; }
         if (mid === null) { videComptes(textes.plusieurs_cochees || ''); return; }
 
@@ -236,6 +244,7 @@
         panneauApercu.hidden = true;
 
         lit('/bashrc/users?machine_id=' + mid).then(function (d) {
+            if (mien !== lectureComptes) { return; }
             if (! d || ! Array.isArray(d.users)) { videComptes(textes.echec || ''); return; }
             if (d.users.length === 0) { videComptes(textes.aucun || ''); return; }
             corpsComptes.innerHTML = '';
@@ -408,19 +417,27 @@
         // bouton cesse d'etre une porte vers un echec.
         bouton.disabled = true;
         annonce(etatEcriture, (textes.restore_lecture || '').replace(':compte', nom), false);
+        /*
+         * JS-5 (audit 2026-11-24) : UN JETON D'ARRET, PAS `null`. `lit()` rend
+         * `null` sur TOUT echec — donc aussi quand `/bashrc/restore` echoue. Le
+         * maillon suivant prenait ce `null` pour « deja traite au-dessus » et
+         * sortait : l'ecran restait sur « restauration en cours », bouton
+         * desactive, et la branche d'echec n'etait jamais atteinte.
+         */
+        var ARRET = {};
         lit('/bashrc/backups?machine_id=' + mid + '&user=' + encodeURIComponent(nom))
         .then(function (liste) {
             if (! liste || ! Array.isArray(liste.backups)) {
                 bouton.disabled = false;
                 annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', nom), true);
 
-                return null;
+                return ARRET;
             }
             if (liste.backups.length === 0) {
                 bouton.disabled = false;
                 annonce(etatEcriture, (textes.restore_aucune || '').replace(':compte', nom), true);
 
-                return null;
+                return ARRET;
             }
 
             var recente = liste.backups[0];
@@ -430,7 +447,7 @@
                 .replace(':date', horodate(recente.mtime))
                 .replace(':taille', String(recente.size || 0))
                 .replace(':nombre', String(liste.backups.length));
-            if (! window.confirm(question)) { bouton.disabled = false; return null; }
+            if (! window.confirm(question)) { bouton.disabled = false; return ARRET; }
 
             annonce(etatEcriture, (textes.restore_en_cours || '').replace(':compte', nom), false);
 
@@ -441,7 +458,7 @@
             });
         })
         .then(function (d) {
-            if (d === null) { return; }   // deja traite au-dessus
+            if (d === ARRET) { return; }   // deja traite au-dessus
             bouton.disabled = false;
             if (! d) {
                 annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', nom), true);

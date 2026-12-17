@@ -414,6 +414,55 @@ scenario('JS-4', 'apres un succes, rouvrir le panneau rend le bouton de confirma
     verifie('le bouton de confirmation est actif a la reouverture', ! p.rw('ssh-confirmer').disabled);
 });
 
+/* ═══ JS-5 et JS-10 — bashrc.js ═══════════════════════════════════════════ */
+
+function pageBashrc() {
+    return page(`
+        ${ilot('bashrc-textes', libellesDe('bashrc.js'))}
+        <p data-rw="bashrc-compteur"></p>
+        <input type="checkbox" data-rw="bashrc-cible-1" value="1">
+        <input type="checkbox" data-rw="bashrc-cible-2" value="2">
+        <p data-rw="bashrc-comptes-etat"></p>
+        <div data-rw="bashrc-comptes" hidden><table><tbody data-rw="bashrc-comptes-corps"></tbody></table></div>
+        <button data-rw="bashrc-apercu">apercu</button>
+        <div data-rw="bashrc-apercu-panneau" hidden><pre data-rw="bashrc-apercu-contenu"></pre></div>
+        <button data-rw="bashrc-deployer">deployer</button>
+        <p data-rw="bashrc-ecriture-etat"></p>`, 'bashrc.js');
+}
+
+const compte = (nom) => ({ name: nom, uid: 1000, home: '/home/' + nom, exists: true, size: 10 });
+
+scenario('JS-5', 'une restauration qui echoue le dit et rend le bouton', async () => {
+    const p = pageBashrc();
+    p.rw('bashrc-cible-1').click();
+    p.dernier('/bashrc/users').repond(reponse(200, { success: true, users: [compte('alice')] }));
+    await laisse();
+    const bouton = p.rw('bashrc-restaurer-alice');
+    verifie('temoin : le compte est rendu avec son bouton', !! bouton);
+    if (! bouton) { return; }
+    bouton.click();
+    p.dernier('/bashrc/backups').repond(reponse(200, { success: true,
+        backups: [{ name: 'bashrc.1', mtime: 1700000000, size: 12 }] }));
+    await laisse();
+    p.dernier('/bashrc/restore').repond(reponse(500, { success: false, message: 'refus' }));
+    await laisse();
+    verifie('le bouton de restauration est rendu', ! bouton.disabled);
+    verifie('l\'echec est annonce', p.rw('bashrc-ecriture-etat').textContent === 'restore_echec',
+        JSON.stringify(p.rw('bashrc-ecriture-etat').textContent));
+});
+
+scenario('JS-10', 'bashrc : la liste des comptes de A ne s\'affiche pas sous B', async () => {
+    const p = pageBashrc();
+    p.rw('bashrc-cible-1').click();
+    p.rw('bashrc-cible-1').click();
+    p.rw('bashrc-cible-2').click();
+    p.dernier('machine_id=2').repond(reponse(200, { success: true, users: [compte('bob')] }));
+    await laisse();
+    p.dernier('machine_id=1').repond(reponse(200, { success: true, users: [compte('alice')] }));
+    await laisse();
+    verifie('le tableau porte les comptes de B', !! p.rw('bashrc-restaurer-bob') && ! p.rw('bashrc-restaurer-alice'));
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
 
 const parConstat = new Map();
