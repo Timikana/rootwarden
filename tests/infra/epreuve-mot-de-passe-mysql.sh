@@ -7,7 +7,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/commun.sh"
 # ── 1. Garde STATIQUE sur tous les scripts suivis ────────────────────────────
 # Les trois formes qui exposaient le secret : `-p"$X"`, `-p'$X'` (argv de
 # l'hote) et `MYSQL_PWD='${X}'` dans une chaine expansee par l'hote.
-if git -C "$RACINE" grep -nE -- "-p\"\\\$|-p'\\\$|MYSQL_PWD='\\\$\\{" -- '*.sh' > "$T/motifs"; then
+# tests/infra/ est exclu : il CITE ces formes pour les reconnaitre.
+if git -C "$RACINE" grep -nE -- "-p\"\\\$|-p'\\\$|MYSQL_PWD='\\\$\\{" -- '*.sh' ':!tests/infra/' > "$T/motifs"; then
     echoue "un script passe encore le mot de passe MySQL par l'hote :"
     sed 's/^/          /' "$T/motifs"
 else
