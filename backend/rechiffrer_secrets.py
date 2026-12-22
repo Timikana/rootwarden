@@ -50,7 +50,12 @@ def rechiffre_table(conn, enc, table, pk, colonnes, appliquer):
             bilan['lues'] += 1
             try:
                 nouveau = enc.rechiffre(valeur)
-            except ValueError:
+            except ValueError as e:
+                # La CLE est en cause (CleNonConforme), pas la valeur : tout s'arrete.
+                # Reconnue par son nom : conftest remplace `encryption`.
+                if type(e).__name__ == 'CleNonConforme':
+                    raise
+
                 bilan['illisibles'].append((ligne[pk], col))
                 continue
             if nouveau is None:
@@ -80,6 +85,9 @@ def main(argv=None):
     from encryption import Encryption
 
     enc = Encryption()
+    if getattr(enc, 'refus_ecriture', None):
+        _log.error("%s", enc.refus_ecriture)
+        return 3
     if not Config.OLD_SECRET_KEY:
         _log.info("OLD_SECRET_KEY vide : seuls les formats herites sans MAC seront convertis")
     conn = mysql.connector.connect(**Config.DB_CONFIG)

@@ -80,8 +80,11 @@ def test_rotation_relit_le_cbc_herite_de_l_ancienne_cle(cles):
 
 
 def test_rotation_depuis_une_ancienne_cle_non_hexadecimale(cles):
-    """Retrocompatibilite : une ancienne cle brute (non hex) reste lue en UTF-8."""
-    blob = cles(ANCIENNE_BRUTE).encrypt_password('secret')
+    """Retrocompatibilite : une ancienne cle brute (non hex) reste lue en UTF-8.
+    Le blob est ecrit comme AVANT le refus d'ecriture (cle non conforme)."""
+    avant = cles(ANCIENNE_BRUTE)
+    avant.refus_ecriture = None
+    blob = avant.encrypt_password('secret')
     assert cles(NOUVELLE, ANCIENNE_BRUTE).decrypt_password(blob) == 'secret'
 
 
@@ -210,3 +213,69 @@ def test_un_sodium_rate_ne_retombe_pas_sur_l_aes_cbc(cles):
     assert e.decrypt_cbc_herite(s) == 'texte-sans-integrite', 'temoin : le CBC est valide'
     with pytest.raises(ValueError):
         e.decrypt_password(forge)
+
+
+# ── Alignement portail : ecriture refusee sous une cle non conforme ──────────
+
+@pytest.mark.parametrize('cle', [ANCIENNE_BRUTE, 'ab' * 16, 'g1' * 32, 'A' * 65])
+def test_une_cle_non_conforme_refuse_l_ecriture(cles, cle):
+    e = cles(cle)
+    with pytest.raises(enc_mod.CleNonConforme, match='64 caracteres hexadecimaux'):
+        e.encrypt_password('secret')
+    with pytest.raises(enc_mod.CleNonConforme):
+        e.encrypt_password('secret', use_sodium=False)
+
+
+def test_TEMOIN_une_cle_de_64_hexadecimaux_ecrit(cles):
+    e = cles(NOUVELLE)
+    assert e.refus_ecriture is None
+    assert e.decrypt_password(e.encrypt_password('secret')) == 'secret'
+
+
+def test_une_cle_non_conforme_lit_encore_les_secrets_existants(cles):
+    """Lecture toleree : un blob ecrit sous la cle reste lisible, rien n'est coupe."""
+    avant = cles(ANCIENNE_BRUTE)
+    avant.refus_ecriture = None
+    blob = avant.encrypt_password('ancien')
+    apres = cles(ANCIENNE_BRUTE)
+    assert apres.refus_ecriture and apres.decrypt_password(blob) == 'ancien'
+
+
+def test_le_rechiffrement_s_arrete_sur_une_cle_non_conforme(cles):
+    import importlib.util as iu
+    spec = iu.spec_from_file_location('rechiffrer_reel', _CHEMIN.parent / 'rechiffrer_secrets.py')
+    rs = iu.module_from_spec(spec)
+    spec.loader.exec_module(rs)
+    e = cles(ANCIENNE_BRUTE)
+    blob = 'aes:' + _cbc(ANCIENNE_BRUTE.encode()[:32], _pkcs7(b'herite'))
+
+    class _Cur:
+        def execute(self, *a):
+            pass
+
+        def fetchall(self):
+            return [{'id': 1, 'password': blob}]
+
+    class _Conn:
+        def cursor(self, **k):
+            return _Cur()
+    with pytest.raises(enc_mod.CleNonConforme):
+        rs.rechiffre_table(_Conn(), e, 'machines', 'id', ('password',), appliquer=False)
+
+
+# ── E04 / E07 : les echecs restent des ValueError, jamais un repli ──────────
+
+def test_E04_le_cbc_herite_d_une_autre_cle_leve(cles):
+    e = cles(NOUVELLE)
+    with pytest.raises(ValueError):
+        e.decrypt_php_compatible('aes:' + _cbc(os.urandom(32), _pkcs7(b'autre cle')))
+    assert e.decrypt_php_compatible('aes:' + _cbc(bytes.fromhex(NOUVELLE), _pkcs7(b'ok'))) == 'ok'
+
+
+def test_E07_un_cbc_valide_sous_prefixe_sodium_est_refuse(cles):
+    """Un CBC VALIDE presente comme `sodium:` : sans MAC, il ne doit pas s'ouvrir."""
+    e = cles(NOUVELLE)
+    cbc = _cbc(bytes.fromhex(NOUVELLE), _pkcs7(b'sans-integrite'))
+    assert e.decrypt_cbc_herite(cbc) == 'sans-integrite', 'temoin : le CBC est valide'
+    with pytest.raises(ValueError):
+        e.decrypt_password('sodium:' + cbc)

@@ -43,6 +43,29 @@ _log = logging.getLogger(__name__)
 _HEX = frozenset('0123456789abcdefABCDEF')
 # Une seule alerte par processus quand l'ancienne cle sert encore.
 _ANCIENNE_CLE_SIGNALEE = []
+_CLE_NON_CONFORME_SIGNALEE = []
+
+
+class CleNonConforme(ValueError):
+    """SECRET_KEY interdit l'ECRITURE : pas exactement 64 caracteres hexadecimaux."""
+
+
+def refus_ecriture_cle(key):
+    """Raison de refuser un CHIFFREMENT sous `key`, ou None si elle convient.
+
+    Audit n°2, L3-02, alignement avec le portail : une cle qui n'est pas
+    EXACTEMENT 64 caracteres hexadecimaux (32 octets) est lue differemment des
+    deux cotes (le portail la decode par `hex2bin`). Le portail refuse d'ecrire
+    sous une telle cle ; le backend aussi. La LECTURE reste toleree (toutes les
+    interpretations sont essayees) et signalee, pour ne couper l'acces a aucun
+    secret deja ecrit : la sortie est une rotation (OLD_SECRET_KEY + nouvelle
+    cle conforme + rechiffrer_secrets.py).
+    """
+    if isinstance(key, str) and len(key) == 64 and all(c in _HEX for c in key):
+        return None
+    return ("SECRET_KEY n'est pas une chaine de 64 caracteres hexadecimaux : chiffrement "
+            "refuse (le portail la lit autrement). Generez-en une (openssl rand -hex 32) "
+            "et faites une rotation (OLD_SECRET_KEY = l'actuelle, puis rechiffrer_secrets.py).")
 
 
 def interpretations_de_cle(key):
@@ -107,6 +130,12 @@ class Encryption:
         # HKDF derivation - separe les usages (passwords vs TOTP)
         self.secret_key = self._derive_key(self.secret_key_raw, b'rootwarden-aes')
         self.old_secret_key = getattr(Config, 'OLD_SECRET_KEY', '') or ''
+        # Ecriture refusee (lecture toleree) pour une cle non conforme : voir
+        # `refus_ecriture_cle`. Signale une fois par processus.
+        self.refus_ecriture = refus_ecriture_cle(Config.SECRET_KEY)
+        if self.refus_ecriture and not _CLE_NON_CONFORME_SIGNALEE:
+            _CLE_NON_CONFORME_SIGNALEE.append(True)
+            _log.warning("%s Lecture des secrets existants toleree.", self.refus_ecriture)
 
         # (cle, est_ancienne) dans l'ordre d'essai : principale derivee, principale
         # brute (blobs anterieurs au HKDF), puis CHAQUE lecture de l'ancienne cle,
@@ -190,9 +219,15 @@ class Encryption:
 
         Returns:
             str: ``sodium:<b64>`` ou ``gcm:<b64>`` ; "" pour une entrée vide.
+
+        Raises:
+            CleNonConforme: SECRET_KEY n'est pas 64 caracteres hexadecimaux
+                            (voir `refus_ecriture_cle`) ; rien n'est ecrit.
         """
         if not password:
             return ""
+        if self.refus_ecriture:
+            raise CleNonConforme(self.refus_ecriture)
 
         if use_sodium and self.is_sodium_available:
             try:
