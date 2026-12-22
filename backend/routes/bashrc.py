@@ -52,6 +52,7 @@ from routes.helpers import (
     erreur_interne,
 )
 from ssh_utils import ssh_session, validate_machine_id, execute_as_root
+from identite_distante import en_tant_que
 
 bp = Blueprint('bashrc', __name__)
 
@@ -169,9 +170,26 @@ def _audit_log(user_id: int, action: str, details: str):
 
 # ── Helpers SSH ──────────────────────────────────────────────────────────────
 
+def _dans_le_home(client, root_password: str, uname: str, cmd: str, timeout: int = 30):
+    """Execute `cmd` SOUS L'IDENTITE de `uname` (audit 2026-11-24, SEC-PY-1).
+
+    Le HOME appartient au compte : il y pose ce qu'il veut, y compris un lien.
+    En root, `printf ... > ~/.bashrc` suivait `~/.bashrc -> /etc/ld.so.preload`,
+    `chown` donnait la cible au compte, et la restauration (`cp -a` d'une
+    « sauvegarde » qui etait un lien vers `/etc/shadow`, puis `chmod 644`) la
+    rendait lisible. Avec les droits du compte, un lien ne mene qu'ou il pouvait
+    deja ecrire : rien a verifier, donc pas de course entre controle et ecriture.
+    Les lectures aussi : en root, l'apercu affichait le contenu de la cible.
+    """
+    return _ssh_exec(client, en_tant_que(uname, cmd), root_password,
+                     as_root=True, timeout=timeout)
+
+
 def _ssh_exec(client, cmd: str, root_password: str = None, as_root: bool = False, timeout: int = 30):
     """Execute une commande SSH (en user ou root). Retourne (stdout, stderr, exit_code)."""
     if as_root:
+        # Ce qui touche le HOME d'un compte ne passe PAS par ici : voir
+        # `_dans_le_home`.
         out, err, code = execute_as_root(client, cmd, root_password, logger=logger, timeout=timeout)
         return out, err, code
     stdin, stdout, stderr = client.exec_command(cmd, timeout=timeout)
@@ -225,8 +243,8 @@ def _inspect_bashrc(client, root_password: str, home: str, user: str):
         f"  echo \"EXISTS|$sz|$mt|$sha|$cust\"; "
         f"else echo 'ABSENT|0|0|--------|0'; fi"
     )
-    out, _, code = _ssh_exec(client, cmd, root_password, as_root=True, timeout=10)
-    if code != 0:
+    out, _, code = _dans_le_home(client, root_password, user, cmd, timeout=10)
+    if code != 0 or not out.strip():
         return {'exists': False, 'size': 0, 'mtime': 0, 'sha8': '--------', 'has_custom': False}
     parts = out.strip().splitlines()[-1].split('|')
     if len(parts) != 5:
@@ -241,13 +259,17 @@ def _inspect_bashrc(client, root_password: str, home: str, user: str):
     }
 
 
-def _read_remote_bashrc(client, root_password: str, home: str) -> str:
-    """Lit le contenu du .bashrc distant (base64 pour eviter tout encoding issue)."""
+def _read_remote_bashrc(client, root_password: str, home: str, uname: str) -> str:
+    """Lit le contenu du .bashrc distant (base64 pour eviter tout encoding issue).
+
+    Lu sous l'identite du compte : en root, un `.bashrc` lie a `/etc/shadow`
+    faisait afficher `/etc/shadow` dans l'apercu.
+    """
     if not _safe_home(home):
         logger.warning("bashrc _read_remote_bashrc : home non conforme refuse : %r", home)
         return ""
     cmd = f"if [ -f '{home}/.bashrc' ]; then base64 -w0 '{home}/.bashrc'; fi"
-    out, _, code = _ssh_exec(client, cmd, root_password, as_root=True, timeout=15)
+    out, _, code = _dans_le_home(client, root_password, uname, cmd, timeout=15)
     if code != 0 or not out.strip():
         return ""
     try:
@@ -409,7 +431,7 @@ def preview():
                 if not u:
                     results.append({'user': uname, 'error': 'Utilisateur introuvable'})
                     continue
-                current = _read_remote_bashrc(client, root_pwd, u['home'])
+                current = _read_remote_bashrc(client, root_pwd, u['home'], uname)
                 effective = template
                 custom = ''
                 if mode == 'merge':
@@ -443,7 +465,7 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
         logger.warning("bashrc deploy : home non conforme refuse : %r", home)
         return {'user': uname, 'ok': False, 'error': 'home non conforme'}
     bashrc = f"{home}/.bashrc"
-    current = _read_remote_bashrc(client, root_pwd, home)
+    current = _read_remote_bashrc(client, root_pwd, home, uname)
     current_sha = hashlib.sha256(current.encode('utf-8')).hexdigest() if current else ''
 
     # Idempotence
@@ -468,23 +490,30 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
             'new_bytes': len(effective),
         }
 
+    # Tout ce qui suit s'execute SOUS L'IDENTITE du compte (SEC-PY-1, voir
+    # `_dans_le_home`) : les fichiers sont crees par lui, le `chown` n'a plus
+    # d'objet.
+
     # Backup (seulement si fichier existant)
     backup_name = f".bashrc.bak.{ts}"
     if current:
         bkp_cmd = f"cp -a '{bashrc}' '{home}/{backup_name}' && chmod 600 '{home}/{backup_name}'"
-        _, bkp_err, bkp_code = _ssh_exec(client, bkp_cmd, root_pwd, as_root=True, timeout=10)
+        _, bkp_err, bkp_code = _dans_le_home(client, root_pwd, uname, bkp_cmd, timeout=10)
         if bkp_code != 0:
             return {'user': uname, 'ok': False,
                             'error': f'Backup echoue : {bkp_err.strip()}'}
 
     # Deploiement via base64 (pattern securise)
+    # Fichier temporaire PUIS `mv` : remplacement atomique, qui aboutit meme si
+    # l'ancien `.bashrc` appartient a root (seul le dossier, au compte, change).
     b64 = base64.b64encode(effective.encode('utf-8')).decode('ascii')
     write_cmd = (
-        f"printf '%s' '{b64}' | base64 -d > '{bashrc}' && "
-        f"chmod 644 '{bashrc}' && "
-        f"chown {uname}:{uname} '{bashrc}'"
+        f"t=$(mktemp '{home}/.bashrc.rw.XXXXXX') && "
+        f"printf %s {b64} | base64 -d > \"$t\" && "
+        f"chmod 644 \"$t\" && "
+        f"mv -f \"$t\" '{bashrc}'"
     )
-    _, wr_err, wr_code = _ssh_exec(client, write_cmd, root_pwd, as_root=True, timeout=15)
+    _, wr_err, wr_code = _dans_le_home(client, root_pwd, uname, write_cmd, timeout=15)
     if wr_code != 0:
         return {'user': uname, 'ok': False,
                         'error': f'Ecriture echouee : {wr_err.strip()}'}
@@ -495,15 +524,14 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
             (f"# Migre depuis ancien .bashrc le {ts}\n{custom}\n").encode('utf-8')
         ).decode('ascii')
         local_cmd = (
-            f"printf '%s' '{local_b64}' | base64 -d >> '{home}/.bashrc.local' && "
-            f"chmod 644 '{home}/.bashrc.local' && "
-            f"chown {uname}:{uname} '{home}/.bashrc.local'"
+            f"printf %s {local_b64} | base64 -d >> '{home}/.bashrc.local' && "
+            f"chmod 644 '{home}/.bashrc.local'"
         )
-        _ssh_exec(client, local_cmd, root_pwd, as_root=True, timeout=10)
+        _dans_le_home(client, root_pwd, uname, local_cmd, timeout=10)
 
     # Validation syntaxique
-    _, syn_err, syn_code = _ssh_exec(client, f"bash -n '{bashrc}'",
-                                      root_pwd, as_root=True, timeout=10)
+    _, syn_err, syn_code = _dans_le_home(client, root_pwd, uname, f"bash -n '{bashrc}'",
+                                         timeout=10)
     syntax_ok = (syn_code == 0)
 
     return {
@@ -609,10 +637,10 @@ def restore():
                 return jsonify({'success': False, 'message': 'Utilisateur introuvable'}), 404
             home = u['home']
 
-            # Patch CMD-INJ-02 : shlex.quote sur home/backup_path/uname pour
+            # Patch CMD-INJ-02 : shlex.quote sur home/backup_path pour
             # eviter injection si /etc/passwd contient un home avec ' ou $().
+            # (uname est valide par regex et passe par `en_tant_que`.)
             home_q = shlex.quote(home)
-            uname_q = shlex.quote(uname)
             if not backup:
                 # Recherche du backup le plus recent
                 cmd = f"ls -1t {home_q}/.bashrc.bak.* 2>/dev/null | head -1"
@@ -629,13 +657,16 @@ def restore():
             backup_q = shlex.quote(backup_path)
             target_q = shlex.quote(f"{home}/.bashrc")
 
+            # SOUS L'IDENTITE du compte (SEC-PY-1) : la « sauvegarde » est un
+            # nom choisi DANS SON HOME. En root, une sauvegarde liee a
+            # `/etc/shadow` etait copiee comme lien par `cp -a`, puis
+            # `chmod 644` et `chown` suivaient ce lien.
             restore_cmd = (
                 f"[ -f {backup_q} ] && "
                 f"cp -a {backup_q} {target_q} && "
-                f"chmod 644 {target_q} && "
-                f"chown {uname_q}:{uname_q} {target_q}"
+                f"chmod 644 {target_q}"
             )
-            _, err_out, code = _ssh_exec(client, restore_cmd, root_pwd, as_root=True, timeout=15)
+            _, err_out, code = _dans_le_home(client, root_pwd, uname, restore_cmd, timeout=15)
             ok = (code == 0)
 
             _audit_log(user_id, 'restore',

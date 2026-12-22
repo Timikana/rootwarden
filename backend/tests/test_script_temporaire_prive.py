@@ -8,6 +8,10 @@ Ce n'est pas theorique : `configure_servers.py:928` et `:1100` posent des mots d
 passe par `printf '<base64 de compte:mot de passe>' | base64 -d | chpasswd`, qui
 passe par ce script.
 
+Depuis l'audit 2026-11-24 (SEC-PY-8), le CONTENU du script arrive sur l'entree
+standard de l'ecriture : il n'apparait plus dans `/proc/<pid>/cmdline`, que tout
+compte local peut lire. Les deux proprietes sont verifiees ensemble.
+
 Les tests appellent les VRAIES fonctions avec un faux client SSH qui enregistre
 la commande d'ecriture, puis fait echouer cette ecriture : aucune connexion.
 """
@@ -39,12 +43,13 @@ class _Flux:
     def __init__(self, rc=1, contenu=b''):
         self.channel = _Canal(rc)
         self._c = contenu
+        self.ecrit = ''
 
     def read(self):
         return self._c
 
-    def write(self, *_a):
-        pass
+    def write(self, d):
+        self.ecrit += d
 
     def flush(self):
         pass
@@ -55,10 +60,23 @@ class _ClientQuiEnregistre:
 
     def __init__(self):
         self.commandes = []
+        self.entrees = []
 
     def exec_command(self, cmd, **_k):
         self.commandes.append(cmd)
-        return _Flux(), _Flux(rc=1), _Flux(rc=1, contenu=b'refus simule')
+        entree = _Flux()
+        self.entrees.append(entree)
+        return entree, _Flux(rc=1), _Flux(rc=1, contenu=b'refus simule')
+
+
+def _verifie_ecriture(client, indice):
+    ecriture = client.commandes[indice]
+    assert ecriture.lstrip().startswith('(umask 077;'), \
+        f"le script est cree avec l'umask par defaut : {ecriture[:60]}"
+    assert 'cat >' in ecriture, ecriture
+    # SEC-PY-8 : le secret est sur l'entree standard, dans AUCUNE commande.
+    assert 'echo secret' in client.entrees[indice].ecrit
+    assert not any('secret' in c for c in client.commandes), client.commandes
 
 
 def test_su_exec_ecrit_le_script_sous_umask_077():
@@ -66,10 +84,7 @@ def test_su_exec_ecrit_le_script_sous_umask_077():
 
     ssh_utils._su_exec(client, "echo secret | chpasswd", "mdp-root")
 
-    ecriture = client.commandes[0]
-    assert 'base64 -d >' in ecriture, ecriture
-    assert ecriture.lstrip().startswith('(umask 077;'), \
-        f"le script est cree avec l'umask par defaut : {ecriture[:60]}"
+    _verifie_ecriture(client, 0)
 
 
 def test_le_flux_su_ecrit_le_script_sous_umask_077():
@@ -82,6 +97,6 @@ def test_le_flux_su_ecrit_le_script_sous_umask_077():
     except (StopIteration, Exception):
         pass
 
-    ecritures = [c for c in client.commandes if 'base64 -d >' in c]
+    ecritures = [i for i, c in enumerate(client.commandes) if 'cat >' in c]
     assert ecritures, f"aucune ecriture de script observee : {client.commandes}"
-    assert ecritures[0].lstrip().startswith('(umask 077;'), ecritures[0][:60]
+    _verifie_ecriture(client, ecritures[0])

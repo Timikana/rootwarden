@@ -974,9 +974,15 @@ def zabbix_deploy():
                     f"rm -f /etc/zabbix/zabbix_agent2.d/plugins.d/postgresql.conf "
                     f"/etc/zabbix/zabbix_agent2.d/plugins.d/mssql.conf "
                     f"/etc/zabbix/zabbix_agent2.d/plugins.d/mongodb.conf 2>/dev/null || true && "
-                    f"wget --no-verbose {repo_url} -O /tmp/zabbix-release_latest.deb && "
+                    # `mktemp` (SEC-PY-10, audit 2026-11-24) : sous le chemin fixe
+                    # `/tmp/zabbix-release_latest.deb`, un compte local pouvait
+                    # pre-creer le fichier et en changer le contenu avant
+                    # `dpkg -i` — un paquet installe par root.
+                    f"deb=$(mktemp --suffix=.deb) && "
+                    f"wget --no-verbose {repo_url} -O \"$deb\" && "
                     f"while fuser /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 3; done && "
-                    f"echo 'N' | dpkg -i --force-confdef --force-confold /tmp/zabbix-release_latest.deb"
+                    f"echo 'N' | dpkg -i --force-confdef --force-confold \"$deb\"; "
+                    f"rc=$?; rm -f \"$deb\"; [ \"$rc\" -eq 0 ]"
                 )
 
                 # Commande d'installation du paquet

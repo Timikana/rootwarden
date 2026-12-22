@@ -300,6 +300,19 @@ def politique_cle_hote():
     return PolitiqueTofu()
 
 
+def _ferme_client(client):
+    """Ferme un client paramiko avant de relever : aucun appelant ne le recevra.
+
+    BUG-PY-20 (audit 2026-11-24) : sur un refus (cle d'hote changee, machine
+    injoignable, authentification), `connect_ssh` relevait sans fermer — le
+    transport et son thread restaient ouverts jusqu'au ramasse-miettes.
+    """
+    try:
+        client.close()
+    except Exception:
+        pass
+
+
 def connect_ssh(host: str, username: str, password: str, port: int = 22,
                 logger=None, force_password: bool = False,
                 service_account: bool = False) -> paramiko.SSHClient:
@@ -360,7 +373,9 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
         except (CleHoteChangee, MachineInjoignable):
             # Un refus de cle d'hote, ou une machine injoignable, n'est pas un
             # echec d'authentification : les tentatives suivantes verraient la
-            # meme cle, ou le meme port ferme. On s'arrete ICI.
+            # meme cle, ou le meme port ferme. On s'arrete ICI — en fermant le
+            # client (BUG-PY-20 : son transport restait ouvert).
+            _ferme_client(client)
             raise
         except paramiko.AuthenticationException:
             _logger.debug("SSH service account auth echouee pour %s:%d - fallback", host, port)
@@ -392,6 +407,7 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
                 _logger.info("SSH keypair auth OK → %s:%d (user=%s)", host, port, username)
                 return client
         except (CleHoteChangee, MachineInjoignable):
+            _ferme_client(client)
             raise
         except paramiko.AuthenticationException:
             _logger.debug("SSH keypair auth echouee pour %s:%d - fallback password", host, port)
@@ -413,6 +429,7 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
 
     # Tentative 2 : password (fallback ou force)
     if not password:
+        _ferme_client(client)
         raise paramiko.AuthenticationException(
             f"Pas de password et keypair non deployee pour {host}:{port}"
         )
@@ -426,9 +443,11 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
         return client
     except paramiko.AuthenticationException:
         _logger.error("Erreur d'authentification à %s:%d pour %s", host, port, username)
+        _ferme_client(client)
         raise
     except Exception as e:
         _logger.error("Erreur connexion SSH à %s:%d : %s", host, port, e)
+        _ferme_client(client)
         raise
 
 def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
@@ -522,22 +541,107 @@ def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
 switch_to_root = _switch_to_root_shell
 
 
-def _commande_ecriture_script(b64_script: str, chemin: str) -> str:
+# ══ AUCUNE COMMANDE ROOT DANS UNE LIGNE DE COMMANDE (audit 2026-11-24, SEC-PY-8/9) ══
+#
+# `/proc/<pid>/cmdline` est lisible par TOUT compte local. Les commandes root
+# partaient en argument — `sudo sh -c '<commande>'`, `sudo bash -c`, et l'ecriture
+# du script temporaire `printf '<base64 du script>' | base64 -d` — et le shell de
+# connexion du compte SSH les portait aussi. Or certaines commandes portent un
+# secret : `printf '<base64 de compte:mot de passe>' | base64 -d | chpasswd`
+# (`configure_servers.py`), `WAZUH_REGISTRATION_PASSWORD=...` (`routes/wazuh.py`).
+# N'importe quel compte de la machine les lisait pendant l'execution.
+#
+# Desormais la commande voyage sur l'ENTREE STANDARD, jamais en argument :
+#   - compte de service, sans PTY : `sudo sh -s`, la commande sur stdin
+#     (`_bloc_stdin`) ;
+#   - tout le reste (mot de passe, PTY, `su`) : un script 0600 ecrit PAR STDIN
+#     (`_ecrire_script_distant`), puis `sudo ... sh <chemin>` — seul le chemin
+#     est en argument.
+# Dans le script, `printf` est une commande INTERNE du shell : le secret ne
+# devient l'argument d'aucun processus.
+
+
+def _commande_ecriture_script(chemin: str) -> str:
     """La commande qui pose un script temporaire sur la machine distante.
 
-    `(umask 077; ...)` : le fichier est CREE en 0600, jamais lisible par les
-    autres comptes de la machine, pas meme un instant. Avant (audit 2026-10-13,
-    B-2), il naissait avec l'umask par defaut puis passait en `chmod 700` : entre
-    les deux, il etait lisible — or il porte la commande, et des commandes comme
-    `... | base64 -d | chpasswd` (`configure_servers.py:928`, `:1100`) y mettent
-    un couple compte:mot de passe. Un seul ecrivain pour les deux appelants
-    (`_su_exec`, `execute_as_root_stream`) : ils ne peuvent plus diverger.
+    Le CONTENU arrive sur l'entree standard (SEC-PY-8) : il n'apparait dans
+    aucune ligne de commande. `(umask 077; ...)` : le fichier est CREE en 0600,
+    jamais lisible par les autres comptes, pas meme un instant (audit
+    2026-10-13, B-2). `set -C` : la creation echoue si le chemin existe deja
+    (lien pose d'avance, fichier d'autrui). Un seul ecrivain pour tous les
+    appelants : ils ne peuvent plus diverger.
     """
-    return f"(umask 077; printf '%s' '{b64_script}' | base64 -d > {chemin}) && chmod 700 {chemin}"
+    return f"(umask 077; set -C; cat > {chemin}) && chmod 700 {chemin}"
+
+
+def _fermer_ecriture(flux):
+    """Signale la fin de l'entree standard au distant (best effort)."""
+    try:
+        flux.channel.shutdown_write()
+    except Exception:
+        pass
+
+
+def _ecrire_script_distant(client, script: str, prefixe: str = 'rw_'):
+    """Pose `script` dans un fichier 0600 du compte SSH ; rend (chemin, code, erreur).
+
+    Le contenu passe par l'entree standard de `cat`, jamais par un argument.
+    """
+    import uuid
+    chemin = f"/tmp/.{prefixe}{uuid.uuid4().hex[:12]}.sh"
+    w_stdin, w_stdout, w_stderr = client.exec_command(_commande_ecriture_script(chemin), timeout=10)
+    w_stdin.write(script)
+    w_stdin.flush()
+    _fermer_ecriture(w_stdin)
+    w_stdout.read()
+    w_rc = w_stdout.channel.recv_exit_status()
+    w_err = w_stderr.read().decode('utf-8', errors='replace') if w_rc != 0 else ''
+    return chemin, w_rc, w_err
+
+
+def _supprimer_script_distant(client, chemin: str):
+    """Retire le script temporaire (best effort : il est 0600 et au compte SSH)."""
+    try:
+        client.exec_command(f"rm -f {chemin}", timeout=5)
+    except Exception:
+        pass
+
+
+def _bloc_stdin(command: str) -> str:
+    """La commande, telle qu'elle est envoyee sur l'entree de `sh -s`.
+
+    Le bloc `{ ... } </dev/null` est LU EN ENTIER avant d'etre execute, et ses
+    commandes lisent /dev/null : une commande qui lit son entree ne peut donc
+    pas avaler la suite du script (elle lisait avant un canal jamais ferme, et
+    attendait le delai).
+    """
+    return "{\n" + command + "\n} </dev/null\n"
+
+
+def _apercu(command: str, sensible: bool) -> str:
+    """Ce que les journaux disent d'une commande : rien si elle porte un secret."""
+    return '<commande sensible masquee>' if sensible else command[:60]
+
+
+def _attendre_fin_canal(canal, delai: float):
+    """Attend au plus `delai` secondes que le canal rende son statut ; le ferme sinon.
+
+    Rend le statut, ou None si le canal ne l'a pas rendu a temps.
+    """
+    limite = time.time() + delai
+    while not canal.exit_status_ready():
+        if time.time() >= limite:
+            try:
+                canal.close()
+            except Exception:
+                pass
+            return None
+        time.sleep(0.1)
+    return canal.recv_exit_status()
 
 
 def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
-             logger=None, timeout: int = 120):
+             logger=None, timeout: int = 120, sensible: bool = False):
     """
     Execute une commande en root via ``su`` (fallback si sudo absent).
 
@@ -559,24 +663,24 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
       - Le vrai exit code est capture dans le script via ``$?``
     """
     _log = logger or logging.getLogger(__name__)
-    import base64
-    import uuid
 
     _MARKER_BEGIN = 'RW_BEGIN_d4e5f6'
     _MARKER_END   = 'RW_END_d4e5f6'
-    tmp_name = f"/tmp/.rw_{uuid.uuid4().hex[:12]}.sh"
+    tmp_name = None
 
     try:
         # ── Etape 1 : ecrire le script temp (user normal, pas de PTY) ────────
-        script = f"export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\necho {_MARKER_BEGIN}\n{command}\n_rc=$?\necho {_MARKER_END}_$_rc\nexit $_rc\n"
-        b64_script = base64.b64encode(script.encode()).decode()
-        write_cmd = _commande_ecriture_script(b64_script, tmp_name)
-
-        w_stdin, w_stdout, w_stderr = client.exec_command(write_cmd, timeout=10)
-        w_stdout.read()
-        w_rc = w_stdout.channel.recv_exit_status()
+        #
+        # La commande tourne dans un SOUS-SHELL `( ... )` : un `exit N` ou un
+        # `set -e` qu'elle porte termine le sous-shell, pas le script, et le
+        # marqueur de fin est TOUJOURS ecrit avec le vrai code. Sans cela, un
+        # `exit 0` (l'attestation sshd en porte trois) sortait avant le
+        # marqueur, et l'absence de marqueur est desormais un echec (BUG-PY-4).
+        script = (f"export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+                  f"echo {_MARKER_BEGIN}\n(\n{command}\n)\n_rc=$?\n"
+                  f"echo {_MARKER_END}_$_rc\nexit $_rc\n")
+        tmp_name, w_rc, w_err = _ecrire_script_distant(client, script)
         if w_rc != 0:
-            w_err = w_stderr.read().decode('utf-8', errors='replace')
             _log.error("_su_exec: echec ecriture script temp: %s", w_err)
             return "", w_err, w_rc
 
@@ -600,28 +704,39 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
         stdin.write(root_password + '\n')
         stdin.flush()
 
-        # Lire la sortie jusqu'a la fin
+        # ══ LIRE JUSQU'AU MARQUEUR DE FIN, PAS JUSQU'AU SILENCE (BUG-PY-4) ══
+        #
+        # La boucle s'arretait apres 3 s sans donnees : une commande muette
+        # plus longtemps etait coupee, et le code RENDU valait 0 faute de
+        # marqueur. Un mot de passe root refuse (« su: Authentication
+        # failure ») rendait 0 lui aussi. La fin est desormais le marqueur
+        # `RW_END_<code>` (ligne COMPLETE : un code a deux chiffres peut
+        # arriver en deux morceaux), la fermeture du canal, ou le delai.
+        fin_re = re.compile(r'(?m)^' + _MARKER_END + r'_(\d+)\r?\n')
         raw = ""
-        last_data = time.time()
         deadline_cmd = time.time() + timeout
-        while time.time() < deadline_cmd:
-            r, _, _ = select.select([stdout.channel], [], [], 0.5)
+        delai_depasse = False
+        while not fin_re.search(raw):
+            reste = deadline_cmd - time.time()
+            if reste <= 0:
+                delai_depasse = True
+                break
+            r, _, _ = select.select([stdout.channel], [], [], min(0.5, reste))
             if r:
                 chunk = stdout.channel.recv(4096).decode('utf-8', errors='replace')
                 if not chunk:
                     break
                 raw += chunk
-                last_data = time.time()
             elif stdout.channel.exit_status_ready():
                 while stdout.channel.recv_ready():
                     chunk = stdout.channel.recv(4096).decode('utf-8', errors='replace')
                     if chunk:
                         raw += chunk
                 break
-            elif raw and (time.time() - last_data) >= 3.0:
-                break
 
-        stdout.channel.recv_exit_status()
+        # Attente du statut BORNEE : `recv_exit_status()` attendait sans fin
+        # un canal que le serveur ne fermait pas.
+        _attendre_fin_canal(stdout.channel, min(5.0, max(0.0, deadline_cmd - time.time())))
 
         # ── Etape 3 : parser la sortie ───────────────────────────────────────
         # Nettoyer \r, null bytes, sequences ANSI
@@ -629,46 +744,50 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
         ansi_re = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
         raw = ansi_re.sub('', raw)
 
-        real_code = 0
-        out = ""
-
         # Chercher les markers - ils n'apparaissent qu'une fois (dans le script)
         lines = raw.split('\n')
         begin_idx = None
         end_idx = None
+        real_code = None
         for i, line in enumerate(lines):
             stripped = line.strip()
             if stripped == _MARKER_BEGIN and begin_idx is None:
                 begin_idx = i
-            elif _MARKER_END in stripped and begin_idx is not None:
-                end_idx = i
-                break
+            elif begin_idx is not None:
+                m = re.fullmatch(_MARKER_END + r'_(\d+)', stripped)
+                if m:
+                    end_idx = i
+                    real_code = int(m.group(1))
+                    break
 
-        if begin_idx is not None and end_idx is not None:
-            out = '\n'.join(lines[begin_idx + 1:end_idx])
-            # Extraire le vrai exit code
-            end_content = lines[end_idx].strip()
-            m = re.search(r'_(\d+)$', end_content)
-            if m:
-                real_code = int(m.group(1))
-        else:
-            # Fallback : sortie brute (ne devrait pas arriver)
-            out = raw
-            _log.warning("_su_exec: markers non trouves pour cmd='%s...'", command[:60])
+        if begin_idx is None or end_idx is None:
+            # FAIL-CLOSED : sans le marqueur de fin, on ne sait PAS ce qui
+            # s'est passe — mot de passe refuse, `su` absent, delai depasse.
+            # Ce n'est jamais un succes. L'echo eventuel du mot de passe est
+            # retire de la sortie rendue.
+            raison = ('delai depasse' if delai_depasse
+                      else "mot de passe root refuse ou su indisponible")
+            brut = raw if begin_idx is None else '\n'.join(lines[begin_idx + 1:])
+            sans_echo, fin_de_tampon = filtre_echo_mot_de_passe(root_password)
+            sortie = sans_echo(brut) + fin_de_tampon()
+            _log.warning("_su_exec: marqueur de fin absent (%s) pour cmd='%s...'",
+                         raison, _apercu(command, sensible))
+            return (clean_output(sortie),
+                    f"_su_exec : marqueur de fin absent ({raison})",
+                    124 if delai_depasse else 1)
 
-        _log.info("_su_exec code=%d cmd='%s...'", real_code, command[:60])
+        out = '\n'.join(lines[begin_idx + 1:end_idx])
+        _log.info("_su_exec code=%d cmd='%s...'", real_code, _apercu(command, sensible))
         return clean_output(out), "", real_code
 
     except Exception as e:
-        _log.error("_su_exec '%s': %s", command[:60], e)
+        _log.error("_su_exec '%s': %s", _apercu(command, sensible), e)
         raise
 
     finally:
         # ── Etape 4 : nettoyage du script temp (best effort) ────────────────
-        try:
-            client.exec_command(f"rm -f {tmp_name}", timeout=5)
-        except Exception:
-            pass
+        if tmp_name:
+            _supprimer_script_distant(client, tmp_name)
 
 
 # Prefixe des commandes de `execute_as_root_stream`, qui tournent dans un PTY.
@@ -700,48 +819,77 @@ _SUDO_UNAVAILABLE = (
 )
 
 
+def _execute_compte_de_service(client, command: str, shell: str, timeout: int):
+    """`sudo <shell> -s` du compte de service, la commande sur l'ENTREE standard.
+
+    Rend (sortie, erreur, code) bruts. Aucune ligne de commande ne porte la
+    commande (SEC-PY-8) : seul `sudo sh -s` est visible dans `/proc`.
+    """
+    stdin, stdout, stderr = client.exec_command(f"sudo {shell} -s", timeout=timeout)
+    stdin.write(_bloc_stdin(command))
+    stdin.flush()
+    _fermer_ecriture(stdin)
+    out = stdout.read().decode('utf-8', errors='replace')
+    err = stderr.read().decode('utf-8', errors='replace')
+    code = stdout.channel.recv_exit_status()
+    return out, err, code
+
+
 def execute_as_root(client: paramiko.SSHClient, command: str, root_password: str,
-                    logger=None, timeout: int = 120):
+                    logger=None, timeout: int = 120, sensible: bool = False):
     """
     Exécute une commande en root avec détection automatique de la méthode :
 
     0. Si connecté via le compte de service rootwarden (NOPASSWD sudo),
-       exécute directement ``sudo sh -c`` sans envoyer de mot de passe.
+       exécute ``sudo sh -s`` sans envoyer de mot de passe.
     1. Essaie ``sudo -S`` (recommandé, exit code réel, pas de prompt à détecter).
     2. Si sudo est absent ou l'utilisateur n'est pas dans les sudoers,
        retombe sur ``su root -c`` - compatible avec Debian sans sudo configuré.
 
     Le mot de passe est toujours transmis via stdin, jamais dans la commande.
+    La COMMANDE aussi (SEC-PY-8) : elle n'apparait dans aucune ligne de
+    commande lisible par les autres comptes de la machine. ``sensible=True``
+    la retire en plus des journaux (SEC-PY-9).
 
     Returns:
         (stdout: str, stderr: str, exit_code: int)
     """
     _log = logger or logging.getLogger(__name__)
+    apercu = _apercu(command, sensible)
 
     # Compte de service rootwarden : NOPASSWD sudo, pas besoin de password
     if getattr(client, '_rootwarden_auth_method', '') == 'service_account':
-        nopasswd_cmd = f"sudo sh -c {shlex.quote(command)}"
         try:
-            stdin, stdout, stderr = client.exec_command(nopasswd_cmd, timeout=timeout)
-            out = stdout.read().decode('utf-8', errors='replace')
-            err = stderr.read().decode('utf-8', errors='replace')
-            code = stdout.channel.recv_exit_status()
+            out, err, code = _execute_compte_de_service(client, command, 'sh', timeout)
             if code != 0:
                 _log.warning("execute_as_root (service_account) code=%d cmd='%s...' err=%s",
-                             code, command[:60], err[:200])
+                             code, apercu, err[:200])
             else:
-                _log.info("execute_as_root OK (service_account): %s", command[:60])
+                _log.info("execute_as_root OK (service_account): %s", apercu)
             return clean_output(out), clean_output(err), code
         except Exception as e:
-            _log.error("execute_as_root service_account '%s': %s", command[:60], e)
+            _log.error("execute_as_root service_account '%s': %s", apercu, e)
             raise
 
-    sudo_cmd = f"sudo -S -p '' sh -c {shlex.quote(command)}"
+    # Mot de passe : la commande est posee dans un script 0600 (par stdin), et
+    # seul son chemin part en argument.
+    #
+    # `exec </dev/null` EN TETE (Info de l'audit 2026-11-24, verifiee) : le mot
+    # de passe est envoye sur l'entree de `sudo -S`, et sudo ne le lit QUE s'il
+    # le demande. Avec NOPASSWD, ou un jeton en cache, la ligne restait sur
+    # l'entree standard de la commande root, qui pouvait la lire. Desormais la
+    # commande lit /dev/null : la ligne non consommee n'atteint personne.
+    chemin = None
     try:
-        stdin, stdout, stderr = client.exec_command(sudo_cmd, timeout=timeout)
+        chemin, w_rc, w_err = _ecrire_script_distant(client, "exec </dev/null\n" + command + "\n")
+        if w_rc != 0:
+            _log.error("execute_as_root: echec ecriture script temp: %s", w_err)
+            return "", w_err, w_rc
+
+        stdin, stdout, stderr = client.exec_command(f"sudo -S -p '' sh {chemin}", timeout=timeout)
         stdin.write(root_password + '\n')
         stdin.flush()
-        stdin.channel.shutdown_write()
+        _fermer_ecriture(stdin)
 
         out  = stdout.read().decode('utf-8', errors='replace')
         err  = stderr.read().decode('utf-8', errors='replace')
@@ -750,19 +898,33 @@ def execute_as_root(client: paramiko.SSHClient, command: str, root_password: str
         # sudo non disponible → fallback su -c
         if code != 0 and any(msg in err for msg in _SUDO_UNAVAILABLE):
             _log.info("sudo indisponible ('%s'), fallback su -c", err.strip()[:80])
-            return _su_exec(client, command, root_password, logger=logger, timeout=timeout)
+            return _su_exec(client, command, root_password, logger=logger, timeout=timeout,
+                            sensible=sensible)
 
         if code != 0:
             _log.warning("execute_as_root code=%d cmd='%s...' err=%s",
-                         code, command[:60], err[:200])
+                         code, apercu, err[:200])
         else:
-            _log.info("execute_as_root OK (code 0): %s", command[:60])
+            _log.info("execute_as_root OK (code 0): %s", apercu)
 
         return clean_output(out), clean_output(err), code
 
     except Exception as e:
-        _log.error("execute_as_root '%s': %s", command[:60], e)
+        _log.error("execute_as_root '%s': %s", apercu, e)
         raise
+
+    finally:
+        if chemin:
+            _supprimer_script_distant(client, chemin)
+
+
+def _flux_interrompu(canal, delai):
+    """Ferme le canal d'une commande en flux qui a depasse son delai, et le dit."""
+    try:
+        canal.close()
+    except Exception:
+        pass
+    yield f"\nDélai dépassé ({delai} s) : exécution interrompue.\n"
 
 
 def filtre_echo_mot_de_passe(secret, lignes_surveillees=8, octets_surveilles=4096):
@@ -851,19 +1013,37 @@ def filtre_echo_mot_de_passe(secret, lignes_surveillees=8, octets_surveilles=409
     return sans_echo, fin_de_tampon
 
 
+# Delai par defaut d'une commande en flux : une mise a jour complete du parc se
+# compte en minutes, pas en heures. Au-dela, la commande est interrompue et le
+# flux rend un ECHEC (None), jamais un succes.
+DELAI_FLUX_PAR_DEFAUT = 3600
+
+
 def execute_as_root_stream(client: paramiko.SSHClient, command: str,
-                            root_password: str, logger=None):
+                            root_password: str, logger=None,
+                            timeout: int = DELAI_FLUX_PAR_DEFAUT, sensible: bool = False):
     """
     Exécute une commande en root via ``sudo -S`` et renvoie la sortie en streaming.
 
+    ``timeout`` borne la duree TOTALE (BUG-PY-19, audit 2026-11-24) : sans lui,
+    une commande qui attend une saisie (invite dpkg, pager, mot de passe) ou un
+    canal jamais clos tenait un thread du backend indefiniment. Delai depasse :
+    message dans le flux, canal ferme, valeur rendue None (echec).
+
     Si connecté via le compte de service rootwarden (NOPASSWD sudo),
-    exécute directement ``sudo sh -c`` sans envoyer de mot de passe, avec PTY.
+    exécute directement ``sudo sh <script>`` sans envoyer de mot de passe, avec PTY.
+
+    La commande est posee dans un script 0600 ECRIT PAR STDIN ; seul son chemin
+    part en argument (SEC-PY-8 : `/proc/<pid>/cmdline` est lisible par tous).
+    Un PTY interdit de la passer sur l'entree standard : il l'echoterait, et
+    couperait les lignes longues.
 
     Utilise ``exec_command`` avec PTY → stdout et stderr fusionnés, sortie en temps réel.
     ``select.select`` évite tout blocage ; exit_status_ready() détecte la fin de commande.
     """
     _log = logger or logging.getLogger(__name__)
     _ansi_re = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+    apercu = _apercu(command, sensible)
 
     # Compte de service rootwarden : NOPASSWD sudo, pas de mot de passe.
     #
@@ -875,93 +1055,82 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
     #     avec PTY  une ligne par seconde ; stderr fusionne dans le flux
     # C'est le chemin de toutes les machines ou le compte de service est
     # deploye — donc celui ou « les journaux n'arrivent pas en direct ». La
-    # branche mot de passe ci-dessous a toujours utilise un PTY : les commandes
-    # sont deja eprouvees dans ce mode.
+    # branche mot de passe a toujours utilise un PTY : les commandes sont deja
+    # eprouvees dans ce mode.
+    entete = ''
+    mot_de_passe = None
     if getattr(client, '_rootwarden_auth_method', '') == 'service_account':
-        nopasswd_cmd = f"sudo sh -c {shlex.quote(_SANS_PAGER + command)}"
-        _log.info("execute_as_root_stream (service_account): %s", command[:60])
-        try:
-            stdin, stdout, stderr = client.exec_command(nopasswd_cmd, get_pty=True)
-            yield "Début de l'exécution...\n"
-            while True:
-                r, _, _ = select.select([stdout.channel], [], [], 0.5)
-                if r:
-                    chunk = stdout.channel.recv(4096)
-                    if not chunk:
-                        break
-                    text = _ansi_re.sub('', chunk.decode('utf-8', errors='replace'))
-                    if text.strip():
-                        yield text
-                elif stdout.channel.exit_status_ready():
-                    while stdout.channel.recv_ready():
-                        chunk = stdout.channel.recv(4096)
-                        if chunk:
-                            text = _ansi_re.sub('', chunk.decode('utf-8', errors='replace'))
-                            if text.strip():
-                                yield text
-                    break
-            code = stdout.channel.recv_exit_status()
-            yield f"\nExécution terminée (code {code}).\n"
-
-            # LE CODE DE SORTIE EST RENDU A L'APPELANT, pas seulement affiche.
-            # Ajout ADDITIF : `yield from` sans affectation l'ignore, donc aucun
-            # appelant existant ne change. Il permet aux routes de flux de
-            # decider (desinstallation : ne vider l'inventaire QUE si la commande
-            # a reussi) au lieu d'annoncer un succes inconditionnel.
-            return code
-        except Exception as e:
-            _log.error("execute_as_root_stream service_account '%s': %s", command[:60], e)
-            yield f"ERROR: {e}\n"
-        return None
-
-    # Detecte si sudo est utilisable : envoyer le mot de passe via sudo -S
-    # et verifier si stderr contient un message d'erreur connu (sudoers, etc.)
-    _sin, _sout, _serr = client.exec_command("sudo -S -p '' true", timeout=5)
-    _sin.write(root_password + '\n')
-    _sin.flush()
-    try:
-        _sin.channel.shutdown_write()
-    except Exception:
-        pass
-    _sudo_out = _sout.read().decode('utf-8', errors='replace')
-    _sudo_err = _serr.read().decode('utf-8', errors='replace')
-    _sudo_rc = _sout.channel.recv_exit_status()
-    can_sudo = _sudo_rc == 0 and not any(msg in _sudo_err for msg in _SUDO_UNAVAILABLE)
-
-    if can_sudo:
-        root_cmd = f"sudo -S -p '' sh -c {shlex.quote(_SANS_PAGER + command)}"
+        mode = 'service_account'
     else:
-        # Fallback su : ecrire un script temp pour les memes raisons que _su_exec
-        import base64 as _b64
-        import uuid as _uuid
-        _tmp = f"/tmp/.rw_stream_{_uuid.uuid4().hex[:8]}.sh"
-        _script = f"export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n{_SANS_PAGER}{command}\n"
-        _b64s = _b64.b64encode(_script.encode()).decode()
-        _wcmd = _commande_ecriture_script(_b64s, _tmp)
-        _ws, _wo, _we = client.exec_command(_wcmd, timeout=10)
-        _wo.read()
-        _wo.channel.recv_exit_status()
-        root_cmd = f"su root -c {shlex.quote('sh ' + _tmp)}"
-    _log.info("execute_as_root_stream: %s (mode=%s)", command[:60], 'sudo' if can_sudo else 'su')
+        # ══ LE MOT DE PASSE N'EST ENVOYE QUE SI SUDO LE DEMANDE (Info audit 2026-11-24) ══
+        #
+        # Ecrit dans le PTY, le mot de passe n'est lu par `sudo -S` que si sudo
+        # en a besoin. Avec NOPASSWD (ou un jeton en cache), la ligne restait
+        # dans le terminal, a la disposition de la commande root — une invite
+        # dpkg l'aurait prise pour une reponse. On demande donc d'abord a sudo
+        # s'il peut agir SANS mot de passe.
+        _nin, _nout, _nerr = client.exec_command("sudo -n true", timeout=5)
+        _fermer_ecriture(_nin)
+        _nout.read()
+        _nerr.read()
+        if _nout.channel.recv_exit_status() == 0:
+            mode = 'sudo-nopasswd'
+        else:
+            # Detecte si sudo est utilisable : envoyer le mot de passe via sudo -S
+            # et verifier si stderr contient un message d'erreur connu (sudoers, etc.)
+            _sin, _sout, _serr = client.exec_command("sudo -S -p '' true", timeout=5)
+            _sin.write(root_password + '\n')
+            _sin.flush()
+            _fermer_ecriture(_sin)
+            _sout.read()
+            _sudo_err = _serr.read().decode('utf-8', errors='replace')
+            _sudo_rc = _sout.channel.recv_exit_status()
+            can_sudo = _sudo_rc == 0 and not any(msg in _sudo_err for msg in _SUDO_UNAVAILABLE)
+            mot_de_passe = root_password
+            if can_sudo:
+                mode = 'sudo'
+            else:
+                # Fallback su : script temp pour les memes raisons que _su_exec
+                mode = 'su'
+                entete = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+
+    chemin, w_rc, w_err = _ecrire_script_distant(client, entete + _SANS_PAGER + command + "\n",
+                                                 prefixe='rw_stream_')
+    if w_rc != 0:
+        _log.error("execute_as_root_stream: echec ecriture script temp: %s", w_err)
+        yield f"ERROR: ecriture du script temporaire impossible : {w_err.strip()[:200]}\n"
+        return None
+    root_cmd = {
+        'service_account': f"sudo sh {chemin}",
+        'sudo-nopasswd':   f"sudo -n sh {chemin}",
+        'sudo':            f"sudo -S -p '' sh {chemin}",
+        'su':              f"su root -c {shlex.quote('sh ' + chemin)}",
+    }[mode]
+    _log.info("execute_as_root_stream: %s (mode=%s)", apercu, mode)
 
     try:
         stdin, stdout, stderr = client.exec_command(root_cmd, get_pty=True)
-        if not can_sudo:
+        if mode == 'su':
             # su affiche "Mot de passe :" - attendre l'invite avant d'envoyer
-            import time as _time
-            _time.sleep(1)
-        stdin.write(root_password + '\n')
-        stdin.flush()
+            time.sleep(1)
+        if mot_de_passe is not None:
+            stdin.write(mot_de_passe + '\n')
+            stdin.flush()
 
         yield "Début de l'exécution...\n"
 
         # L'echo PTY du mot de passe est filtre PAR CONTENU, pas par position :
         # il apparait DEUX fois, et l'ancien correctif n'en jetait qu'un. Le
         # detail, la mesure et les bornes sont dans `filtre_echo_mot_de_passe`,
-        # remontee au niveau module pour etre testable seule.
-        _sans_echo, _fin_de_tampon = filtre_echo_mot_de_passe(root_password)
+        # remontee au niveau module pour etre testable seule. Sans mot de passe
+        # envoye, le filtre est inerte.
+        _sans_echo, _fin_de_tampon = filtre_echo_mot_de_passe(mot_de_passe or '')
 
+        limite = time.time() + timeout
         while True:
+            if time.time() >= limite:
+                yield from _flux_interrompu(stdout.channel, timeout)
+                return None
             r, _, _ = select.select([stdout.channel], [], [], 0.5)
             if r:
                 chunk = stdout.channel.recv(4096)
@@ -985,22 +1154,27 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
         if _reste.strip():
             yield _reste
 
-        code = stdout.channel.recv_exit_status()
+        code = _attendre_fin_canal(stdout.channel, max(0.0, min(5.0, limite - time.time())))
+        if code is None:
+            yield from _flux_interrompu(stdout.channel, timeout)
+            return None
         yield f"\nExécution terminée (code {code}).\n"
 
-        # Nettoyage du script temp (mode su)
-        if not can_sudo and '_tmp' in dir():
-            try:
-                client.exec_command(f"rm -f {_tmp}", timeout=5)
-            except Exception:
-                pass
-
-        # Voir le commentaire du bloc service_account : le code est RENDU.
+        # LE CODE DE SORTIE EST RENDU A L'APPELANT, pas seulement affiche.
+        # Ajout ADDITIF : `yield from` sans affectation l'ignore, donc aucun
+        # appelant existant ne change. Il permet aux routes de flux de
+        # decider (desinstallation : ne vider l'inventaire QUE si la commande
+        # a reussi) au lieu d'annoncer un succes inconditionnel.
         return code
 
     except Exception as e:
-        _log.error("execute_as_root_stream '%s': %s", command[:60], e)
+        _log.error("execute_as_root_stream '%s': %s", apercu, e)
         yield f"ERROR: {e}\n"
+        return None
+
+    finally:
+        # Nettoyage du script temp, quelle que soit l'issue (delai compris).
+        _supprimer_script_distant(client, chemin)
 
 
 # ── Alias de compatibilité descendante ──────────────────────────────────────
@@ -1008,36 +1182,40 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
 # Ils seront supprimés dans une future version.
 
 def execute_command_as_root(channel_or_client, command, logger=None, timeout=120,
-                             root_password=None):
+                             root_password=None, sensible: bool = False):
     """
     Alias de compatibilité.
     Si service account (SSHClient avec _rootwarden_auth_method='service_account'),
     utilise sudo directement sans password.
     Si ``root_password`` est fourni, utilise le nouveau execute_as_root().
     Sinon, tombe en mode dégradé (shell interactif legacy).
+
+    ``sensible=True`` : la commande porte un secret et n'apparait dans aucun
+    journal (SEC-PY-9). En mode legacy, elle etait journalisee en `warning`
+    (60 premiers caracteres) a chaque appel — soit, pour un `chpasswd`, le
+    base64 de « compte:mot de passe », diffuse ensuite par `/logs`.
     """
-    # Service account : utilise sudo NOPASSWD via exec_command
+    # Service account : sudo NOPASSWD, la commande sur l'entree standard de
+    # `bash -s`, jamais en argument (SEC-PY-8, voir `execute_as_root`).
     if isinstance(channel_or_client, paramiko.SSHClient) and \
        getattr(channel_or_client, '_rootwarden_auth_method', '') == 'service_account':
         _log = logger or logging.getLogger(__name__)
-        sudo_cmd = f"sudo bash -c {shlex.quote(command)}"
-        stdin, stdout, stderr = channel_or_client.exec_command(sudo_cmd, timeout=timeout)
-        out = stdout.read().decode('utf-8', errors='replace')
-        err = stderr.read().decode('utf-8', errors='replace')
-        code = stdout.channel.recv_exit_status()
+        out, err, code = _execute_compte_de_service(channel_or_client, command, 'bash', timeout)
         if code != 0:
-            _log.warning("execute_command_as_root (SA) code=%d cmd='%s...' err=%s", code, command[:60], err[:200])
+            _log.warning("execute_command_as_root (SA) code=%d cmd='%s...' err=%s",
+                         code, _apercu(command, sensible), err[:200])
         return clean_output(out)
 
     if root_password is not None:
         out, _err, _code = execute_as_root(channel_or_client, command,
-                                           root_password, logger=logger, timeout=timeout)
+                                           root_password, logger=logger, timeout=timeout,
+                                           sensible=sensible)
         return out
     # Mode legacy : channel interactif (à supprimer quand tous les call sites seront migrés)
     _log = logger or logging.getLogger(__name__)
     channel = channel_or_client
     _log.warning("execute_command_as_root en mode legacy (channel interactif) pour '%s'",
-                 command[:60])
+                 _apercu(command, sensible))
     channel.send(f"{command}\n")
     output = ""
     last_data = time.time()

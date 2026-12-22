@@ -34,7 +34,8 @@ from configure_servers import (
     _motif_nom_invalide,
     _valid_username as _valid_username_decouvert,
 )
-from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote
+from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
+from identite_distante import en_tant_que
 from config import Config
 
 bp = Blueprint('ssh', __name__)
@@ -241,11 +242,19 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
         return False, False, f"Backup echoue : {(err_b or '')[:200]}"
 
     # 2. Patch via awk : ajoute sa_name a la fin de la 1re ligne AllowUsers
+    #
+    # Fichier intermediaire par `mktemp` (SEC-PY-10, audit 2026-11-24) :
+    # `/tmp/sshd_rw_patch.tmp`, chemin FIXE dans un dossier ouvert a tous,
+    # pouvait etre pre-cree par un compte local — qui le modifiait entre
+    # l'ecriture et le `mv`, et devenait proprietaire de la configuration de
+    # sshd. Le contenu est recopie DANS le fichier existant (`cat >`) : son
+    # proprietaire et ses droits sont conserves.
     patch_cmd = (
+        f"t=$(mktemp) && "
         f"awk -v u={sa_q} 'BEGIN{{f=0}} "
         f"/^[[:space:]]*AllowUsers[[:space:]]/ && !f {{print $0\" \"u; f=1; next}} "
-        f"{{print}}' {fp_q} > /tmp/sshd_rw_patch.tmp && "
-        f"mv /tmp/sshd_rw_patch.tmp {fp_q}"
+        f"{{print}}' {fp_q} > \"$t\" && "
+        f"cat \"$t\" > {fp_q}; rc=$?; rm -f \"$t\"; [ \"$rc\" -eq 0 ]"
     )
     _, err_p, code_p = execute_as_root(client, patch_cmd, root_pass, logger=logger)
     if code_p != 0:
@@ -277,12 +286,15 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
     #
     # Le verdict est un CODE DE SORTIE et non un texte : rien a parser, donc rien
     # qu'un echo de terminal puisse falsifier.
+    # (`mktemp` et non `/tmp/rw_sshd_t.out` : SEC-PY-10, un fichier pre-pose
+    # par un compte local aurait dicte le verdict.)
     atteste_cmd = (
-        f"sshd -T 2>/dev/null > /tmp/rw_sshd_t.out || exit 4; "
-        f"if awk 'tolower($1)==\"allowusers\"' /tmp/rw_sshd_t.out "
+        f"t=$(mktemp) || exit 4; "
+        f"sshd -T 2>/dev/null > \"$t\" || {{ rm -f \"$t\"; exit 4; }}; "
+        f"if awk 'tolower($1)==\"allowusers\"' \"$t\" "
         f"| tr ' ' '\\n' | grep -Fxq -- {sa_q}; "
-        f"then rm -f /tmp/rw_sshd_t.out; exit 0; fi; "
-        f"rm -f /tmp/rw_sshd_t.out; exit 5"
+        f"then rm -f \"$t\"; exit 0; fi; "
+        f"rm -f \"$t\"; exit 5"
     )
     _, err_a, code_a = execute_as_root(client, atteste_cmd, root_pass, logger=logger)
     if code_a == 0:
@@ -1625,6 +1637,14 @@ def test_platform_key():
             'message': f"Cle non deployee sur {label} - clique 'Deployer' d'abord."
         })
 
+    # Meme garde que `connect_ssh` (A10-SSRF-N4) : cette route est la seule a
+    # ouvrir une connexion paramiko sans passer par lui. Sans elle, une machine
+    # enregistree sur 127.0.0.1 ou 169.254.x.x faisait sonder par le backend
+    # ses propres services locaux (audit 2026-11-24).
+    if not _is_safe_ssh_host(str(m.get('ip') or '')):
+        return jsonify({'success': False, 'auth_method': 'none',
+                        'message': f"Adresse refusee pour {label} (boucle locale ou lien local)"}), 400
+
     try:
         from ssh_key_manager import get_platform_private_key
         pkey = get_platform_private_key()
@@ -2531,7 +2551,15 @@ def server_user_keys():
 
 
 def _script_retrait_par_empreintes(username, empreintes):
-    """Script root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
+    """Commande root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
+
+    ══ SOUS L'IDENTITE DU COMPTE (audit 2026-11-24, SEC-PY-1) ════════════════
+
+    Le script s'execute avec les droits de `username`, pas ceux de root. En
+    root, un `~/.ssh` lie a `/root/.ssh` faisait reecrire les cles de ROOT
+    (`mv "$tmp" "$ak"`) puis les donnait au compte (`chown`) : le compte
+    devenait root. Avec ses droits, un lien ne mene qu'ou il pouvait deja
+    ecrire — aucune verification prealable, donc aucune course.
 
     ══ POURQUOI CE HELPER EXISTE (E-215) ════════════════════════════════════
 
@@ -2558,7 +2586,7 @@ def _script_retrait_par_empreintes(username, empreintes):
     """
     user_q = shlex.quote(username)
     liste = ' '.join(shlex.quote(e) for e in empreintes)
-    return f"""
+    script = f"""
 set -e
 home=$(getent passwd {user_q} | cut -d: -f6)
 ak="$home/.ssh/authorized_keys"
@@ -2593,10 +2621,15 @@ chown $(stat -c '%U:%G' "$home") "$ak" 2>/dev/null || true
 chmod 600 "$ak"
 echo "removed=$removed"
 """
+    return en_tant_que(username, script)
 
 
 def _script_vidage_complet(username):
-    """Script root qui VIDE `authorized_keys`, avec la meme prudence que le retrait cible.
+    """Commande root qui VIDE `authorized_keys`, avec la meme prudence que le retrait cible.
+
+    Sous l'identite du compte, pour la meme raison que
+    `_script_retrait_par_empreintes` (SEC-PY-1) : en root, `printf '' > "$ak"`
+    a travers `~/.ssh -> /root/.ssh` vidait les cles de root.
 
     Meme exigences que `_script_retrait_par_empreintes` : sauvegarde avant, code
     de sortie qui distingue, et une VERIFICATION que le fichier est bien vide
@@ -2608,7 +2641,7 @@ def _script_vidage_complet(username):
         3  le fichier n'est PAS vide apres l'operation
     """
     user_q = shlex.quote(username)
-    return f"""
+    script = f"""
 set -e
 home=$(getent passwd {user_q} | cut -d: -f6)
 ak="$home/.ssh/authorized_keys"
@@ -2625,6 +2658,7 @@ if [ -s "$ak" ]; then
 fi
 echo "removed=$avant"
 """
+    return en_tant_que(username, script)
 
 
 @bp.route('/server_user_remove_key', methods=['POST'])
