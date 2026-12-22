@@ -281,7 +281,13 @@
      * colonnes — c'est pour cela qu'il sert AUSSI au rafraichissement, la ou le
      * legacy appelle un endpoint qui en rend onze.
      */
-    async function relit(filtres) {
+    /*
+     * `garderAnnonce` (audit n°2, L6-23) : relire le parc APRES un geste ne doit
+     * pas remplacer son verdict par « Parc relu a … ». Une securite en echec
+     * s'annoncait en rouge, puis la relecture repeignait l'annonce en neutre.
+     */
+    async function relit(filtres, options) {
+        const garderAnnonce = !!(options && options.garderAnnonce);
         const numero = ++dernierChargement;
         const params = new URLSearchParams();
         for (const [cle, valeur] of Object.entries(filtres || {})) {
@@ -309,6 +315,7 @@
         parc = res.corps.machines || [];
         rend(parc, filtreActif);
         compteSelection();
+        if (garderAnnonce) return;
         dit(filtreActif
             ? libelles.filtre_ok.replace(':nombre', parc.length)
             : libelles.maj_ok.replace(':heure', heure()).replace(':nombre', parc.length));
@@ -765,7 +772,7 @@
             journal(planif.retrait_ok.replace(':fichier', '/etc/cron.d/' + fichier).replace(':machine', nom), 'ok', nom);
             dit(planif.retrait_ok.replace(':fichier', libelle).replace(':machine', nom), 'ok');
             // Retirer la planification actuelle efface aussi sa date en base.
-            if (fichier === 'auto_security_update_advanced') await relit(filtresCourants());
+            if (fichier === 'auto_security_update_advanced') await relit(filtresCourants(), { garderAnnonce: true });
         }
         // L'etat affiche est celui que la MACHINE rend, relu apres le geste.
         if (planifEnCours && planifEnCours.id === id) await lisPlanificationsMachine(id, nom);
@@ -868,7 +875,25 @@
     /** Machines retenues au moment de l'ouverture du panneau. */
     let redemarrageEnCours = null;
 
+    /*
+     * ══ UN GESTE DE PARC A LA FOIS (audit n°2, L6-24) ═════════════════════
+     *
+     * Rien n'empechait de lancer la « reparation dpkg » (`killall -9 apt
+     * apt-get dpkg`, retrait des verrous) PENDANT une mise a jour complete ou
+     * de securite sur les memes machines : seul le bouton du geste en cours
+     * etait desactive. Tant qu'un geste est en vol, aucun autre ne s'ouvre ni
+     * ne part, et l'ecran redit ce qui est en cours.
+     */
+    let gesteEnVol = null;
+    function refuseSiGesteEnVol() {
+        if (gesteEnVol === null) return false;
+        dit(gesteEnVol);
+        return true;
+    }
+
+
     function ouvreRedemarrage() {
+        if (refuseSiGesteEnVol()) return;
         const choix = machinesCochees();
         if (!choix.length) {
             dit(libelles.aucune_selection, 'echec');
@@ -906,14 +931,18 @@
      */
     function verifieConsigne() {
         const attendu = redemarrageEnCours ? String(redemarrageEnCours.length) : '';
-        boutonConfirmer.disabled = champNombre.value.trim() !== attendu;
+        // PENDANT L'ENVOI, la frappe ne REARME pas le bouton (audit n°2,
+        // L6-19) : l'ecouteur `input` defaisait le verrou, et un second clic
+        // envoyait une seconde serie de redemarrages.
+        boutonConfirmer.disabled = gesteEnVol !== null || champNombre.value.trim() !== attendu;
     }
 
     async function confirmeRedemarrage() {
-        if (!redemarrageEnCours) return;
+        if (!redemarrageEnCours || refuseSiGesteEnVol()) return;
         const choix = redemarrageEnCours;
         const delai = parseInt(champDelai.value, 10) || 0;
 
+        gesteEnVol = libelles.reboot_en_cours;
         boutonConfirmer.disabled = true;
         const initial = boutonConfirmer.textContent;
         boutonConfirmer.textContent = libelles.reboot_en_cours;
@@ -944,7 +973,7 @@
                 journal((c && c.message) || libelles.reboot_fenetre, 'error', m.nom);
                 continue;
             }
-            if (!res.ok || !c || c.success === false) {
+            if (!res.ok || !c || c.success !== true) {
                 echecs++;
                 journal((c && c.message) || libelles.reboot_err, 'error', m.nom);
                 continue;
@@ -952,6 +981,7 @@
             journal(c.message || libelles.reboot_envoye, 'ok', m.nom);
         }
 
+        gesteEnVol = null;
         boutonConfirmer.textContent = initial;
         fermeRedemarrage();
 
@@ -1051,6 +1081,7 @@
         const lecteur = reponse.body.getReader();
         const decodeur = new TextDecoder();
         let reste = '';
+        const lues = [];
 
         // Les lignes sont ecrites au fur et a mesure de leur ARRIVEE. Si le
         // backend se met un jour a livrer progressivement, l'affichage suivra
@@ -1063,17 +1094,55 @@
             reste = lignes.pop();
             for (const ligne of lignes) {
                 const propre = ligne.replace(/\r$/, '');
-                if (propre.trim()) journal(propre, 'info', machine.nom);
+                if (propre.trim()) { journal(propre, 'info', machine.nom); lues.push(propre); }
             }
         }
-        if (reste.trim()) journal(reste.replace(/\r$/, ''), 'info', machine.nom);
+        if (reste.trim()) { journal(reste.replace(/\r$/, ''), 'info', machine.nom); lues.push(reste.replace(/\r$/, '')); }
+
+        // UN FLUX TERMINE N'EST PAS UN FLUX REUSSI (audit n°2, L6-07).
+        if (!fluxReussi(lues)) {
+            journal(libelles.flux_err, 'error', machine.nom);
+            return false;
+        }
         return true;
+    }
+
+    /*
+     * ══ LE VERDICT EST DANS LE FLUX, PAS DANS SA FIN ═══════════════════════
+     *
+     * `execute_as_root_stream` (backend/ssh_utils.py) termine TOUJOURS par
+     * « Exécution terminée (code N). » quand la commande a tourne, et cede
+     * « ERROR: … » s'il n'a pas pu l'executer ; le pre-controle du verrou apt
+     * cede « ERREUR: … » et s'arrete ; un depassement de delai cede « Délai
+     * dépassé … ». La version precedente rendait `true` des que le flux se
+     * fermait : « E: … / (code 100) » ou « ERREUR: apt tient le verrou »
+     * s'annoncaient « Mises à jour appliquées », en vert. C'est le defaut que
+     * `supervision.js` (verdictDuFlux) corrigeait deja.
+     *
+     * Echec ferme : il faut AU MOINS un `(code N)` de fin, TOUS a 0, et aucune
+     * ligne d'erreur. Un flux sans marqueur de fin est un flux inacheve.
+     */
+    function fluxReussi(lignes) {
+        let codes = 0;
+        for (const l of lignes) {
+            const t = l.trim();
+            if (/^(ERROR|ERREUR)\s*:/.test(t)) return false;
+            if (/^D[ée]lai d[ée]pass[ée]/i.test(t)) return false;
+            const m = t.match(/\(code (\d+)\)\.?$/);
+            if (m) {
+                if (Number(m[1]) !== 0) return false;
+                codes += 1;
+            }
+        }
+        return codes > 0;
     }
 
     /** Enchaine un flux sur chaque machine retenue, en serie. */
     async function surChaqueMachine(bouton, chemin, choix, libelleEnCours, libelleFin, executeUne) {
         // Sans quatrieme forme, on deverse un FLUX — le comportement de U6a.
         const executeSurUne = executeUne || verseLeFlux;
+        if (refuseSiGesteEnVol()) return;
+        gesteEnVol = libelleEnCours;
         const initial = bouton.textContent;
         bouton.disabled = true;
         bouton.textContent = libelleEnCours;
@@ -1092,6 +1161,7 @@
             else journal(libelles.flux_fini, 'ok', m.nom);
         }
 
+        gesteEnVol = null;
         bouton.disabled = false;
         bouton.textContent = initial;
         dit(echecs
@@ -1101,6 +1171,7 @@
     }
 
     async function simule() {
+        if (refuseSiGesteEnVol()) return;
         const choix = machinesCochees();
         if (!choix.length) { dit(libelles.aucune_selection, 'echec'); return; }
         await surChaqueMachine(boutonSimuler, '/dry_run_update', choix,
@@ -1108,6 +1179,7 @@
     }
 
     function ouvreSecurite() {
+        if (refuseSiGesteEnVol()) return;
         const choix = machinesCochees();
         if (!choix.length) { dit(libelles.aucune_selection, 'echec'); return; }
         securiteEnCours = choix;
@@ -1146,7 +1218,7 @@
         await surChaqueMachine(boutonSecurite, '/security_updates', choix,
             libelles.secu_en_cours, libelles.secu_fin);
         // La date de derniere execution a pu changer en base.
-        await relit(filtresCourants());
+        await relit(filtresCourants(), { garderAnnonce: true });
     }
 
     if (boutonSimuler) boutonSimuler.addEventListener('click', simule);
@@ -1250,6 +1322,7 @@
     }
 
     function ouvreAction(nom) {
+        if (refuseSiGesteEnVol()) return;
         const reglage = ACTIONS[nom];
         const choix = machinesCochees();
         if (!choix.length) {
