@@ -194,7 +194,7 @@
                         <tr>
                             <td class="rw-tableau__fort">{{ $c->name }}</td>
                             <td class="rw-tableau__discret">{{ $c->role_name }}</td>
-                            <td>{!! ! empty($c->totp_secret)
+                            <td>{!! ! empty($c->deux_facteurs)
                                 ? '<span class="rw-badge rw-badge--ok">&#10003;</span>'
                                 : '<span class="rw-badge rw-badge--alerte">&#10007;</span>' !!}</td>
                             <td>{!! $c->ssh_key

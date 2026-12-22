@@ -119,7 +119,7 @@ class ExportConformiteController extends Controller
                 ? (int) ((time() - strtotime((string) $c->ssh_key_updated_at)) / 86400)
                 : '';
             $ligne([$c->name, $c->role_name, $c->active ? $oui : $non,
-                    ! empty($c->totp_secret) ? $oui : $non, $c->ssh_key ? $oui : $non,
+                    ! empty($c->deux_facteurs) ? $oui : $non, $c->ssh_key ? $oui : $non,
                     $ageCle, $c->password_updated_at ?? '']);
         }
 

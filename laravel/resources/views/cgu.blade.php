@@ -133,7 +133,7 @@
                 <p class="rw-cgu__soutien-titre">{{ __('cgu.support_title') }}</p>
                 <p class="rw-cgu__soutien-texte">{{ __('cgu.support_desc', ['nom' => config('app.name')]) }}</p>
                 <a class="rw-cgu__cafe" href="https://buymeacoffee.com/timikana"
-                   target="_blank" rel="noopener" data-rw="cgu-cafe">Buy me a coffee</a>
+                   target="_blank" rel="noopener" data-rw="cgu-cafe">{{ __('cgu.support_lien') }}</a>
             </div>
         </section>
     </div>
