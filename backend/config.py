@@ -50,6 +50,59 @@ def _require_env(name: str) -> str:
         sys.exit(1)
     return value
 
+
+# ══ SECRET_KEY : LONGUEUR, FORME, ET VALEUR D'EXEMPLE (audit n°2, L3-02) ═══════
+#
+# `_require_env` n'exigeait que le non-vide : `SECRET_KEY='x'` et la valeur
+# d'EXEMPLE publique de `srv-docker.env.example` demarraient le backend, et le
+# chiffrement des mots de passe du parc tournait avec. Le portail (lot B du meme
+# audit) refuse les memes valeurs : les deux cotes partagent cette cle.
+#
+# Ce qui est REFUSE hors mode debug (aucun parc ne peut en dependre sans etre
+# deja compromis) :
+#   - la valeur d'exemple (prefixe CHANGEZ_MOI, toute casse) ;
+#   - une cle de moins de 32 caracteres.
+# Ce qui est SEULEMENT SIGNALE, bruyamment, parce qu'un parc existant peut avoir
+# chiffre ses secrets avec et qu'un refus au redemarrage le rendrait inaccessible :
+#   - une cle longue NON hexadecimale (le portail la lit comme une cle nulle :
+#     les deux cotes divergent, voir L4-02 / L5-03) ;
+#   - une cle hexadecimale de 32 caracteres (128 bits, et non 256).
+# Remede : `openssl rand -hex 32`, puis rotation (OLD_SECRET_KEY + rechiffrer_secrets.py).
+SECRET_KEY_LONGUEUR_MIN = 32
+
+
+def controle_secret_key(valeur: str, debug: bool) -> list[str]:
+    """Rend les alertes sur `valeur` ; leve RuntimeError pour une cle refusee."""
+    brute = (valeur or '').strip()
+    refus = None
+    if brute.upper().startswith('CHANGEZ_MOI'):
+        refus = "SECRET_KEY porte la valeur d'exemple (CHANGEZ_MOI...)"
+    elif len(brute) < SECRET_KEY_LONGUEUR_MIN:
+        refus = (f"SECRET_KEY trop courte ({len(brute)} caracteres, "
+                 f"minimum {SECRET_KEY_LONGUEUR_MIN})")
+    if refus:
+        if not debug:
+            raise RuntimeError(refus + " en mode non-debug. Generez-la (openssl rand -hex 32) "
+                               "dans srv-docker.env avant de demarrer.")
+        return [refus + " (toleree en mode debug seulement)"]
+    est_hex = all(c in '0123456789abcdefABCDEF' for c in brute)
+    if est_hex and len(brute) == 64:
+        return []
+    if est_hex and len(brute) == 32:
+        return ["SECRET_KEY hexadecimale de 32 caracteres : cle de 128 bits. "
+                "Recommande : 64 caracteres (openssl rand -hex 32), puis rotation."]
+    return ["SECRET_KEY n'est pas une chaine hexadecimale de 64 caracteres : le portail "
+            "la lit comme une cle NULLE et les deux cotes divergent. Generez une cle "
+            "(openssl rand -hex 32) et faites une rotation (OLD_SECRET_KEY)."]
+
+
+def _signale(alertes: list[str]) -> list[str]:
+    """Ecrit chaque alerte sur stderr (le journal n'est pas encore configure)."""
+    for alerte in alertes:
+        print(f"[ALERTE SECURITE] {alerte}", file=sys.stderr)
+    return alertes
+
+
 class Config:
     # ══ LE NOM DU COMPTE DE SERVICE, UNE SEULE FOIS ══════════════════════════
     #
@@ -70,7 +123,9 @@ class Config:
     # configuration.
     NOM_COMPTE_SERVICE = 'rootwarden'
 
-    """
+    # Classe de configuration globale du backend RootWarden (cette description
+    # etait une chaine perdue au milieu de la classe, audit n°2 L3-25 c).
+    _DESCRIPTION = """
     Classe de configuration globale du backend RootWarden.
 
     Tous les attributs sont des valeurs de classe (pas d'instance) : ils sont évalués
@@ -124,6 +179,9 @@ class Config:
     DEBUG         = os.getenv('DEBUG_MODE', 'false').lower() == 'true'
     LOG_LEVEL     = os.getenv('LOG_LEVEL', 'DEBUG' if DEBUG else 'INFO').upper()
 
+    # Audit n°2, L3-02 : refus ou alerte, voir `controle_secret_key`.
+    ALERTES_SECRET_KEY = _signale(controle_secret_key(SECRET_KEY, DEBUG))
+
     # Patch A05 : refuser le mot de passe DB par defaut hors mode debug. Avant,
     # un deploiement qui oubliait DB_PASSWORD demarrait silencieusement avec un
     # mot de passe trivial et publiquement connu (present dans le depot).
@@ -144,16 +202,16 @@ class Config:
 
     # ══ GEOIP_ENABLED : le SEUL effet sortant qui n'avait pas son interrupteur ══
     #
-    # `fail2ban_manager.geoip_lookup` interroge `ip-api.com` — en HTTP CLAIR, le
-    # tier gratuit n'autorisant pas TLS (le code le dit et l'assume). Neuf autres
+    # `fail2ban_manager.geoip_lookup` interroge `ipwho.is` en HTTPS (il
+    # interrogeait auparavant `ip-api.com` en HTTP CLAIR). Neuf autres
     # effets sortants ont deja leur drapeau (APPROVAL, CHATOPS, CVE_ENRICH,
     # NVD_ENRICHMENT, TICKETING, MAIL, WAZUH, WEBHOOK, BACKUP) ; celui-la n'en
     # avait pas. Pour un outil auto-heberge en environnement clos, « aucun trafic
     # sortant » n'etait donc pas exprimable sur ce geste, sauf a ne pas s'en servir.
     #
     # Defaut `'false'` (SEC-PY-15, audit 2026-11-24). Le defaut etait `'true'`
-    # par iso-comportement ; or ce geste envoie a un tiers, EN CLAIR, des
-    # adresses IP — une donnee personnelle — sans que personne ne l'ait
+    # par iso-comportement ; or ce geste envoie a un tiers des adresses IP
+    # — une donnee personnelle — sans que personne ne l'ait
     # decide. Un appel sortant de cette nature s'ALLUME, il ne s'eteint pas.
     # Rallumer : `GEOIP_ENABLED=true` dans srv-docker.env (documente la-bas) ;
     # la fonction elle-meme est inchangee. Eteinte, l'ecran affiche
@@ -212,10 +270,9 @@ class Config:
     KEV_CACHE_TTL         = int(os.getenv('KEV_CACHE_TTL', '86400'))          # catalogue KEV : 24h
 
     # ── Workflow d'approbation 4-eyes ───────────────────────────────────────
-    # Opt-in (defaut false) : si active, les actions listees exigent l'aval d'un
-    # SECOND admin avant execution. Desactive par defaut pour ne pas bloquer les
-    # deploiements mono-admin.
-    # ACTIF PAR DEFAUT. Le repli compte autant que le fichier d'exemple : qui ne
+    # Les actions listees exigent l'aval d'un SECOND admin avant execution.
+    # ACTIF PAR DEFAUT (l'ancien commentaire « opt-in, defaut false » etait
+    # faux, audit n°2 L3-25 c). Le repli compte autant que le fichier d'exemple : qui ne
     # copie pas l'exemple obtient CE defaut-la, et la decision ne vaudrait sinon
     # que pour ceux qui lisent le fichier. Les deux ont ete bascules ensemble.
     APPROVAL_ENABLED   = os.getenv('APPROVAL_ENABLED', 'true').lower() == 'true'
@@ -253,3 +310,7 @@ class Config:
     MAIL_SMTP_USER     = os.getenv('MAIL_SMTP_USER', '')
     MAIL_SMTP_PASSWORD = os.getenv('MAIL_SMTP_PASSWORD', '')
     MAIL_SMTP_TLS      = os.getenv('MAIL_SMTP_TLS', 'true').lower() == 'true'
+    # Audit n°2, L3-11 : les identifiants SMTP ne partent JAMAIS sur une
+    # connexion en clair (ni STARTTLS ni port 465). Ce drapeau, a eviter,
+    # retablit l'ancien comportement pour un relais qui l'exigerait.
+    MAIL_SMTP_LOGIN_EN_CLAIR = os.getenv('MAIL_SMTP_LOGIN_EN_CLAIR', 'false').lower() == 'true'

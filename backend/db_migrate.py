@@ -280,6 +280,90 @@ def _clean_sql(sql_raw: str) -> str:
     return '\n'.join(lines).strip()
 
 
+def _decoupe_sql(texte: str) -> list[str]:
+    """Les statements d'un script de migration, dans l'ordre.
+
+    Audit n°2, L3-13 : la decoupe etait `split(';')`, qui coupe aussi un `;` ecrit
+    dans un COMMENTAIRE ou dans une CHAINE — le piege connu du depot (« un `;`
+    dans un commentaire coupe la migration »). Ici `;` ne separe que hors de :
+      - une chaine '...', "..." ou `...` (antislash et quote doublee compris) ;
+      - un commentaire `-- ` ou `#` (jusqu'a la fin de ligne, RETIRE) ;
+      - un commentaire `/* ... */` (garde tel quel : `/*! ... */` est du code).
+
+    POURQUOI PAS `db_backup._iter_sql` : il lit les dumps que `db_backup` ECRIT
+    lui-meme — une seule forme de chaine, aucun commentaire en fin de ligne.
+    Une migration est ecrite a la main : une apostrophe dans un commentaire
+    (« l'index ») y ouvrirait une chaine jusqu'a la fin du fichier.
+    """
+    stmts, buf, i, n = [], [], 0, len(texte)
+    quote = None
+    while i < n:
+        c = texte[i]
+        if quote:
+            buf.append(c)
+            if c == '\\' and quote != '`' and i + 1 < n:
+                buf.append(texte[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "'\"`":
+            quote = c
+        elif c == '#' or (texte.startswith('--', i) and (i + 2 >= n or texte[i + 2] in ' \t\r\n')):
+            fin = texte.find('\n', i)
+            i = n if fin < 0 else fin
+            continue
+        elif texte.startswith('/*', i):
+            fin = texte.find('*/', i + 2)
+            fin = n if fin < 0 else fin + 2
+            buf.append(texte[i:fin])
+            i = fin
+            continue
+        elif c == ';':
+            stmt = ''.join(buf).strip()
+            if stmt:
+                stmts.append(stmt)
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    stmt = ''.join(buf).strip()
+    if stmt:
+        stmts.append(stmt)
+    return stmts
+
+
+def _verifie_empreintes(conn, disponibles: list[dict]) -> list[str]:
+    """Versions APPLIQUEES dont le fichier a change depuis (audit n°2, L3-13).
+
+    L'empreinte etait calculee et stockee, jamais comparee, alors que la
+    docstring de `_compute_checksum` promettait la detection. Une difference est
+    SIGNALEE (WARNING), pas bloquante : une migration deja jouee ne se rejoue
+    pas, et refuser le demarrage pour un commentaire retouche serait pire que le
+    mal. Les pre-marques sans empreinte (init.sql) sont ignorees.
+    """
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT version, checksum FROM schema_migrations WHERE checksum IS NOT NULL")
+        stockees = {str(v): c for v, c in cur.fetchall()}
+    finally:
+        cur.close()
+    modifiees = []
+    for m in disponibles:
+        attendue = stockees.get(m['version'])
+        if attendue and attendue != _compute_checksum(m['path'].read_text(encoding='utf-8')):
+            modifiees.append(m['version'])
+    if modifiees:
+        _log.warning("Migrations deja appliquees dont le FICHIER a change depuis : %s. "
+                     "Elles ne sont pas rejouees ; verifier que le schema en base "
+                     "correspond (une correction se fait par une NOUVELLE migration).",
+                     ', '.join(modifiees))
+    return modifiees
+
+
 def _execute_migration(conn, migration: dict, dry_run: bool = False) -> None:
     """
     Applique un fichier de migration via multi-statement natif de mysql-connector.
@@ -318,18 +402,12 @@ def _execute_migration(conn, migration: dict, dry_run: bool = False) -> None:
 
     cur = conn.cursor()
     try:
-        # Split par ';' et execute chaque statement individuellement.
-        # Apres chaque execute, on consomme les resultats pendants pour
-        # eviter "Unread result found" qui causait les echecs silencieux.
-        statements = [s.strip() for s in sql_clean.split(';') if s.strip()]
+        # Decoupe consciente des chaines et commentaires (L3-13), puis execution
+        # statement par statement. Apres chaque execute, on consomme les
+        # resultats pendants pour eviter "Unread result found".
         stmt_count = 0
         tolerated = 0
-        for stmt in statements:
-            # Ignorer les commentaires purs
-            lines = [l for l in stmt.splitlines() if not l.strip().startswith('--')]
-            clean = '\n'.join(lines).strip()
-            if not clean:
-                continue
+        for clean in _decoupe_sql(sql_clean):
             try:
                 cur.execute(clean)
             except mysql.connector.Error as e:
@@ -370,9 +448,13 @@ def _execute_migration(conn, migration: dict, dry_run: bool = False) -> None:
 
     except MySQLError as e:
         conn.rollback()
+        # L3-13 : « annulee (rollback) » etait faux. MySQL VALIDE implicitement
+        # chaque DDL (CREATE/ALTER/DROP) : ce qui a precede l'echec est en base.
         _log.error(
             "  ✗ Echec de la migration %s : %s\n"
-            "  → La migration a ete annulee (rollback). Corrigez le SQL et relancez.",
+            "  → Elle n'est PAS marquee appliquee. Les instructions DDL deja executees "
+            "restent en base (MySQL les valide implicitement, aucun rollback possible) ; "
+            "corriger le SQL (idempotent) et relancer.",
             migration['version'], e
         )
         raise
@@ -467,6 +549,7 @@ def run_migrations(dry_run: bool = False, strict: bool = False) -> bool:
             return True
 
         applied   = _get_applied_versions(conn)
+        _verifie_empreintes(conn, [m for m in available if m['version'] in applied])
         pending   = [m for m in available if m['version'] not in applied]
         up_to_date = len(available) - len(pending)
 
@@ -498,7 +581,29 @@ def run_migrations(dry_run: bool = False, strict: bool = False) -> bool:
         if verrou:
             _rend_verrou(conn)
         conn.close()
-    _log.info("═══════════════════════════════════════════════════════")
+        # Ce journal suivait le `return` : il n'etait jamais ecrit (L3-13).
+        _log.info("═══════════════════════════════════════════════════════")
+
+
+def run_migrations_au_demarrage() -> bool:
+    """Appel de `server.py` a l'import (audit n°2, L3-13).
+
+    Le demarrage appelait `run_migrations(strict=False)` et IGNORAIT le resultat :
+    un backend dont une migration avait echoue servait des requetes sur un schema
+    incomplet, sans autre trace qu'une ligne d'erreur. Desormais l'echec est
+    journalise en CRITICAL, et `MIGRATIONS_STRICT=true` fait echouer le
+    demarrage (le worker s'arrete au lieu de servir un schema incomplet).
+    Defaut : non strict, comme avant, pour ne pas empecher un demarrage que la
+    base empeche deja (base injoignable au boot).
+    """
+    import os
+    strict = os.getenv('MIGRATIONS_STRICT', 'false').strip().lower() in ('1', 'true', 'yes')
+    ok = run_migrations(strict=strict)
+    if not ok:
+        _log.critical("MIGRATIONS EN ECHEC au demarrage : le backend sert un schema "
+                      "potentiellement incomplet. Lire le journal ci-dessus, corriger, "
+                      "redemarrer (MIGRATIONS_STRICT=true refuse ce demarrage).")
+    return ok
 
 
 # ──────────────────────────────────────────────────────────────────────────────

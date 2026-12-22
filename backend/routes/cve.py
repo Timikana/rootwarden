@@ -1,23 +1,130 @@
 import json
+import re
 import time
 import threading
 from datetime import datetime
 from urllib.parse import urlsplit
 from flask import Blueprint, jsonify, request, Response
-from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user
+from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, message_public, corps_json
 from ssh_utils import ssh_session, validate_machine_id
 from config import Config
 from cve_scanner import scan_server, get_last_scan_results, get_scan_history, get_opencve_client
 from mail_utils import send_cve_report
+from audit_chain import journalise
 
 bp = Blueprint('cve', __name__)
 
-# Verrou global : un seul scan CVE a la fois (evite l'epuisement du thread pool)
+# ══ UN SEUL SCAN CVE A LA FOIS, POUR LES QUATRE WORKERS — audit n°2, L3-09 ══
+#
+# Le verrou et l'anti-rafale vivaient dans la memoire du processus, sous un
+# commentaire « OK car worker unique Hypercorn » : `hypercorn_config.py` fixe
+# `workers = 4`. Quatre scans globaux pouvaient tourner ensemble, et la limite
+# par utilisateur valait quatre fois moins que celle annoncee.
+#
+# Desormais la BASE arbitre :
+#   - le verrou est un `GET_LOCK` MySQL tenu, sur une connexion dediee, pendant
+#     tout le flux du scan, puis rendu (`RELEASE_LOCK`, ou la fermeture) ;
+#   - l'anti-rafale est une ligne de `backend_rate_limits` (migration 075).
+# Si la base ne sait pas repondre (verrou NULL, table absente, panne), on se
+# replie sur les gardes du PROCESSUS : c'est l'ancien comportement, journalise —
+# moins que promis, jamais moins qu'avant.
 _scan_lock = threading.Lock()
+_VERROU_SCAN = 'rootwarden_cve_scan'
+_DELAI_ENTRE_SCANS_S = 60
 
-# Patch A04-INSEC-N2 : rate-limit par user (dict en memoire, OK car worker
-# unique Hypercorn). Pour multi-worker, deplacer en table SQL.
+# Repli de l'anti-rafale (base indisponible) : memoire du processus.
 _user_scan_throttle: dict[int, float] = {}
+
+
+def _prend_verrou_scan():
+    """Rend une fonction qui libere le verrou, ou None si un scan tourne deja."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT GET_LOCK(%s, 0) AS verrou", (_VERROU_SCAN,))
+        ligne = cur.fetchone()
+        etat = ligne.get('verrou') if isinstance(ligne, dict) else None
+        if etat == 1:
+            def libere():
+                try:
+                    cur.execute("SELECT RELEASE_LOCK(%s) AS rendu", (_VERROU_SCAN,))
+                    cur.fetchone()
+                except Exception as e:
+                    logger.warning("Verrou de scan CVE : RELEASE_LOCK en echec (%s), "
+                                   "rendu a la fermeture de la connexion", e)
+                finally:
+                    conn.close()
+            return libere
+        conn.close()
+        if etat == 0:
+            return None
+        logger.warning("Verrou de scan CVE : GET_LOCK sans reponse exploitable (%r), "
+                       "repli sur le verrou du processus", etat)
+    except Exception as e:
+        logger.warning("Verrou de scan CVE en base indisponible (%s) : repli sur le "
+                       "verrou du processus", e)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    if not _scan_lock.acquire(blocking=False):
+        return None
+    return _scan_lock.release
+
+
+def _attente_avant_scan(user_id, maintenant=None):
+    """Secondes a patienter avant un nouveau scan de `user_id` (0 : il passe, et
+    le passage est enregistre). Partage par la base, repli sur la memoire."""
+    maintenant = time.time() if maintenant is None else maintenant
+    cle = f'cve_scan:{int(user_id)}'
+    try:
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT dernier_at FROM backend_rate_limits WHERE cle = %s FOR UPDATE",
+                        (cle,))
+            ligne = cur.fetchone()
+            dernier = ligne.get('dernier_at') if isinstance(ligne, dict) else None
+            if dernier is not None and maintenant - float(dernier) < _DELAI_ENTRE_SCANS_S:
+                conn.rollback()
+                return _DELAI_ENTRE_SCANS_S - (maintenant - float(dernier))
+            cur.execute(
+                "INSERT INTO backend_rate_limits (cle, dernier_at) VALUES (%s, %s) "
+                "ON DUPLICATE KEY UPDATE dernier_at = VALUES(dernier_at)", (cle, maintenant))
+            conn.commit()
+            return 0
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Anti-rafale CVE en base indisponible (%s) : repli sur la memoire "
+                       "du processus", e)
+    dernier = _user_scan_throttle.get(user_id, 0)
+    if maintenant - dernier < _DELAI_ENTRE_SCANS_S:
+        return _DELAI_ENTRE_SCANS_S - (maintenant - dernier)
+    _user_scan_throttle[user_id] = maintenant
+    return 0
+
+
+def _refus_seuils(data):
+    """(min_cvss, per_machine_cvss, refus) : refus est le message d'un 400.
+
+    Audit n°2, L3-18 : `float(data['min_cvss'])` levait sur 'abc' -> 500, et un
+    seuil par machine illisible levait plus tard, PENDANT le scan."""
+    brut = data.get('min_cvss', Config.CVE_MIN_CVSS)
+    refus = _refus_cvss(brut)
+    if refus:
+        return None, None, refus
+    par_machine = data.get('per_machine_cvss', None)
+    if par_machine is not None:
+        if not isinstance(par_machine, dict):
+            return None, None, 'per_machine_cvss doit etre un objet {machine_id: seuil}'
+        for valeur in par_machine.values():
+            refus = _refus_cvss(valeur)
+            if refus:
+                return None, None, f'per_machine_cvss : {refus}'
+    return float(brut), par_machine, None
 
 
 def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
@@ -114,8 +221,10 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
                                 pass
         except Exception as e:
             logger.error("CVE scan (%s) : %s", m['name'], e)
+            # L3-05 : l'exception brute (base, chemins) n'est plus relayee ; une
+            # cause de CONNEXION SSH reste dite, comme `erreur_interne`.
             yield json.dumps({'type': 'error', 'machine_id': m['id'],
-                              'message': str(e)}) + '\n'
+                              'message': message_public(e)}) + '\n'
 
 
 @bp.route('/cve_scan', methods=['POST'])
@@ -129,18 +238,17 @@ def cve_scan():
     Body JSON : {machine_id: int | [int], min_cvss: float}
     Retourne un flux JSON-lines (text/plain).
     """
-    data = request.get_json(silent=True) or {}
+    data = corps_json()
     raw_id = data.get('machine_id')
-    min_cvss = float(data.get('min_cvss', Config.CVE_MIN_CVSS))
-    min_cvss = max(0.0, min(10.0, min_cvss))
+    min_cvss, per_machine_cvss, refus = _refus_seuils(data)
+    if refus:
+        return jsonify({'success': False, 'message': refus}), 400
     scan_source = str(data.get('scan_source', 'hybrid')).lower()
     if scan_source not in ('fast', 'hybrid', 'precise'):
         scan_source = 'hybrid'
     logger.info("CVE scan request: machine_id=%s, min_cvss=%s, scan_source=%s, raw_data=%s", raw_id, min_cvss, scan_source, {k: data[k] for k in ('machine_id', 'min_cvss', 'per_machine_cvss', 'scan_source') if k in data})
 
-    # Seuils par serveur : {"per_machine_cvss": {"1": 4.0, "2": 9.0}}
-    per_machine_cvss = data.get('per_machine_cvss', None)
-
+    # Seuils par serveur : {"per_machine_cvss": {"1": 4.0, "2": 9.0}} (valides plus haut)
     if raw_id is None:
         return jsonify({'success': False, 'message': 'machine_id requis'}), 400
 
@@ -155,28 +263,26 @@ def cve_scan():
         except ValueError as e:
             return jsonify({'success': False, 'message': str(e)}), 400
 
-    # Patch A04-INSEC-N2 (OWASP A04) : rate-limit par utilisateur (60s entre scans).
-    # _scan_lock est global mais non-bloquant ; un user role=1 pouvait spammer
-    # /cve_scan, chaque tentative consommait un thread+DB.
+    # Patch A04-INSEC-N2 (OWASP A04) : rate-limit par utilisateur (60s entre scans),
+    # partage par les workers depuis L3-09 (voir `_attente_avant_scan`).
     user_id, _role = get_current_user()
-    now_ts = time.time()
-    last = _user_scan_throttle.get(user_id, 0)
-    if user_id and (now_ts - last) < 60:
-        return jsonify({
-            'success': False,
-            'message': f"Patientez {int(60 - (now_ts - last))}s avant un nouveau scan CVE."
-        }), 429
     if user_id:
-        _user_scan_throttle[user_id] = now_ts
+        attente = _attente_avant_scan(user_id)
+        if attente > 0:
+            return jsonify({
+                'success': False,
+                'message': f"Patientez {int(attente) + 1}s avant un nouveau scan CVE."
+            }), 429
 
-    if not _scan_lock.acquire(blocking=False):
+    libere = _prend_verrou_scan()
+    if libere is None:
         return jsonify({'success': False, 'message': 'Un scan CVE est deja en cours. Reessayez plus tard.'}), 429
 
     def locked_stream():
         try:
             yield from _stream_cve_scan(ids, min_cvss, per_machine_cvss, scan_source=scan_source)
         finally:
-            _scan_lock.release()
+            libere()
 
     return Response(locked_stream(), mimetype='text/plain')
 
@@ -192,22 +298,23 @@ def cve_scan_all():
     Body JSON : {min_cvss: float}
     Retourne un flux JSON-lines (text/plain).
     """
-    data = request.get_json(silent=True) or {}
-    min_cvss = float(data.get('min_cvss', Config.CVE_MIN_CVSS))
-    min_cvss = max(0.0, min(10.0, min_cvss))
-    per_machine_cvss = data.get('per_machine_cvss', None)
+    data = corps_json()
+    min_cvss, per_machine_cvss, refus = _refus_seuils(data)
+    if refus:
+        return jsonify({'success': False, 'message': refus}), 400
     scan_source = str(data.get('scan_source', 'hybrid')).lower()
     if scan_source not in ('fast', 'hybrid', 'precise'):
         scan_source = 'hybrid'
 
-    if not _scan_lock.acquire(blocking=False):
+    libere = _prend_verrou_scan()
+    if libere is None:
         return jsonify({'success': False, 'message': 'Un scan CVE est deja en cours. Reessayez plus tard.'}), 429
 
     def locked_stream():
         try:
             yield from _stream_cve_scan([], min_cvss, per_machine_cvss, scan_source=scan_source)
         finally:
-            _scan_lock.release()
+            libere()
 
     return Response(locked_stream(), mimetype='text/plain')
 
@@ -264,7 +371,7 @@ def cve_reprioritize():
 
     Body JSON : {machine_id: int}
     """
-    data = request.get_json(silent=True) or {}
+    data = corps_json()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except (ValueError, TypeError):
@@ -356,7 +463,12 @@ def cve_history():
     except (ValueError, TypeError):
         return jsonify({'success': False, 'message': 'machine_id invalide'}), 400
 
-    limit = min(int(request.args.get('limit', 10)), 50)
+    # L3-18 : `int('abc')` -> 500, et un LIMIT negatif passait a la base.
+    try:
+        limit = int(request.args.get('limit', 10))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'limit doit etre un entier'}), 400
+    limit = max(1, min(limit, 50))
     history = get_scan_history(machine_id, limit)
     return jsonify({'success': True, 'history': history})
 
@@ -561,7 +673,9 @@ def cron_preview():
             human = f"Selon l'expression : {expr}"
         return jsonify({'valid': True, 'next_runs': runs, 'human': human})
     except Exception as e:
-        return jsonify({'valid': False, 'error': str(e)[:200]})
+        # L3-05 : le texte de l'exception n'est plus rendu ; il reste au journal.
+        logger.warning("cron_preview : expression %r incalculable : %s", expr, e)
+        return jsonify({'valid': False, 'error': 'Expression cron incalculable'})
 
 
 # ══ LE PLAFOND ANTI-FREQUENCE, UNE SEULE FONCTION POUR TOUS LES CHEMINS ══
@@ -610,6 +724,29 @@ def _refus_cvss(valeur):
     return None
 
 
+# Audit n°2, L3-16 / L3-18 : les valeurs ecrites en liste blanche et en
+# remediation sont bornees. Le motif est celui du portail (ListeBlancheCve).
+_MOTIF_CVE = re.compile(r'^CVE-\d{4}-\d{4,7}$')
+STATUTS_REMEDIATION = ('open', 'in_progress', 'accepted', 'wont_fix', 'resolved')
+
+
+def _refus_cve_id(cve_id):
+    if not _MOTIF_CVE.fullmatch(cve_id or ''):
+        return 'cve_id invalide (forme attendue : CVE-AAAA-NNNN)'
+    return None
+
+
+def _refus_date(valeur, champ):
+    """None, '' ou une date YYYY-MM-DD ; sinon le motif du refus."""
+    if valeur in (None, ''):
+        return None
+    try:
+        datetime.strptime(str(valeur), '%Y-%m-%d')
+    except ValueError:
+        return f'{champ} invalide (forme attendue : AAAA-MM-JJ)'
+    return None
+
+
 # Liste fermee des portees offertes a la creation (E-388). Releve du
 # portage : PlanificationsCve::CIBLES. 'all' en est absent DES DEUX
 # cotes — il reste lisible, il n'est plus proposable.
@@ -623,7 +760,7 @@ PORTEES = ('tag', 'machines')
 @threaded_route
 def create_cve_schedule():
     """Cree une planification de scan CVE."""
-    data = request.get_json(silent=True) or {}
+    data = corps_json()
     name = (data.get('name') or '').strip()
     cron_expr = (data.get('cron_expression') or '0 3 * * *').strip()
     refus = _refus_cvss(data.get('min_cvss', 7.0))
@@ -693,7 +830,7 @@ def create_cve_schedule():
 @threaded_route
 def update_cve_schedule(schedule_id):
     """Met a jour une planification existante."""
-    data = request.get_json(silent=True) or {}
+    data = corps_json()
     conn = get_db_connection()
     try:
         cur = conn.cursor(dictionary=True)
@@ -805,14 +942,26 @@ def list_cve_whitelist():
 @threaded_route
 def add_cve_whitelist():
     """Ajoute une CVE en whitelist (faux positif accepte)."""
-    data = request.get_json(silent=True) or {}
-    cve_id = (data.get('cve_id') or '').strip()
-    reason = (data.get('reason') or '').strip()
+    data = corps_json()
+    cve_id = str(data.get('cve_id') or '').strip()
+    reason = str(data.get('reason') or '').strip()
     machine_id = data.get('machine_id')  # None = global
     expires_at = data.get('expires_at')  # YYYY-MM-DD ou null
 
     if not cve_id or not reason:
         return jsonify({'success': False, 'message': 'cve_id et reason requis'}), 400
+    # L3-16 / L3-18 : les entrees sont validees, comme le fait le portail
+    # (`ListeBlancheCve::MOTIF_CVE`). Une faute de frappe creait une entree qui
+    # ne blanchissait rien et avait l'air de proteger.
+    refus = _refus_cve_id(cve_id) or _refus_date(expires_at, 'expires_at')
+    if refus:
+        return jsonify({'success': False, 'message': refus}), 400
+    if machine_id is not None:
+        try:
+            machine_id = validate_machine_id(machine_id)
+        except (ValueError, TypeError):
+            return jsonify({'success': False, 'message': 'machine_id invalide'}), 400
+    expires_at = expires_at or None
 
     # L'AUTEUR VIENT DE LA SESSION, PLUS DU CLIENT. Auparavant :
     #     whitelisted_by = (data.get('whitelisted_by') or 'admin').strip()
@@ -838,6 +987,12 @@ def add_cve_whitelist():
 
     conn = get_db_connection()
     try:
+        # L3-16 : blanchir une CVE fait taire une alerte. Le geste entre dans la
+        # chaine d'audit, dans la MEME transaction que l'ecriture.
+        journalise(int(user_id or 0),
+                   f"[cve_whitelist] ajout {cve_id} machine="
+                   f"{machine_id if machine_id is not None else 'toutes'} "
+                   f"expire={expires_at or 'jamais'}", conn=conn)
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO cve_whitelist (cve_id, machine_id, reason, whitelisted_by, expires_at) "
@@ -858,9 +1013,16 @@ def add_cve_whitelist():
 @threaded_route
 def delete_cve_whitelist(whitelist_id):
     """Supprime une entree de la whitelist CVE."""
+    user_id, _role = get_current_user()
     conn = get_db_connection()
     try:
-        cur = conn.cursor()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT cve_id, machine_id FROM cve_whitelist WHERE id = %s", (whitelist_id,))
+        ligne = cur.fetchone() or {}
+        # L3-16 : retirer une entree rallume une alerte ; le geste est trace.
+        journalise(int(user_id or 0),
+                   f"[cve_whitelist] retrait #{whitelist_id} {ligne.get('cve_id', '?')} "
+                   f"machine={ligne.get('machine_id') or 'toutes'}", conn=conn)
         cur.execute("DELETE FROM cve_whitelist WHERE id = %s", (whitelist_id,))
         conn.commit()
         return jsonify({'success': True, 'deleted': cur.rowcount > 0})
@@ -877,6 +1039,14 @@ def list_cve_remediation():
     """Liste les remediations filtrees par statut."""
     status = request.args.get('status')
     machine_id = request.args.get('machine_id')
+    # L3-18 : `int(machine_id)` levait (500) ; le statut n'etait pas borne.
+    if status and status not in STATUTS_REMEDIATION:
+        return jsonify({'success': False, 'message': 'status invalide'}), 400
+    if machine_id:
+        try:
+            machine_id = validate_machine_id(machine_id)
+        except (ValueError, TypeError):
+            return jsonify({'success': False, 'message': 'machine_id invalide'}), 400
     conn = get_db_connection()
     try:
         cur = conn.cursor(dictionary=True)
@@ -911,8 +1081,8 @@ def list_cve_remediation():
 @threaded_route
 def upsert_cve_remediation():
     """Cree ou met a jour une remediation CVE."""
-    data = request.get_json(silent=True) or {}
-    cve_id = (data.get('cve_id') or '').strip()
+    data = corps_json()
+    cve_id = str(data.get('cve_id') or '').strip()
     machine_id = data.get('machine_id')
     status = data.get('status', 'open')
     assigned_to = data.get('assigned_to')
@@ -921,6 +1091,23 @@ def upsert_cve_remediation():
 
     if not cve_id or not machine_id:
         return jsonify({'success': False, 'message': 'cve_id et machine_id requis'}), 400
+    # L3-18 : statut, identifiants et echeance etaient ecrits tels que recus.
+    if status not in STATUTS_REMEDIATION:
+        return jsonify({'success': False, 'message': 'status invalide'}), 400
+    refus = _refus_cve_id(cve_id) or _refus_date(deadline, 'deadline')
+    if refus:
+        return jsonify({'success': False, 'message': refus}), 400
+    try:
+        machine_id = validate_machine_id(machine_id)
+        if assigned_to not in (None, ''):
+            assigned_to = int(assigned_to)
+            if assigned_to <= 0:
+                raise ValueError
+        else:
+            assigned_to = None
+    except (ValueError, TypeError):
+        return jsonify({'success': False, 'message': 'machine_id ou assigned_to invalide'}), 400
+    deadline = deadline or None
 
     resolved_at = None
     if status == 'resolved':
@@ -936,7 +1123,7 @@ def upsert_cve_remediation():
                ON DUPLICATE KEY UPDATE status = VALUES(status), assigned_to = VALUES(assigned_to),
                    deadline = VALUES(deadline), resolution_note = VALUES(resolution_note),
                    resolved_at = VALUES(resolved_at)""",
-            (cve_id, int(machine_id), status, assigned_to, deadline, note, resolved_at)
+            (cve_id, machine_id, status, assigned_to, deadline, note, resolved_at)
         )
         conn.commit()
         return jsonify({'success': True, 'id': cur.lastrowid})

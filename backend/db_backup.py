@@ -167,7 +167,11 @@ def verify_backup(filename):
     """'Test de restauration' non destructif : verifie l'integrite (sha256) et
     la lisibilite du dump, compte les tables/statements. N'applique rien.
 
-    Retourne {valid, sha_ok, has_sidecar, tables, statements, error}."""
+    Retourne {valid, sha_ok, has_sidecar, tables, statements, error}.
+
+    Audit n°2, L3-14 : sans fichier `.sha256`, `sha_ok` reste None — l'integrite
+    n'est PAS prouvee. `verify` le dit (`has_sidecar` False) ; `restore_backup`
+    refuse alors, sauf demande explicite (`sans_empreinte`)."""
     path = _safe_backup_path(filename)
     result = {'valid': False, 'sha_ok': None, 'has_sidecar': False,
               'tables': 0, 'statements': 0, 'error': None}
@@ -191,11 +195,12 @@ def verify_backup(filename):
         if not result['valid']:
             result['error'] = 'aucune table trouvee dans le dump'
     except Exception as e:
-        result['error'] = f'lecture impossible : {e}'
+        _log.error("verify_backup(%s) : lecture impossible : %s", filename, e)
+        result['error'] = 'lecture impossible (detail dans le journal du backend)'
     return result
 
 
-def restore_backup(filename, sans_sauvegarde_securite=False):
+def restore_backup(filename, sans_sauvegarde_securite=False, sans_empreinte=False):
     """Restaure la base depuis un backup. DESTRUCTIF (DROP TABLE).
 
     Securite :
@@ -212,6 +217,16 @@ def restore_backup(filename, sans_sauvegarde_securite=False):
     if not chk['valid'] or chk.get('sha_ok') is False:
         return {'success': False, 'error': chk.get('error') or 'backup invalide',
                 'statements': 0, 'safety_backup': None}
+    # L3-14 : un dump SANS empreinte n'a pas d'integrite prouvee. Il n'est plus
+    # applique en silence ; un dump anterieur aux empreintes reste restaurable,
+    # sur demande EXPLICITE (`sans_empreinte=True`).
+    if chk.get('sha_ok') is not True and not sans_empreinte:
+        return {'success': False, 'statements': 0, 'safety_backup': None,
+                'error': ("Empreinte sha256 absente : integrite non verifiable, restauration "
+                          "refusee (la demander explicitement pour un dump ancien).")}
+    if chk.get('sha_ok') is not True:
+        _log.warning("Restauration de %s SANS empreinte sha256, a la demande explicite "
+                     "de l'appelant", filename)
 
     # Backup de securite avant ecrasement. Audit 2026-11-24, BUG-PY-12 : son
     # echec etait journalise puis la restauration DROPait quand meme — une
@@ -254,8 +269,10 @@ def restore_backup(filename, sans_sauvegarde_securite=False):
     except Exception as e:
         conn.rollback()
         _log.error("Restauration echouee (%s) apres %d statement(s): %s", filename, applied, e)
+        # L3-14 / L3-05 : l'exception de la base n'est plus relayee a l'appelant.
         return {'success': False, 'statements': applied, 'safety_backup': safety,
-                'error': str(e)[:300]}
+                'error': (f"Restauration echouee apres {applied} statement(s) "
+                          "(detail dans le journal du backend)")}
     finally:
         conn.close()
 
@@ -339,9 +356,21 @@ def create_backup() -> str:
             f.write(f"-- RootWarden backup {timestamp}\n")
             f.write(f"-- Database: {db['database']}\n\n")
 
+            # ══ AUDIT n°2, L3-14 : LES VUES A PART, LE RESTE SIGNALE ═════════
+            # `SHOW TABLES` liste aussi les VUES : elles etaient sauvegardees
+            # comme des tables (DROP TABLE + leurs LIGNES en INSERT), ce qu'une
+            # restauration ne sait pas rejouer. Elles sont desormais ecrites a la
+            # fin, par leur definition seule. Triggers et routines ne sont pas
+            # sauvegardes (leur corps BEGIN...END contient des `;` que la
+            # restauration ne sait pas decouper) : leur presence est SIGNALEE.
+            cur.execute("SELECT TABLE_NAME FROM information_schema.VIEWS "
+                        "WHERE TABLE_SCHEMA = DATABASE()")
+            vues = sorted(row[0] for row in cur.fetchall())
+            _signale_non_sauvegardes(cur)
+
             # Get all tables
             cur.execute("SHOW TABLES")
-            tables = [row[0] for row in cur.fetchall()]
+            tables = [row[0] for row in cur.fetchall() if row[0] not in vues]
 
             for table in tables:
                 # CREATE TABLE
@@ -387,6 +416,14 @@ def create_backup() -> str:
                                 vals.append(_litteral_sql(v))
                         f.write(f"INSERT INTO `{table}` ({col_names}) VALUES ({', '.join(vals)});\n")
 
+            for vue in vues:
+                # `vue` vient du catalogue (information_schema), meme raison que `table`.
+                # nosemgrep: rw-sql-fstring-execute
+                cur.execute(f"SHOW CREATE VIEW `{vue}`")
+                definition = cur.fetchone()[1]
+                f.write(f"\nDROP VIEW IF EXISTS `{vue}`;\n")
+                f.write(f"{definition};\n")
+
             f.write(f"\n-- End of backup {timestamp}\n")
 
         conn.close()
@@ -421,6 +458,25 @@ def create_backup() -> str:
                 conn.close()
             except Exception:
                 pass
+
+
+def _signale_non_sauvegardes(cur):
+    """Journalise les triggers et routines de la base, que le dump n'emporte pas."""
+    absents = []
+    for requete, quoi in (
+            ("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS "
+             "WHERE TRIGGER_SCHEMA = DATABASE()", 'trigger'),
+            ("SELECT ROUTINE_NAME FROM information_schema.ROUTINES "
+             "WHERE ROUTINE_SCHEMA = DATABASE()", 'routine')):
+        try:
+            cur.execute(requete)
+            absents += [f"{quoi} {row[0]}" for row in cur.fetchall()]
+        except Exception as e:
+            _log.warning("Sauvegarde : inventaire des %ss impossible (%s)", quoi, e)
+    if absents:
+        _log.warning("Sauvegarde INCOMPLETE : %s non sauvegarde(s) (a recreer a la main "
+                     "apres une restauration)", ', '.join(absents))
+    return absents
 
 
 def cleanup_old_backups():

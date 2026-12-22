@@ -121,11 +121,20 @@ def _cron_annee_mois_jour(brut):
 def _maintenance_block(machine_id):
     """Retourne une reponse (json, 423) si une fenetre de maintenance interdit
     l'action mutante maintenant, sinon None. Best-effort (fail-open en cas
-    d'erreur via maintenance.is_allowed)."""
+    d'erreur via maintenance.is_allowed).
+
+    Audit n°2, L3-04 : appelee par TOUTE route qui modifie les paquets ou leur
+    planification (`/update`, `/security_updates`, `/custom_update`,
+    `/apt_update`, `/dpkg_repair`, `/schedule_advanced_security_update`,
+    `/scheduled_updates/remove`). `/apt_update` (methode `full`) lancait le meme
+    `full-upgrade` que `/update` sans la consulter."""
     try:
         from maintenance import is_allowed
-        _uid, role = get_current_user()
+        uid, role = get_current_user()
         allowed, reason = is_allowed(machine_id, role=role)
+        if allowed and reason == 'superadmin-bypass':
+            logger.warning("Fenetre de maintenance CONTOURNEE (superadmin) user_id=%s "
+                           "machine_id=%s sur %s", uid, machine_id, request.path)
         if not allowed:
             logger.info("Action mutante bloquee (hors fenetre de maintenance) machine_id=%s", machine_id)
             return jsonify({
@@ -134,7 +143,7 @@ def _maintenance_block(machine_id):
                 'reason': reason,
             }), 423
     except Exception as e:
-        logger.debug("maintenance check skipped: %s", e)
+        logger.warning("Fenetre de maintenance non verifiee (fail-open) : %s", e)
     return None
 
 
@@ -151,8 +160,81 @@ def _log_cmd(machine_id, command, context):
 bp = Blueprint('updates', __name__)
 
 
+def _corps() -> dict:
+    """Le corps JSON s'il est un OBJET, sinon {} (audit n°2, L3-18).
+
+    `request.json` valait None sans corps (`data.get` -> 500) et une LISTE si le
+    client en envoyait une (meme 500). Un corps inutilisable donne {} : la route
+    refuse alors proprement par 400 (`machine_id` requis).
+    """
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+# ══ LE JETON DU RAPPEL CRON : PAR MACHINE, ALEATOIRE, HORS DE cron.d (L3-10) ══
+#
+# Le jeton etait `HMAC(SECRET_KEY, machine_id)` : STATIQUE, sans expiration, et
+# ecrit en clair dans la ligne curl de `/etc/cron.d/...`, fichier en 0644. Tout
+# compte local de la machine geree le lisait, et pouvait faire marquer la
+# machine « mise a jour de securite executee » a volonte.
+#
+# Desormais chaque planification tire un jeton ALEATOIRE (256 bits) :
+#   - sur la machine, il vit dans `_FICHIER_JETON` (0600 root, dossier 0700) ; la
+#     ligne cron le LIT a l'execution (`$(cat ...)`), elle ne le porte plus ;
+#   - en base, seule son EMPREINTE SHA-256 est gardee (`update_exec_tokens`),
+#     avec une EXPIRATION pour une execution unique (date prevue + 2 jours) ;
+#   - replanifier le REMPLACE (rotation), retirer la planification le SUPPRIME.
+# Il n'utilise plus SECRET_KEY : une cle, un usage (L3-15).
+#
+# RETROCOMPATIBILITE : une machine planifiee AVANT ce correctif porte encore
+# l'ancien jeton HMAC. Tant qu'AUCUN jeton n'est enregistre pour elle, l'ancien
+# est accepte, avec un avertissement qui demande de replanifier. Des qu'un jeton
+# neuf existe, l'ancien est refuse.
+_FICHIER_JETON = '/etc/rootwarden/update-token'
+_DOSSIER_JETON = '/etc/rootwarden'
+_SURSIS_JETON_UNIQUE_J = 2
+
+
+def _empreinte_jeton(jeton: str) -> str:
+    return hashlib.sha256(jeton.encode('utf-8')).hexdigest()
+
+
+def _enregistre_jeton(machine_id, expire_le):
+    """Tire un jeton neuf, en enregistre l'empreinte (remplace l'ancien) ; rend le jeton."""
+    import secrets
+    jeton = secrets.token_hex(32)
+    with get_db_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO update_exec_tokens (machine_id, token_hash, expires_at) "
+            "VALUES (%s, %s, %s) ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash), "
+            "expires_at = VALUES(expires_at), created_at = CURRENT_TIMESTAMP",
+            (int(machine_id), _empreinte_jeton(jeton), expire_le))
+        conn.commit()
+    return jeton
+
+
+def _jeton_enregistre(machine_id):
+    """(empreinte, encore_valide) du jeton de la machine, ou None s'il n'y en a pas.
+
+    Leve l'exception de la base : l'appelant decide (une table absente n'est pas
+    « aucun jeton » prouve, voir `update_security_exec`).
+    """
+    with get_db_connection() as conn:
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            "SELECT token_hash, (expires_at IS NULL OR expires_at > NOW()) AS valide "
+            "FROM update_exec_tokens WHERE machine_id = %s", (int(machine_id),))
+        row = cur.fetchone()
+    if not row or not row.get('token_hash'):
+        return None
+    return row['token_hash'], bool(row.get('valide'))
+
+
 def _security_exec_token(machine_id) -> str:
-    """Token HMAC deterministe lie au machine_id, signe avec SECRET_KEY.
+    """Jeton HERITE (avant L3-10) : HMAC deterministe lie au machine_id, signe
+    avec SECRET_KEY. N'est plus ECRIT ; seulement accepte pour une machine qui
+    n'a pas encore de jeton enregistre (voir `_FICHIER_JETON`).
 
     Patch (bug/A07) : le callback cron /update_security_exec ne pouvait fournir
     ni cle API ni session role(2) -> 401 systematique, le suivi "derniere MAJ
@@ -317,7 +399,7 @@ def _verrou_libere_pour_flux(client, root_password):
 @threaded_route
 def apt_check_lock():
     """Vérifie si apt/dpkg est verrouillé sur un serveur."""
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -357,11 +439,15 @@ def dpkg_repair():
     le tient ENCORE en le nommant, supprime les verrous, puis lance
     `dpkg --configure -a`. Un echec de dpkg rend un statut d'erreur.
     """
-    data = request.json or {}
+    data = request.get_json(silent=True) or {}
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
+
+    blocked = _maintenance_block(machine_id)   # L3-04 : arret force + dpkg = geste mutant
+    if blocked:
+        return blocked
 
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
@@ -492,7 +578,7 @@ def update_server():
     """
     Exécute une mise à jour complète du serveur (apt full-upgrade) en streaming.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -552,7 +638,7 @@ def apply_security_updates():
     """
     Applique uniquement les mises à jour de sécurité et renvoie le retour en streaming.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -730,7 +816,7 @@ def apt_update():
       - 'specific' : apt install <packages> (liste de paquets fournie)
     Les noms de paquets sont validés via liste blanche (regex) avant injection dans la commande.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -744,6 +830,12 @@ def apt_update():
         return jsonify({'success': False, 'message': 'Méthode invalide (full|security|specific)'}), 400
     if method == 'specific' and not packages:
         return jsonify({'success': False, 'message': 'Liste de paquets vide pour méthode specific'}), 400
+
+    # L3-04 : les trois methodes modifient les paquets ; `full` lancait le meme
+    # `full-upgrade` que `/update` sans consulter la fenetre.
+    blocked = _maintenance_block(machine_id)
+    if blocked:
+        return blocked
 
     try:
         with get_db_connection() as conn:
@@ -787,8 +879,9 @@ def apt_update():
         except _EchecApt as echec:
             return jsonify({'success': False, 'message': str(echec)}), 500
         except Exception as ssh_err:
+            # L3-05 : `str(ssh_err)` relayait l'exception brute (base, chemins).
             logger.error("[apt_update] Erreur SSH: %s", ssh_err)
-            return jsonify({'success': False, 'message': str(ssh_err)}), 500
+            return erreur_interne(ssh_err)
 
     except Exception as e:
         logger.error("[apt_update] Erreur: %s", e)
@@ -809,7 +902,7 @@ def custom_update():
     Installe ou met à jour une liste de paquets spécifiques tout en excluant certains paquets.
     Les noms de paquets sont validés via liste blanche avant injection dans la commande.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -858,7 +951,7 @@ def custom_update():
             return jsonify({'success': False, 'message': str(echec)}), 500
         except Exception as ssh_err:
             logger.error("[custom_update] Erreur SSH: %s", ssh_err)
-            return jsonify({'success': False, 'message': str(ssh_err)}), 500
+            return erreur_interne(ssh_err)
 
     except Exception as e:
         logger.error("[custom_update] Erreur: %s", e)
@@ -911,7 +1004,7 @@ def schedule_advanced_security_update():
     Les paramètres requis sont : machine_id, date (YYYY-MM-DD), time (HH:MM) et repeat ('none', 'daily', 'weekly', 'monthly').
     Le cron job exécutera la commande de mise à jour de sécurité et enchaînera un appel curl pour notifier le serveur.
     """
-    data = request.json
+    data = _corps()
     machine_id = data.get('machine_id')
     date = data.get('date')    # Format : YYYY-MM-DD
     time_ = data.get('time')   # Format : HH:MM
@@ -923,6 +1016,12 @@ def schedule_advanced_security_update():
         return jsonify({'success': False, 'message': str(e)}), 400
     if not all([date, time_]):
         return jsonify({'success': False, 'message': 'Paramètres manquants (date ou time)'}), 400
+
+    # L3-04 : poser une planification qui mettra a jour les paquets est un geste
+    # mutant, soumis a la fenetre comme la mise a jour elle-meme.
+    blocked = _maintenance_block(machine_id)
+    if blocked:
+        return blocked
 
     # E-463 : la FORME est validee ICI, avant toute connexion (voir les
     # deriveurs en tete de module).
@@ -1003,12 +1102,17 @@ def schedule_advanced_security_update():
         # Signale plutot que corrige : borner une variable d'environnement au hasard
         # casserait les deploiements qui emploient un nom d'hote legitime.
         backend_url = os.environ.get("API_URL", "https://srv-docker:5000")
-        # Token HMAC machine-to-machine (cf. _security_exec_token) - le cron
-        # n'a pas de session, on l'authentifie via ce token borne au machine_id.
-        exec_token = _security_exec_token(machine_id)
+        # L3-10 : jeton ALEATOIRE par machine, lu par le cron dans un fichier
+        # 0600 root ; la ligne cron (0644) ne le porte plus. Une execution unique
+        # a un jeton qui expire ; une repetition garde le sien jusqu'a la
+        # prochaine planification (rotation) ou au retrait.
+        import datetime as _dtj
+        expire_le = (_dtj.datetime(_annee, _mois, _jour, _heure, _minute)
+                     + _dtj.timedelta(days=_SURSIS_JETON_UNIQUE_J)) if _unique else None
+        exec_token = _enregistre_jeton(machine_id, expire_le)
         callback_command = (
             "curl -s -X POST -H 'Content-Type: application/json' "
-            f"-H 'X-Update-Token: {exec_token}' "
+            f"-H \"X-Update-Token: $(cat {_FICHIER_JETON} 2>/dev/null)\" "
             f"-d '{{\"machine_id\": {machine_id}}}' {backend_url}/update_security_exec"
         )
         cron_file = "/etc/cron.d/auto_security_update_advanced"
@@ -1034,6 +1138,16 @@ def schedule_advanced_security_update():
         import base64
         encoded = base64.b64encode(cron_job.encode('utf-8')).decode('ascii')
         with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
+            # L3-10 : le jeton d'abord, cree 0600 dans un dossier 0700 (umask 077
+            # avant toute ecriture : jamais lisible, meme un instant).
+            #   `exec_token` est un `secrets.token_hex` ([0-9a-f]{64}) ; les deux
+            #   chemins sont des litteraux de ce module.
+            # nosemgrep: rw-shell-fstring-execute-as-root
+            _, err, code = execute_as_root(client, f"umask 077 && mkdir -p {_DOSSIER_JETON} && chmod 0700 {_DOSSIER_JETON} && printf '%s' '{exec_token}' > {_FICHIER_JETON} && chmod 0600 {_FICHIER_JETON}", root_password)
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"Ecriture du jeton de rappel en echec (code {code}) : "
+                                           f"{(err or '').strip()[:300]}"}), 500
             # BUG-PY-11 : les codes etaient jetes, et la base annoncait une
             # planification qu'aucun fichier ne portait. Un echec arrete tout
             # AVANT l'`UPDATE`.
@@ -1192,7 +1306,7 @@ def scheduled_updates():
     Rend `planifications` : une entree par fichier connu, `present` et ses
     `expressions` cron. Lecture seule : les fichiers sont en 0644, aucun root.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -1229,7 +1343,7 @@ def scheduled_updates_remove():
     `machines.maj_secu_date`, pour que la colonne du portail ne montre plus une
     date qui ne s'executera pas.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -1237,6 +1351,9 @@ def scheduled_updates_remove():
     cle = data.get('fichier')
     if not isinstance(cle, str) or cle not in _FICHIERS_PLANIFICATION:
         return jsonify({'success': False, 'message': 'Fichier de planification inconnu'}), 400
+    blocked = _maintenance_block(machine_id)   # L3-04
+    if blocked:
+        return blocked
     try:
         row = _machine_ssh(machine_id)
         if not row:
@@ -1258,6 +1375,8 @@ def scheduled_updates_remove():
             with get_db_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute("UPDATE machines SET maj_secu_date = NULL WHERE id = %s", (machine_id,))
+                # L3-10 : plus de planification, plus de jeton valide.
+                cursor.execute("DELETE FROM update_exec_tokens WHERE machine_id = %s", (machine_id,))
                 conn.commit()
         return jsonify({'success': True, 'message': 'Planification retiree'}), 200
     except Exception as e:
@@ -1269,13 +1388,12 @@ def scheduled_updates_remove():
 # Security exec callback (called by cron after update)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# EXCEPTION DOCUMENTEE, ET LE CONTROLE A ETE VERIFIE, pas seulement annonce :
-#   :802  provided = request.headers.get('X-Update-Token', '')
-#   :804  expected = _security_exec_token(machine_id)
-#   :807  hmac.compare_digest(provided, expected)   <- temps CONSTANT
-#   :810  401 sinon
-# Le jeton est un HMAC signe avec SECRET_KEY et borne au machine_id par un
-# `int()` (:96), donc non forgeable et non deplaçable d'une machine a l'autre.
+# EXCEPTION DOCUMENTEE : route SANS cle d'API, appelee par le cron de la machine.
+# Sa seule garde est le jeton `X-Update-Token`, verifie dans le corps de la route
+# (`_jeton_enregistre` + `hmac.compare_digest` sur son empreinte, 401 sinon) et
+# eprouve par `tests/test_updates_jeton_et_fenetre.py` (un jeton faux, expire, ou
+# d'une autre machine est refuse). Les anciens renvois a des numeros de ligne
+# etaient faux (audit n°2, L3-29) : on nomme les fonctions.
 # Un cron ne peut fournir ni cle d'API ni session : les decorateurs de session
 # sont remplaces, pas retires.
 # nosemgrep: rw-flask-route-without-api-key
@@ -1286,24 +1404,43 @@ def update_security_exec():
     Endpoint appelé par le cron job sur la machine distante après l'exécution de la mise à jour de sécurité.
     Met à jour la colonne maj_secu_last_exec_date dans la BDD pour la machine concernée.
 
-    Auth : token HMAC machine-to-machine (header X-Update-Token), borne au
-    machine_id et signe avec SECRET_KEY (cf. _security_exec_token). Remplace les
+    Auth : jeton machine-to-machine (header X-Update-Token), aleatoire, propre a
+    la machine et dont seule l'empreinte est en base (cf. _FICHIER_JETON). Remplace les
     decorateurs session (@require_role/@require_machine_access) qu'un cron ne peut
     pas satisfaire. Conserve la protection A01-NEW-01 : un user role=1 ne peut pas
     forger le token (pas de SECRET_KEY) donc ne peut pas marquer une machine
     arbitraire comme "a jour" pour masquer une CVE.
     """
-    data = request.get_json(silent=True) or {}
+    data = _corps()
     machine_id = data.get('machine_id')
     if not machine_id:
         return jsonify({'success': False, 'message': 'machine_id manquant'}), 400
-    # Validation du token (constant-time)
     provided = request.headers.get('X-Update-Token', '')
     try:
-        expected = _security_exec_token(machine_id)
+        machine_id = validate_machine_id(machine_id)
     except (ValueError, TypeError):
         return jsonify({'success': False, 'message': 'machine_id invalide'}), 400
-    if not provided or not hmac.compare_digest(provided, expected):
+    # Validation du jeton (temps constant). Jeton ENREGISTRE (L3-10) d'abord ;
+    # jeton HMAC herite seulement si la machine n'en a aucun.
+    try:
+        enregistre = _jeton_enregistre(machine_id)
+    except Exception as e:
+        # Table absente (migration 074 pas encore jouee) : aucun jeton neuf n'a
+        # pu etre ecrit, le jeton herite reste le seul. Toute AUTRE panne ferme.
+        if getattr(e, 'errno', None) != 1146:
+            logger.error("update_security_exec : jetons illisibles : %s", e)
+            return jsonify({'success': False, 'message': 'Service indisponible'}), 503
+        enregistre = None
+    if enregistre is not None:
+        empreinte, valide = enregistre
+        accepte = bool(provided) and valide and hmac.compare_digest(
+            _empreinte_jeton(provided), empreinte)
+    else:
+        accepte = bool(provided) and hmac.compare_digest(provided, _security_exec_token(machine_id))
+        if accepte:
+            logger.warning("update_security_exec : jeton HERITE (statique) accepte pour "
+                           "machine_id=%s : replanifier pour le remplacer", machine_id)
+    if not accepte:
         logger.warning("update_security_exec : token invalide pour machine_id=%s depuis %s",
                        machine_id, request.remote_addr)
         return jsonify({'success': False, 'message': 'Non autorise'}), 401
@@ -1377,7 +1514,7 @@ def dry_run_update():
     Simule un apt upgrade (--dry-run) et retourne la liste des paquets
     qui seraient mis a jour, sans rien installer.
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:
@@ -1454,7 +1591,7 @@ def pending_packages():
     Body JSON : {machine_id: int}
     Retourne JSON : {success, packages: [{name, current, available}], count}
     """
-    data = request.json or {}
+    data = _corps()
     try:
         machine_id = validate_machine_id(data.get('machine_id'))
     except ValueError as e:

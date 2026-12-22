@@ -15,6 +15,7 @@ Demarrage :
 """
 
 import json
+import os
 import time
 import shlex
 import logging
@@ -28,6 +29,26 @@ from ssh_utils import ssh_session
 _log = logging.getLogger(__name__)
 
 _CHECK_INTERVAL = 60  # secondes entre chaque verification
+# Indirection pour que les tests n'attendent pas reellement.
+_dors = time.sleep
+
+
+def _entier_env(nom: str, defaut: int) -> int:
+    """Entier lu dans l'environnement ; valeur mal formee -> defaut, et c'est DIT.
+
+    Audit n°2, L3-03 : `int(os.environ['LOG_RETENTION_DAYS'])` hors de tout try
+    tuait le thread du planificateur sur `''` ou `'30j'`, et le verrou leader
+    restait tenu : plus aucun job planifie, sur aucun worker, sans alerte.
+    """
+    brut = os.environ.get(nom)
+    if brut is None or not str(brut).strip():
+        return defaut
+    try:
+        return int(str(brut).strip())
+    except (TypeError, ValueError):
+        _log.error("Variable %s mal formee (%r) : valeur par defaut %s retenue",
+                   nom, brut, defaut)
+        return defaut
 
 
 def _get_db():
@@ -412,6 +433,9 @@ def _run_scheduled_ssh_audit(schedule: dict):
 
         machines = cur.fetchall()
         scanned = 0
+        # Audit n°2, L3-17 : les echecs par machine etaient avales — la tache
+        # finissait `success` meme a 0/N. Meme regle que le scan CVE (BUG-PY-15).
+        echecs = []
         for m in machines:
             try:
                 ssh_pass = encryption.decrypt_password(m.get('password') or '')
@@ -436,10 +460,15 @@ def _run_scheduled_ssh_audit(schedule: dict):
                     scanned += 1
             except Exception as e:
                 _log.warning("Scheduler SSH Audit: %s echoue: %s", m['name'], e)
+                echecs.append(f"{m['name']} ({str(e)[:120]})")
 
         _log.info("Scheduler SSH Audit: '%s' termine - %d/%d serveurs", schedule['name'], scanned, len(machines))
     finally:
         conn.close()
+    if echecs:
+        raise RuntimeError(
+            f"Audit SSH planifie '{schedule['name']}' : {scanned}/{len(machines)} machine(s) "
+            f"auditee(s) ; echec sur {len(echecs)} : " + ', '.join(echecs))
 
 
 def _purge_old_logs():
@@ -734,168 +763,190 @@ def _envoie_mail_expiration(u: dict) -> bool:
     return envoye
 
 
-def _scheduler_loop_with_purge():
-    """Boucle principale combinant scans CVE planifies et purge des logs."""
-    global _purge_counter
-    _log.info("Scheduler demarre (CVE + SSH Audit + purge, intervalle: %ds)", _CHECK_INTERVAL)
-    stale_swept = False
-    while True:
-        # Un seul worker execute les jobs (verrou leader MySQL) ; les autres
-        # restent en veille et candidatent a chaque iteration (reprise
-        # automatique si le processus leader meurt).
-        if not _ensure_leader():
-            time.sleep(_CHECK_INTERVAL)
-            continue
-
-        # Sweep zombies DES la prise de leadership : si le processus redemarre
-        # plus souvent que l'heure du bloc de purge (ex. crash-loop), les
-        # taches orphelines ne seraient sinon jamais expirees.
-        if not stale_swept:
-            _expire_stale_tasks()
-            # Une sauvegarde tuee (memoire) n'a rien pu journaliser : c'est ICI
-            # qu'elle est declaree en echec, et que ses .tmp sont retires.
-            try:
-                from db_backup import signale_sauvegarde_interrompue, nettoie_tmp_orphelins
-                signale_sauvegarde_interrompue()
-                nettoie_tmp_orphelins()
-            except Exception as e:
-                _log.error("Sauvegardes : controle au demarrage impossible : %s", e)
-            stale_swept = True
-
-        # Scans CVE + audits SSH planifies
-        # Patch (bug) : la connexion est fermee dans un finally (avant, conn.close()
-        # etait dans le try -> toute exception fuyait la connexion MySQL a chaque
-        # iteration en erreur => epuisement du pool).
-        conn = None
+def _rend_leader():
+    """Ferme la connexion du verrou leader : MySQL libere GET_LOCK avec la session."""
+    global _leader_conn
+    conn, _leader_conn = _leader_conn, None
+    if conn is not None:
         try:
-            conn = _get_db()
-            cur = conn.cursor(dictionary=True)
-            now = datetime.now()
+            conn.close()
+        except Exception:
+            pass
+
+
+def _tache(nom, fonction, *args, **kwargs):
+    """Execute UNE tache de la boucle ; son echec est journalise, jamais propage.
+
+    Audit n°2, L3-03 : une exception d'une tache horaire sortait de la boucle et
+    tuait le thread. Chaque tache est desormais isolee : une seule qui casse ne
+    prive plus le parc des scans, des sauvegardes, de la retention et du watchdog.
+    """
+    try:
+        return fonction(*args, **kwargs)
+    except Exception as e:
+        _log.error("Scheduler : tache '%s' en echec : %s", nom, e)
+        return None
+
+
+def _scans_planifies():
+    """Scans CVE et audits SSH planifies dont l'heure est venue."""
+    # Patch (bug) : la connexion est fermee dans un finally (avant, conn.close()
+    # etait dans le try -> toute exception fuyait la connexion MySQL a chaque
+    # iteration en erreur => epuisement du pool).
+    conn = None
+    try:
+        conn = _get_db()
+        cur = conn.cursor(dictionary=True)
+        now = datetime.now()
+        cur.execute(
+            "SELECT * FROM cve_scan_schedules WHERE enabled = 1 AND (next_run IS NULL OR next_run <= %s)",
+            (now,)
+        )
+        schedules = cur.fetchall()
+        for sched in schedules:
+            # next_run est persiste AVANT le scan (voir _advance_schedule) :
+            # un crash en plein scan ne re-declenche plus la planification
+            # en boucle, et un echec de persistance SAUTE l'execution.
+            if not _advance_schedule(cur, conn, sched, now, 'cve_scan_schedules'):
+                continue
+            try:
+                from task_tracker import track
+                with track('cve_scan', f"Scan CVE planifie : {sched.get('name', '?')}"):
+                    _run_scheduled_scan(sched)
+            except Exception as e:
+                _log.error("Scheduler: erreur execution %s : %s", sched['name'], e)
+
+        # Audits SSH planifies
+        # Patch (bug) : ce bloc vivait dans _scheduler_loop() qui n'etait
+        # JAMAIS appelee (start_scheduler ne lance que cette boucle-ci) ->
+        # les audits SSH planifies ne s'executaient jamais, silencieusement.
+        try:
             cur.execute(
-                "SELECT * FROM cve_scan_schedules WHERE enabled = 1 AND (next_run IS NULL OR next_run <= %s)",
+                "SELECT * FROM ssh_audit_schedules WHERE enabled = 1 AND (next_run IS NULL OR next_run <= %s)",
                 (now,)
             )
-            schedules = cur.fetchall()
-            for sched in schedules:
-                # next_run est persiste AVANT le scan (voir _advance_schedule) :
-                # un crash en plein scan ne re-declenche plus la planification
-                # en boucle, et un echec de persistance SAUTE l'execution.
-                if not _advance_schedule(cur, conn, sched, now, 'cve_scan_schedules'):
+            ssh_schedules = cur.fetchall()
+            for sched in ssh_schedules:
+                # Meme protection anti-boucle que les scans CVE.
+                if not _advance_schedule(cur, conn, sched, now, 'ssh_audit_schedules'):
                     continue
                 try:
                     from task_tracker import track
-                    with track('cve_scan', f"Scan CVE planifie : {sched.get('name', '?')}"):
-                        _run_scheduled_scan(sched)
+                    with track('ssh_audit', f"Audit SSH planifie : {sched.get('name', '?')}"):
+                        _run_scheduled_ssh_audit(sched)
                 except Exception as e:
-                    _log.error("Scheduler: erreur execution %s : %s", sched['name'], e)
-
-            # Audits SSH planifies
-            # Patch (bug) : ce bloc vivait dans _scheduler_loop() qui n'etait
-            # JAMAIS appelee (start_scheduler ne lance que cette boucle-ci) ->
-            # les audits SSH planifies ne s'executaient jamais, silencieusement.
-            try:
-                cur.execute(
-                    "SELECT * FROM ssh_audit_schedules WHERE enabled = 1 AND (next_run IS NULL OR next_run <= %s)",
-                    (now,)
-                )
-                ssh_schedules = cur.fetchall()
-                for sched in ssh_schedules:
-                    # Meme protection anti-boucle que les scans CVE.
-                    if not _advance_schedule(cur, conn, sched, now, 'ssh_audit_schedules'):
-                        continue
-                    try:
-                        from task_tracker import track
-                        with track('ssh_audit', f"Audit SSH planifie : {sched.get('name', '?')}"):
-                            _run_scheduled_ssh_audit(sched)
-                    except Exception as e:
-                        _log.error("Scheduler SSH: erreur %s : %s", sched['name'], e)
-            except Exception as e:
-                _log.debug("Scheduler SSH Audit: table pas encore creee: %s", e)
+                    _log.error("Scheduler SSH: erreur %s : %s", sched['name'], e)
         except Exception as e:
-            _log.error("Scheduler: erreur boucle principale : %s", e)
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-
-        # Scan hebdomadaire des users distants (dimanche a partir de 2 h) :
-        # consulte l'heure REELLE a chaque iteration (BUG-PY-17).
-        try:
-            _lance_scan_hebdo_si_du()
-        except Exception as scan_err:
-            _log.warning("Weekly user scan skip: %s", scan_err)
-
-        # Purge periodique + backup (1x par heure)
-        _purge_counter += 1
-        if _purge_counter >= _PURGE_INTERVAL:
-            _purge_counter = 0
-            # Watchdog zombies : independant de LOG_RETENTION_DAYS (les taches
-            # 'running' orphelines doivent expirer meme sans retention active).
-            _expire_stale_tasks()
-            # Purge des cles plateforme ARCHIVEES : hors de la porte
-            # `LOG_RETENTION_DAYS`, comme le watchdog ci-dessus. Un secret
-            # archive doit avoir une date de destruction qui ne depende pas
-            # d'une variable de retention de JOURNAUX — celle-ci vaut 0 par
-            # defaut et eteindrait la purge en silence.
+            # L3-17 : le message disait « table pas encore creee » pour TOUTE erreur.
+            _log.error("Scheduler SSH Audit : lecture des planifications en echec : %s", e)
+    finally:
+        if conn is not None:
             try:
-                from ssh_key_manager import purge_platform_key_archives
-                purge_platform_key_archives()
-            except Exception as e:
-                _log.error("Purge des archives de cle plateforme echouee : %s", e)
-            _purge_old_logs()
-            # Purge des taches terminees anciennes (meme retention que les logs)
-            try:
-                from task_tracker import purge_old_tasks
-                _retention = int(os.environ.get('LOG_RETENTION_DAYS', '0'))
-                if _retention > 0:
-                    purge_old_tasks(_retention)
-            except Exception:
-                pass
-            # Backup quotidien : suivi comme tache seulement quand il est DU
-            # (BACKUP_ENABLED et aucune sauvegarde du jour) — sinon run_backup()
-            # ne fait rien et creerait une tache vide chaque heure.
-            try:
-                from db_backup import run_backup, sauvegarde_due
-                if sauvegarde_due():
-                    from task_tracker import track
-                    with track('db_backup', 'Backup BDD'):
-                        run_backup()
-            except Exception as bk_err:
-                _log.debug("Backup skip: %s", bk_err)
-
-            # Retention des scans CVE : APRES la sauvegarde (ce qui est supprime
-            # a d'abord ete sauvegarde), et independante de LOG_RETENTION_DAYS.
-            _purge_cve_bornee()
-
-            # Mots de passe expirant bientot : notification in-app ET courriel,
-            # une fois par jour et par utilisateur (voir _check_password_expiry_in_app).
-            try:
-                _check_password_expiry_in_app()
-            except Exception as pw_err:
-                _log.warning("Password expiry notification skip: %s", pw_err)
-
-            # Purge des notifications lues > 90 jours
-            try:
-                from notify import cleanup_old_notifications
-                cleanup_old_notifications(days=90)
+                conn.close()
             except Exception:
                 pass
 
-            # Purge des permissions temporaires expirees + notification
-            try:
-                _purge_expired_temp_permissions()
-            except Exception:
-                pass
 
-            # Detection de derive de configuration (toutes les machines)
-            try:
-                _drift_scan_all()
-            except Exception as drift_err:
-                _log.debug("Drift scan skip: %s", drift_err)
+def _purge_taches_terminees():
+    from task_tracker import purge_old_tasks
+    retention = _entier_env('LOG_RETENTION_DAYS', 0)
+    if retention > 0:
+        purge_old_tasks(retention)
 
-        time.sleep(_CHECK_INTERVAL)
+
+def _sauvegarde_si_due():
+    # Backup quotidien : suivi comme tache seulement quand il est DU
+    # (BACKUP_ENABLED et aucune sauvegarde du jour) — sinon run_backup()
+    # ne fait rien et creerait une tache vide chaque heure.
+    from db_backup import run_backup, sauvegarde_due
+    if sauvegarde_due():
+        from task_tracker import track
+        with track('db_backup', 'Backup BDD'):
+            run_backup()
+
+
+def _controle_sauvegardes_au_demarrage():
+    # Une sauvegarde tuee (memoire) n'a rien pu journaliser : c'est ICI
+    # qu'elle est declaree en echec, et que ses .tmp sont retires.
+    from db_backup import signale_sauvegarde_interrompue, nettoie_tmp_orphelins
+    signale_sauvegarde_interrompue()
+    nettoie_tmp_orphelins()
+
+
+def _taches_horaires():
+    """Purge periodique + backup (1x par heure). Chaque tache est isolee."""
+    # Watchdog zombies : independant de LOG_RETENTION_DAYS (les taches
+    # 'running' orphelines doivent expirer meme sans retention active).
+    _tache('watchdog', _expire_stale_tasks)
+    # Purge des cles plateforme ARCHIVEES : hors de la porte
+    # `LOG_RETENTION_DAYS`. Un secret archive doit avoir une date de
+    # destruction qui ne depende pas d'une variable de retention de JOURNAUX.
+    def _archives_cle_plateforme():
+        from ssh_key_manager import purge_platform_key_archives
+        purge_platform_key_archives()
+    _tache('archives de cle plateforme', _archives_cle_plateforme)
+    _tache('purge des journaux', _purge_old_logs)
+    # Purge des taches terminees anciennes (meme retention que les logs)
+    _tache('purge des taches', _purge_taches_terminees)
+    _tache('sauvegarde', _sauvegarde_si_due)
+    # Retention des scans CVE : APRES la sauvegarde (ce qui est supprime
+    # a d'abord ete sauvegarde), et independante de LOG_RETENTION_DAYS.
+    _tache('retention CVE', _purge_cve_bornee)
+    # Mots de passe expirant bientot : notification in-app ET courriel,
+    # une fois par jour et par utilisateur (voir _check_password_expiry_in_app).
+    _tache('expiration des mots de passe', _check_password_expiry_in_app)
+
+    def _notifications():
+        from notify import cleanup_old_notifications
+        cleanup_old_notifications(days=90)
+    _tache('purge des notifications', _notifications)
+    _tache('permissions temporaires', _purge_expired_temp_permissions)
+    # Detection de derive de configuration (toutes les machines)
+    _tache('derive de configuration', _drift_scan_all)
+
+
+def _scheduler_loop_with_purge():
+    """Boucle principale : scans CVE et audits SSH planifies, puis taches horaires.
+
+    Audit n°2, L3-03 : AUCUNE exception ne sort d'une iteration, et si le thread
+    s'arrete malgre tout (SystemExit, arret de l'interpreteur), le verrou leader
+    est RENDU : un autre worker reprend les jobs au lieu de les voir s'arreter.
+    """
+    global _purge_counter
+    _log.info("Scheduler demarre (CVE + SSH Audit + purge, intervalle: %ds)", _CHECK_INTERVAL)
+    stale_swept = False
+    try:
+        while True:
+            # Un seul worker execute les jobs (verrou leader MySQL) ; les autres
+            # restent en veille et candidatent a chaque iteration (reprise
+            # automatique si le processus leader meurt).
+            if not _tache('verrou leader', _ensure_leader):
+                _dors(_CHECK_INTERVAL)
+                continue
+
+            # Sweep zombies DES la prise de leadership : si le processus redemarre
+            # plus souvent que l'heure du bloc de purge (ex. crash-loop), les
+            # taches orphelines ne seraient sinon jamais expirees.
+            if not stale_swept:
+                _tache('watchdog', _expire_stale_tasks)
+                _tache('controle des sauvegardes', _controle_sauvegardes_au_demarrage)
+                stale_swept = True
+
+            _tache('scans planifies', _scans_planifies)
+
+            # Scan hebdomadaire des users distants (dimanche a partir de 2 h) :
+            # consulte l'heure REELLE a chaque iteration (BUG-PY-17).
+            _tache('scan hebdomadaire', _lance_scan_hebdo_si_du)
+
+            _purge_counter += 1
+            if _purge_counter >= _PURGE_INTERVAL:
+                _purge_counter = 0
+                _tache('taches horaires', _taches_horaires)
+
+            _dors(_CHECK_INTERVAL)
+    finally:
+        _log.error("Scheduler : boucle arretee, verrou leader rendu")
+        _rend_leader()
 
 
 def _check_password_expiry_in_app():

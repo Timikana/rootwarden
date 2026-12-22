@@ -6,9 +6,14 @@ Le fournisseur est choisi par configuration ; chaque adaptateur construit le
 payload natif et renvoie (external_id, external_url).
 
 Securite :
-  - SSRF : l'URL du fournisseur passe par le guard _safe_get/_url_is_safe_external
-    (reutilises depuis cve_scanner) avant tout POST.
+  - SSRF : l'URL du fournisseur passe par `_url_is_safe_external` (cve_scanner)
+    avant tout POST, et le POST ne suit aucune redirection (`allow_redirects=False`).
+    (La phrase precedente citait `_safe_get`, que ce module n'emploie pas :
+    audit n°2, L3-25 g.)
   - Aucun secret n'est logue. Auth via env (token Bearer / Basic).
+  - Le CORPS d'une reponse en erreur n'est jamais repris dans TicketError : il
+    remonte jusqu'aux journaux et a l'appelant, et peut porter n'importe quoi
+    (un service interne mal designe renverrait ses propres donnees).
 Best-effort : si le fournisseur est indisponible, l'appelant retombe sur un
 ticket 'local' (trace en base sans reference externe) pour ne rien perdre.
 """
@@ -34,7 +39,7 @@ def _post(url, headers, payload, timeout=15):
     resp = requests.post(url, headers=headers, data=json.dumps(payload),
                          timeout=timeout, allow_redirects=False)
     if resp.status_code >= 400:
-        raise TicketError(f"HTTP {resp.status_code} : {resp.text[:200]}")
+        raise TicketError(f"HTTP {resp.status_code} (corps de la reponse non repris)")
     return resp
 
 
