@@ -781,15 +781,24 @@ Obtenir un template de configuration jail (permissive/moderate/strict).
 ---
 
 ### `POST /fail2ban/geoip`
-Geolocalisation d'une IP (via ip-api.com, cache 1h).
+Geolocalisation d'une IP (via `ipwho.is` en HTTPS, cache 1h borne a 1024 entrees).
+Role 2 et permission `can_manage_fail2ban` requis.
+
+**Eteinte par defaut** (`GEOIP_ENABLED=false`) : la reponse vaut alors
+`countryCode: "OFF"` et aucune requete ne sort. Une adresse privee, de bouclage ou
+reservee rend `countryCode: "LO"` sans appel. Activer la fonction envoie l'adresse
+(donnee personnelle) a un service tiers : voir `srv-docker.env.example`.
 
 ```json
 // Request
-{"ip": "8.8.8.8"}
+{"ip": "203.0.113.10"}
 
 // Response 200
-{"success": true, "country": "US", "city": "Mountain View", "isp": "Google LLC"}
+{"success": true, "country": "...", "countryCode": "..", "ip": "203.0.113.10"}
 ```
+
+`countryCode: "??"` : le service n'a pas su repondre (erreur, reponse non 200 ou
+non reussie). Une IP invalide rend 400.
 
 ---
 

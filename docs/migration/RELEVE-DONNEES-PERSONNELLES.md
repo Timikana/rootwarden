@@ -70,6 +70,14 @@ chemin navigateur (`litDistant('/fail2ban/geoip')`, qui respecte
 `fail2ban.js` est un **commentaire** de docblock, pas un second chemin sortant :
 3 occurrences dans le fichier, 0 dans le code dépouillé.*
 
+> **Mise à jour (audit n°2).** Le destinataire est désormais `ipwho.is`, en
+> **HTTPS** et sans suivre de redirection ; `GEOIP_ENABLED` vaut `false` par
+> défaut depuis l'audit du 2026-11-24. **Le constat ② du §3 reste entier** :
+> l'adresse d'un tiers part toujours chez un service extérieur dès que
+> l'interrupteur est allumé. Le chiffrement change le trajet, pas le
+> destinataire. Les chiffres et lignes ci-dessus décrivent l'état relevé à la
+> date du document.
+
 ---
 
 ## 3. Cohérence avec `App\Services\ExportRgpd` — écarts NOMMÉS, non résolus
