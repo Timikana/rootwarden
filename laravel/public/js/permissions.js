@@ -234,6 +234,20 @@
             { machine_id: caseCible.dataset.cleMachine, value: voulu ? 1 : 0 });
         caseCible.disabled = false;
 
+        /*
+         * Audit n°2 (L4-04) : POSER une cle sur une machine de plus exige un
+         * step-up ; le retrait ferme et n'en demande pas. Meme forme que
+         * `bascule` : la case garde son etat confirme, le refus ouvre la
+         * saisie du code, et la pose repart une fois le code valide.
+         */
+        if (r.corps && r.corps.step_up_required === true) {
+            dis(r.corps.message, 'attention');
+
+            return demandeStepUp(r.corps.action, async () => {
+                caseCible.checked = voulu;
+                await basculeCle(caseCible);
+            });
+        }
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 

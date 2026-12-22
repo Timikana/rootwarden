@@ -1493,13 +1493,18 @@ function pageComptes() {
             <button data-rw="compte-activite-7" data-id="7" data-actif="0">Suspendre</button>
             <button data-rw="compte-sudo-7" data-id="7" data-sudo="1">Donner le sudo global</button>
             <button data-rw="compte-supprimer-7" data-id="7" data-nom="alice">Supprimer</button>
+            <button data-rw="compte-lien-7" data-id="7">Envoyer un lien</button>
+            <button data-rw="compte-totp-7" data-id="7" data-nom="alice">Reinitialiser le 2FA</button>
         </td></tr></tbody></table>
+        <div data-rw="comptes-panneau-totp" hidden><p data-rw="comptes-panneau-totp-texte"></p>
+            <button data-rw="comptes-totp-confirmer">oui</button><button data-rw="comptes-totp-annuler">non</button></div>
         <div data-rw="comptes-panneau-suppression" hidden><p data-rw="comptes-suppression-texte"></p>
             <p data-rw="comptes-suppression-detail"></p><p data-rw="comptes-suppression-consigne"></p>
             <input data-rw="comptes-suppression-saisie"><button data-rw="comptes-suppression-confirmer" disabled>ok</button>
             <button data-rw="comptes-suppression-anonymiser">anonymiser</button>
             <button data-rw="comptes-suppression-annuler">non</button></div>
-        <div data-rw="comptes-panneau-stepup" hidden></div>`, 'comptes.js');
+        <div data-rw="comptes-panneau-stepup" hidden><input data-rw="comptes-stepup-code">
+            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, 'comptes.js');
 }
 
 for (const [geste, joue, route, attendu] of [
@@ -1540,6 +1545,132 @@ scenario('L6-19', 'comptes : un double clic sur « supprimer » n\'envoie qu\'un
     await laisse();
     const del = p.appels.filter((a) => a.methode === 'DELETE');
     verifie('un seul DELETE', del.length === 1, del.length);
+});
+
+/* ── L4-04 (lot A) : les gestes de comptes gardes par un step-up ouvrent la saisie et se rejouent ──
+ *
+ * Le portail du lot A repond `403 { step_up_required: true, action }` sur cinq
+ * gestes de cet ecran. Sans branchement, le refus s'affichait comme un echec
+ * ordinaire : le geste etait inutilisable. Ici : la saisie s'ouvre, le code
+ * part avec l'action NOMMEE par le serveur, et le geste repart avec le MEME
+ * corps, sans reposer la question. Temoin : un 403 sans `step_up_required`
+ * reste un echec, sans saisie ni rejeu (comportement de main inchange).
+ */
+const GESTES_STEP_UP_COMPTES = [
+    ['mot de passe genere', (p) => p.rw('compte-mdp-generer-7').click(), '/comptes/7/mot-de-passe', 'compte_mot_de_passe', 1],
+    ['lien d\'acces', (p) => p.rw('compte-lien-7').click(), '/comptes/7/lien-acces', 'compte_lien_acces', 0],
+    ['second facteur', (p) => { p.rw('compte-totp-7').click(); p.rw('comptes-totp-confirmer').click(); },
+        '/comptes/7/second-facteur', 'compte_second_facteur', 0],
+    ['sudo global (octroi)', (p) => p.rw('compte-sudo-7').click(), '/comptes/7/sudo', 'compte_sudo_global', 1],
+    ['role', (p) => p.choisit(p.rw('compte-role-7'), '2'), '/comptes/7/role', 'compte_role', 1],
+];
+
+for (const [geste, joue, route, action, questions] of GESTES_STEP_UP_COMPTES) {
+    scenario('STEPUP', `comptes : ${geste} — un refus step_up_required ouvre la saisie, et le geste repart avec le code`, async () => {
+        const p = pageComptes();
+        joue(p);
+        await laisse();
+        const premier = p.dernier(route);
+        verifie('temoin : le geste part', !! premier && ! premier.regle);
+        if (! premier) { return; }
+        const corps = JSON.stringify(premier.corps);
+        premier.repond(reponse(403, { success: false, step_up_required: true, action, message: 'code exige' }));
+        await laisse();
+        verifie('la saisie du code est ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+        verifie('le refus s\'annonce sans etre un echec', p.rw('comptes-annonce').className.includes('attention'),
+            p.rw('comptes-annonce').className);
+        if (geste === 'role') {
+            verifie('en attente, le role montre l\'etat confirme', p.rw('compte-role-7').value === '1', p.rw('compte-role-7').value);
+        }
+        p.rw('comptes-stepup-code').value = '123456';
+        p.rw('comptes-stepup-valider').click();
+        await laisse();
+        const defi = p.dernier('/profil/step-up');
+        verifie('le code part avec l\'action NOMMEE par le serveur', !! defi && defi.corps.action === action
+            && defi.corps.code === '123456', defi && JSON.stringify(defi.corps));
+        if (! defi) { return; }
+        defi.repond(reponse(200, { success: true }));
+        await laisse();
+        const envois = p.appels.filter((a) => a.url.includes(route));
+        verifie('le geste est rejoue une fois', envois.length === 2, envois.length);
+        verifie('avec le MEME corps', envois.length === 2 && JSON.stringify(envois[1].corps) === corps,
+            envois[1] && JSON.stringify(envois[1].corps));
+        verifie('sans reposer la question', p.confirmations.length === questions, p.confirmations.length);
+        if (envois.length !== 2) { return; }
+        envois[1].repond(reponse(200, { success: true, message: 'fait' }));
+        await laisse();
+        verifie('le succes est annonce', p.rw('comptes-annonce').textContent === 'fait'
+            && p.rw('comptes-annonce').className.includes('ok'), p.rw('comptes-annonce').className);
+        if (geste === 'role') {
+            verifie('au succes, le role montre la valeur ecrite', p.rw('compte-role-7').value === '2', p.rw('compte-role-7').value);
+        }
+    });
+}
+
+scenario('STEPUP', 'comptes : temoin — un 403 SANS step_up_required reste un echec, sans saisie ni rejeu', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    p.dernier('/comptes/7/sudo').repond(reponse(403, { success: false, message: 'hors de rang' }));
+    await laisse();
+    verifie('la saisie du code reste fermee', p.rw('comptes-panneau-stepup').hidden);
+    verifie('l\'echec est annonce avec son motif', p.rw('comptes-annonce').textContent === 'hors de rang'
+        && p.rw('comptes-annonce').className.includes('echec'), p.rw('comptes-annonce').className);
+    verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
+});
+
+function pagePermissionsCles() {
+    return page(`
+        ${ilot('perms-libelles', libellesDe('permissions.js'))}
+        <p data-rw="perms-annonce"></p>
+        <details><summary>0/1</summary>
+            <input type="checkbox" data-rw="cle-5-2" data-user-id="4" data-cle-id="5" data-cle-machine="2"></details>
+        <div data-rw="perms-panneau-stepup" hidden><input data-rw="perms-stepup-code">
+            <button data-rw="perms-stepup-valider">valider</button><button data-rw="perms-stepup-annuler">annuler</button></div>`,
+    'permissions.js');
+}
+
+scenario('STEPUP', 'permissions : poser une cle — un refus step_up_required ouvre la saisie, la pose repart avec le code', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = true;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    const premier = p.dernier('/permissions/4/cles/5');
+    verifie('temoin : la pose part', !! premier && premier.corps.value === 1, premier && JSON.stringify(premier.corps));
+    if (! premier) { return; }
+    premier.repond(reponse(403, { success: false, step_up_required: true, action: 'cle_ssh_basculer', message: 'code exige' }));
+    await laisse();
+    verifie('la saisie du code est ouverte', ! p.rw('perms-panneau-stepup').hidden);
+    verifie('en attente, la case montre l\'etat confirme', c.checked === false);
+    p.rw('perms-stepup-code').value = '123456';
+    p.rw('perms-stepup-valider').click();
+    await laisse();
+    const defi = p.dernier('/profil/step-up');
+    verifie('le code part avec l\'action nommee', !! defi && defi.corps.action === 'cle_ssh_basculer', defi && JSON.stringify(defi.corps));
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.url.includes('/permissions/4/cles/5'));
+    verifie('la pose est rejouee, meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+    if (envois.length !== 2) { return; }
+    envois[1].repond(reponse(200, { success: true, actif: true, message: 'posee' }));
+    await laisse();
+    verifie('la case prend l\'etat ecrit', c.checked === true);
+});
+
+scenario('STEPUP', 'permissions : temoin — retirer une cle refuse sans step_up_required reste un echec, sans saisie', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = false;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    p.dernier('/permissions/4/cles/5').repond(reponse(403, { success: false, message: 'hors de rang' }));
+    await laisse();
+    verifie('la saisie reste fermee', p.rw('perms-panneau-stepup').hidden);
+    verifie('l\'echec est annonce', p.rw('perms-annonce').textContent === 'hors de rang');
+    verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
 });
 
 /* ── L6-20 et L6-23 : maintenance — la bascule nomme sa fenetre, un echec de lecture n'est pas une liste vide ── */

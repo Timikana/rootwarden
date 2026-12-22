@@ -91,6 +91,24 @@
         return window.confirm(`${nomDuCompte(id) || '#' + id}\n${geste}`);
     }
 
+    /**
+     * Audit n°2 (L4-04, branchement du lot JS) : mot de passe, lien d'acces,
+     * second facteur, role et OCTROI du sudo global exigent un step-up. Le
+     * refus `step_up_required` OUVRE la saisie du code, et le geste DEJA
+     * CONFIRME repart tel quel une fois le code valide — memes valeurs, sans
+     * reposer la question. Sans ce branchement, le 403 s'affichait comme un
+     * echec ordinaire et le geste etait inutilisable depuis l'ecran.
+     *
+     * Rend `true` si le refus etait un step-up (l'appelant s'arrete la).
+     */
+    function siStepUp(r, rejouer) {
+        if (! r.corps || r.corps.step_up_required !== true) return false;
+        dis(messageDe(r), 'attention');
+        demandeStepUp(r.corps.action, rejouer);
+
+        return true;
+    }
+
     async function poseMotDePasse(bouton, generer) {
         const id = bouton.dataset.id;
         const champ = document.querySelector(`[data-rw="compte-mdp"][data-id="${id}"]`);
@@ -101,12 +119,18 @@
             return;
         }
         if (! confirmeSur(id, (bouton.textContent || '').trim())) return;
+        await envoieMotDePasse(bouton, id, champ, generer, saisi);
+    }
+
+    /** L'envoi seul, rejoue apres un step-up avec la saisie CONFIRMEE. */
+    async function envoieMotDePasse(bouton, id, champ, generer, saisi) {
         bouton.disabled = true;
         const r = await appelle(`/comptes/${id}/mot-de-passe`,
             generer ? { generer: true } : { mot_de_passe: saisi });
         // Le bouton revient AVANT toute decision d'affichage.
         bouton.disabled = false;
 
+        if (siStepUp(r, () => envoieMotDePasse(bouton, id, champ, generer, saisi))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
@@ -134,6 +158,7 @@
         bouton.disabled = true;
         const r = await appelle(`/comptes/${bouton.dataset.id}/lien-acces`, {});
         bouton.disabled = false;
+        if (siStepUp(r, () => envoieLien(bouton))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
@@ -149,13 +174,20 @@
 
     async function confirmeTotp() {
         if (cibleTotp === null) return;
-        const bouton = panneauTotp.querySelector('[data-rw="comptes-totp-confirmer"]');
-        bouton.disabled = true;
-        const r = await appelle(`/comptes/${cibleTotp}/second-facteur`, {});
-        bouton.disabled = false;
+        const id = cibleTotp;
         panneauTotp.hidden = true;
         cibleTotp = null;
+        await envoieTotp(id);
+    }
 
+    /** L'envoi seul, pour le compte FIGE a la confirmation : il se rejoue. */
+    async function envoieTotp(id) {
+        const bouton = panneauTotp.querySelector('[data-rw="comptes-totp-confirmer"]');
+        bouton.disabled = true;
+        const r = await appelle(`/comptes/${id}/second-facteur`, {});
+        bouton.disabled = false;
+
+        if (siStepUp(r, () => envoieTotp(id))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
@@ -218,9 +250,15 @@
     async function basculeSudo(bouton) {
         const sudo = bouton.dataset.sudo === '1';
         if (! confirmeSur(bouton.dataset.id, (bouton.textContent || '').trim())) return;
+        await envoieSudo(bouton, bouton.dataset.id, sudo);
+    }
+
+    /** L'envoi seul : l'etat VOULU confirme repart tel quel apres un step-up. */
+    async function envoieSudo(bouton, id, sudo) {
         bouton.disabled = true;
-        const r = await appelle(`/comptes/${bouton.dataset.id}/sudo`, { sudo });
+        const r = await appelle(`/comptes/${id}/sudo`, { sudo });
         bouton.disabled = false;
+        if (siStepUp(r, () => envoieSudo(bouton, id, sudo))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
@@ -252,11 +290,23 @@
 
             return;
         }
+        await envoieRole(el, el.value, precedent);
+    }
+
+    /**
+     * L'envoi seul. En attente d'un step-up, le selecteur montre l'etat
+     * CONFIRME (`precedent`) : le role demande n'est pas en base. Il ne prend
+     * la valeur voulue qu'au succes.
+     */
+    async function envoieRole(el, voulu, precedent) {
         el.disabled = true;
-        const r = await appelle(`/comptes/${el.dataset.id}/role`, { role: el.value });
+        const r = await appelle(`/comptes/${el.dataset.id}/role`, { role: voulu });
         el.disabled = false;
+        if (r.corps && r.corps.step_up_required === true) { el.value = precedent; }
+        if (siStepUp(r, () => envoieRole(el, voulu, precedent))) return;
         if (r.corps && r.corps.success === true) {
-            el.dataset.precedent = el.value;
+            el.value = voulu;
+            el.dataset.precedent = voulu;
             dis(messageDe(r), 'ok');
         } else {
             el.value = precedent;
