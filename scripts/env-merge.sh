@@ -30,8 +30,18 @@ ENV_FILE="${SCRIPT_DIR}/srv-docker.env"
 ENV_EXAMPLE="${SCRIPT_DIR}/srv-docker.env.example"
 DRY_RUN=0
 
-if [ "${1:-}" = "--dry-run" ] || [ "${1:-}" = "-n" ]; then
-    DRY_RUN=1
+# Une option inconnue arrete le script AVANT toute ecriture (audit n°2, L7-01) :
+# `--dry-rn` ecrivait dans srv-docker.env au lieu de simuler.
+case "${1:-}" in
+    "") ;;
+    --dry-run|-n) DRY_RUN=1 ;;
+    *)
+        echo "[env-merge] option inconnue : '${1}' (seule option : --dry-run). Rien n'a ete ecrit." >&2
+        exit 2 ;;
+esac
+if [ "$#" -gt 1 ]; then
+    echo "[env-merge] un seul argument attendu (--dry-run). Rien n'a ete ecrit." >&2
+    exit 2
 fi
 
 # ── Couleurs ─────────────────────────────────────────────────────────────────
@@ -73,9 +83,78 @@ while IFS= read -r line; do
     fi
 done < "${ENV_EXAMPLE}"
 
+# ── AUDIT_HMAC_KEY : generee a l'INSTALLATION, signalee ensuite ─────────────
+# (audit n°2, L7-09). La cle scelle le journal d'audit (`user_logs`) ; vide, le
+# portail et le backend retombent sur SECRET_KEY, puis sur une constante
+# PUBLIQUE (`rootwarden-audit-default`). Elle n'etait generee que si env-merge
+# venait d'AJOUTER la ligne : une installation faite par `cp` de l'exemple
+# gardait `AUDIT_HMAC_KEY=` vide, sans un mot.
+#
+# ⚠ ON NE LA GENERE QUE SUR UNE INSTALLATION NEUVE. Les lignes deja scellees
+# l'ont ete avec la cle de repli : en poser une nouvelle les rendrait toutes
+# invérifiables (le journal se declarerait altere). « Neuve » = le volume de la
+# base (`rootwarden_db_data`, `name: rootwarden` dans docker-compose.yml)
+# n'existe pas encore, donc aucune ligne n'a pu etre scellee. Volume present,
+# ou docker illisible : on ALERTE seulement, et la procedure de passage est
+# dans OPERATIONS.md (« Cle du journal d'audit »).
+VOLUME_BASE="${RW_VOLUME_BASE:-rootwarden_db_data}"
+
+# base_existante : 0 = volume present, 1 = absent, 2 = on ne sait pas.
+base_existante() {
+    local vols
+    command -v docker >/dev/null 2>&1 || return 2
+    vols=$(docker volume ls -q 2>/dev/null) || return 2
+    if grep -qx -- "${VOLUME_BASE}" <<< "${vols}"; then return 0; fi
+    return 1
+}
+
+valeur_de() {
+    grep -E "^${1}=" "${ENV_FILE}" | tail -1 | cut -d= -f2- | tr -d '"'"'"'[:space:]' || true
+}
+
+verifie_cle_audit() {
+    local cle="AUDIT_HMAC_KEY" valeur etat genere
+    valeur=$(valeur_de "${cle}")
+    [ -z "${valeur}" ] || return 0
+    if base_existante; then etat=0; else etat=$?; fi
+    if [ "${etat}" -ne 1 ]; then
+        if [ "${etat}" -eq 0 ]; then
+            echo -e "  ${RED}!${NC} ${cle} est VIDE sur une installation existante : le journal d'audit est scelle"
+        else
+            echo -e "  ${RED}!${NC} ${cle} est VIDE et l'etat de la base est illisible (docker) : rien n'est genere"
+        fi
+        echo -e "    avec SECRET_KEY (ou une constante publique si SECRET_KEY est vide aussi)."
+        echo -e "    La generer ICI rendrait les lignes deja scellees invérifiables : elle n'est PAS generee."
+        echo -e "    Procedure : OPERATIONS.md, « Cle du journal d'audit »."
+        return 0
+    fi
+    if [ "${DRY_RUN}" -eq 1 ]; then
+        echo -e "  ${CYAN}[dry-run]${NC} ${cle} vide sur une installation neuve : serait generee"
+        return 0
+    fi
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo -e "  ${YELLOW}!${NC} ${cle} vide et openssl indisponible -> a remplir a la main (openssl rand -hex 32)"
+        return 0
+    fi
+    genere=$(openssl rand -hex 32)
+    if grep -qE "^${cle}=" "${ENV_FILE}"; then
+        sed -i.tmp "s|^${cle}=.*|${cle}=${genere}|" "${ENV_FILE}" && rm -f "${ENV_FILE}.tmp"
+    else
+        printf '%s=%s\n' "${cle}" "${genere}" >> "${ENV_FILE}"
+    fi
+    # VERIFIER apres le geste, pas croire sed.
+    if [ "$(valeur_de "${cle}")" = "${genere}" ]; then
+        echo -e "  ${GREEN}auto-gen${NC} ${cle} = (hex 64 caracteres, installation neuve)"
+    else
+        echo -e "  ${RED}!${NC} ${cle} : l'ecriture de la cle generee a echoue" >&2
+        return 1
+    fi
+}
+
 # ── Resume ───────────────────────────────────────────────────────────────────
 if [ ${#missing_keys[@]} -eq 0 ]; then
     echo -e "${GREEN}[env-merge]${NC} ${ENV_FILE} est a jour (aucune cle manquante)."
+    verifie_cle_audit
     exit 0
 fi
 
@@ -86,6 +165,7 @@ done
 
 if [ "$DRY_RUN" -eq 1 ]; then
     echo -e "${YELLOW}[env-merge]${NC} Mode --dry-run : aucune ecriture."
+    verifie_cle_audit
     exit 0
 fi
 
@@ -94,6 +174,8 @@ fi
 # precede directement (lignes commencant par #) jusqu'a la cle.
 backup="${ENV_FILE}.bak.$(date +%Y%m%d_%H%M%S)"
 cp "${ENV_FILE}" "${backup}"
+# La copie porte les memes secrets : memes droits que l'original au plus.
+chmod 600 "${backup}" 2>/dev/null || true
 echo -e "${CYAN}[env-merge]${NC} Backup : ${backup}"
 
 # Append a la fin avec un separateur de section
@@ -138,30 +220,4 @@ added=${#missing_keys[@]}
 echo -e "${GREEN}[env-merge]${NC} ${added} cle(s) ajoutee(s) a la fin de ${ENV_FILE}."
 echo -e "  ${YELLOW}Action :${NC} verifier les valeurs (CHANGEZ_MOI_*, ${YELLOW}*_ENABLED${NC}, etc.) puis relancer."
 
-# ── Auto-generation des cles crypto vides ────────────────────────────────────
-# Patch OWASP : certaines cles doivent imperativement etre non-vides en prod
-# (sinon fail-closed cote app). On les genere automatiquement quand elles
-# viennent d'etre ajoutees vides par env-merge -> pas d'oubli operateur.
-#
-# Liste : AUDIT_HMAC_KEY (A08-02, sinon fallback SECRET_KEY = separation nulle).
-generate_if_empty() {
-    local key="$1"
-    local current_value
-    current_value=$(grep -E "^${key}=" "${ENV_FILE}" | tail -1 | cut -d= -f2- || true)
-    if [ -z "${current_value}" ] || [ "${current_value}" = "" ]; then
-        if command -v openssl >/dev/null 2>&1; then
-            local generated=$(openssl rand -hex 32)
-            # Replace in file (in-place portable)
-            sed -i.tmp "s|^${key}=.*|${key}=${generated}|" "${ENV_FILE}" && rm -f "${ENV_FILE}.tmp"
-            echo -e "  ${GREEN}auto-gen${NC} ${key} = (hex 64 chars genere)"
-        else
-            echo -e "  ${YELLOW}!${NC} ${key} vide et openssl indispo -> a remplir manuellement"
-        fi
-    fi
-}
-
-for crypto_key in AUDIT_HMAC_KEY; do
-    if grep -qw -- "${crypto_key}" <<< "${missing_keys[*]}"; then
-        generate_if_empty "${crypto_key}"
-    fi
-done
+verifie_cle_audit
