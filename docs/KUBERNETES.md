@@ -42,7 +42,7 @@ helm upgrade --install rw deploy/kubernetes/helm/rootwarden -n rootwarden \
   --set images.python.repository=registry.example.com/rootwarden/rootwarden-python
 
 # 4. Premier compte (installation neuve) : le mot de passe s'affiche une seule fois
-kubectl -n rootwarden exec deploy/laravel -- runuser -u www-data -- php artisan rootwarden:premier-compte
+kubectl -n rootwarden exec deploy/laravel -- php artisan rootwarden:premier-compte
 ```
 
 `preparer.sh` résout les renvois du fichier (`MYSQL_DATABASE=${DB_NAME}`) comme Docker Compose,
@@ -89,6 +89,39 @@ et où le trafic interne au cluster est considéré comme sûr.
   les NetworkPolicy, elles sont créées et restent sans effet.
 - Les pods ne montent pas le jeton du compte de service (`automountServiceAccountToken: false`) et
   tournent sous le profil seccomp `RuntimeDefault`.
+
+## Profil restricted
+
+Les trois pods satisfont le profil **restricted** des Pod Security Standards (audit n°2, L7-05) :
+l'espace de noms peut porter `pod-security.kubernetes.io/enforce: restricted`.
+
+| Pod | Utilisateur | Racine en lecture seule | Particularité |
+|---|---|---|---|
+| `python` | 999 (`rootwarden`) | oui | l'entrypoint ne fait ni `chown` ni `gosu` quand il démarre déjà non-root |
+| `db` | 999 (`mysql`) | oui | `/var/run/mysqld` et `/tmp` en `emptyDir` |
+| `laravel` | 33 (`www-data`) | non | sysctl `net.ipv4.ip_unprivileged_port_start=0` pour écouter sur 80/443 sans capacité |
+
+Pour chaque conteneur : `runAsNonRoot`, `allowPrivilegeEscalation: false`, toutes les capacités
+retirées (`drop: [ALL]`), seccomp `RuntimeDefault`. Les volumes reçoivent le groupe du pod
+(`fsGroup`, `fsGroupChangePolicy: OnRootMismatch`).
+
+- **Image du portail** : le code appartient à root et n'est pas inscriptible par `www-data`. Seuls
+  `storage/`, `bootstrap/cache/`, le vhost généré et `/var/www/certs` le sont. Sa racine n'est
+  pas en lecture seule : l'entrypoint écrit le vhost et le certificat au démarrage.
+- **Le sysctl** `net.ipv4.ip_unprivileged_port_start` fait partie des sysctls « sûrs » (Kubernetes
+  ≥ 1.22). Un cluster qui le refuse ne démarre pas le pod `laravel` : l'événement le nomme.
+- **`python.initDroitsVolumes`** (défaut `false`) ajoute un conteneur d'initialisation **root** qui
+  remet les droits des volumes. Il sort du profil restricted : à réserver à un volume dont la racine
+  n'appartient pas à l'utilisateur 999 et que `fsGroup` ne suffit pas à rendre inscriptible.
+  Dépendance connue : `backend/ssh_key_manager.py` fait un `chmod` non protégé sur le dossier de la
+  paire de clés. Si la racine du volume `rootwarden-platform-ssh` n'appartient pas à 999, ce `chmod`
+  échoue et la paire de clés n'est pas générée (le backend le journalise en avertissement). Dans ce
+  cas, activer `initDroitsVolumes` ou préparer le volume.
+- **Premier compte** : l'image tourne déjà en `www-data`, d'où le `kubectl exec ... php artisan`
+  sans `runuser` (qui exigerait root).
+- Sous Docker Compose, rien ne change : le portail y démarre en root (il remet les droits des
+  dossiers montés depuis l'hôte, puis Apache sert en `www-data`), le backend descend vers
+  `rootwarden` par `gosu`.
 
 ## Plusieurs replicas
 

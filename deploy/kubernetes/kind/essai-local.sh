@@ -39,4 +39,4 @@ kubectl -n "$NS" rollout status deployment/python --timeout=300s
 kubectl -n "$NS" rollout status deployment/laravel --timeout=300s
 echo
 echo "Portail : kubectl -n $NS port-forward svc/laravel 8443:443  puis https://localhost:8443"
-echo "Premier compte : kubectl -n $NS exec deploy/laravel -- runuser -u www-data -- php artisan rootwarden:premier-compte"
+echo "Premier compte : kubectl -n $NS exec deploy/laravel -- php artisan rootwarden:premier-compte"
