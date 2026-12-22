@@ -1092,8 +1092,8 @@ scenario('L6-22', 'planification : l\'apercu d\'une expression effacee ne revien
  * (audit n°2, L6-02). La fixture suit desormais la vraie page : on deplie, on
  * repond a la lecture avec la forme que rend `FindingsCveController`.
  */
-function pageScanCve() {
-    return page(`
+function pageScanCve(extra) {
+    return page(`${extra || ''}
         ${ilot('cve-libelles', libellesDe('scan-cve.js', { url_reprio: '/api/gateway/cve_reprioritize' }))}
         ${ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
             peut_ticket: true, choisissables: [], statuts: {}, ticket_cree: 'ticket_cree',
@@ -1122,6 +1122,25 @@ async function deplieScanCve(p) {
         total: 1, page: 1, par_page: 50, suivi: {} }));
     await laisse();
 }
+
+scenario('M03', 'scan CVE : une page de lignes perimee (filtre change entre-temps) ne repeint pas le tableau', async () => {
+    const p = pageScanCve(`<div class="rw-barre-filtres" data-machine="7">
+        <button class="rw-onglet" data-sev="ALL">tout</button><button class="rw-onglet" data-sev="CRITICAL" data-rw="cve-filtre-crit">crit</button></div>`);
+    p.rw('deplier-7').click();
+    const lente = p.dernier('/scan-cve/machines/7/findings');
+    p.rw('cve-filtre-crit').click();
+    const recente = p.dernier('/scan-cve/machines/7/findings');
+    verifie('temoin : deux lectures', !! lente && !! recente && lente !== recente);
+    if (! lente || lente === recente) { return; }
+    recente.repond(reponse(200, { lignes: [{ b: false, c: 'CVE-2024-0002', s: 'CRITICAL', v: 9.8, p: 'zlib', i: '1.2' }],
+        total: 1, page: 1, par_page: 50, suivi: {} }));
+    await laisse();
+    lente.repond(reponse(200, { lignes: [{ b: false, c: 'CVE-2024-0001', s: 'HIGH', v: 8.1, p: 'openssl', i: '1.0' }],
+        total: 1, page: 1, par_page: 50, suivi: {} }));
+    await laisse();
+    const corps = p.q('#findings-body-7').textContent;
+    verifie('le tableau garde la reponse du filtre courant', corps.includes('CVE-2024-0002') && ! corps.includes('CVE-2024-0001'), corps);
+});
 
 scenario('JS-6', 'scan CVE : un ticket « cree » ne s\'annonce pas sur une page de connexion', async () => {
     const p = pageScanCve();
@@ -2796,6 +2815,42 @@ scenario('L6-27', 'step-up : le code consomme ne reste pas dans le champ apres u
     await laisse();
     verifie('temoin : le geste est rejoue', p.enAttente('/policy/sudo/deploy').length === 1);
     verifie('le champ du code est vide', p.rw('politiques-stepup-code').value === '', p.rw('politiques-stepup-code').value);
+});
+
+/* ── M05 et M06 : step-up.js — seul `success: true` rejoue, et un code ne part qu'une fois ── */
+
+async function defiPolitiques(p) {
+    p.rw('politique-deployer').click();
+    p.rw('politique-confirmer').click();
+    p.dernier('/policy/sudo/deploy').repond(reponse(403, { success: false, step_up_required: true,
+        action: 'policy_sudo_deploy' }));
+    await laisse();
+    p.rw('politiques-stepup-code').value = '123456';
+}
+
+scenario('M05', 'step-up : un 200 qui dit `success: false` ne rejoue pas le geste', async () => {
+    const p = pagePolitiques();
+    await defiPolitiques(p);
+    p.rw('politiques-stepup-valider').click();
+    p.dernier('/profil/step-up').repond(reponse(200, { success: false, message: 'code refuse' }));
+    await laisse();
+    verifie('le geste n\'est pas rejoue', p.enAttente('/policy/sudo/deploy').length === 0);
+    verifie('le defi reste ouvert', ! p.rw('politiques-panneau-stepup').hidden);
+});
+
+/*
+ * Un bouton desactive ne recoit pas de clic (navigateur comme faux DOM) : la
+ * voie qui n'est gardee QUE par le verrou de `valide()` est la touche Entree
+ * dans le champ, qui l'appelle directement.
+ */
+scenario('M06', 'step-up : « Valider » puis Entree pendant l\'envoi n\'envoient le code qu\'une fois', async () => {
+    const p = pagePolitiques();
+    await defiPolitiques(p);
+    p.rw('politiques-stepup-valider').click();
+    p.rw('politiques-stepup-code').dispatchEvent(p.evenement('keydown', { key: 'Enter' }));
+    await laisse();
+    verifie('un seul envoi du code', p.appels.filter((a) => a.url === '/profil/step-up').length === 1,
+        p.appels.filter((a) => a.url === '/profil/step-up').length);
 });
 
 function pageNotifications() {

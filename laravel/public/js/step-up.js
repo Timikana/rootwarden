@@ -3,7 +3,7 @@
  *
  * ══ POURQUOI CE FICHIER EXISTE ═══════════════════════════════════════════
  *
- * Le patron etait ecrit DEUX FOIS — `comptes.js:158` et `permissions.js` — et
+ * Le patron etait ecrit DEUX FOIS — `comptes.js` et `permissions.js` (`demandeStepUp`) — et
  * deux nouveaux consommateurs arrivaient : `politiques` et `acces-sftp`, dont
  * les gestes ecrivent des regles `sudo` et `sftp` sur des machines reelles.
  *
