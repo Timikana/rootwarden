@@ -90,6 +90,17 @@ class Comptes
     /** Longueur minimale — celle de la politique, pas celle de l'administrateur. */
     public const LONGUEUR_MINIMALE = 15;
 
+    /**
+     * La longueur exigee : `rootwarden.mot_de_passe.longueur_minimale`, jamais
+     * en dessous du plancher. Une seule source pour les deux portes (compte
+     * administre ici, profil et reinitialisation via `MotDePasse`).
+     */
+    public static function longueurMinimale(): int
+    {
+        return max(self::LONGUEUR_MINIMALE,
+            (int) config('rootwarden.mot_de_passe.longueur_minimale', self::LONGUEUR_MINIMALE));
+    }
+
     /** Nombre de mots de passe passes qu'on refuse de reutiliser. */
     public const HISTORIQUE = 5;
 
@@ -145,7 +156,7 @@ class Comptes
      */
     public function verifieComplexite(string $mdp): ?string
     {
-        if (mb_strlen($mdp) < self::LONGUEUR_MINIMALE) {
+        if (mb_strlen($mdp) < self::longueurMinimale()) {
             return 'comptes.err_mdp_longueur';
         }
         if (! preg_match('/[a-z]/', $mdp)) {
@@ -259,7 +270,7 @@ class Comptes
             $chiffres[random_int(0, strlen($chiffres) - 1)],
             $symboles[random_int(0, strlen($symboles) - 1)],
         ];
-        for ($i = count($car); $i < max($longueur, self::LONGUEUR_MINIMALE); $i++) {
+        for ($i = count($car); $i < max($longueur, self::longueurMinimale()); $i++) {
             $car[] = $tout[random_int(0, strlen($tout) - 1)];
         }
         // Melange a tirage sur : `shuffle()` n'emploie pas un generateur

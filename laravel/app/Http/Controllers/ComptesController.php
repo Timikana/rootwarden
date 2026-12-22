@@ -131,7 +131,7 @@ class ComptesController extends Controller
             // STRICTEMENT inferieurs au sien, comme la garde 4 du service.
             // Offrir une option que le service refusera serait un controle mort.
             'roleAuteur' => $roleId,
-            'longueurMinimale' => Comptes::LONGUEUR_MINIMALE,
+            'longueurMinimale' => Comptes::longueurMinimale(),
             'importMaxKo' => self::IMPORT_MAX_KO,
             'importColonnes' => Comptes::IMPORT_COLONNES,
             'importRoles' => array_keys(Comptes::IMPORT_ROLES),
@@ -367,7 +367,7 @@ class ComptesController extends Controller
         if ($err !== null) {
             return response()->json([
                 'success' => false,
-                'message' => __($err, ['minimum' => Comptes::LONGUEUR_MINIMALE]),
+                'message' => __($err, ['minimum' => Comptes::longueurMinimale()]),
             ], 422);
         }
         $this->journalise($auteur, "Mot de passe redefini pour le compte #{$id}");

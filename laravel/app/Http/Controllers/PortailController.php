@@ -584,7 +584,7 @@ class PortailController extends Controller
             'libelleRole'      => $this->libelleRole((int) $requete->session()->get('role_id', 0)),
             // La politique s'ANNONCE avant d'etre appliquee : personne ne devrait
             // decouvrir une regle en s'y cognant.
-            'longueurMinimale' => (int) config('rootwarden.mot_de_passe.longueur_minimale', 15),
+            'longueurMinimale' => Comptes::longueurMinimale(),
             'tailleHistorique' => (int) config('rootwarden.mot_de_passe.taille_historique', 5),
         ]);
     }

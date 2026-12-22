@@ -389,7 +389,7 @@ class ReinitialisationController extends Controller
             // redemander un lien.
             return redirect()
                 ->route('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton])
-                ->with('erreur', __($cle, ['minimum' => \App\Services\Comptes::LONGUEUR_MINIMALE]));
+                ->with('erreur', __($cle, ['minimum' => \App\Services\Comptes::longueurMinimale()]));
         }
 
         /*

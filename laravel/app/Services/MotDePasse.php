@@ -270,15 +270,9 @@ class MotDePasse
      */
     public function verifieComplexite(string $clair): ?string
     {
-        $minimum = (int) config('rootwarden.mot_de_passe.longueur_minimale', 15);
-
-        if (mb_strlen($clair) < $minimum) { return 'profil.mdp_erreur_politique'; }
-        if (! preg_match('/[a-z]/', $clair)) { return 'profil.mdp_erreur_politique'; }
-        if (! preg_match('/[A-Z]/', $clair)) { return 'profil.mdp_erreur_politique'; }
-        if (! preg_match('/[0-9]/', $clair)) { return 'profil.mdp_erreur_politique'; }
-        if (! preg_match('/[^a-zA-Z0-9]/', $clair)) { return 'profil.mdp_erreur_politique'; }
-
-        return null;
+        // La regle n'est ecrite qu'une fois, dans `Comptes` : deux copies
+        // finissent par diverger (audit n°2, L4-08).
+        return app(Comptes::class)->verifieComplexite($clair) === null ? null : 'profil.mdp_erreur_politique';
     }
 
     /**
