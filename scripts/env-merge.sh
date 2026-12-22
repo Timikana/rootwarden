@@ -96,7 +96,7 @@ done < "${ENV_EXAMPLE}"
 # base (`rootwarden_db_data`, `name: rootwarden` dans docker-compose.yml)
 # n'existe pas encore, donc aucune ligne n'a pu etre scellee. Volume present,
 # ou docker illisible : on ALERTE seulement, et la procedure de passage est
-# dans OPERATIONS.md (« Cle du journal d'audit »).
+# dans OPERATIONS.md (« Clé du journal d'audit » (§7)).
 VOLUME_BASE="${RW_VOLUME_BASE:-rootwarden_db_data}"
 
 # base_existante : 0 = volume present, 1 = absent, 2 = on ne sait pas.
@@ -125,7 +125,7 @@ verifie_cle_audit() {
         fi
         echo -e "    avec SECRET_KEY (ou une constante publique si SECRET_KEY est vide aussi)."
         echo -e "    La generer ICI rendrait les lignes deja scellees invérifiables : elle n'est PAS generee."
-        echo -e "    Procedure : OPERATIONS.md, « Cle du journal d'audit »."
+        echo -e "    Procedure : OPERATIONS.md, « Clé du journal d'audit » (§7)."
         return 0
     fi
     if [ "${DRY_RUN}" -eq 1 ]; then

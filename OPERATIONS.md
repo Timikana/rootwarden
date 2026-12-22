@@ -123,16 +123,20 @@ Soit accepter temporairement : `unset MAJ_REQUIRE_SIGNED` puis relancer.
 
 ## 3. Hardening prod (`docker-compose.prod.yml`)
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-```
+S'active par `COMPOSE_DURCI=true` dans `srv-docker.env` : `start.sh`, `stop.sh` et `maj.sh` passent
+alors `-f docker-compose.yml [-f docker-compose.override.yml] -f docker-compose.prod.yml` à chaque
+commande compose (`scripts/compose-durci.sh`, mesuré par `tests/infra/epreuve-compose-meme-projet.sh`).
 
-Apporte (vs dev) :
-- Retire bind-mounts `./backend:/app` et `./www:/var/www/html` (utilise l'image baked)
-- `cap_drop: ALL` + caps minimales pour Apache (NET_BIND_SERVICE, CHOWN, SETUID, SETGID, DAC_OVERRIDE)
-- `read_only: true` filesystem + `tmpfs` pour `/tmp`, `/var/run`, `/var/log/apache2`
-- Python en uid 1000 (non-root)
-- Cookie `Secure` enforced, MySQL pas exposé hors network Docker
+Apporte :
+- `cap_drop: ALL` sur `python`, `db` et `laravel`, avec les seules capacités que leurs entrypoints
+  emploient (détail et raison de chacune dans le fichier) ;
+- `python` : racine en lecture seule, `tmpfs` pour `/tmp` et `/var/run`.
+
+Déjà actif sans lui : `no-new-privileges:true` sur chaque service (le serveur SSH de banc du profil
+`preprod` excepté), aucun port publié hors du portail (base et backend sur le réseau interne
+seulement) — mesuré par `tests/infra/epreuve-compose-durcissement.sh`. Le portail démarre en root
+sous Compose (il remet les droits des dossiers montés, puis Apache sert en `www-data`) ; l'image
+Kubernetes, elle, tourne en `www-data` (docs/KUBERNETES.md, « Profil restricted »).
 
 ---
 
@@ -157,26 +161,27 @@ dans `.docker-digests` mais pas réécrites. À ré-exécuter à chaque correcti
 
 ---
 
-## 5. Lock de dépendances Python avec hashes
+## 5. Dépendances Python : versions fixes, hashes à venir
+
+État (audit n°2, L7-08, L8-02, L8-09) :
+
+- `backend/requirements.txt` fixe en `==` chaque dépendance **directe**, et seulement celles que le
+  code importe (ou lance : `hypercorn`). `tests/infra/epreuve-dependances-python.sh` le vérifie
+  par lecture des imports (module `ast`) : un paquet déclaré et jamais importé, ou un module tiers
+  importé et non déclaré, la fait échouer.
+- Les dépendances **transitives** ne sont pas encore fixées, et il n'y a pas de hashes. Les
+  générer demande le réseau ; la procédure :
 
 ```bash
-# Une seule fois ou après modification de requirements.in :
-docker run --rm -v $(pwd)/backend:/io -w /io python:3.13-slim sh -c \
+# Après toute modification de requirements.in :
+docker run --rm -v "$(pwd)/backend:/io" -w /io python:3.13-slim sh -c \
   'pip install pip-tools && pip-compile --generate-hashes --output-file=requirements.txt requirements.in'
-
-git add backend/requirements.txt && git commit -m 'chore: pip lockfile + hashes'
 ```
 
-Puis dans `backend/Dockerfile`, remplacer :
-```
-RUN pip install -r requirements.txt
-```
-par :
-```
-RUN pip install --require-hashes -r requirements.txt
-```
-
-Protection contre typosquat sur PyPI.
+  Puis, dans `backend/Dockerfile`, `pip install --require-hashes -r requirements.txt`. Avec
+  `--require-hashes`, **chaque** paquet (transitif compris) doit porter son hash : ne pas activer
+  l'option sur un fichier qui n'en porte que pour une partie.
+- `requirements-dev.txt` (pytest, pytest-cov, ruff, pyyaml) n'entre pas dans l'image de production.
 
 ---
 
@@ -191,16 +196,87 @@ Protection contre typosquat sur PyPI.
 
 ---
 
-## 7. Vérification d'intégrité (audit log)
+## 7. Vérification d'intégrité (journal d'audit)
 
-```bash
-# Via UI : Administration → Diagnostic → "Vérifier la chaîne d'audit"
-# Ou via API :
-curl -k -b cookies.txt https://localhost:8443/adm/api/audit_verify.php
-# {"success":true,"integrity":"OK","total":103,"sealed":103,...}
+Portail : **Journal d'audit → Vérifier** (rôle superadmin). Le même verdict en JSON :
+`GET /journal-audit/verifier` (session superadmin, permission `can_admin_portal`).
+
+```json
+{"success": true, "integre": true, "total": 103, "scellees": 103, "orphelines": 0,
+ "tete": "3f9a…", "erreur": null}
 ```
 
-Si `integrity: "BROKEN"` → un attaquant a UPDATE des lignes user_logs en BDD directement. **Investigation immédiate**.
+- `orphelines` : lignes hors chaîne (`self_hash` nul), écrites avant le scellement. Elles ne
+  rendent pas le verdict faux ; `POST /journal-audit/sceller` les rattache.
+- `erreur` nomme la **première** ligne fautive : `CHAINON_ROMPU` (son `prev_hash` n'est pas
+  l'empreinte de la ligne précédente) ou `EMPREINTE_ALTEREE` (son contenu ne donne plus son
+  `self_hash`).
+
+`integre: false` n'a pas qu'une cause. Avant de conclure à une modification en base :
+
+1. **La clé a-t-elle changé ?** `AUDIT_HMAC_KEY`, ou `SECRET_KEY` si la première est vide (voir
+   « Clé du journal d'audit »). Une clé changée rend `EMPREINTE_ALTEREE` dès la **première**
+   ligne scellée.
+2. **Une purge a-t-elle retiré des lignes ?** Une suppression au milieu de la chaîne rend
+   `CHAINON_ROMPU` sur la ligne qui suit le trou. Le comportement de la purge du journal est en
+   cours de correction (dépendance de l'audit n°2) : se reporter au CHANGELOG de la version
+   installée.
+3. Sinon : une ligne a été modifiée ou supprimée en base. **Investigation immédiate** ; conserver
+   un dump de la table `user_logs` avant tout geste.
+
+### Clé du journal d'audit
+
+La chaîne est signée par HMAC-SHA256 avec la **première clé non vide** de cette cascade, la même
+côté portail (`JournalAudit::cle()`) et côté backend (`audit_chain._cle()`) :
+
+1. `AUDIT_HMAC_KEY` ;
+2. sinon `SECRET_KEY` ;
+3. sinon le littéral `rootwarden-audit-default` (aucune protection).
+
+`scripts/env-merge.sh` (appelé par `maj.sh`) applique cette règle (audit n°2, L7-09) :
+
+- **installation neuve** (volume de base absent) : `AUDIT_HMAC_KEY` est générée
+  (`openssl rand -hex 32`), puis relue ;
+- **installation existante** avec `AUDIT_HMAC_KEY` vide : **rien n'est écrit**, une alerte
+  renvoie ici. Générer une clé neuve à ce moment rendrait illisibles toutes les lignes déjà
+  scellées (elles le sont avec `SECRET_KEY`) ;
+- une valeur déjà posée n'est jamais modifiée.
+
+**Séparer la clé du journal de `SECRET_KEY` sur une installation existante**, sans casser la
+chaîne :
+
+1. Copier la valeur **actuelle** de `SECRET_KEY` dans `AUDIT_HMAC_KEY` (même valeur : la chaîne
+   continue à l'identique).
+2. Redémarrer `python` et `laravel` (`./start.sh -d`, ou `docker compose ... up -d`).
+3. Vérifier : `integre: true` (section précédente).
+
+`SECRET_KEY` peut ensuite tourner sans toucher au journal. Changer `AUDIT_HMAC_KEY` elle-même
+pour une **autre** valeur rend la chaîne existante invérifiable : ni le portail ni le backend ne
+savent aujourd'hui vérifier avec deux clés.
+
+### Rotation de `SECRET_KEY`
+
+`SECRET_KEY` chiffre des secrets **des deux côtés** : mots de passe des machines côté backend,
+secrets TOTP et secrets d'exploitation côté portail (`TotpCrypto`, `SecretExploitation`).
+
+1. **Avant tout** : séparer la clé du journal (ci-dessus), sinon la rotation casse la vérification
+   du journal.
+2. Sauvegarde de la base : page `/sauvegardes` du portail (backend `POST /admin/backups`, dump dans
+   `backups/`), ou un `mysqldump` (les dumps ne sont pas chiffrés : les ranger hors du serveur,
+   en mode 600).
+3. `SECRET_KEY=<nouvelle>` (`openssl rand -hex 32`) et `OLD_SECRET_KEY=<ancienne>` dans
+   `srv-docker.env`, redémarrage.
+4. Backend : `docker exec rootwarden_python python rechiffrer_secrets.py` (simulation), puis
+   `--appliquer`. Une seconde simulation doit annoncer 0 à rechiffrer et 0 illisible. (L'outil
+   et la lecture de `OLD_SECRET_KEY` arrivent avec le correctif du lot chiffrement de l'audit n°2 ;
+   sans lui, s'arrêter là.)
+5. ⚠ **Portail** : à ce jour il ne lit **que** `SECRET_KEY`, sans `OLD_SECRET_KEY`. Après la
+   rotation, les secrets TOTP et d'exploitation chiffrés sous l'ancienne clé ne se déchiffrent
+   plus : **tous les comptes perdent leur second facteur**. Tant que le portail ne sait pas lire
+   l'ancienne clé, **ne pas tourner `SECRET_KEY`** sauf compromission avérée, et prévoir alors la
+   réinscription TOTP de chaque compte. (`scripts/migrate_crypto.php` ne sert pas ici : il vise la
+   table du legacy.)
+6. `OLD_SECRET_KEY` vide, redémarrage — seulement quand les deux côtés ont tout rechiffré.
 
 ---
 
@@ -299,29 +375,59 @@ Pour accélérer : récupérer une clé NVD gratuite sur https://nvd.nist.gov/de
 
 ---
 
-## 13. Headers HTTP sécurité
+## 13. En-têtes HTTP de sécurité
 
-Tous appliqués sur `verify.php`, `login.php`, `reset_password.php`, `forgot_password.php` :
-- `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`
-- `X-Content-Type-Options: nosniff`
-- `X-Frame-Options: DENY`
-- `X-XSS-Protection: 1; mode=block`
-- `Referrer-Policy: strict-origin-when-cross-origin`
-- `Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-XXX' 'unsafe-inline'; ...` (CSP3 ignore `unsafe-inline` si nonce présent)
+Posés par Apache pour **toute** réponse du portail (`laravel/apache-securite.conf`, `always` :
+y compris les erreurs qu'Apache produit lui-même). Mesurés sur l'image par
+`tests/infra/epreuve-entetes-http.sh`, et en CI sur le conteneur démarré (job « Build Docker
+images »).
+
+| En-tête | Valeur |
+|---|---|
+| `Strict-Transport-Security` | `max-age=31536000` (HTTPS seulement) |
+| `Cache-Control` | `no-store, max-age=0` sauf statiques (`/css/`, `/js/`, `/img/`, `/icones/`, `favicon.ico`, `robots.txt`) |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; …; base-uri 'none'; frame-ancestors 'none'; form-action 'self'` |
+| `Content-Security-Policy-Report-Only` | la même sans `'unsafe-inline'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `Permissions-Policy` | toutes les fonctions sensibles à `()`, `fullscreen=(self)` |
+| `Cross-Origin-Opener-Policy` / `Cross-Origin-Resource-Policy` | `same-origin` |
+| `X-Permitted-Cross-Domain-Policies` | `none` |
+
+Réglages (`srv-docker.env`) :
+
+- `HSTS_MAX_AGE` (défaut 31536000, un an). Une valeur non numérique revient au défaut ; sous un an,
+  l'entrypoint avertit. À baisser **avant** une bascule HTTPS incertaine : un navigateur garde la
+  valeur reçue.
+- `HSTS_SOUS_DOMAINES=true` ajoute `includeSubDomains` (défaut `false` : il engagerait des hôtes que
+  ce portail ne sert pas). Pas de `preload`.
+
+Écarts assumés :
+
+- `style-src 'unsafe-inline'` : six attributs `style=` dans trois vues, et un `<style>` dans la vue
+  PDF. La ligne Report-Only porte la cible.
+- **Aucun point de collecte** (`report-uri` / `report-to`) : le portail n'a pas de route pour le
+  recevoir. La ligne Report-Only ne remonte donc rien tant qu'il n'existe pas (dépendance côté
+  portail).
+- Pas de `Clear-Site-Data` à la déconnexion (propre à une route, à poser côté portail), ni de COEP.
+- Apache : `LimitRequestBody 16777216` (16 Mio), `Timeout 300`, `SSLSessionTickets off`,
+  `ServerTokens Prod`, `mod_status` et `mod_autoindex` désactivés ; PHP en
+  `php.ini-production` (`expose_php`, `display_errors` coupés).
 
 ---
 
 ## 14. Checklist déploiement prod (récap)
 
 - [ ] `srv-docker.env` rempli (SECRET_KEY + API_KEY au minimum)
-- [ ] `./maj.sh` exécuté → `AUDIT_HMAC_KEY` auto-généré
+- [ ] `AUDIT_HMAC_KEY` posée : générée à l'installation neuve, sinon voir « Clé du journal d'audit »
 - [ ] `docker-compose.prod.yml` inclus dans le up : `-f docker-compose.yml -f docker-compose.prod.yml`
 - [ ] Login + 2FA superadmin testé
-- [ ] `audit_verify` retourne `integrity: OK`
+- [ ] Journal d'audit → Vérifier : `integre: true`
 - [ ] `cve_test_connection` retourne `success: true`
 - [ ] (optionnel) GPG signing configuré + `MAJ_REQUIRE_SIGNED=1`
 - [ ] (optionnel) Digest pinning Docker via `pin-docker-digests.sh --apply`
-- [ ] (optionnel) `pip-compile --generate-hashes` pour requirements lock
+- [ ] (optionnel) `pip-compile --generate-hashes` pour requirements lock (§5)
 - [ ] (optionnel) GELF forwarding `GRAYLOG_HOST/PORT` configurés
 - [ ] CI verte : bandit, semgrep, pip-audit, gitleaks, trivy, semgrep custom rules
 
@@ -335,4 +441,4 @@ Tous appliqués sur `verify.php`, `login.php`, `reset_password.php`, `forgot_pas
 
 ---
 
-Dernière mise à jour : 2026-05-19 (audit OWASP Top 10 + vagues 1/2/3).
+Dernière mise à jour : 2026-12-22 (audit n°2 : §5, §7, clé du journal, rotation de `SECRET_KEY`, §13).

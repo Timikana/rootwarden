@@ -48,7 +48,7 @@ COPY laravel/php-production.ini /usr/local/etc/php/conf.d/zz-rootwarden-producti
 #
 # Mesure au reseau AVANT correction, sur une requete rejetee par Apache :
 #     Server: Apache/2.4.68 (Debian)
-#     <address>Apache/2.4.68 (Debian) Server at 10.10.10.3 Port 80</address>
+#     <address>Apache/2.4.68 (Debian) Server at <adresse IP interne> Port 80</address>
 # -> version divulguee ET adresse IP interne. Le legacy, lui, ne rendait que
 #    `Server: Apache`.
 #
