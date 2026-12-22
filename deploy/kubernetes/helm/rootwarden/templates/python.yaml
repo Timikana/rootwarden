@@ -57,7 +57,7 @@ spec:
         {{- include "rw.etiquettes" . | nindent 8 }}
         app.kubernetes.io/component: python
     spec:
-      {{- include "rw.pod-securite" . | nindent 6 }}
+      {{- include "rw.pod-securite" (dict "utilisateur" .Values.python.utilisateur) | nindent 6 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
@@ -68,21 +68,32 @@ spec:
           imagePullPolicy: {{ .Values.images.attente.pullPolicy }}
           command: ["sh", "-c", "until nc -z -w 2 db 3306; do echo 'attente de db:3306'; sleep 3; done"]
           securityContext:
-            {{- include "rw.securite" (dict "ajout" (list)) | nindent 12 }}
-            runAsNonRoot: true
-            runAsUser: 65534
-        # Un volume neuf appartient a root : l'utilisateur `rootwarden` du
-        # backend ne pourrait pas y ecrire la paire de cles. Docker, lui,
-        # recopie les droits de l'image dans un volume nomme neuf.
+            {{- include "rw.securite" (dict "utilisateur" 65534 "lectureSeule" true) | nindent 12 }}
+        # ⚠ L'init `droits-volumes` (chown en ROOT, CHOWN + FOWNER) n'est plus
+        # rendue par defaut (audit n°2, L7-05) : `fsGroup` (pod) rend les volumes
+        # inscriptibles par `rootwarden` sans aucun conteneur root.
+        # Ce que fsGroup ne fait pas : donner la PROPRIETE de la racine du volume.
+        # `generate_platform_key` (backend/ssh_key_manager.py) y fait un chmod,
+        # qui echoue alors sur un volume NEUF tant qu'il n'est pas tolerant (voir
+        # docs/KUBERNETES.md, « Profil restricted »). Pour une premiere
+        # installation avec un backend anterieur : python.initDroitsVolumes=true
+        # (le pod repasse alors au profil baseline, le temps d'un demarrage).
+        {{- if .Values.python.initDroitsVolumes }}
         - name: droits-volumes
           image: {{ include "rw.image" (dict "root" . "nom" "python") }}
           imagePullPolicy: {{ .Values.images.python.pullPolicy }}
           command: ["sh", "-c", "chown rootwarden:rootwarden /app/platform_ssh /app/backups && chmod 700 /app/platform_ssh"]
           securityContext:
-            {{- include "rw.securite" (dict "ajout" (list "CHOWN" "FOWNER")) | nindent 12 }}
+            allowPrivilegeEscalation: false
+            runAsUser: 0
+            runAsNonRoot: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
           volumeMounts:
             - { name: platform-ssh, mountPath: /app/platform_ssh }
             - { name: backups, mountPath: /app/backups }
+        {{- end }}
       containers:
         - name: python
           image: {{ include "rw.image" (dict "root" . "nom" "python") }}
@@ -100,9 +111,11 @@ spec:
           ports:
             - name: https
               containerPort: 5000
+          # Non-root des le depart (uid de `rootwarden` dans l'image) :
+          # l'entrypoint ne fait alors ni chown ni gosu (backend/entrypoint.sh),
+          # donc aucune capacite n'est necessaire.
           securityContext:
-            {{- include "rw.securite" (dict "ajout" (list "CHOWN" "DAC_OVERRIDE" "FOWNER" "SETUID" "SETGID")) | nindent 12 }}
-            readOnlyRootFilesystem: true
+            {{- include "rw.securite" (dict "lectureSeule" true) | nindent 12 }}
           readinessProbe:
             httpGet: { path: /test, port: 5000, scheme: HTTPS }
             periodSeconds: 10
