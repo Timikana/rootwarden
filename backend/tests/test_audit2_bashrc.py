@@ -165,13 +165,18 @@ def test_le_bloc_custom_est_reconnu():
 # ═════════════════════════════════════════════════════════════════════════════
 
 class TestMotifs:
-    @pytest.mark.parametrize('nom', ['Alice', 'a;id', '-x', 'a b', "a'b", 'a' * 33, '', '1abc'])
+    # Seuls des noms DANGEREUX sont asserts refuses : ceux que toute regle de
+    # nom de compte du backend doit refuser. Les choix de domaine (majuscules,
+    # point, chiffre en tete) ne sont pas figes ici, pour que la regle commune
+    # puisse remplacer `_nom_valide` sans reecrire ce test.
+    @pytest.mark.parametrize('nom', ['a;id', '-x', 'a b', "a'b", 'a' * 33, '', '.', '..',
+                                     '../x', 'a/b', 'a\nb', '$(id)', 'ALL', None, 5])
     def test_username_refuse(self, nom):
-        assert not bb._USERNAME_RE.fullmatch(nom)
+        assert not bb._nom_valide(nom)
 
     @pytest.mark.parametrize('nom', ['alice', '_svc', 'a-b_1', 'a' * 32])
     def test_username_temoin(self, nom):
-        assert bb._USERNAME_RE.fullmatch(nom)
+        assert bb._nom_valide(nom)
 
     @pytest.mark.parametrize('home', ["/home/a'b", 'home/a', '/home/a b', '/home/$(id)',
                                       '/home/a;id', '/' + 'a' * 129, '', None, '/home/a\nb'])

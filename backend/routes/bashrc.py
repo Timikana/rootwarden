@@ -58,6 +58,15 @@ bp = Blueprint('bashrc', __name__)
 
 # ── Regex de validation ──────────────────────────────────────────────────────
 _USERNAME_RE = re.compile(r'^[a-z_][a-z0-9_-]{0,31}$')
+
+
+def _nom_valide(nom) -> bool:
+    """Le nom de compte peut-il etre interpole dans une commande root ?
+
+    UN SEUL point de decision pour tout le module : la regle de nom de compte
+    du backend doit pouvoir le remplacer d'une ligne, sans toucher aux appelants.
+    """
+    return isinstance(nom, str) and bool(_USERNAME_RE.fullmatch(nom))
 _BACKUP_NAME_RE = re.compile(r'^\.bashrc\.bak\.\d{8}_\d{6}$')
 _VALID_MODES = {'overwrite', 'merge'}
 # Patch A03 (defense en profondeur) : home vient du /etc/passwd distant. Les
@@ -216,7 +225,7 @@ def _list_users(client, root_password: str):
         if len(parts) != 4:
             continue
         name, uid, home, shell = parts
-        if not _USERNAME_RE.fullmatch(name):
+        if not _nom_valide(name):
             continue
         users.append({
             'name': name,
@@ -412,7 +421,7 @@ def preview():
     if not users or not isinstance(users, list):
         return jsonify({'success': False, 'message': "Liste d'utilisateurs requise."}), 400
     for u in users:
-        if not isinstance(u, str) or not _USERNAME_RE.fullmatch(u):
+        if not _nom_valide(u):
             return jsonify({'success': False, 'message': f"Username invalide : {u!r}"}), 400
 
     row, err = _resolve_machine(machine_id)
@@ -605,7 +614,7 @@ def deploy():
     if not users or not isinstance(users, list):
         return jsonify({'success': False, 'message': "Liste d'utilisateurs requise."}), 400
     for u in users:
-        if not isinstance(u, str) or not _USERNAME_RE.fullmatch(u):
+        if not _nom_valide(u):
             return jsonify({'success': False, 'message': f"Username invalide : {u!r}"}), 400
 
     row, err = _resolve_machine(machine_id)
@@ -663,7 +672,7 @@ def restore():
     if not isinstance(uname or '', str) or not isinstance(backup or '', str):
         return jsonify({'success': False, 'message': 'user et backup sont des textes'}), 400
 
-    if not _USERNAME_RE.fullmatch(uname or ''):
+    if not _nom_valide(uname):
         return jsonify({'success': False, 'message': f"Username invalide : {uname!r}"}), 400
     if backup and not _BACKUP_NAME_RE.fullmatch(backup):
         return jsonify({'success': False, 'message': f"Nom de backup invalide : {backup!r}"}), 400
@@ -832,7 +841,7 @@ def list_backups():
     machine_id = request.args.get('machine_id')
     uname = request.args.get('user', '')
 
-    if not _USERNAME_RE.fullmatch(uname or ''):
+    if not _nom_valide(uname):
         return jsonify({'success': False, 'message': f"Username invalide : {uname!r}"}), 400
 
     row, err = _resolve_machine(machine_id)
