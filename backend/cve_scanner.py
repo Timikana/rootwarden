@@ -1370,7 +1370,20 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
 
     except Exception as e:
         _log.error("scan_server (%s) : %s", machine_name, e, exc_info=True)
-        yield {'type': 'error', 'machine_id': machine_id, 'message': str(e)}
+        yield {'type': 'error', 'machine_id': machine_id, 'message': _message_public(e)}
+
+
+# Causes rendues telles quelles au portail : connexion SSH (par NOM, comme
+# routes.helpers : ssh_utils est simule dans les tests) et l'echec de dpkg-query
+# que ce module formule lui-meme. Tout le reste reste au journal (audit n°2, L3-05).
+_ERREURS_DITES = ('MachineInjoignable', 'CleHoteChangee', 'AuthenticationException',
+                  'BadAuthenticationType', 'NoValidConnectionsError')
+
+
+def _message_public(e) -> str:
+    if type(e).__name__ in _ERREURS_DITES or str(e).startswith('dpkg-query a echoue'):
+        return str(e)[:300]
+    return 'Erreur interne pendant le scan (detail dans le journal du backend)'
 
 
 # ────────────────────────────────────────────────────────────────────────────

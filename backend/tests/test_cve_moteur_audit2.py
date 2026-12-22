@@ -343,3 +343,30 @@ def test_L3_23_un_plancher_nul_garde_le_dernier_scan(rc, monkeypatch):
 def test_L3_23_parametres_illisibles_ou_hors_bornes(rc, monkeypatch, nom, valeur, attendu):
     monkeypatch.setenv(nom, valeur)
     assert rc.parametres() == attendu
+
+
+# ── L3-05 : l'evenement d'erreur du scan ne relaie pas la cause brute ───────
+
+class _SshQuiCasse:
+    def __init__(self, exc):
+        self.exc = exc
+
+    def exec_command(self, cmd, timeout=None):
+        raise self.exc
+
+
+def _erreur_du_scan(cs, exc):
+    with patch.object(cs, 'get_opencve_client', return_value=MagicMock()), \
+            patch.object(cs, 'detect_os_vendor', side_effect=exc):
+        evenements = list(cs.scan_server(_SshQuiCasse(exc), 7, 'srv-prod', 7.0, scan_source='fast'))
+    return evenements[-1]
+
+
+def test_L3_05_une_cause_interne_n_est_pas_relayee(cs):
+    ev = _erreur_du_scan(cs, KeyError("colonne secrete /opt/rootwarden/cle"))
+    assert ev['type'] == 'error' and 'secrete' not in ev['message']
+
+
+def test_L3_05_temoin_l_echec_de_dpkg_est_dit(cs):
+    ev = _erreur_du_scan(cs, RuntimeError('dpkg-query a echoue (code 2) : base dpkg verrouillee'))
+    assert 'dpkg-query a echoue' in ev['message']
