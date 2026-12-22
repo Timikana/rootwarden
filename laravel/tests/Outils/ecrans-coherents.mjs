@@ -355,6 +355,19 @@ scenario('JS-1', 'une restauration vise la machine dont la liste a ete lue', asy
         e ? JSON.stringify(e.corps) : 'aucun appel');
 });
 
+scenario('L6-22', 'supervision : la liste des sauvegardes de A revenue apres le passage a B ne s\'affiche pas (S3)', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-sauvegardes').click();
+    const lente = p.dernier('/z/sauvegardes');
+    p.choisit(p.rw('superv-serveur'), '3');
+    lente.repond(reponse(200, { success: true, backups: [{ filename: 'sauvegarde-de-A.bak' }] }));
+    await laisse();
+    verifie('aucune ligne de A sous B', ! p.rw('superv-sauvegardes').textContent.includes('sauvegarde-de-A'),
+        p.rw('superv-sauvegardes').textContent);
+    verifie('aucun bouton de restauration n\'est offert', ! p.rw('superv-restaurer'));
+});
+
 /* ═══ JS-2 — wazuh.js ═════════════════════════════════════════════════════ */
 
 function pageWazuh() {
