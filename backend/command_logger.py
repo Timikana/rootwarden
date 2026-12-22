@@ -39,4 +39,9 @@ def log_command(machine_id, user_id, command, context='manual',
         finally:
             conn.close()
     except Exception as e:
-        _log.debug("log_command failed (best-effort): %s", e)
+        # Audit n°2, L8-12 : l'echec etait journalise en DEBUG, donc invisible au
+        # niveau INFO de production. Une commande privilegiee executee SANS trace
+        # dans command_log doit se voir : WARNING, avec la machine et le contexte
+        # (la commande elle-meme n'est pas recopiee : elle peut porter un secret).
+        _log.warning("command_log : commande non journalisee (machine=%s, contexte=%s) : %s",
+                     machine_id, str(context)[:48], type(e).__name__)

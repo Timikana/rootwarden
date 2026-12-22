@@ -9,8 +9,13 @@ Rôle :
 
 Dépendances clés :
     - encryption.Encryption : déchiffrement AES/libsodium des mots de passe
-    - ssh_utils             : fallback de déchiffrement via decrypt_password
     - config.Config         : paramètres globaux
+
+Audit n°2, L3-25 (d) : aucun repli vers ssh_utils n'existe plus (retiré par le
+patch A02) ; l'en-tête le citait encore. `decrypt_password` n'est plus appelée
+par le code de production (les routes passent par
+routes.helpers.server_decrypt_password) ; elle est gardée pour compatibilité
+avec le MÊME contrat : échec fermé, chaîne vide.
 """
 
 import logging
@@ -52,8 +57,10 @@ def decrypt_password(encrypted_password, logger=None):
     try:
         return encryptor.decrypt_password(encrypted_password)
     except Exception as e:
+        # Audit n°2, L3-25 (d) : le message nommait « update_server », qui
+        # n'appelle pas cette fonction. Jamais le texte chiffré dans le journal.
         if logger:
-            logger.error(f"Erreur de déchiffrement dans update_server (fail-closed): {e}")
+            logger.error("Erreur de dechiffrement (fail-closed) : %s", type(e).__name__)
         return ""
 
 def parse_os_release(output):
