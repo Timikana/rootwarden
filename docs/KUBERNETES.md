@@ -71,6 +71,13 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "900"   # BACKEND_TIMEOUT_FLUX
 ```
 
+**Proxies de confiance** : derrière l'Ingress, toutes les requêtes arrivent de l'adresse du
+contrôleur. Renseigner `laravel.trustedProxies` (ou `TRUSTED_PROXIES` dans `srv-docker.env`) avec
+le réseau des pods du contrôleur d'Ingress, par exemple `--set laravel.trustedProxies=192.0.2.0/24`.
+Sans lui, les compteurs par adresse (connexion, second facteur, réinitialisation) deviennent
+globaux et les journaux portent l'adresse du relais. Vide par défaut : un portail exposé
+directement ne doit croire aucun `X-Forwarded-For`.
+
 `ingress.tlsSecret` est **requis** : sans lui, `helm template`/`install` échoue au lieu de
 rendre un Ingress en HTTP clair. Seul `ingress.allowInsecure=true` lève ce refus — à réserver
 au TLS terminé *avant* l'Ingress (répartiteur externe).

@@ -64,11 +64,19 @@ Tout est automatisé en 5 étapes :
 | Étape | Action | Patch sécu associé |
 |---|---|---|
 | 1 | avance (`merge --ff-only`) jusqu'à la dernière étiquette `vX.Y.Z` posée par la CI (`auto-tag`), refuse un commit sans étiquette ; verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01, INF-2 |
-| 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto | A02-NEW-03 |
+| 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto (`AUDIT_HMAC_KEY` seulement à l'installation neuve, voir §7) ; une option inconnue arrête `maj.sh` sans rien faire | A02-NEW-03, audit n°2 L7-01/L7-09 |
 | 2b | `srv-docker.env` remis en 600 ; les secrets restés à leur valeur d'exemple sont signalés (sans bloquer, comme le fait `start.sh` qui, lui, demande confirmation) | INF-17 |
 | 3 | `docker compose build` (outils de test du backend seulement si `OUTILS_TEST=1`) + entrypoint PHP fait `composer install` si vendor manquant — `--no-dev` en production (`laravel/options-composer.sh`, partagé avec l'étape 5a) | composer.lock, INF-14 |
 | 4 | `db_migrate.py` joue les migrations en attente | migration runner |
 | 5 | `docker compose up -d --force-recreate` + clear OPcache | UX |
+
+Le verdict final compte les échecs : une migration en échec ou un redémarrage de `laravel` ou du
+backend qui échoue ne laissent plus afficher « OK » (audit n°2, L7-02).
+
+**Après la mise à jour qui intègre l'audit n°2** : le cookie de session prend le préfixe
+`__Host-` quand il est `Secure` ; chacun se reconnecte **une fois**. Les sessions ont aussi une
+durée absolue (`SESSION_ABSOLUTE_LIFETIME`, 720 min par défaut) ; une session ouverte avant la
+mise à jour démarre la sienne au premier passage, elle n'est pas fermée.
 
 ### Canal beta / release (v1.37+)
 
@@ -212,15 +220,17 @@ Portail : **Journal d'audit → Vérifier** (rôle superadmin). Le même verdict
   l'empreinte de la ligne précédente) ou `EMPREINTE_ALTEREE` (son contenu ne donne plus son
   `self_hash`).
 
-`integre: false` n'a pas qu'une cause. Avant de conclure à une modification en base :
+`integre: false` n'a pas qu'une cause (« BROKEN » dans les anciennes versions). Avant de conclure à
+une modification en base :
 
 1. **La clé a-t-elle changé ?** `AUDIT_HMAC_KEY`, ou `SECRET_KEY` si la première est vide (voir
    « Clé du journal d'audit »). Une clé changée rend `EMPREINTE_ALTEREE` dès la **première**
    ligne scellée.
-2. **Une purge a-t-elle retiré des lignes ?** Une suppression au milieu de la chaîne rend
-   `CHAINON_ROMPU` sur la ligne qui suit le trou. Le comportement de la purge du journal est en
-   cours de correction (dépendance de l'audit n°2) : se reporter au CHANGELOG de la version
-   installée.
+2. **La purge de rétention n'est plus une cause normale.** Elle passe par une **ancre de purge
+   signée** (migration 072, table `user_logs_anchors`) et la vérification repart de l'ancre.
+   Rétention : `AUDIT_LOG_RETENTION_DAYS`, à défaut `LOG_RETENTION_DAYS`. Un `CHAINON_ROMPU`
+   après une purge est donc anormal (ligne supprimée hors de la purge, ou ancre altérée). Sur une
+   version antérieure à l'audit n°2, la purge rompait la chaîne.
 3. Sinon : une ligne a été modifiée ou supprimée en base. **Investigation immédiate** ; conserver
    un dump de la table `user_logs` avant tout geste.
 
@@ -229,9 +239,15 @@ Portail : **Journal d'audit → Vérifier** (rôle superadmin). Le même verdict
 La chaîne est signée par HMAC-SHA256 avec la **première clé non vide** de cette cascade, la même
 côté portail (`JournalAudit::cle()`) et côté backend (`audit_chain._cle()`) :
 
-1. `AUDIT_HMAC_KEY` ;
+1. `AUDIT_HMAC_KEY` (**recommandée**) ;
 2. sinon `SECRET_KEY` ;
-3. sinon le littéral `rootwarden-audit-default` (aucune protection).
+3. sinon **aucune** : la ligne est écrite hors chaîne et une erreur est journalisée. Le littéral
+   public `rootwarden-audit-default` ne signe plus rien ; les lignes qu'il a signées autrefois se
+   vérifient encore, et le verdict le signale (`cle_par_defaut`, bandeau sur la page).
+
+Lignes legacy (signées par SHA-256 sans clé) : acceptées seulement jusqu'à une borne, figée en base
+par la migration 071 ; `AUDIT_SHA256_MAX_ID` l'emporte sur elle. Une ligne au-delà de la borne sans
+HMAC valide est déclarée altérée.
 
 `scripts/env-merge.sh` (appelé par `maj.sh`) applique cette règle (audit n°2, L7-09) :
 

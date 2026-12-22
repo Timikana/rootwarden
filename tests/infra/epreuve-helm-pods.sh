@@ -80,5 +80,10 @@ verifie "temoin : des verdicts PSS ont ete produits" test -s "$T/pss"
 "$HELM" template rw "$C" --set imageTag=ci --set python.initDroitsVolumes=true --show-only templates/python.yaml > "$T/init.yaml"
 verifie "python.initDroitsVolumes=true rend l'init droits-volumes" grep -q 'name: droits-volumes' "$T/init.yaml"
 refute "par defaut : aucune init droits-volumes" grep -q 'name: droits-volumes' "$T/tout.yaml"
+# Proxies de confiance (lot portail, audit n°2 L4-07) : la valeur du chart
+# arrive au portail ; vide, rien n'est rendu et srv-docker.env decide.
+"$HELM" template rw "$C" --set imageTag=ci --set laravel.trustedProxies=192.0.2.0/24 --show-only templates/laravel.yaml > "$T/proxies.yaml"
+verifie "laravel.trustedProxies rend TRUSTED_PROXIES au portail" grep -qF 'name: TRUSTED_PROXIES, value: "192.0.2.0/24"' "$T/proxies.yaml"
+refute "par defaut : TRUSTED_PROXIES non rendu (srv-docker.env decide)" grep -q 'TRUSTED_PROXIES' "$T/tout.yaml"
 
 bilan

@@ -58,6 +58,9 @@ spec:
             {{- include "rw.env-vides" (printf "%s %s %s" (include "rw.secrets.racine-mysql" .) (include "rw.secrets.backend-seul" .) (include "rw.secrets.banc" .)) | trim | nindent 12 }}
             - { name: SSL_MODE, value: {{ .Values.laravel.sslMode | quote }} }
             - { name: LARAVEL_HTTPS_PORT, value: {{ .Values.laravel.httpsPort | quote }} }
+            {{- with .Values.laravel.trustedProxies }}
+            - { name: TRUSTED_PROXIES, value: {{ . | quote }} }
+            {{- end }}
             {{- if eq .Values.laravel.sslMode "custom" }}
             - { name: SSL_CERT_PATH, value: /var/www/certs/tls.crt }
             - { name: SSL_KEY_PATH, value: /var/www/certs/tls.key }

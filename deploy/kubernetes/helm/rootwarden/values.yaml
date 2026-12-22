@@ -43,6 +43,12 @@ laravel:
   tlsSecret: ""
   # Port HTTPS vu par le navigateur, pour la redirection HTTP -> HTTPS.
   httpsPort: 443
+  # Relais dont le portail croit X-Forwarded-For/-Port/-Proto (TRUSTED_PROXIES,
+  # adresses ou CIDR separes par des virgules). Derriere l'Ingress : le reseau
+  # des pods du controleur d'Ingress. Vide = la valeur de srv-docker.env, sinon
+  # aucun relais cru. Sans lui, derriere un Ingress, toutes les requetes portent
+  # l'adresse du relais (compteurs par adresse globaux, journaux faux).
+  trustedProxies: ""
   service:
     type: ClusterIP
   resources:
