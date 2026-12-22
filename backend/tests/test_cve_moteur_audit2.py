@@ -77,6 +77,28 @@ def test_V04_une_redirection_vers_l_interne_est_refusee(cs):
     assert get.call_count == 1
 
 
+# ── V13 / V14 : plages de versions NVD ──────────────────────────────────────
+
+def test_V13_la_borne_basse_incluse_est_vulnerable(cs):
+    m = {'vulnerable': True, 'criteria': 'cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*',
+         'versionStartIncluding': '9.2', 'versionEndExcluding': '9.8'}
+    assert cs._version_matches_cpe_range('9.2', m) is True
+    assert cs._version_matches_cpe_range('9.1', m) is False, 'temoin'
+
+
+def test_V14_nvd_muet_garde_la_cve(cs):
+    nvd = MagicMock(get_configurations=MagicMock(return_value=None))
+    assert cs.cve_applies_to_version('CVE-2024-1', 'openssh', '9.2', nvd=nvd) is True
+
+
+def test_V14_temoin_nvd_hors_plage_ecarte_la_cve(cs):
+    cfg = [{'nodes': [{'cpeMatch': [{'vulnerable': True,
+                                     'criteria': 'cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*',
+                                     'versionEndExcluding': '9.0'}]}]}]
+    nvd = MagicMock(get_configurations=MagicMock(return_value=cfg))
+    assert cs.cve_applies_to_version('CVE-2024-1', 'openssh', '9.2', nvd=nvd) is False
+
+
 # ── Liste blanche appliquee par le scan (V10) ───────────────────────────────
 
 class _Flux:
