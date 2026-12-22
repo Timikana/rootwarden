@@ -27,6 +27,7 @@ temoin par UNE seule variable :
     demande la machine 4243 (corps, query, chemin) -> 403 « Acces refuse a cette
     machine » (seulement si la route admet le role 1 : au-dessus, tout le parc
     est accorde et la borne ne peut pas refuser)
+  - la meme chose avec une LISTE `machine_ids` [4242, 4243] seule -> 403 ;
   - TEMOIN : le compte qui a tout ce qu'exige la garde n'est PAS refuse par
     elle (le corps de la route peut ensuite rendre 400/404/500 : seule
     l'absence du refus des decorateurs est assertee).
@@ -92,7 +93,7 @@ def _chemin(regle, machine):
     return re.sub(r'<(?:([a-z]+):)?([a-zA-Z_]+)>', sub, regle)
 
 
-def _appelle(application, methode, chemin, entetes, machine=None):
+def _appelle(application, methode, chemin, entetes, machine=None, corps=None):
     """Rend (statut, message). Une exception du CORPS signifie que la garde a
     laisse entrer : les decorateurs, eux, rendent 401/403 et ne levent pas."""
     from tests.conftest import API_KEY
@@ -102,8 +103,11 @@ def _appelle(application, methode, chemin, entetes, machine=None):
         tetes['X-API-KEY'] = API_KEY
     elif tetes['X-API-KEY'] is None:
         del tetes['X-API-KEY']
-    corps = {} if machine is None else {'machine_id': machine, 'server_id': machine}
-    query = {} if machine is None else {'machine_id': machine}
+    if corps is None:
+        corps = {} if machine is None else {'machine_id': machine, 'server_id': machine}
+        query = {} if machine is None else {'machine_id': machine}
+    else:
+        query = {}
     try:
         rep = application.test_client().open(
             chemin, method=methode, headers=tetes, query_string=query,
@@ -237,6 +241,21 @@ def test_hors_de_ses_machines_refuse(application, mock_db, accorde, ligne, metho
                                _entetes(1), MACHINE_REFUSEE)
     assert (statut, message) == (403, REFUS_MACHINE), (
         f'{methode} {regle} : {statut} {message!r} pour une machine non attribuee')
+
+
+@pytest.mark.parametrize('ligne, methode, regle', _cas(
+    lambda l: l['machine'] and (l['role'] or 1) <= 1 and '<' not in l['regles'][0][0]))
+def test_une_liste_de_machines_est_controlee_en_entier(application, mock_db, accorde,
+                                                      ligne, methode, regle):
+    """`machine_ids` / `server_ids` en liste : une seule machine non attribuee
+    parmi des machines attribuees suffit a refuser (le corps ne porte QUE la
+    liste, aucun identifiant au singulier)."""
+    _accorde_tout(accorde, 1)
+    liste = [MACHINE_ACCORDEE, MACHINE_REFUSEE]
+    statut, message = _appelle(application, methode, regle, _entetes(1),
+                               corps={'machine_ids': liste, 'server_ids': liste})
+    assert (statut, message) == (403, REFUS_MACHINE), (
+        f'{methode} {regle} : {statut} {message!r} pour une liste avec une machine non attribuee')
 
 
 @pytest.mark.parametrize('ligne, methode, regle', _cas(lambda l: l['cle_api']))
