@@ -170,10 +170,10 @@
         // `textContent` : ces noms viennent d'un `/etc/passwd` distant, donc de
         // ce que le root de la machine a bien voulu y ecrire.
         texte.textContent = (libelles.illisibles_texte || '')
-            .replace('{nombre}', String(total))
-            .replace('{liste}', lignes.map(function (u) {
+            .replace('{nombre}', function () { return String(total); })
+            .replace('{liste}', function () { return lignes.map(function (u) {
                 return (u.username || '') + ' (' + libelleMotif(u.motif_invalide) + ')';
-            }).join(', '));
+            }).join(', '); });
         encart.appendChild(texte);
 
         // LA CONSEQUENCE EST BLOQUANTE, ET C'ETAIT LE MANQUE. Une de ces lignes
@@ -261,7 +261,7 @@
                         marque.className = 'rw-non-resolu';
                         marque.setAttribute('data-rw', 'distant-illisible');
                         marque.textContent = ' ' + (libelles.illisible_ligne || '')
-                            .replace('{motif}', libelleMotif(u.motif_invalide));
+                            .replace('{motif}', function () { return libelleMotif(u.motif_invalide); });
                         etat.parentNode.appendChild(marque);
                     }
                     // Hors du choix des gestes DISTANTS, jamais du classement.
@@ -275,7 +275,7 @@
                     p.className = 'rw-annonce rw-annonce--attention';
                     p.setAttribute('data-rw', 'distants-divergence');
                     p.textContent = (libelles.illisible_divergence || '')
-                        .replace('{nombre}', String(orphelines));
+                        .replace('{nombre}', function () { return String(orphelines); });
                     var encart = document.querySelector('[data-rw="distants-illisibles"]');
                     if (encart) { encart.appendChild(p); }
                 }
@@ -316,7 +316,7 @@
                     var lectures = d.lectures || {};
                     var manquantes = sourcesManquantes(lectures);
                     var phrase = (libelles.scan_non_concluant || '')
-                        .replace('{sources}', manquantes.join(', '));
+                        .replace('{sources}', function () { return manquantes.join(', '); });
                     // La seconde phrase n'apparait QUE dans le cas ou elle est
                     // vraie : les comptes lus, les cles non. Une reserve
                     // permanente devient un decor qu'on ne lit plus.
@@ -367,9 +367,9 @@
         var machine = panneau.dataset.nomMachine || '';
         // `textContent`, jamais `innerHTML` : le nom vient de la base.
         dit('[data-rw="distant-panneau-titre"]',
-            (libelles[g.titre] || '').replace('__NOM__', compte).replace('__MACHINE__', machine));
+            (libelles[g.titre] || '').replace('__NOM__', function () { return compte; }).replace('__MACHINE__', function () { return machine; }));
         dit('[data-rw="distant-panneau-texte"]',
-            (libelles[g.texte] || '').replace('__NOM__', compte).replace('__MACHINE__', machine));
+            (libelles[g.texte] || '').replace('__NOM__', function () { return compte; }).replace('__MACHINE__', function () { return machine; }));
         dit('[data-rw="distant-geste-etat"]', '');
         // Le bouton dit l'EFFET (« Supprimer le compte »), pas « Confirmer ».
         var bc = document.querySelector('[data-rw="distant-confirmer"]');

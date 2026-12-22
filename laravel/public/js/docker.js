@@ -104,7 +104,7 @@
         const bouton = document.createElement('button');
         bouton.type = 'button';
         bouton.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule';
-        bouton.textContent = String(L.commits_behind).replace(':n', retard) + ' ▾';
+        bouton.textContent = String(L.commits_behind).replace(':n', () => retard) + ' ▾';
         bouton.setAttribute('data-rw', 'docker-git-' + index);
         td.appendChild(bouton);
 

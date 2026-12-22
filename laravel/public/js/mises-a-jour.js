@@ -160,7 +160,7 @@
         ouvre.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule rw-menu-ligne__bouton';
         ouvre.setAttribute('popovertarget', liste.id);
         ouvre.setAttribute('aria-expanded', 'false');
-        ouvre.setAttribute('aria-label', (libelles.actions_pour || '').replace(':machine', nom));
+        ouvre.setAttribute('aria-label', (libelles.actions_pour || '').replace(':machine', () => nom));
         ouvre.dataset.rw = 'maj-menu-' + id;
         ouvre.append(document.createTextNode(libelles.btn_actions || ''), icone('chevron-down'));
 
@@ -213,7 +213,7 @@
             coche.name = 'selected_machines[]';
             coche.value = String(id);
             // Une case sans nom se lit « case a cocher, non cochee » : laquelle ?
-            coche.setAttribute('aria-label', (libelles.selectionner || '').replace(':machine', m.name ?? ''));
+            coche.setAttribute('aria-label', (libelles.selectionner || '').replace(':machine', () => m.name ?? ''));
             tdCase.appendChild(coche);
             tr.appendChild(tdCase);
 
@@ -317,8 +317,8 @@
         compteSelection();
         if (garderAnnonce) return;
         dit(filtreActif
-            ? libelles.filtre_ok.replace(':nombre', parc.length)
-            : libelles.maj_ok.replace(':heure', heure()).replace(':nombre', parc.length));
+            ? libelles.filtre_ok.replace(':nombre', () => parc.length)
+            : libelles.maj_ok.replace(':heure', () => heure()).replace(':nombre', () => parc.length));
     }
 
     function filtresCourants() {
@@ -463,7 +463,7 @@
         if (!compteurSelection) return;
         const n = corps.querySelectorAll('input[name="selected_machines[]"]:checked').length;
         compteurSelection.textContent = n
-            ? libelles.selection.replace(':nombre', n)
+            ? libelles.selection.replace(':nombre', () => n)
             : libelles.selection_vide;
         compteurSelection.setAttribute('data-nombre', String(n));
     }
@@ -507,7 +507,7 @@
                 continue;
             }
 
-            journal(libelles.paquets_nombre.replace(':nombre', nombre), 'info', m.nom);
+            journal(libelles.paquets_nombre.replace(':nombre', () => nombre), 'info', m.nom);
             for (const p of (c.packages || [])) {
                 const versions = p.current ? p.current + ' -> ' + p.available : p.available;
                 journal('  - ' + p.name + ' (' + versions + ')', 'info', m.nom);
@@ -517,8 +517,8 @@
         boutonPaquets.disabled = false;
         boutonPaquets.textContent = initial;
         dit(echecs
-            ? libelles.paquets_fin_partielle.replace(':nombre', echecs)
-            : libelles.paquets_fin.replace(':nombre', choix.length),
+            ? libelles.paquets_fin_partielle.replace(':nombre', () => echecs)
+            : libelles.paquets_fin.replace(':nombre', () => choix.length),
             echecs ? 'echec' : 'ok');
     }
 
@@ -595,20 +595,20 @@
         if (recurrence === 'weekly') {
             return {
                 cron: `${mm} ${hh} * * ${jourCron}`,
-                texte: planif.apercu_weekly.replace(':jour', planif.jours[jourCron - 1]),
+                texte: planif.apercu_weekly.replace(':jour', () => planif.jours[jourCron - 1]),
                 reserve: '',
             };
         }
         if (recurrence === 'monthly') {
             return {
                 cron: `${mm} ${hh} ${jour} * *`,
-                texte: planif.apercu_monthly.replace(':jour', jour),
+                texte: planif.apercu_monthly.replace(':jour', () => jour),
                 reserve: '',
             };
         }
         return {
             cron: `${mm} ${hh} ${jour} ${mois} *`,
-            texte: planif.apercu_none.replace(':jour', jour).replace(':mois', mois),
+            texte: planif.apercu_none.replace(':jour', () => jour).replace(':mois', () => mois),
             reserve: planif.reserve_annuel,
         };
     }
@@ -624,7 +624,7 @@
             return;
         }
         const r = calculeCron(d, h, champRecurrence.value);
-        const heureTexte = r.texte.replace(':heure', h);
+        const heureTexte = r.texte.replace(':heure', () => h);
         zoneApercu.textContent = heureTexte + '  —  ' + r.cron + (r.reserve ? '  ' + r.reserve : '');
         zoneApercu.className = 'rw-apercu' + (r.reserve ? ' rw-apercu--reserve' : '');
         boutonEnregistrer.disabled = false;
@@ -633,7 +633,7 @@
     function ouvrePlanification(id, nom) {
         planifEnCours = { id: id, nom: nom };
         titrePlanif.textContent = planif.titre_secu;
-        machinePlanif.textContent = planif.desc_secu.replace(':machine', nom);
+        machinePlanif.textContent = planif.desc_secu.replace(':machine', () => nom);
         fermeLesAutresPanneaux('schedule-form');
         // Repartir d'un etat connu, comme les trois autres panneaux : sans
         // cela, la date saisie pour une AUTRE machine reste dans le champ et
@@ -688,7 +688,7 @@
         const c = res.corps;
         if (!res.ok || !c || c.success === false) {
             ecritEtatExistantes(planif.existantes_err
-                .replace(':message', (c && c.message) || String(res.statut)));
+                .replace(':message', () => (c && c.message) || String(res.statut)));
             return;
         }
         rendPlanifications(id, nom, (c.planifications || []).filter((p) => p.present));
@@ -769,8 +769,8 @@
             journal((c && c.message) || planif.retrait_err, 'error', nom);
             dit((c && c.message) || planif.retrait_err, 'echec');
         } else {
-            journal(planif.retrait_ok.replace(':fichier', '/etc/cron.d/' + fichier).replace(':machine', nom), 'ok', nom);
-            dit(planif.retrait_ok.replace(':fichier', libelle).replace(':machine', nom), 'ok');
+            journal(planif.retrait_ok.replace(':fichier', () => '/etc/cron.d/' + fichier).replace(':machine', () => nom), 'ok', nom);
+            dit(planif.retrait_ok.replace(':fichier', () => libelle).replace(':machine', () => nom), 'ok');
             // Retirer la planification actuelle efface aussi sa date en base.
             if (fichier === 'auto_security_update_advanced') await relit(filtresCourants(), { garderAnnonce: true });
         }
@@ -815,7 +815,7 @@
             return;
         }
 
-        journal(planif.sched_pose.replace(':cron', attendu.cron), 'ok', nom);
+        journal(planif.sched_pose.replace(':cron', () => attendu.cron), 'ok', nom);
         if (attendu.reserve) journal(attendu.reserve, 'info', nom);
 
         fermePlanification();
@@ -825,7 +825,7 @@
         // colonne montre ce que la BASE contient.
         await relit(filtresCourants());
 
-        dit(planif.sched_ok.replace(':machine', nom), 'ok');
+        dit(planif.sched_ok.replace(':machine', () => nom), 'ok');
     }
 
     champDate.addEventListener('change', montreApercu);
@@ -902,9 +902,9 @@
         redemarrageEnCours = choix;
 
         listeMachines.textContent = libelles.reboot_machines
-            .replace(':nombre', choix.length)
-            .replace(':machines', choix.map(m => m.nom).join(', '));
-        consigneNombre.textContent = libelles.reboot_consigne.replace(':nombre', choix.length);
+            .replace(':nombre', () => choix.length)
+            .replace(':machines', () => choix.map(m => m.nom).join(', '));
+        consigneNombre.textContent = libelles.reboot_consigne.replace(':nombre', () => choix.length);
 
         champNombre.value = '';
         // Le delai aussi : c'est le seul champ des quatre panneaux qui restait
@@ -952,7 +952,7 @@
         let echecs = 0;
 
         for (const m of choix) {
-            journal(libelles.reboot_demande.replace(':machine', m.nom), 'info', m.nom);
+            journal(libelles.reboot_demande.replace(':machine', () => m.nom), 'info', m.nom);
 
             const res = await appelle('/reboot_server', {
                 method: 'POST',
@@ -965,7 +965,7 @@
             // l'affiche en rouge parce qu'il ne regarde que `success`.
             if (c && c.pending_approval) {
                 demandes++;
-                journal(libelles.reboot_attente.replace(':id', c.request_id), 'ok', m.nom);
+                journal(libelles.reboot_attente.replace(':id', () => c.request_id), 'ok', m.nom);
                 continue;
             }
             if (res.statut === 423) {
@@ -986,11 +986,11 @@
         fermeRedemarrage();
 
         if (echecs) {
-            dit(libelles.reboot_fin_partielle.replace(':nombre', echecs), 'echec');
+            dit(libelles.reboot_fin_partielle.replace(':nombre', () => echecs), 'echec');
         } else if (demandes) {
-            dit(libelles.reboot_fin_attente.replace(':nombre', demandes), 'ok');
+            dit(libelles.reboot_fin_attente.replace(':nombre', () => demandes), 'ok');
         } else {
-            dit(libelles.reboot_fin.replace(':nombre', choix.length), 'ok');
+            dit(libelles.reboot_fin.replace(':nombre', () => choix.length), 'ok');
         }
     }
 
@@ -1150,7 +1150,7 @@
 
         let echecs = 0;
         for (const m of choix) {
-            journal(libelles.flux_debut.replace(':machine', m.nom), 'info', m.nom);
+            journal(libelles.flux_debut.replace(':machine', () => m.nom), 'info', m.nom);
             let ok = false;
             try {
                 ok = await executeSurUne(chemin, m);
@@ -1165,8 +1165,8 @@
         bouton.disabled = false;
         bouton.textContent = initial;
         dit(echecs
-            ? libelles.flux_fin_partielle.replace(':nombre', echecs)
-            : libelleFin.replace(':nombre', choix.length),
+            ? libelles.flux_fin_partielle.replace(':nombre', () => echecs)
+            : libelleFin.replace(':nombre', () => choix.length),
             echecs ? 'echec' : 'ok');
     }
 
@@ -1185,8 +1185,8 @@
         securiteEnCours = choix;
 
         listeSecurite.textContent = libelles.secu_machines
-            .replace(':nombre', choix.length)
-            .replace(':machines', choix.map(m => m.nom).join(', '));
+            .replace(':nombre', () => choix.length)
+            .replace(':machines', () => choix.map(m => m.nom).join(', '));
         consigneSecurite.textContent = libelles.secu_consigne;
 
         champSecurite.value = '';
@@ -1333,8 +1333,8 @@
 
         titreAction.textContent = reglage.titre();
         machinesAction.textContent = libelles.action_machines
-            .replace(':nombre', choix.length)
-            .replace(':machines', choix.map(m => m.nom).join(', '));
+            .replace(':nombre', () => choix.length)
+            .replace(':machines', () => choix.map(m => m.nom).join(', '));
         consequencesAction.textContent = reglage.consequences();
         reserveAction.textContent = reglage.reserve();
         consigneAction.textContent = reglage.consigne();

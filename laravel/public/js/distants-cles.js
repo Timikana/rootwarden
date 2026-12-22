@@ -69,7 +69,7 @@
          * LAQUELLE quand la page en liste plusieurs — et se tromper de ligne est
          * l'erreur que cet ecran rend possible.
          */
-        if (! window.confirm(t('confirme').replace(':empreinte', bouton.dataset.empreinte || ''))) {
+        if (! window.confirm(t('confirme').replace(':empreinte', function () { return bouton.dataset.empreinte || ''; }))) {
             return;
         }
 

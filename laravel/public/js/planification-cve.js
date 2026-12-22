@@ -33,7 +33,7 @@
     }
 
     const el = (id) => document.getElementById(id);
-    const t = (cle, nombre) => String(L[cle] || '').replace('{nombre}', String(nombre ?? ''));
+    const t = (cle, nombre) => String(L[cle] || '').replace('{nombre}', () => String(nombre ?? ''));
 
     function cellule(texte, classe) {
         const td = document.createElement('td');

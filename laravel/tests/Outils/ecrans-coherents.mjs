@@ -1779,6 +1779,48 @@ scenario('L6-27', 'liens : sans base de l\'ancien portail, aucun lien n\'est fab
     }
 });
 
+/* ── L6-26 et M32 : tickets — une donnee n'est jamais un motif, un lien n'a qu'un schema web ── */
+
+function pageTickets() {
+    return page(`
+        ${ilot('tickets-libelles', libellesDe('tickets.js', { collision: 'deja ouvert : :resume' }))}
+        <p id="tickets-annonce"></p><p id="tickets-status"></p>
+        <table><tbody id="tickets-tbody"></tbody></table>
+        <button id="new-ticket-btn">nouveau</button>
+        <div id="ticket-form" hidden>
+            <select id="t-machine"><option value="">--</option><option value="3">m3</option></select>
+            <input id="t-summary" value=""><textarea id="t-desc"></textarea><p id="t-collision"></p>
+            <button id="t-save">creer</button><button id="t-cancel">annuler</button>
+        </div>`, 'tickets.js');
+}
+
+const TICKETS_HOSTILES = [
+    { id: 1, source: 'manual', ref: null, machine_id: null, summary: "a $& b $' c $` d", external_id: 'T-1',
+      external_url: 'javascript:alert(1)' },
+    { id: 2, source: 'cve', ref: 'CVE-1', external_id: 'T-2', external_url: 'https://suivi.example/T-2' },
+    { id: 3, source: 'cve', ref: 'CVE-2', external_id: 'T-3', external_url: ' JaVaScRiPt:alert(1)' },
+    { id: 4, source: 'cve', ref: 'CVE-3', external_id: 'T-4', external_url: 'data:text/html,<b>x</b>' },
+    { id: 5, source: 'cve', ref: 'CVE-4', external_id: 'T-5', external_url: '//evil.example/x' },
+];
+
+scenario('L6-26', 'tickets : un resume portant $& $\' $` est affiche tel quel dans la collision', async () => {
+    const p = pageTickets();
+    p.dernier('/tickets').repond(reponse(200, { success: true, provider_enabled: false, tickets: TICKETS_HOSTILES }));
+    await laisse();
+    const dit = p.q('#t-collision').textContent;
+    verifie('le resume est recopie, pas interprete', dit === "deja ouvert : a $& b $' c $` d", dit);
+});
+
+scenario('M32', 'tickets : seul un lien http(s) devient un lien ; tout autre schema reste du texte', async () => {
+    const p = pageTickets();
+    p.dernier('/tickets').repond(reponse(200, { success: true, provider_enabled: false, tickets: TICKETS_HOSTILES }));
+    await laisse();
+    const liens = [...p.q('#tickets-tbody').querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    verifie('temoin : le lien https est rendu', liens.includes('https://suivi.example/T-2'), JSON.stringify(liens));
+    verifie('aucun autre lien', liens.length === 1, JSON.stringify(liens));
+    verifie('les references restent lisibles', ['T-1', 'T-3', 'T-4', 'T-5'].every((x) => p.q('#tickets-tbody').textContent.includes(x)));
+});
+
 function pageGraylog() {
     return page(`
         ${ilot('graylog-libelles', libellesDe('graylog.js'))}

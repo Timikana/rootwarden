@@ -200,7 +200,7 @@
         // Le `priority_label` etait calcule, stocke et jamais montre. Il explique
         // ici le RANG de la ligne, en infobulle : aucune colonne de plus.
         badge.title = f.pl
-            ? sev + ' — ' + (L.priorite_aide || '').replace('{libelle}', String(f.pl))
+            ? sev + ' — ' + (L.priorite_aide || '').replace('{libelle}', () => String(f.pl))
             : sev;
         // Les marques vivent dans un conteneur, et non directement dans la
         // cellule : une `td` doit rester `table-cell`, la passer en `flex` la
@@ -261,7 +261,7 @@
             kev.className = 'rw-badge rw-badge--kev';
             kev.textContent = 'KEV';
             const depuis = f.kd
-                ? ' — ' + (L.kev_depuis || '').replace('{date}', String(f.kd))
+                ? ' — ' + (L.kev_depuis || '').replace('{date}', () => String(f.kd))
                 : '';
             kev.title = (L.kev_aide || '') + depuis;
             marques.push(kev);
@@ -440,8 +440,8 @@
             // JS-6 : meme regle que `creeTicket` — une reussite se lit.
             if (rep.ok && d.success === true) {
                 annonce((L.reprio_ok || '')
-                    .replace('{kev}', String(d.kev ?? 0))
-                    .replace('{epss}', String(d.epss ?? 0)), true);
+                    .replace('{kev}', () => String(d.kev ?? 0))
+                    .replace('{epss}', () => String(d.epss ?? 0)), true);
                 // Les donnees en memoire sont desormais PERIMEES : le tableau
                 // afficherait un enrichissement que la base ne porte plus. Le
                 // portage recharge la page plutot que de recoudre son etat —
@@ -518,9 +518,9 @@
                 if (ev.current && ev.total) {
                     const pct = ev.percent || Math.round((ev.current / ev.total) * 100);
                     etape(cible, (L.scan_paquet || '{paquet} ({courant}/{total})')
-                        .replace('{paquet}', String(ev.package || ''))
-                        .replace('{courant}', String(ev.current))
-                        .replace('{total}', String(ev.total)), pct);
+                        .replace('{paquet}', () => String(ev.package || ''))
+                        .replace('{courant}', () => String(ev.current))
+                        .replace('{total}', () => String(ev.total)), pct);
                 } else {
                     etape(cible, String(ev.message || L.scan_demarre || ''), null);
                 }
@@ -532,15 +532,15 @@
                 compte.termine = true;
                 avancement(cible, false);
                 annonce((L.scan_termine || '')
-                    .replace('{paquets}', String(ev.packages_scanned ?? 0))
-                    .replace('{cve}', String(ev.total_findings ?? compte.findings)), true);
+                    .replace('{paquets}', () => String(ev.packages_scanned ?? 0))
+                    .replace('{cve}', () => String(ev.total_findings ?? compte.findings)), true);
                 break;
             case 'error':
                 // MEME SANS `machine_id`, le message est dit. C'est tout l'ecart
                 // avec le legacy, qui l'envoyait a un element inexistant.
                 avancement(cible, false);
                 annonce((L.scan_erreur || '{message}')
-                    .replace('{message}', String(ev.message || '')), false);
+                    .replace('{message}', () => String(ev.message || '')), false);
                 compte.erreur = true;
                 break;
             default:
@@ -575,7 +575,7 @@
                 let message = '';
                 try { message = String(JSON.parse(brut).message || ''); } catch { message = ''; }
                 annonce(message || (L.scan_refuse || '')
-                    .replace('{statut}', String(rep.status)), false);
+                    .replace('{statut}', () => String(rep.status)), false);
                 return;
             }
 
@@ -612,7 +612,7 @@
             }
         } catch (e) {
             annonce((L.scan_erreur || '{message}').replace('{message}',
-                String(e && e.message ? e.message : e)), false);
+                () => String(e && e.message ? e.message : e)), false);
         } finally {
             avancement(mid, false);
             if (bouton) { bouton.disabled = false; bouton.textContent = libelleRepos; }
@@ -664,8 +664,8 @@
         const compteur = document.getElementById('findings-count-' + mid);
         if (compteur) {
             compteur.textContent = (L.affiche_sur || '{montre} / {total}')
-                .replace('{montre}', String(liste.length))
-                .replace('{total}', String(e.total));
+                .replace('{montre}', () => String(liste.length))
+                .replace('{total}', () => String(e.total));
         }
 
         // Le bouton se CACHE, il ne quitte pas le DOM : un element qui disparait

@@ -41,7 +41,7 @@
         });
 
         if (compteur && libelles.filtre_resultat) {
-            compteur.textContent = libelles.filtre_resultat.replace('__N__', String(vus));
+            compteur.textContent = libelles.filtre_resultat.replace('__N__', function () { return String(vus); });
         }
     }
 
@@ -62,12 +62,12 @@
 
     function ouvre(id, nom) {
         if (!panneau || !formulaire) { return; }
-        formulaire.setAttribute('action', gabarit.replace('__ID__', String(id)));
+        formulaire.setAttribute('action', gabarit.replace('__ID__', function () { return String(id); }));
         if (titre && libelles.suppr_titre) {
             // `textContent`, jamais `innerHTML` : le nom vient de la base, et la
             // branche « journal » de `ssh/js/main.js` a montre ce que coute un
             // `innerHTML +=` sur une valeur qu'on n'a pas ecrite soi-meme.
-            titre.textContent = libelles.suppr_titre.replace('__NOM__', nom);
+            titre.textContent = libelles.suppr_titre.replace('__NOM__', function () { return nom; });
         }
         panneau.hidden = false;
         panneau.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -127,7 +127,7 @@
                     return;
                 }
                 var gabarit = d.status === 'online' ? libelles.test_en_ligne : libelles.test_hors_ligne;
-                sortie.textContent = (gabarit || '').replace('__IP__', d.ip || '');
+                sortie.textContent = (gabarit || '').replace('__IP__', function () { return d.ip || ''; });
             }).catch(function () {
                 sortie.textContent = libelles.test_echec || '';
             }).then(function () {

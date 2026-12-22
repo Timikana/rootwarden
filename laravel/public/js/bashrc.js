@@ -81,11 +81,11 @@
             compteur.textContent = textes.aucune || '';
         } else if (prod > 0) {
             compteur.textContent = (textes.avec_prod || '')
-                .replace(':nb', String(choisies.length)).replace(':prod', String(prod));
+                .replace(':nb', function () { return String(choisies.length); }).replace(':prod', function () { return String(prod); });
         } else if (choisies.length === 1) {
             compteur.textContent = textes.une || '';
         } else {
-            compteur.textContent = (textes.plusieurs || '').replace(':nb', String(choisies.length));
+            compteur.textContent = (textes.plusieurs || '').replace(':nb', function () { return String(choisies.length); });
         }
         // La ligne porte l'etat de danger de la SELECTION, pas du parc : une
         // machine de production presente mais non cochee n'a pas a alarmer.
@@ -401,8 +401,8 @@
             // La confirmation NOMME les comptes et dit ce qui est preserve : un
             // « etes-vous sur ? » sans objet n'informe personne.
             var question = (textes.deploy_confirme || '')
-                .replace(':comptes', comptes.join(', '))
-                .replace(':nombre', String(comptes.length));
+                .replace(':comptes', function () { return comptes.join(', '); })
+                .replace(':nombre', function () { return String(comptes.length); });
             if (deploiementEnVol) { return; }
             if (! demandeSur(question)) { return; }
 
@@ -466,7 +466,7 @@
         // Et si la liste est VIDE, on ne demande rien et on n'envoie rien : le
         // bouton cesse d'etre une porte vers un echec.
         bouton.disabled = true;
-        annonce(etatEcriture, (textes.restore_lecture || '').replace(':compte', nom), false);
+        annonce(etatEcriture, (textes.restore_lecture || '').replace(':compte', function () { return nom; }), false);
         /*
          * JS-5 (audit 2026-11-24) : UN JETON D'ARRET, PAS `null`. `lit()` rend
          * `null` sur TOUT echec — donc aussi quand `/bashrc/restore` echoue. Le
@@ -479,27 +479,27 @@
         .then(function (liste) {
             if (! liste || ! Array.isArray(liste.backups)) {
                 bouton.disabled = false;
-                annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', nom), true);
+                annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', function () { return nom; }), true);
 
                 return ARRET;
             }
             if (liste.backups.length === 0) {
                 bouton.disabled = false;
-                annonce(etatEcriture, (textes.restore_aucune || '').replace(':compte', nom), true);
+                annonce(etatEcriture, (textes.restore_aucune || '').replace(':compte', function () { return nom; }), true);
 
                 return ARRET;
             }
 
             var recente = liste.backups[0];
             var question = (textes.restore_confirme || '')
-                .replace(':compte', nom)
-                .replace(':sauvegarde', recente.name || '')
-                .replace(':date', horodate(recente.mtime))
-                .replace(':taille', String(recente.size || 0))
-                .replace(':nombre', String(liste.backups.length));
+                .replace(':compte', function () { return nom; })
+                .replace(':sauvegarde', function () { return recente.name || ''; })
+                .replace(':date', function () { return horodate(recente.mtime); })
+                .replace(':taille', function () { return String(recente.size || 0); })
+                .replace(':nombre', function () { return String(liste.backups.length); });
             if (! demandeSur(question)) { bouton.disabled = false; return ARRET; }
 
-            annonce(etatEcriture, (textes.restore_en_cours || '').replace(':compte', nom), false);
+            annonce(etatEcriture, (textes.restore_en_cours || '').replace(':compte', function () { return nom; }), false);
 
             return lit('/bashrc/restore', {
                 method: 'POST',
@@ -511,11 +511,11 @@
             if (d === ARRET) { return; }   // deja traite au-dessus
             bouton.disabled = false;
             if (! d) {
-                annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', nom), true);
+                annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', function () { return nom; }), true);
 
                 return;
             }
-            annonce(etatEcriture, (textes.restore_fait || '').replace(':compte', nom), false);
+            annonce(etatEcriture, (textes.restore_fait || '').replace(':compte', function () { return nom; }), false);
             chargeComptes();
         });
     });
@@ -583,8 +583,8 @@
                     var titre = document.createElement('p');
                     titre.className = 'rw-sous-titre-fort';
                     titre.textContent = r.user + ' — '
-                        + (textes.taille || '').replace(':avant', String(r.current_bytes || 0))
-                            .replace(':apres', String(r.new_bytes || 0));
+                        + (textes.taille || '').replace(':avant', function () { return String(r.current_bytes || 0); })
+                            .replace(':apres', function () { return String(r.new_bytes || 0); });
                     // LE DIFF SE REND LIGNE A LIGNE.
                     //
                     // Une premiere redaction employait `.rw-code--fichier`, qui

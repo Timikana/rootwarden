@@ -190,8 +190,8 @@
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
         aide.textContent = String(L.confirm_aide)
-            .replace(':machine', machine.name || ('#' + machine.id))
-            .replace(':ip', machine.ip || '—');
+            .replace(':machine', () => machine.name || ('#' + machine.id))
+            .replace(':ip', () => machine.ip || '—');
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');
@@ -450,7 +450,7 @@
         titre.textContent = L.confirm_titre_gabarit;
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
-        aide.textContent = String(L.confirm_aide_gabarit).replace(':nom', nom);
+        aide.textContent = String(L.confirm_aide_gabarit).replace(':nom', () => nom);
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');

@@ -82,7 +82,7 @@
         if (zone) {
             zone.textContent = n === 0
                 ? (L.aucune_selection || '')
-                : (L.selection || '{nombre}').replace('{nombre}', String(n));
+                : (L.selection || '{nombre}').replace('{nombre}', () => String(n));
         }
         for (const id of ['deploy-btn', 'verifier-btn']) {
             const b = document.getElementById(id);
@@ -188,7 +188,7 @@
 
         if (Array.isArray(r.user_impact) && r.user_impact.length) {
             texte(bloc, 'rw-aide', (L.inventaire || '{nombre}')
-                .replace('{nombre}', String(r.user_impact.length)));
+                .replace('{nombre}', () => String(r.user_impact.length)));
         }
         // UNE ABSENCE DE LISTE N'EST PAS UNE LISTE VIDE : on le dit, et on le dit
         // AVANT les listes, pour que leur absence soit deja expliquee quand on y
@@ -235,7 +235,7 @@
                 try { message = String(JSON.parse(brut).message || ''); } catch { message = ''; }
                 if (cles) {
                     cles.textContent = message
-                        || (L.verif_echec || '').replace('{statut}', String(rep.status));
+                        || (L.verif_echec || '').replace('{statut}', () => String(rep.status));
                     cles.className = 'rw-annonce rw-annonce--echec';
                 }
                 return;
@@ -306,17 +306,17 @@
             if (cles) {
                 const morceaux = [
                     n === 0 ? (L.cles_aucune || '')
-                        : (L.cles_nombre || '{nombre}').replace('{nombre}', String(n)),
+                        : (L.cles_nombre || '{nombre}').replace('{nombre}', () => String(n)),
                     revoques.length > 0
                         ? (L.revoques_synthese || '')
-                            .replace('{nombre}', String(revoques.length))
-                            .replace('{noms}', revoques.join(', '))
+                            .replace('{nombre}', () => String(revoques.length))
+                            .replace('{noms}', () => revoques.join(', '))
                         : '',
                     sansResultat > 0
-                        ? (L.machines_sans_resultat || '').replace('{nombre}', String(sansResultat))
+                        ? (L.machines_sans_resultat || '').replace('{nombre}', () => String(sansResultat))
                         : '',
                     bloquantes > 0
-                        ? (L.verif_bloque || '{nombre}').replace('{nombre}', String(bloquantes))
+                        ? (L.verif_bloque || '{nombre}').replace('{nombre}', () => String(bloquantes))
                         : (L.verif_pret || ''),
                 ].filter(Boolean);
                 cles.textContent = morceaux.join(' — ');
@@ -331,7 +331,7 @@
         } catch (e) {
             if (cles) {
                 cles.textContent = (L.verif_echec || '{statut}')
-                    .replace('{statut}', String(e && e.message ? e.message : e));
+                    .replace('{statut}', () => String(e && e.message ? e.message : e));
                 cles.className = 'rw-annonce rw-annonce--echec';
             }
         } finally {
@@ -394,7 +394,7 @@
             // `EventSource`, qui ne permet pas de le lire.
             if (!rep.ok) {
                 ajouteLigne(zone, (L.journal_refus || '{statut}')
-                    .replace('{statut}', String(rep.status)), 'rw-journal__erreur');
+                    .replace('{statut}', () => String(rep.status)), 'rw-journal__erreur');
                 return;
             }
             const lecteur = rep.body.getReader();
@@ -429,7 +429,7 @@
             }
         } catch (e) {
             ajouteLigne(zone, (L.journal_refus || '{statut}')
-                .replace('{statut}', String(e && e.message ? e.message : e)), 'rw-journal__erreur');
+                .replace('{statut}', () => String(e && e.message ? e.message : e)), 'rw-journal__erreur');
         } finally {
             // UN SEUL chemin de sortie remet le bouton, donc un seul etat final.
             if (bouton) { bouton.disabled = false; bouton.textContent = repos; }

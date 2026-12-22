@@ -305,7 +305,7 @@ window.RW_FAIL2BAN = true;
     function pluriel(cleUne, clePlusieurs, n) {
         var modele = textes[n > 1 ? clePlusieurs : cleUne] || '';
 
-        return modele.replace(':nb', String(n));
+        return modele.replace(':nb', function () { return String(n); });
     }
 
     function rendJails(jails) {
@@ -443,7 +443,7 @@ window.RW_FAIL2BAN = true;
             return { texte: noms[v], resolu: true, aide: '' };
         }
         if (/^\d+$/.test(v)) {
-            return { texte: (textes.par_inconnu || '').replace(':id', v), resolu: false, aide: '' };
+            return { texte: (textes.par_inconnu || '').replace(':id', function () { return v; }), resolu: false, aide: '' };
         }
 
         return { texte: v, resolu: true, aide: '' };
@@ -502,8 +502,8 @@ window.RW_FAIL2BAN = true;
         // en ayant l'air exhaustif (E-154). Le total vient de la page.
         var montre = lignes.length;
         compteHisto.textContent = (total > montre)
-            ? (textes.histo_tronque || '').replace(':montre', String(montre)).replace(':total', String(total))
-            : (textes.histo_tout || '').replace(':nb', String(montre));
+            ? (textes.histo_tronque || '').replace(':montre', function () { return String(montre); }).replace(':total', function () { return String(total); })
+            : (textes.histo_tout || '').replace(':nb', function () { return String(montre); });
         compteHisto.setAttribute('data-rw-tronque', total > montre ? '1' : '0');
     }
 
@@ -593,7 +593,7 @@ window.RW_FAIL2BAN = true;
             barre.appendChild(corps);
 
             var phrase = (textes.frise_jour || '')
-                .replace(':date', j).replace(':bans', String(c.ban)).replace(':unbans', String(c.unban));
+                .replace(':date', function () { return j; }).replace(':bans', function () { return String(c.ban); }).replace(':unbans', function () { return String(c.unban); });
             barre.setAttribute('aria-label', phrase);
             barre.title = phrase;
             barresFrise.appendChild(barre);
@@ -695,7 +695,7 @@ window.RW_FAIL2BAN = true;
         cadre.contenu.textContent = texte;
         cadre.contenu.hidden = false;
         cadre.source.textContent = (textes.lu_a_l_instant || '')
-            .replace(':machine', nomMachineChoisie());
+            .replace(':machine', function () { return nomMachineChoisie(); });
 
         return 'contenu';
     }

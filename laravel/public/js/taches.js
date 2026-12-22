@@ -146,7 +146,7 @@
         if (!taches.length) {
             if (statutFiltre) {
                 const nom = ETAT[statutFiltre] || statutFiltre;
-                message(libelles.empty_filtre.replace(':statut', nom), libelles.empty_filtre_aide);
+                message(libelles.empty_filtre.replace(':statut', function () { return nom; }), libelles.empty_filtre_aide);
             } else {
                 message(libelles.empty, libelles.empty_aide);
             }
@@ -215,13 +215,13 @@
 
         if (liste.ok && liste.corps && liste.corps.success === true) {
             rendTableau(liste.corps.tasks || [], statut);
-            dit(libelles.derniere_maj.replace(':heure', heure()));
+            dit(libelles.derniere_maj.replace(':heure', function () { return heure(); }));
         } else if (statut) {
             // L'echec vient du FILTRE. Vider et le dire : garder les lignes
             // precedentes les ferait passer pour le resultat du filtre.
             const nom = ETAT[statut] || statut;
-            message(libelles.err_filtre.replace(':statut', nom));
-            dit(libelles.err_filtre.replace(':statut', nom), 'echec');
+            message(libelles.err_filtre.replace(':statut', function () { return nom; }));
+            dit(libelles.err_filtre.replace(':statut', function () { return nom; }), 'echec');
         } else {
             message(libelles.err_load);
             dit(libelles.err_load, 'echec');

@@ -181,7 +181,7 @@
             && String(t.machine_id ?? '') === String(machine ?? ''));
 
         if (existant) {
-            collision.textContent = libelles.collision.replace(':resume', existant.summary || '');
+            collision.textContent = libelles.collision.replace(':resume', () => existant.summary || '');
             collision.className = 'rw-annonce rw-annonce--attention';
         } else {
             collision.textContent = '';

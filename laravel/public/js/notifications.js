@@ -92,12 +92,12 @@
         bouton.disabled = false;
 
         if (! r.corps) {
-            dis(L.err_reseau.replace(':statut', r.statut), 'echec');
+            dis(L.err_reseau.replace(':statut', () => r.statut), 'echec');
 
             return;
         }
         if (! r.ok || r.corps.success !== true) {
-            dis(r.corps.message || L.err_reseau.replace(':statut', r.statut), 'echec');
+            dis(r.corps.message || L.err_reseau.replace(':statut', () => r.statut), 'echec');
 
             return;
         }
@@ -117,7 +117,7 @@
         btnToutLire.disabled = false;
 
         if (! r.corps || ! r.ok) {
-            dis(L.err_reseau.replace(':statut', r.statut), 'echec');
+            dis(L.err_reseau.replace(':statut', () => r.statut), 'echec');
 
             return;
         }
@@ -131,7 +131,7 @@
         corps.querySelectorAll('[data-rw^="notif-lire-"]').forEach((b) => rendLue(b.dataset.id));
         majPastille(r.corps.nonLues);
         majBoutonToutLire(r.corps.nonLues);
-        dis(L.tout_lu.replace(':nombre', r.corps.touchees), 'ok');
+        dis(L.tout_lu.replace(':nombre', () => r.corps.touchees), 'ok');
     }
 
     corps.addEventListener('click', (ev) => {

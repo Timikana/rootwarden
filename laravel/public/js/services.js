@@ -319,8 +319,8 @@
     function pilote(geste, nom, question, libelleAction) {
         var o = machineChoisie();
         if (! o) { return; }
-        var texte = (question || '').replace(':service', nom)
-            .replace(':machine', o.dataset.nom || '');
+        var texte = (question || '').replace(':service', function () { return nom; })
+            .replace(':machine', function () { return o.dataset.nom || ''; });
 
         // SANS PANNEAU, ON N'AGIT PAS. Retomber sur un envoi direct
         // transformerait un gabarit incomplet en geste sans confirmation — le
@@ -344,13 +344,13 @@
             service: nom,
         }).then(function (d) {
             if (! d) {
-                journalise((textes.geste_echec || '').replace(':service', nom)
+                journalise((textes.geste_echec || '').replace(':service', function () { return nom; })
                     .replace(':message', ''));
 
                 return;
             }
-            journalise((textes.geste_fait || '').replace(':service', nom)
-                .replace(':message', d.message || ''));
+            journalise((textes.geste_fait || '').replace(':service', function () { return nom; })
+                .replace(':message', function () { return d.message || ''; }));
             // L'ETAT A CHANGE : on le relit plutot que de le deviner. Deviner
             // afficherait le resultat qu'on ESPERE, pas celui qu'on a obtenu.
             if (charger) { charger.click(); }
@@ -390,8 +390,8 @@
         if (compte) {
             compte.textContent = visibles === 0
                 ? (textes.aucun_resultat || '')
-                : (textes.resultat_compte || '').replace(':visibles', String(visibles))
-                    .replace(':total', String(tous.length));
+                : (textes.resultat_compte || '').replace(':visibles', function () { return String(visibles); })
+                    .replace(':total', function () { return String(tous.length); });
         }
     }
 
@@ -436,7 +436,7 @@
                 // affiche deux fois. Le journal CONSIGNE ce qui s'est passe ;
                 // l'etat EXPLIQUE ce qu'on voit.
                 etat.textContent = textes.aucun_systemd || '';
-                journalise((textes.journal_lu || '').replace(':machine', o.dataset.nom || '')
+                journalise((textes.journal_lu || '').replace(':machine', function () { return o.dataset.nom || ''; })
                     .replace(':nb', '0'));
 
                 return;
@@ -444,8 +444,8 @@
 
             blocTableau.hidden = false;
             etat.textContent = '';
-            journalise((textes.journal_lu || '').replace(':machine', o.dataset.nom || '')
-                .replace(':nb', String(tous.length)));
+            journalise((textes.journal_lu || '').replace(':machine', function () { return o.dataset.nom || ''; })
+                .replace(':nb', function () { return String(tous.length); }));
 
             // LES FILTRES SE REMPLISSENT DEPUIS LES DONNEES RENDUES, jamais
             // depuis une liste ecrite ici : les categories vivent dans

@@ -180,7 +180,7 @@
         var mid = sel.getAttribute('data-machine');
         var plateforme = choixPlateforme ? choixPlateforme.value : 'zabbix';
         var valeur = sel.value;
-        var url = (libelles.url_profil || '').replace('{mid}', encodeURIComponent(mid))
+        var url = (libelles.url_profil || '').replace('{mid}', function () { return encodeURIComponent(mid); })
             + '?platform=' + encodeURIComponent(plateforme);
         var jeton = document.querySelector('meta[name="csrf-token"]');
         var ligne = document.querySelector('[data-rw="superv-machine-' + mid + '"]');
@@ -204,7 +204,7 @@
             sel.disabled = false;
             if (! r.ok || ! r.corps || r.corps.success !== true) {
                 annonceProfil((libelles.profil_echec || '')
-                    .replace('{message}', (r.corps && r.corps.message) || ''), true);
+                    .replace('{message}', function () { return (r.corps && r.corps.message) || ''; }), true);
                 return;
             }
             // L'ETAT LOCAL SUIT L'ECRITURE : sans cela, changer de plateforme
@@ -213,13 +213,13 @@
             if (valeur === '') {
                 delete assignations[plateforme][mid];
                 annonceProfil((libelles.profil_detache || '')
-                    .replace('{nom}', nom).replace('{plateforme}', plateforme), false);
+                    .replace('{nom}', function () { return nom; }).replace('{plateforme}', function () { return plateforme; }), false);
             } else {
                 assignations[plateforme][mid] = Number(valeur);
                 annonceProfil((libelles.profil_rattache || '')
-                    .replace('{nom}', nom)
-                    .replace('{profil}', opt ? opt.textContent : '')
-                    .replace('{plateforme}', plateforme), false);
+                    .replace('{nom}', function () { return nom; })
+                    .replace('{profil}', function () { return opt ? opt.textContent : ''; })
+                    .replace('{plateforme}', function () { return plateforme; }), false);
             }
         });
     }
@@ -376,7 +376,7 @@
                 if (! messageVersion) { return; }
                 var nom = bouton.dataset.nom || '';
                 messageVersion.className = 'rw-annonce';
-                messageVersion.textContent = libelles.version_en_cours.replace('{nom}', nom);
+                messageVersion.textContent = libelles.version_en_cours.replace('{nom}', function () { return nom; });
                 bouton.disabled = true;
 
                 var jeton = document.querySelector('meta[name="csrf-token"]');
@@ -393,7 +393,7 @@
                         // « aucun agent installe ».
                         messageVersion.className = 'rw-annonce rw-annonce--echec';
                         messageVersion.textContent = libelles.version_refus
-                            .replace('{statut}', String(reponse.status));
+                            .replace('{statut}', function () { return String(reponse.status); });
                         return null;
                     }
                     return reponse.json();
@@ -425,19 +425,19 @@
                     if (donnees.success !== true || donnees.concluante === false) {
                         messageVersion.className = 'rw-annonce rw-annonce--attention';
                         messageVersion.textContent = libelles.version_non_concluante
-                            .replace('{nom}', nom);
+                            .replace('{nom}', function () { return nom; });
 
                         return;
                     }
                     if (donnees.version) {
                         messageVersion.className = 'rw-annonce rw-annonce--ok';
                         messageVersion.textContent = libelles.version_trouvee
-                            .replace('{version}', donnees.version)
-                            .replace('{nom}', nom);
+                            .replace('{version}', function () { return donnees.version; })
+                            .replace('{nom}', function () { return nom; });
                     } else {
                         messageVersion.className = 'rw-annonce';
                         messageVersion.textContent = libelles.version_absente
-                            .replace('{nom}', nom);
+                            .replace('{nom}', function () { return nom; });
                     }
                 }).catch(function () {
                     messageVersion.className = 'rw-annonce rw-annonce--echec';
@@ -565,7 +565,7 @@
             }
             var nom = nomDuServeur();
             message.className = 'rw-annonce';
-            message.textContent = libelles.editeur_lecture_en_cours.replace('{nom}', nom);
+            message.textContent = libelles.editeur_lecture_en_cours.replace('{nom}', function () { return nom; });
             bouton.disabled = true;
             var mien = generationCible;
 
@@ -576,8 +576,8 @@
                 if (donnees.absent) {
                     message.className = 'rw-annonce';
                     message.textContent = libelles.editeur_absent
-                        .replace('{chemin}', cheminAffiche ? cheminAffiche.textContent : '')
-                        .replace('{nom}', nom);
+                        .replace('{chemin}', function () { return cheminAffiche ? cheminAffiche.textContent : ''; })
+                        .replace('{nom}', function () { return nom; });
                     if (contenu) { contenu.value = ''; }
 
                     return;
@@ -585,7 +585,7 @@
                 if (donnees.refus) {
                     message.className = 'rw-annonce rw-annonce--echec';
                     message.textContent = libelles.editeur_refus
-                        .replace('{statut}', String(donnees.refus));
+                        .replace('{statut}', function () { return String(donnees.refus); });
 
                     return;
                 }
@@ -601,8 +601,8 @@
                 if (contenu) { contenu.value = donnees.config || ''; }
                 message.className = 'rw-annonce rw-annonce--ok';
                 message.textContent = libelles.editeur_lu
-                    .replace('{chemin}', donnees.path || '')
-                    .replace('{nom}', nom);
+                    .replace('{chemin}', function () { return donnees.path || ''; })
+                    .replace('{nom}', function () { return nom; });
             }).catch(function () {
                 if (mien !== generationCible) { return; }
                 message.className = 'rw-annonce rw-annonce--echec';
@@ -649,7 +649,7 @@
                 if (mien !== generationCible) { return; }
                 if (donnees.absent || donnees.refus) {
                     sauvegardes.textContent = libelles.editeur_refus
-                        .replace('{statut}', String(donnees.refus || 404));
+                        .replace('{statut}', function () { return String(donnees.refus || 404); });
 
                     return;
                 }
@@ -672,7 +672,7 @@
                 var titre = document.createElement('p');
                 titre.className = 'rw-aide';
                 titre.textContent = libelles.sauvegardes_nombre
-                    .replace('{nombre}', String(liste.length));
+                    .replace('{nombre}', function () { return String(liste.length); });
                 sauvegardes.appendChild(titre);
 
                 liste.forEach(function (b) {
@@ -701,8 +701,8 @@
                         gesteRestaurer = { nom: b.filename, machine: cibleListe.machine, route: cibleListe.route };
                         panneauRestaurer.setAttribute('data-cible', b.filename);
                         coutRestaurer.textContent = libelles.restaurer_cout
-                            .replace('{nom}', b.filename)
-                            .replace('{chemin}', cheminCourant());
+                            .replace('{nom}', function () { return b.filename; })
+                            .replace('{chemin}', function () { return cheminCourant(); });
                         panneauRestaurer.hidden = false;
                         if (messageRestaurer) {
                             messageRestaurer.className = 'rw-annonce';
@@ -838,7 +838,7 @@
             if (donnees.version) {
                 verifDesinst.className = 'rw-annonce rw-annonce--echec';
                 verifDesinst.textContent = libelles.desinst_verif_present
-                    .replace('{version}', String(donnees.version));
+                    .replace('{version}', function () { return String(donnees.version); });
 
                 return;
             }
@@ -864,8 +864,8 @@
                     panneauDesinst.setAttribute('data-cible', bouton.dataset.machine || '');
                     panneauDesinst.setAttribute('data-nom', bouton.dataset.nom || '');
                     coutDesinst.textContent = libelles.desinst_cout
-                        .replace('{nom}', bouton.dataset.nom || '')
-                        .replace('{chemin}', cheminCourant());
+                        .replace('{nom}', function () { return bouton.dataset.nom || ''; })
+                        .replace('{chemin}', function () { return cheminCourant(); });
                     /*
                      * NOMMER LA PRODUCTION. Un exploitant a le droit de
                      * desinstaller un agent d'un serveur de production — ce n'est
@@ -879,7 +879,7 @@
                         var env = bouton.dataset.environnement || '';
                         prod.hidden = env !== 'PROD';
                         prod.textContent = env === 'PROD'
-                            ? libelles.desinst_production.replace('{nom}', bouton.dataset.nom || '')
+                            ? libelles.desinst_production.replace('{nom}', function () { return bouton.dataset.nom || ''; })
                             : '';
                     }
                     panneauDesinst.hidden = false;
@@ -901,7 +901,7 @@
             confirmerDesinst.disabled = true;
             annulerDesinst.disabled = true;
             messageDesinst.className = 'rw-annonce';
-            messageDesinst.textContent = libelles.desinst_en_cours.replace('{nom}', nom);
+            messageDesinst.textContent = libelles.desinst_en_cours.replace('{nom}', function () { return nom; });
 
             var route = geste.route;
             if (! route) {
@@ -928,7 +928,7 @@
                 if (! reponse.ok) {
                     messageDesinst.className = 'rw-annonce rw-annonce--echec';
                     messageDesinst.textContent = libelles.desinst_refus
-                        .replace('{statut}', String(reponse.status));
+                        .replace('{statut}', function () { return String(reponse.status); });
 
                     return null;
                 }
@@ -945,20 +945,20 @@
                 if (verdict.issue === 'purge') {
                     messageDesinst.className = 'rw-annonce rw-annonce--ok';
                     messageDesinst.textContent = libelles.desinst_purge
-                        .replace('{nom}', nom)
-                        .replace('{paquets}', verdict.purges || '?');
+                        .replace('{nom}', function () { return nom; })
+                        .replace('{paquets}', function () { return verdict.purges || '?'; });
                 } else if (verdict.issue === 'rien') {
                     // « Il n'y avait rien a purger » n'est pas « desinstalle ».
                     messageDesinst.className = 'rw-annonce rw-annonce--attention';
-                    messageDesinst.textContent = libelles.desinst_rien.replace('{nom}', nom);
+                    messageDesinst.textContent = libelles.desinst_rien.replace('{nom}', function () { return nom; });
                 } else if (verdict.issue === 'echec') {
                     messageDesinst.className = 'rw-annonce rw-annonce--echec';
                     messageDesinst.textContent = libelles.desinst_echouee
-                        .replace('{nom}', nom)
-                        .replace('{codes}', verdict.codes.join(', ') || '?');
+                        .replace('{nom}', function () { return nom; })
+                        .replace('{codes}', function () { return verdict.codes.join(', ') || '?'; });
                 } else {
                     messageDesinst.className = 'rw-annonce rw-annonce--echec';
-                    messageDesinst.textContent = libelles.desinst_inachevee.replace('{nom}', nom);
+                    messageDesinst.textContent = libelles.desinst_inachevee.replace('{nom}', function () { return nom; });
                 }
 
                 // ON VERIFIE MEME APRES UN ECHEC : savoir ce qui reste sur la
@@ -1057,12 +1057,12 @@
                     panneauReconf.setAttribute('data-cible', bouton.dataset.machine || '');
                     panneauReconf.setAttribute('data-nom', bouton.dataset.nom || '');
                     coutReconf.textContent = libelles.reconf_cout
-                        .replace('{nom}', bouton.dataset.nom || '')
-                        .replace('{chemin}', cheminCourant());
+                        .replace('{nom}', function () { return bouton.dataset.nom || ''; })
+                        .replace('{chemin}', function () { return cheminCourant(); });
                     var ligneFusion = document.querySelector('[data-rw="superv-reconf-effet-fusion"]');
                     if (ligneFusion) {
                         ligneFusion.textContent = libelles.reconf_effet_fusion
-                            .replace('{chemin}', cheminCourant());
+                            .replace('{chemin}', function () { return cheminCourant(); });
                     }
                     panneauReconf.hidden = false;
                     messageReconf.className = 'rw-annonce';
@@ -1082,7 +1082,7 @@
             confirmerReconf.disabled = true;
             annulerReconf.disabled = true;
             messageReconf.className = 'rw-annonce';
-            messageReconf.textContent = libelles.reconf_en_cours.replace('{nom}', nom);
+            messageReconf.textContent = libelles.reconf_en_cours.replace('{nom}', function () { return nom; });
 
             var route = geste.route;
             if (! route) {
@@ -1114,7 +1114,7 @@
                 if (! reponse.ok) {
                     messageReconf.className = 'rw-annonce rw-annonce--echec';
                     messageReconf.textContent = libelles.reconf_refus
-                        .replace('{statut}', String(reponse.status));
+                        .replace('{statut}', function () { return String(reponse.status); });
 
                     return null;
                 }
@@ -1131,24 +1131,24 @@
 
                 if (verdict.issue === 'reussite') {
                     messageReconf.className = 'rw-annonce rw-annonce--ok';
-                    messageReconf.textContent = libelles.reconf_reussie.replace('{nom}', nom);
+                    messageReconf.textContent = libelles.reconf_reussie.replace('{nom}', function () { return nom; });
                 } else if (verdict.issue === 'partielle') {
                     // CE CAS EST TOUT LE SUJET DE V10.
                     messageReconf.className = 'rw-annonce rw-annonce--attention';
                     messageReconf.textContent = libelles.reconf_partielle
-                        .replace('{nom}', nom)
-                        .replace('{codes}', codes || '?');
+                        .replace('{nom}', function () { return nom; })
+                        .replace('{codes}', function () { return codes || '?'; });
                 } else if (verdict.issue === 'echec') {
                     messageReconf.className = 'rw-annonce rw-annonce--echec';
-                    messageReconf.textContent = libelles.reconf_echouee.replace('{nom}', nom);
+                    messageReconf.textContent = libelles.reconf_echouee.replace('{nom}', function () { return nom; });
                 } else {
                     messageReconf.className = 'rw-annonce rw-annonce--echec';
-                    messageReconf.textContent = libelles.reconf_inachevee.replace('{nom}', nom);
+                    messageReconf.textContent = libelles.reconf_inachevee.replace('{nom}', function () { return nom; });
                 }
 
                 if (verdict.avertissements.length > 0) {
                     messageReconf.textContent += ' ' + libelles.reconf_avertissements
-                        .replace('{nombre}', String(verdict.avertissements.length));
+                        .replace('{nombre}', function () { return String(verdict.avertissements.length); });
                 }
             }).catch(function () {
                 messageReconf.className = 'rw-annonce rw-annonce--echec';
@@ -1247,7 +1247,7 @@
             // Le chemin annonce suit la plateforme choisie, comme la lecture.
             if (coutSauver && cheminCourant()) {
                 coutSauver.textContent = libelles.editeur_sauver_cout
-                    .replace('{chemin}', cheminCourant());
+                    .replace('{chemin}', function () { return cheminCourant(); });
             }
             /*
              * JS-1 : CE QUI PART EST CE QUI A ETE AFFICHE. Route, machine et
@@ -1303,7 +1303,7 @@
                 if (! reponse.ok) {
                     messageSauver.className = 'rw-annonce rw-annonce--echec';
                     messageSauver.textContent = libelles.editeur_sauver_refus
-                        .replace('{statut}', String(reponse.status));
+                        .replace('{statut}', function () { return String(reponse.status); });
 
                     return null;
                 }
@@ -1367,7 +1367,7 @@
             confirmerRestaurer.disabled = true;
             annulerRestaurer.disabled = true;
             messageRestaurer.className = 'rw-annonce';
-            messageRestaurer.textContent = libelles.restaurer_en_cours.replace('{nom}', nom);
+            messageRestaurer.textContent = libelles.restaurer_en_cours.replace('{nom}', function () { return nom; });
 
             var jeton = document.querySelector('meta[name="csrf-token"]');
             var routeRestauration = geste.route;
@@ -1392,7 +1392,7 @@
                 if (! reponse.ok) {
                     messageRestaurer.className = 'rw-annonce rw-annonce--echec';
                     messageRestaurer.textContent = libelles.restaurer_refus
-                        .replace('{statut}', String(reponse.status));
+                        .replace('{statut}', function () { return String(reponse.status); });
 
                     return null;
                 }
@@ -1409,13 +1409,13 @@
                 if (donnees.restarted === false) {
                     messageRestaurer.className = 'rw-annonce rw-annonce--attention';
                     messageRestaurer.textContent = libelles.restaure_sans_redemarrage
-                        .replace('{nom}', nom);
+                        .replace('{nom}', function () { return nom; });
 
                     return;
                 }
                 messageRestaurer.className = 'rw-annonce rw-annonce--ok';
                 messageRestaurer.textContent = libelles.restaure_et_redemarre
-                    .replace('{nom}', nom);
+                    .replace('{nom}', function () { return nom; });
             }).catch(function () {
                 messageRestaurer.className = 'rw-annonce rw-annonce--echec';
                 messageRestaurer.textContent = libelles.restaurer_echec;
@@ -1490,7 +1490,7 @@
                 if (! reponse.ok) {
                     messageReleve.className = 'rw-annonce rw-annonce--echec';
                     messageReleve.textContent = libelles.releve_refus
-                        .replace('{statut}', String(reponse.status));
+                        .replace('{statut}', function () { return String(reponse.status); });
 
                     return null;
                 }
@@ -1506,8 +1506,8 @@
                 }
                 messageReleve.className = 'rw-annonce rw-annonce--ok';
                 messageReleve.textContent = libelles.releve_lance
-                    .replace('{machines}', String(donnees.queued))
-                    .replace('{tache}', String(donnees.task_id || '?'));
+                    .replace('{machines}', function () { return String(donnees.queued); })
+                    .replace('{tache}', function () { return String(donnees.task_id || '?'); });
                 // Le suivi vit dans le centre de taches, deja porte.
                 var lien = document.createElement('a');
                 lien.className = 'rw-lien';
@@ -1640,7 +1640,7 @@
             }
             if (! donnees.version) {
                 verifDepl.className = 'rw-annonce rw-annonce--echec';
-                verifDepl.textContent = libelles.depl_verif_absente.replace('{nom}', nom);
+                verifDepl.textContent = libelles.depl_verif_absente.replace('{nom}', function () { return nom; });
 
                 return;
             }
@@ -1653,14 +1653,14 @@
             if (attendue !== '' && String(donnees.version).indexOf(attendue) !== 0) {
                 verifDepl.className = 'rw-annonce rw-annonce--attention';
                 verifDepl.textContent = libelles.depl_verif_divergente
-                    .replace('{trouvee}', String(donnees.version))
-                    .replace('{attendue}', attendue);
+                    .replace('{trouvee}', function () { return String(donnees.version); })
+                    .replace('{attendue}', function () { return attendue; });
 
                 return;
             }
             verifDepl.className = 'rw-annonce rw-annonce--ok';
             verifDepl.textContent = libelles.depl_verif_conforme
-                .replace('{version}', String(donnees.version));
+                .replace('{version}', function () { return String(donnees.version); });
         }).catch(function () {
             verifDepl.className = 'rw-annonce rw-annonce--attention';
             verifDepl.textContent = libelles.depl_verif_impossible;
@@ -1693,8 +1693,8 @@
                     };
 
                     coutDepl.textContent = libelles.depl_cout
-                        .replace('{plateforme}', plateforme)
-                        .replace('{nom}', bouton.dataset.nom || '');
+                        .replace('{plateforme}', function () { return plateforme; })
+                        .replace('{nom}', function () { return bouton.dataset.nom || ''; });
                     /*
                      * NOMMER LA PRODUCTION. Un deploiement n'est pas un geste
                      * additif : il PURGE l'agent en place avant d'installer, donc
@@ -1705,7 +1705,7 @@
                         var env = bouton.dataset.environnement || '';
                         prod.hidden = env !== 'PROD';
                         prod.textContent = env === 'PROD'
-                            ? libelles.depl_production.replace('{nom}', bouton.dataset.nom || '')
+                            ? libelles.depl_production.replace('{nom}', function () { return bouton.dataset.nom || ''; })
                             : '';
                     }
                     panneauDepl.hidden = false;
@@ -1727,7 +1727,7 @@
             confirmerDepl.disabled = true;
             annulerDepl.disabled = true;
             messageDepl.className = 'rw-annonce';
-            messageDepl.textContent = libelles.depl_en_cours.replace('{nom}', nom);
+            messageDepl.textContent = libelles.depl_en_cours.replace('{nom}', function () { return nom; });
 
             var route = geste.route;
             if (! route) {
@@ -1759,7 +1759,7 @@
                 if (! reponse.ok) {
                     messageDepl.className = 'rw-annonce rw-annonce--echec';
                     messageDepl.textContent = libelles.depl_refus
-                        .replace('{statut}', String(reponse.status));
+                        .replace('{statut}', function () { return String(reponse.status); });
 
                     return null;
                 }
@@ -1775,15 +1775,15 @@
 
                 if (verdict.issue === 'reussi') {
                     messageDepl.className = 'rw-annonce rw-annonce--ok';
-                    messageDepl.textContent = libelles.depl_reussi.replace('{nom}', nom);
+                    messageDepl.textContent = libelles.depl_reussi.replace('{nom}', function () { return nom; });
                 } else if (verdict.issue === 'echec') {
                     messageDepl.className = 'rw-annonce rw-annonce--echec';
                     messageDepl.textContent = libelles.depl_echouee
-                        .replace('{nom}', nom)
-                        .replace('{codes}', verdict.codes.join(', ') || '?');
+                        .replace('{nom}', function () { return nom; })
+                        .replace('{codes}', function () { return verdict.codes.join(', ') || '?'; });
                 } else {
                     messageDepl.className = 'rw-annonce rw-annonce--echec';
-                    messageDepl.textContent = libelles.depl_inachevee.replace('{nom}', nom);
+                    messageDepl.textContent = libelles.depl_inachevee.replace('{nom}', function () { return nom; });
                 }
 
                 // ON VERIFIE MEME APRES UN ECHEC, et surtout apres un echec :

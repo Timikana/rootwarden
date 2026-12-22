@@ -101,8 +101,8 @@
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
         aide.textContent = String(L.confirm_aide)
-            .replace(':chat', correspondance.chat_user_id)
-            .replace(':plateforme', correspondance.platform);
+            .replace(':chat', () => correspondance.chat_user_id)
+            .replace(':plateforme', () => correspondance.platform);
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');

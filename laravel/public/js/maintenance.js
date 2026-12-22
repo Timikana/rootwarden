@@ -144,7 +144,7 @@
         titre.textContent = L.confirm_titre;
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
-        aide.textContent = String(L.confirm_aide).replace(':name', f.name);
+        aide.textContent = String(L.confirm_aide).replace(':name', () => f.name);
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');
@@ -254,15 +254,15 @@
             libelle = L.etat_restreint;
         } else if (machines > 0) {
             etat = 'machines';
-            libelle = pluriel(L.etat_machines, machines).replace(':n', String(machines));
+            libelle = pluriel(L.etat_machines, machines).replace(':n', () => String(machines));
         }
 
         pastille.setAttribute('data-rw-etat', etat);
         pastille.className = 'rw-pastille ' + (etat === 'libre' ? 'rw-pastille--ok' : 'rw-pastille--attente');
         pastille.textContent = libelle;
         pastille.title = (L.etat_detail || '')
-            .replace(':n', String(fenetres.filter((f) => f.enabled).length))
-            .replace(':g', String(globales));
+            .replace(':n', () => String(fenetres.filter((f) => f.enabled).length))
+            .replace(':g', () => String(globales));
     }
 
     /**
@@ -300,8 +300,8 @@
         // ferait douter d'un ecart qui n'existe pas.
         const differe = Math.abs(enMinutesHM(local) - enMinutesHM(heure)) > 1;
         cible.textContent = L.horloge_serveur
-            .replace(':heure', heure)
-            .replace(':decalage', decalage || '');
+            .replace(':heure', () => heure)
+            .replace(':decalage', () => decalage || '');
         cible.hidden = ! differe;
     }
 
