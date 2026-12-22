@@ -10,6 +10,7 @@ use App\Services\ReinitialisationMotDePasse;
 use App\Support\AdresseDesCourriels;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
@@ -168,6 +169,12 @@ class ReinitialisationController extends Controller
 
         if ($compte === null) {
             // LE COUT EGALISE. Rien n'est ecrit, rien n'est envoye.
+            $this->jetons->brule();
+        } elseif (! $this->jetons->destinataireAutorise((int) $compte->id)) {
+            // Audit n°2, L4-12 : quota PAR DESTINATAIRE. Meme reponse, meme
+            // cout que pour une adresse inconnue : le refus ne doit pas
+            // renseigner sur l'existence du compte.
+            Log::warning('[reinitialisation] quota de liens atteint pour un compte', ['compte' => (int) $compte->id]);
             $this->jetons->brule();
         } elseif (AdresseDesCourriels::origine() === null) {
             /*
@@ -337,15 +344,44 @@ class ReinitialisationController extends Controller
         }
 
         // LA REVALIDATION, contre la double soumission.
-        if ($uid <= 0 || $this->jetons->valide($uid, $jeton) === null) {
+        $idJeton = $uid > 0 ? $this->jetons->valide($uid, $jeton) : null;
+        if ($idJeton === null) {
             return redirect()->route('reinit.demander')->with('erreur', __('reinit.jeton_invalide'));
         }
 
-        $cle = $this->motDePasse->reinitialise(
-            $uid,
-            Saisie::texte($requete->input('mot_de_passe', '')),
-            Saisie::texte($requete->input('confirmation', '')),
-        );
+        /*
+         * ══ AUDIT N°2, L4-12 : LE JETON EST RESERVE AVANT L'ECRITURE ══════
+         *
+         * `valide()` ne fait que LIRE : deux soumissions simultanees du meme
+         * jeton la passaient toutes les deux. La reservation est une mise a
+         * jour CONDITIONNELLE, dans une transaction : une seule requete la
+         * gagne. Un refus de la politique ANNULE la transaction, donc le jeton
+         * redevient utilisable — refuser un mot de passe trop faible ne doit
+         * toujours pas obliger a redemander un lien.
+         */
+        DB::beginTransaction();
+        try {
+            if (! $this->jetons->reserve($uid, $idJeton)) {
+                DB::rollBack();
+
+                return redirect()->route('reinit.demander')->with('erreur', __('reinit.jeton_invalide'));
+            }
+            $cle = $this->motDePasse->reinitialise(
+                $uid,
+                Saisie::texte($requete->input('mot_de_passe', '')),
+                Saisie::texte($requete->input('confirmation', '')),
+            );
+            if ($cle === MotDePasse::OK) {
+                // Le jeton reserve, ET TOUS LES AUTRES du compte.
+                $this->jetons->consomme($uid);
+                DB::commit();
+            } else {
+                DB::rollBack();
+            }
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
 
         if ($cle !== MotDePasse::OK) {
             // On reste sur le formulaire AVEC le jeton : il n'a pas ete consomme,
@@ -355,9 +391,6 @@ class ReinitialisationController extends Controller
                 ->route('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton])
                 ->with('erreur', __($cle, ['minimum' => \App\Services\Comptes::LONGUEUR_MINIMALE]));
         }
-
-        // Le jeton consomme, ET TOUS LES AUTRES du compte.
-        $this->jetons->consomme($uid);
 
         /*
          * AUCUNE SESSION N'EST OUVERTE. Le compte se reconnecte, second facteur
