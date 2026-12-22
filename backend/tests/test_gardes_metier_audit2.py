@@ -8,6 +8,7 @@ SC01 : server_checks.decrypt_password echoue FERME (chaine vide, jamais le chiff
 L8-12: un echec de command_logger se voit au niveau WARNING.
 Y01  : task_tracker.track marque la tache en erreur ET relance l'exception.
 L3-26: hypercorn_config, module sans test, fige ses reglages de production.
+L7-12: Hypercorn n'envoie pas d'en-tete `server`.
 """
 import importlib.util
 import logging
@@ -148,3 +149,13 @@ def test_L3_26_hypercorn_reste_en_tls_sans_rechargement():
     assert hc.use_reloader is False
     assert hc.certfile and hc.keyfile
     assert hc.bind == ['0.0.0.0:5000'] and hc.workers >= 1
+
+
+def test_L7_12_hypercorn_n_annonce_pas_son_nom():
+    """La config telle qu'HYPERCORN la charge (pas seulement le module Python)."""
+    from hypercorn.config import Config as ConfigHypercorn
+    defaut = ConfigHypercorn()
+    assert defaut.include_server_header is True, 'temoin : le defaut annonce le serveur'
+    chargee = ConfigHypercorn.from_pyfile(str(_RACINE / 'hypercorn_config.py'))
+    assert chargee.include_server_header is False
+    assert chargee.use_reloader is False
