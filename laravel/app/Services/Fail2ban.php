@@ -253,17 +253,18 @@ class Fail2ban
      * etat sans sa date se prend pour un etat courant, et ici cette date decide
      * du parc atteint par un geste irreversible.
      *
-     * ══ UNE CIBLE QUE LE SELECTEUR NE MONTRE PAS ════════════════════════
+     * ══ UNE MACHINE ARCHIVEE N'EST PLUS UNE CIBLE (audit n°2, L2-16) ════
      *
-     * Ni l'une ni l'autre requete ne filtre `lifecycle_status`, alors que le
+     * Les deux routes ne filtraient pas `lifecycle_status`, alors que le
      * selecteur de cette page ECARTE les machines archivees (`machines()`
-     * ci-dessus). Une machine retiree du parc reste donc une cible des gestes
-     * de parc, sans figurer nulle part a l'ecran. Aucune machine n'est archivee
-     * aujourd'hui — la branche est donc reelle et non exercee —, mais la portee
-     * la MARQUE plutot que de la taire : c'est exactement le defaut « deux
-     * sources pour la meme table » qui a laisse une machine archivee recevoir
-     * un `apt full-upgrade` dans `update/`.
+     * ci-dessus) : une machine retiree du parc restait une cible des gestes
+     * de parc, sans figurer a l'ecran. Le backend les ecarte desormais
+     * (`_NON_ARCHIVEE` de `routes/fail2ban.py`), et la portee recopie ce
+     * filtre : elle annonce le parc que le geste atteindra, pas un autre.
      */
+
+    /** Le filtre des gestes de parc, a l'identique de `_NON_ARCHIVEE` cote backend. */
+    private const NON_ARCHIVEE = "(m.lifecycle_status IS NULL OR m.lifecycle_status <> 'archived')";
 
     /** Les cibles de `POST /fail2ban/install_all`, avec le SQL de la route. */
     public function porteeInstallation(): array
@@ -273,7 +274,7 @@ class Fail2ban
             . 'f.last_checked, f.server_id '
             . 'FROM machines m '
             . 'LEFT JOIN fail2ban_status f ON m.id = f.server_id '
-            . 'WHERE f.installed IS NULL OR f.installed = 0 '
+            . 'WHERE (f.installed IS NULL OR f.installed = 0) AND ' . self::NON_ARCHIVEE . ' '
             . 'ORDER BY m.name'
         );
     }
@@ -286,7 +287,7 @@ class Fail2ban
             . 'f.last_checked, f.server_id '
             . 'FROM machines m '
             . 'INNER JOIN fail2ban_status f ON m.id = f.server_id '
-            . 'WHERE f.running = 1 '
+            . 'WHERE f.running = 1 AND ' . self::NON_ARCHIVEE . ' '
             . 'ORDER BY m.name'
         );
     }
@@ -294,14 +295,13 @@ class Fail2ban
     /**
      * La portee complete, telle qu'elle voyage vers l'ecran.
      *
-     * `parc` est le nombre total de machines de la table — celui sur lequel les
-     * deux routes travaillent, donc PAS le nombre d'entrees du selecteur, qui
-     * ecarte les archivees. Les deux comptes seraient egaux aujourd'hui ; les
-     * confondre serait annoncer un total qui n'est pas celui du geste.
+     * `parc` est le nombre de machines NON ARCHIVEES — celui sur lequel les
+     * deux routes travaillent depuis l'audit n°2 (L2-16), et le meme que le
+     * selecteur.
      */
     public function portee(int $idCompte, int $roleId): array
     {
-        $total = DB::select('SELECT COUNT(*) AS n FROM machines');
+        $total = DB::select('SELECT COUNT(*) AS n FROM machines m WHERE ' . self::NON_ARCHIVEE);
         $portee = [
             'installer' => $this->porteeInstallation(),
             'bannir'    => $this->porteeBan(),
@@ -324,7 +324,9 @@ class Fail2ban
             $dans = static fn (array $l) => array_values(array_filter($l, static fn ($c) => isset($permis[$c['id']])));
             $portee['installer'] = $dans($portee['installer']);
             $portee['bannir'] = $dans($portee['bannir']);
-            $portee['parc'] = (int) DB::table('machines')->whereIn('id', $ids)->count();
+            $portee['parc'] = (int) DB::table('machines')->whereIn('id', $ids)
+                ->where(static fn ($q) => $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived'))
+                ->count();
         }
 
         return $portee;
