@@ -65,5 +65,9 @@ return [
     // the button is right there DOES NOT.
     'changement_requis'         => 'Your password must be changed. The form is on this page, just below.',
 
+    // JS-6: refusals returned to a SCRIPT (fetch) instead of a redirect.
+    'script_session_absente'        => 'Your session has expired or was closed: nothing was done. Sign in again, then retry.',
+    'script_mot_de_passe_a_changer' => 'Your password must be changed before any other action: nothing was done.',
+
     // Migration
 ];

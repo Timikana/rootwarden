@@ -387,7 +387,9 @@
                 body: JSON.stringify({ source: 'cve', ref: cveId, machine_id: Number(mid) }),
             });
             const d = await rep.json().catch(() => ({}));
-            if (rep.ok && d.success !== false) {
+            // JS-6 : `success === true` EXIGE, pas « pas false » — la page de
+            // connexion servie en 200 apres une redirection n'a pas de `success`.
+            if (rep.ok && d.success === true) {
                 annonce(d.deduped ? (S.ticket_existant || '') : (S.ticket_cree || ''), true);
             } else {
                 annonce(d.message || S.ticket_echec || '', false);
@@ -435,7 +437,8 @@
                 body: JSON.stringify({ machine_id: Number(mid) }),
             });
             const d = await rep.json().catch(() => ({}));
-            if (rep.ok && d.success !== false) {
+            // JS-6 : meme regle que `creeTicket` — une reussite se lit.
+            if (rep.ok && d.success === true) {
                 annonce((L.reprio_ok || '')
                     .replace('{kev}', String(d.kev ?? 0))
                     .replace('{epss}', String(d.epss ?? 0)), true);

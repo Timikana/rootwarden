@@ -418,10 +418,14 @@ class ScansCve
             return $etat;
         }
 
+        // La cle est le COUPLE (CVE, paquet), pas la CVE seule : une CVE presente
+        // sur trois paquets et corrigee sur un seul doit apparaitre corrigee pour
+        // ce paquet. Indexee par CVE seule, la derniere ligne lue ecrasait les
+        // autres, et la correction partielle disparaissait du diff.
         $indexe = function (int $scanId): array {
             $par = [];
             foreach ($this->resultats($scanId) as $f) {
-                $par[(string) $f->cve_id] = $f;
+                $par[(string) $f->cve_id . "\0" . (string) ($f->package_name ?? '')] = $f;
             }
             return $par;
         };

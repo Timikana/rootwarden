@@ -281,6 +281,7 @@ class ServeursController extends Controller
         $etat = Saisie::texte($requete->input('etat', ''));
 
         return match ($this->serveurs->definitCycle($id, $etat)) {
+            'etat_refuse' => back()->with('erreur', __('serveurs.err_cycle_inconnu')),
             'introuvable' => back()->with('erreur', __('serveurs.err_introuvable')),
             'inchange' => back()->with('succes', __('serveurs.cycle_inchange')),
             default => back()->with('succes', __('serveurs.cycle_' . $etat . '_fait')),

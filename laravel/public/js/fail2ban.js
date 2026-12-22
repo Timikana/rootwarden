@@ -179,8 +179,19 @@ window.RW_FAIL2BAN = true;
         message.classList.toggle('rw-erreur', sensible);
     }
 
+    /*
+     * JS-10 : le numero du releve COURANT. Un releve de A qui rendait apres
+     * le passage a B peignait le statut et les jails de A sous le nom de B,
+     * et rouvrait les gestes (lire la configuration, redemarrer) sur B.
+     */
+    var releveCourant = 0;
+
     choix.addEventListener('change', function () {
         majChoix();
+        // JS-10 : le statut et les jails de A ne restent pas sous le nom de B.
+        releveCourant += 1;
+        if (blocStatut) { blocStatut.hidden = true; }
+        if (blocJails) { blocJails.hidden = true; }
         // L'HISTORIQUE SE CHARGE AU CHOIX, PAS AU RELEVE. Il est en base et ne
         // depend d'aucune machine : le rendre tributaire d'une session SSH le
         // masquerait exactement quand on vient le consulter (E-156).
@@ -1953,7 +1964,15 @@ window.RW_FAIL2BAN = true;
         chargeHistorique();
         chargeFrise();
 
+        var mien = ++releveCourant;
         lit('/fail2ban/status', { machine_id: parseInt(o.value, 10) }).then(function (d) {
+            if (mien !== releveCourant) {
+                // Perime pour l'ECRAN, pas pour le tableau du parc : la ligne de
+                // A dit toujours vrai sur A.
+                if (d) { majLigneCache(parseInt(o.value, 10), d); }
+
+                return;
+            }
             relever.disabled = false;
             if (! d) {
                 message.textContent = textes.echec || '';

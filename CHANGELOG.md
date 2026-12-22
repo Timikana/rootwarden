@@ -39,6 +39,47 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Fiabilité du portail : correctifs de l'audit du 2026-11-24
+
+**Écrans**
+- Une réponse arrivée après un changement de serveur, de plateforme ou de panneau n'écrit plus
+  sur la nouvelle cible (supervision, Wazuh, pare-feu, clés SSH, bashrc, services, fail2ban,
+  audit SSH, groupes, politiques sudo, SFTP). Mesuré sur l'ancien code : « Supprimer » le
+  groupe 1 puis « Dérive » le groupe 2 envoyait la suppression du groupe 1 ; une politique
+  annoncée « bornée » envoyait `root_all`.
+- Une erreur réseau ne fige plus les boutons de sept écrans ; un double clic n'envoie plus deux
+  fois une décision ; annuler une ré-authentification ne lève plus d'erreur.
+- Un appel de script sans session (ou avec un mot de passe à changer) reçoit 401/409 en JSON au
+  lieu de la page de connexion : l'écran ne l'annonce plus réussi.
+
+**Journal d'audit et notifications**
+- `created_at` du journal s'écrit comme le backend : plus d'empreinte faussement altérée.
+- Filtres pris tels quels (plus de jokers `LIKE`), pagination départagée par id, export CSV par
+  lots, écriture rejouée après un interblocage.
+- Les diffusions sont lues et masquées compte par compte (migration 069).
+- Les heures s'affichent dans un fuseau configurable (`DISPLAY_TIMEZONE`, défaut
+  `Europe/Paris`) ; le stockage reste en UTC.
+
+**Comptes, CVE, divers**
+- Une adresse de courriel ne sert qu'un compte, à la création et à l'import ; une adresse mal
+  formée est refusée au lieu d'être effacée.
+- Le dernier superadmin est contrôlé sous verrou, dans la transaction qui écrit.
+- Statut de suivi CVE en un seul ordre (double clic), comparaison de scans par couple
+  (CVE, paquet), seuil CVSS lu dans `CVE_MIN_CVSS`.
+- Longueurs bornées avant écriture, refus nommés par leur vraie raison, export RGPD des
+  préférences de notification par leurs vraies colonnes.
+- Le profil ne liste que les sessions encore vivantes ; le déploiement de clés exige un
+  résultat de vérification pour chaque machine demandée.
+- Pages Permissions et Notifications : une seule lecture pour tous les comptes.
+
+**À faire au déploiement**
+- Appliquer la migration 069 (`db_migrate.py`).
+- `DISPLAY_TIMEZONE` si l'heure locale n'est pas Europe/Paris.
+- Avant toute contrainte d'unicité, chercher les adresses en double :
+  `SELECT LOWER(email), COUNT(*) FROM users WHERE email <> '' GROUP BY LOWER(email) HAVING COUNT(*) > 1;`
+
+---
+
 ## Sécurité : correctifs de l'audit du 2026-11-24
 
 Audit complet du dépôt (passerelle, permissions, exécution distante, session, sorties du

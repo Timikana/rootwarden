@@ -114,6 +114,13 @@ class ScanCveMemoireTest extends TestCase
             $t->integer('user_id')->nullable();
             $t->dateTime('read_at')->nullable();
         });
+        // Et l'etat de lecture par compte des diffusions (migration 069).
+        Schema::create('notification_user_state', function (Blueprint $t) {
+            $t->integer('notification_id');
+            $t->integer('user_id');
+            $t->dateTime('read_at')->nullable();
+            $t->dateTime('hidden_at')->nullable();
+        });
     }
 
     /** Une machine, attribuee au compte de test, et son scan. Rend l'id du scan. */

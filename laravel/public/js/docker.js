@@ -33,6 +33,17 @@
         message.className = 'rw-annonce' + (type ? ' rw-annonce--' + type : '');
     }
 
+    /*
+     * JS-11 : le bilan d'un scan du parc (sa borne, ses echecs nommes) est
+     * insere SOUS l'annonce. Il se retire avant tout nouveau scan : sans cela
+     * chaque passage empilait un bilan de plus, et les echecs d'hier se
+     * lisaient sous le resultat d'aujourd'hui.
+     */
+    function retireBilanDuParc() {
+        document.querySelectorAll('[data-rw="docker-scan-sans-fin"], [data-rw="docker-scan-echecs"]')
+            .forEach((n) => n.remove());
+    }
+
     /**
      * Un appel a la passerelle. TOUT echec — reseau compris — rend un objet,
      * jamais une exception : c'est precisement ce que le legacy oublie.
@@ -182,6 +193,7 @@
         const id = select ? select.value : '';
         if (! id) return;
         bouton.disabled = true;
+        retireBilanDuParc();
         annonce(L.scanning);
         const r = await appelle('/docker/scan', {
             method: 'POST',
@@ -225,6 +237,7 @@
      */
     async function scanTout(bouton) {
         bouton.disabled = true;
+        retireBilanDuParc();
         annonce(L.scanning_all);
 
         let ok = 0;

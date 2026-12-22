@@ -62,7 +62,9 @@ class SuiviCveController extends Controller
         $machineId = (int) ($donnees['machine_id'] ?? 0);
         $statut = trim((string) ($donnees['status'] ?? ''));
 
-        if ($cveId === '' || $machineId <= 0) {
+        // `cve_remediation.cve_id` est un VARCHAR(50) : au-dela, MySQL strict
+        // rendait une erreur 1406, donc un 500 et non un 400.
+        if ($cveId === '' || mb_strlen($cveId) > 50 || $machineId <= 0) {
             return response()->json(['success' => false,
                                      'message' => __('suivi.err_parametres')], 400);
         }

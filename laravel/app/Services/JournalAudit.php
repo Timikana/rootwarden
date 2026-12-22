@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\Horodatage;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -67,6 +68,23 @@ class JournalAudit
     /** Ce que le legacy pagine (`adm/audit_log.php:19`). */
     public const PAR_PAGE = 50;
 
+    /**
+     * Taille des lots des PARCOURS COMPLETS (chaine, export). `cursor()` ne
+     * borne rien sous MySQL : PDO bufferise par defaut tout le resultat cote
+     * client, donc la memoire suivait la taille de `user_logs` jusqu'a la
+     * limite de 128 Mo. Un parcours par lots d'`id` la borne a un lot.
+     */
+    public const LOT = 1000;
+
+    /**
+     * Tentatives d'`ajoute()`. Le backend ecrit la meme table sous le meme
+     * verrou (`backend/audit_chain.py`) : un interblocage entre les deux est
+     * possible, et MySQL en designe une victime. Sans nouvelle tentative, la
+     * ligne d'audit du portail etait PERDUE (le `catch` ne fait que journaliser).
+     * Le cadre ne rejoue que les erreurs de concurrence (interblocage, verrou).
+     */
+    public const TENTATIVES = 3;
+
     private ?string $cleHmac = null;
 
     /* ═══ Lecture paginee ═══════════════════════════════════════════════════ */
@@ -105,7 +123,10 @@ class JournalAudit
 
         return $this->requete($filtres)
             ->select('l.id', 'l.action', 'l.created_at', 'u.name as utilisateur')
-            ->orderByDesc('l.created_at')
+            // `id` DEPARTAGE les lignes de la meme seconde : sans lui, l'ordre
+            // entre elles n'est pas defini, et une ligne peut apparaitre sur
+            // deux pages ou sur aucune.
+            ->orderByDesc('l.created_at')->orderByDesc('l.id')
             ->offset($decalage)->limit($parPage)
             ->get()->map(static fn ($l) => (array) $l)->all();
     }
@@ -115,14 +136,17 @@ class JournalAudit
      * Le legacy porte ici un defaut deja corrige chez lui, et le commentaire de
      * `audit_log.php:46` le dit : « l'export ne prenait que les 50 rows de la
      * page courante ». On garde la correction.
+     *
+     * Parcours PAR LOTS d'`id` decroissant (voir `LOT`) : la plus recente
+     * d'abord, comme la page — `id` suit l'ordre d'insertion, et c'est lui qui
+     * departage deja les lignes de la meme seconde a l'ecran.
      */
     public function toutesPourExport(array $filtres): \Generator
     {
         $requete = $this->requete($filtres)
-            ->select('l.id', 'l.action', 'l.created_at', 'u.name as utilisateur')
-            ->orderByDesc('l.created_at');
+            ->select('l.id', 'l.action', 'l.created_at', 'u.name as utilisateur');
 
-        foreach ($requete->cursor() as $ligne) {
+        foreach ($requete->lazyByIdDesc(self::LOT, 'l.id', 'id') as $ligne) {
             yield (array) $ligne;
         }
     }
@@ -131,20 +155,32 @@ class JournalAudit
     {
         $q = DB::table('user_logs as l')->join('users as u', 'l.user_id', '=', 'u.id');
 
+        // `%` et `_` sont des JOKERS de LIKE : sans echappement, chercher « a_b »
+        // trouve aussi « axb », et « % » trouve tout. La saisie est cherchee
+        // TELLE QUELLE, `!` servant de caractere d'echappement.
         if ($filtres['utilisateur'] !== '') {
-            $q->where('u.name', 'like', '%' . $filtres['utilisateur'] . '%');
+            $q->whereRaw("u.name LIKE ? ESCAPE '!'", ['%' . self::litteral($filtres['utilisateur']) . '%']);
         }
         if ($filtres['action'] !== '') {
-            $q->where('l.action', 'like', '%' . $filtres['action'] . '%');
+            $q->whereRaw("l.action LIKE ? ESCAPE '!'", ['%' . self::litteral($filtres['action']) . '%']);
         }
+        // Les jours saisis sont ceux du fuseau d'AFFICHAGE : leurs bornes sont
+        // converties vers le fuseau du stockage (UTC) avant la comparaison.
+        // Sans cela, « le 3 mars » commencait a 1 h ou 2 h, heure de Paris.
         if ($filtres['du'] !== '') {
-            $q->where('l.created_at', '>=', $filtres['du'] . ' 00:00:00');
+            $q->where('l.created_at', '>=', Horodatage::versStockage($filtres['du'] . ' 00:00:00'));
         }
         if ($filtres['au'] !== '') {
-            $q->where('l.created_at', '<=', $filtres['au'] . ' 23:59:59');
+            $q->where('l.created_at', '<=', Horodatage::versStockage($filtres['au'] . ' 23:59:59'));
         }
 
         return $q;
+    }
+
+    /** Neutralise les jokers de LIKE (`%`, `_`) et le caractere d'echappement `!`. */
+    private static function litteral(string $saisie): string
+    {
+        return strtr($saisie, ['!' => '!!', '%' => '!%', '_' => '!_']);
     }
 
     /* ═══ La chaine — UN SEUL parcours ══════════════════════════════════════ */
@@ -168,9 +204,11 @@ class JournalAudit
         $erreur = null;
         $aSceller = [];
 
+        // Par lots d'`id` croissant (voir `LOT`) : l'ordre de la chaine, sans
+        // charger la table entiere en memoire.
         $lignes = DB::table('user_logs')
             ->selectRaw('id, user_id, action, UNIX_TIMESTAMP(created_at) as ts, prev_hash, self_hash')
-            ->orderBy('id')->cursor();
+            ->lazyById(self::LOT, 'id');
 
         foreach ($lignes as $l) {
             $total++;
@@ -413,11 +451,18 @@ class JournalAudit
                 DB::table('user_logs')->insert([
                     'user_id' => $auteur,
                     'action' => $action,
-                    'created_at' => date('Y-m-d H:i:s', $ts),
+                    // `created_at` est pose PAR LA BASE depuis `$ts`, comme le fait
+                    // `backend/audit_chain.py` : `parcourt()` relit
+                    // `UNIX_TIMESTAMP(created_at)` dans le fuseau de la SESSION
+                    // MySQL. Un `date()` PHP l'ecrivait dans le fuseau de PHP : des
+                    // que les deux different, l'empreinte ne se reverifie plus.
+                    // `FROM_UNIXTIME` rend l'aller-retour exact quel que soit le
+                    // fuseau de l'un ou de l'autre. `$ts` est un entier.
+                    'created_at' => DB::raw('FROM_UNIXTIME(' . (int) $ts . ')'),
                     'prev_hash' => $tete,
                     'self_hash' => $this->empreinte($tete, $auteur, $action, $ts),
                 ]);
-            });
+            }, self::TENTATIVES);
         } catch (\Throwable $e) {
             /*
              * Best-effort, comme le legacy : un echec de journalisation ne doit

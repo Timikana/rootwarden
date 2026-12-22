@@ -1,6 +1,10 @@
 @extends('layouts.portail', ['titre' => __('cve.titre')])
 
 @section('corps')
+    {{-- LE SEUIL PAR DEFAUT VIENT DE `CVE_MIN_CVSS`, comme cote backend. Un seuil
+         hors des quatre paliers (5.5, 7.5...) devient une option de plus plutot
+         que d'etre arrondi : on propose ce que l'exploitant a configure. --}}
+    @php($seuilsProposes = collect([0.0, 4.0, 7.0, 9.0, (float) $seuilDefaut])->unique()->sort()->values()->all())
     <div class="rw-entete-page">
         <div>
             <h1 class="rw-titre">{{ __('cve.titre') }}</h1>
@@ -75,15 +79,14 @@
                         <label class="rw-etiquette-champ">
                             <span class="rw-champ__etiquette">{{ __('planif.champ_cron') }}</span>
                             <input type="text" id="sched-cron" class="rw-saisie rw-saisie--compacte"
-                                   value="0 3 * * *" data-rw="planif-cron">
+                                   maxlength="50" value="0 3 * * *" data-rw="planif-cron">
                         </label>
                         <label class="rw-etiquette-champ">
                             <span class="rw-champ__etiquette">{{ __('planif.champ_seuil') }}</span>
                             <select id="sched-cvss" class="rw-saisie rw-saisie--compacte">
-                                <option value="0">0</option>
-                                <option value="4">4</option>
-                                <option value="7" selected>7</option>
-                                <option value="9">9</option>
+                                @foreach ($seuilsProposes as $seuil)
+                                    <option value="{{ $seuil }}" @selected($seuil === (float) $seuilDefaut)>{{ $seuil }}</option>
+                                @endforeach
                             </select>
                         </label>
                         <label class="rw-etiquette-champ">
@@ -363,8 +366,8 @@
                         <label class="rw-etiquette-champ">
                             <span class="rw-etiquette">{{ __('cve.scan_seuil') }}</span>
                             <select class="rw-saisie rw-saisie--compacte" id="scan-seuil-{{ $id }}">
-                                @foreach ([0, 4, 7, 9] as $seuil)
-                                    <option value="{{ $seuil }}" @selected($seuil === 7)>{{ $seuil }}+</option>
+                                @foreach ($seuilsProposes as $seuil)
+                                    <option value="{{ $seuil }}" @selected($seuil === (float) $seuilDefaut)>{{ $seuil }}+</option>
                                 @endforeach
                             </select>
                         </label>

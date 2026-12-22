@@ -168,38 +168,22 @@ class AppelantsDuBackendTest extends TestCase
             // plus haut. Site RELU : `declenche()` inchange.
             // 495 -> 493 le 2026-11-15 : lien vers les comptes distants rendu
             // interne, plus haut. Site RELU : `declenche()` inchange.
-            'cles-ssh.js:493',
+            // 493 -> 511 le 2026-12-17 (JS-4) : la selection du panneau est
+            // figee a l'ouverture, plus haut. Site RELU : `declenche()` vise
+            // toujours la route du portage, il envoie la selection FIGEE.
+            'cles-ssh.js:511',
             'journal-audit.js:73',
             /*
-             * AJOUTE le 2026-09-07 avec le portage de la liste blanche des CVE.
-             *
-             * Meme verdict et meme raison que `planification-cve.js:204` : le
-             * verdict est CONSERVATEUR. L'analyseur cherche `success` et ne le
-             * trouve pas ; l'appelant lit `r.ok`, qui est un discriminant VALIDE
-             * ici parce que le controleur porte un vrai statut sur chaque refus
-             * (400 sur validation, 404 sur entree absente) — et non un 200
-             * accompagne de `success: false`.
-             *
-             * « Sans lecteur » nomme l'absence d'UN lecteur, pas l'absence de
-             * lecture.
+             * `liste-blanche-cve.js:59` et `planification-cve.js:204` SONT SORTIS
+             * de cette liste le 2026-12-17 (audit 2026-11-24, JS-6), et c'est
+             * une CORRECTION, pas un site devenu invisible : `envoie()` exige
+             * desormais `success === true`. Le raisonnement qui les y gardait —
+             * « `r.ok` suffit, le controleur porte un vrai statut sur chaque
+             * refus » — oubliait le refus qui ne vient PAS du controleur : une
+             * session expiree servait la page de connexion en 200, et `r.ok`
+             * annoncait une entree posee, une planification creee.
              */
-            'liste-blanche-cve.js:59',        // routes Laravel
             'planification-cve.js:78',    // route Laravel
-            /*
-             * :180 -> :204 le 2026-09-06. DECALAGE DE LIGNE, pas site neuf :
-             * `894dde8` puis son suivi ont insere un bloc de commentaire dans
-             * `envoie()`. Meme fonction, meme verdict `delegue_sans_lecteur`,
-             * et les totaux de l'analyseur sont IDENTIQUES avant/apres
-             * (35 fichiers · 71 appels · 30/7/30/2/2/0).
-             *
-             * Site REEXAMINE a cette occasion, et le verdict de l'analyseur
-             * est CONSERVATEUR ici : il cherche `success` et ne le trouve pas,
-             * mais les quatre appelants lisent `r.ok` — un discriminant VALIDE,
-             * parce que le controleur porte un vrai statut sur chaque echec
-             * metier (404 introuvable, 400 champs refuses). « Sans lecteur »
-             * nomme l'absence d'UN lecteur, pas l'absence de lecture.
-             */
-            'planification-cve.js:204',   // routes Laravel
             /*
              * 2026-11-24 — le detail CVE n'est plus dans la page (85 133 findings
              * y epuisaient les 128 Mo de PHP) : il arrive par page.
@@ -207,10 +191,14 @@ class AppelantsDuBackendTest extends TestCase
              * `GET /scan-cve/{machine}/findings`. Lu et qualifie : route Laravel,
              * dont chaque refus porte un statut (404 hors perimetre, 422 filtre
              * hors liste) ; le script lit `rep.ok` et dit l'echec dans le tableau.
-             * La comparaison, inchangee, passe de 722 a 775 sous l'ajout.
+             * Il envoie `Accept: application/json` : une session expiree lui rend
+             * 401 (JS-6), pas la page de connexion en 200.
+             *
+             * La comparaison, inchangee : 722 -> 775 sous l'ajout de #16, puis
+             * 775 -> 778 (deux commentaires de JS-6 plus haut). Site RELU.
              */
             'scan-cve.js:90',             // route Laravel
-            'scan-cve.js:775',            // route Laravel
+            'scan-cve.js:778',            // route Laravel
         ];
 
         $reels = array_map(

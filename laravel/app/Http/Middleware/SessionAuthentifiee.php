@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\AppelDeScript;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -22,6 +23,12 @@ class SessionAuthentifiee
     public function handle(Request $requete, Closure $suite): Response
     {
         if (! $requete->session()->has('utilisateur_id')) {
+            // JS-6 : un script recoit un REFUS lisible, pas la page de
+            // connexion en 200 — que `fetch` aurait prise pour une reussite.
+            if (AppelDeScript::est($requete)) {
+                return AppelDeScript::sessionAbsente();
+            }
+
             return redirect()->route('connexion');
         }
 

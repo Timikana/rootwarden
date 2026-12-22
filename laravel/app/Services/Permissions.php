@@ -127,10 +127,34 @@ class Permissions
      */
     public function pour(int $id): array
     {
-        $ligne = DB::table('permissions')->where('user_id', $id)->first();
+        return $this->pourLes([$id])[$id];
+    }
+
+    /**
+     * Les permissions de PLUSIEURS comptes, en une requete. La page des
+     * permissions lisait compte par compte : une requete par ligne affichee,
+     * pour chacune des quatre lectures de la page.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array<string, bool>>
+     */
+    public function pourLes(array $ids): array
+    {
+        $lignes = [];
+        if ($ids !== []) {
+            foreach (DB::table('permissions')->whereIn('user_id', $ids)->get() as $l) {
+                // La premiere ligne lue gagne, comme le `first()` d'avant.
+                $lignes[(int) $l->user_id] ??= $l;
+            }
+        }
+
         $sortie = [];
-        foreach ($this->toutes() as $nom) {
-            $sortie[$nom] = $ligne !== null && (int) ($ligne->{$nom} ?? 0) === 1;
+        foreach ($ids as $id) {
+            $ligne = $lignes[(int) $id] ?? null;
+            $sortie[(int) $id] = [];
+            foreach ($this->toutes() as $nom) {
+                $sortie[(int) $id][$nom] = $ligne !== null && (int) ($ligne->{$nom} ?? 0) === 1;
+            }
         }
 
         return $sortie;
@@ -234,8 +258,26 @@ class Permissions
      */
     public function machinesDe(int $id): array
     {
-        return DB::table('user_machine_access')->where('user_id', $id)
-            ->pluck('machine_id')->map(static fn ($m) => (int) $m)->all();
+        return $this->machinesDesComptes([$id])[$id];
+    }
+
+    /**
+     * Les machines de PLUSIEURS comptes, en une requete — voir `pourLes()`.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, list<int>>
+     */
+    public function machinesDesComptes(array $ids): array
+    {
+        $sortie = array_fill_keys(array_map('intval', $ids), []);
+        if ($ids !== []) {
+            foreach (DB::table('user_machine_access')->whereIn('user_id', $ids)
+                ->select('user_id', 'machine_id')->get() as $l) {
+                $sortie[(int) $l->user_id][] = (int) $l->machine_id;
+            }
+        }
+
+        return $sortie;
     }
 
     /**
@@ -258,12 +300,25 @@ class Permissions
          * sudo complet. Sur un ecran de privilege, un repli silencieux est un
          * mensonge.
          */
-        $sortie = [];
-        foreach (
-            DB::table('user_machine_access')->where('user_id', $id)
-                ->select('machine_id', 'sudo_preset')->get() as $ligne
-        ) {
-            $sortie[(int) $ligne->machine_id] = (string) ($ligne->sudo_preset ?: 'none');
+        return $this->presetsDesComptes([$id])[$id];
+    }
+
+    /**
+     * Les prereglages de PLUSIEURS comptes, en une requete — voir `pourLes()`.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array<int, string>> compte => (machine_id => prereglage)
+     */
+    public function presetsDesComptes(array $ids): array
+    {
+        $sortie = array_fill_keys(array_map('intval', $ids), []);
+        if ($ids !== []) {
+            foreach (
+                DB::table('user_machine_access')->whereIn('user_id', $ids)
+                    ->select('user_id', 'machine_id', 'sudo_preset')->get() as $ligne
+            ) {
+                $sortie[(int) $ligne->user_id][(int) $ligne->machine_id] = (string) ($ligne->sudo_preset ?: 'none');
+            }
         }
 
         return $sortie;
