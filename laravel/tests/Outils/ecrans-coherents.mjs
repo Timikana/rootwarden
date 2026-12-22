@@ -2930,6 +2930,39 @@ scenario('L6-15', 'theme : depuis le sombre, la bascule revient au clair (et rep
     verifie('depuis le clair, un clic passe au sombre', racine.getAttribute('data-theme') === 'dark', racine.getAttribute('data-theme'));
 });
 
+/* ── P02, P03, P09 : les trois delegations du socle, mesurees par leur EFFET ──
+ * `CspScriptsTest` ne verifie que la presence de la chaine `[data-…]` ; ici
+ * l'impression part, le formulaire s'envoie, l'envoi natif est empeche — et
+ * chacun a son temoin sans l'attribut.
+ */
+scenario('P02', 'socle : un clic dans [data-imprime] imprime, ailleurs non', async () => {
+    const p = page('<button data-imprime><span data-rw="dedans">imprimer</span></button><button data-rw="autre">x</button>', []);
+    p.rw('autre').click();
+    verifie('temoin : un autre bouton n\'imprime pas', p.impressions === 0, p.impressions);
+    p.rw('dedans').click();
+    verifie('le clic imprime', p.impressions === 1, p.impressions);
+});
+
+scenario('P03', 'socle : un selecteur [data-soumet-au-changement] envoie son formulaire, un autre non', async () => {
+    const p = page(`<form><select data-rw="soumet" data-soumet-au-changement><option value="a">a</option><option value="b">b</option></select>
+        <select data-rw="simple"><option value="a">a</option><option value="b">b</option></select></form>`, []);
+    let envois = 0;
+    const formulaire = { submit() { envois += 1; } };
+    p.rw('soumet').form = formulaire;
+    p.rw('simple').form = formulaire;
+    p.choisit(p.rw('simple'), 'b');
+    verifie('temoin : un selecteur ordinaire n\'envoie rien', envois === 0, envois);
+    p.choisit(p.rw('soumet'), 'b');
+    verifie('le changement envoie le formulaire', envois === 1, envois);
+});
+
+scenario('P09', 'socle : un formulaire [data-sans-envoi] n\'est pas envoye au serveur, un autre si', async () => {
+    const p = page('<form data-rw="sans" data-sans-envoi></form><form data-rw="normal"></form>', []);
+    const envoi = (f) => f.dispatchEvent(p.evenement('submit'));
+    verifie('temoin : un formulaire ordinaire part', envoi(p.rw('normal')) === true);
+    verifie('l\'envoi natif est empeche', envoi(p.rw('sans')) === false);
+});
+
 scenario('L6-18', 'jeton CSRF : pose sur une ecriture locale, jamais envoye a une autre origine', async () => {
     const p = page('<p>x</p>', []);
     const f = p.fenetre.fetch;

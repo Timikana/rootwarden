@@ -479,6 +479,8 @@ export function creePage(html, options) {
         rechargements: 0,
         /** Le prochain `confirm()` rend cette valeur (vrai par defaut). */
         reponseConfirm: true,
+        /** Le nombre d'appels a `window.print()`. */
+        impressions: 0,
     };
 
     function fetchPilote(url, init) {
@@ -508,6 +510,9 @@ export function creePage(html, options) {
         fetch: fetchPilote,
         confirm: (q) => { page.confirmations.push(q); return page.reponseConfirm; },
         alert: () => {},
+        // Compte les impressions demandees : la delegation `[data-imprime]`
+        // du socle est mesuree par cet effet, pas par la presence d'une chaine.
+        print: () => { page.impressions += 1; },
         prompt: () => null,
         location: { href: 'https://portail.test/', origin: 'https://portail.test', pathname: '/', search: '', hash: '',
             reload() { page.rechargements += 1; }, assign() {}, replace() {} },
