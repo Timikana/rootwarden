@@ -85,16 +85,25 @@ def test_fenetre_zero_desactive(rc, monkeypatch):
     assert bilan['desactivee'] is True and base.supprimes_par_lot == []
 
 
-def test_la_purge_ne_depend_plus_de_log_retention_days():
+def test_la_purge_ne_depend_plus_de_log_retention_days(monkeypatch):
     # Le defaut de production : la purge etait DANS `_purge_old_logs`, qui
     # rend la main quand LOG_RETENTION_DAYS vaut 0.
+    # Mesure par COMPORTEMENT (audit n°2) : le bloc horaire reel est joue, et
+    # l'ordre des gestes est observe — la lecture du source cassait au premier
+    # decoupage de la boucle en fonctions.
     saved = sys.modules.pop('scheduler', None)
     try:
         reel = importlib.import_module('scheduler')
         assert 'cve_scans' not in inspect.getsource(reel._purge_old_logs)
-        boucle = inspect.getsource(reel._scheduler_loop_with_purge)
-        assert '_purge_cve_bornee()' in boucle
+        monkeypatch.setenv('LOG_RETENTION_DAYS', '0')
+        ordre = []
+        for nom in ('_expire_stale_tasks', '_check_password_expiry_in_app',
+                    '_purge_expired_temp_permissions', '_drift_scan_all'):
+            monkeypatch.setattr(reel, nom, lambda *a, **k: None)
+        monkeypatch.setattr(reel, '_sauvegarde_si_due', lambda: ordre.append('sauvegarde'))
+        monkeypatch.setattr(reel, '_purge_cve_bornee', lambda: ordre.append('retention'))
+        reel._taches_horaires()
         # APRES la sauvegarde : ce qui est supprime a d'abord ete sauvegarde.
-        assert boucle.index('run_backup()') < boucle.index('_purge_cve_bornee()')
+        assert ordre == ['sauvegarde', 'retention']
     finally:
         sys.modules['scheduler'] = saved if saved is not None else reel
