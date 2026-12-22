@@ -29,11 +29,15 @@ from config import Config
 # ─────────────────────────────────────────────────────────────────────────────
 # Migrations de base de donnees - executees au demarrage
 # ─────────────────────────────────────────────────────────────────────────────
+# Audit n°2, L3-13 : le resultat n'est plus ignore (CRITICAL si echec) et
+# MIGRATIONS_STRICT=true fait echouer le demarrage, voir db_migrate.
 try:
-    from db_migrate import run_migrations
-    run_migrations(strict=False)
+    from db_migrate import run_migrations_au_demarrage
+    run_migrations_au_demarrage()
 except Exception as _migrate_err:
-    logging.getLogger(__name__).warning(
+    if os.getenv('MIGRATIONS_STRICT', 'false').strip().lower() in ('1', 'true', 'yes'):
+        raise
+    logging.getLogger(__name__).critical(
         "Impossible d'executer les migrations au demarrage : %s", _migrate_err
     )
 
@@ -145,6 +149,7 @@ def handle_preflight(path=''):
     """Repond aux requetes CORS preflight (OPTIONS)."""
     origin = request.headers.get('Origin', '')
     resp = Response('OK', status=200, content_type='text/plain')
+    resp.vary.add('Origin')   # audit n°2, L3-25 (b), voir add_cors_headers
     if origin in allowed_origins:
         resp.headers['Access-Control-Allow-Origin'] = origin
         resp.headers['Access-Control-Allow-Headers'] = 'X-API-KEY, Content-Type'
@@ -155,8 +160,14 @@ def handle_preflight(path=''):
 
 @app.after_request
 def add_cors_headers(response):
-    """Ajoute les headers CORS sur toutes les reponses."""
+    """Ajoute les headers CORS sur toutes les reponses.
+
+    Audit n°2, L3-25 (b) : la reponse DEPEND de l'en-tete Origin (l'en-tete
+    Allow-Origin n'est pose que pour une origine admise). Sans `Vary: Origin`,
+    un cache intermediaire pouvait servir a une origine la reponse calculee pour
+    une autre."""
     origin = request.headers.get('Origin', '')
+    response.vary.add('Origin')
     if origin in allowed_origins:
         response.headers['Access-Control-Allow-Origin'] = origin
         response.headers['Access-Control-Allow-Headers'] = 'X-API-KEY, Content-Type'
@@ -215,8 +226,13 @@ if _graylog_host:
             "GELF handler init echoue : %s", _gelf_err
         )
 
+# Audit n°2, L8-12 : CR/LF neutralises dans TOUT message, quel que soit le
+# journal emetteur (le filtre est aussi pose sur le journal `rootwarden`).
+from routes.helpers import FiltreRetoursLigne
+
 for _h in _handlers:
     attach_scrub(_h)
+    _h.addFilter(FiltreRetoursLigne())
 
 logging.basicConfig(level=_log_level, format=_log_format, handlers=_handlers)
 install_scrub_on_root()  # auto-scrub sur les futurs handlers (modules tiers)
