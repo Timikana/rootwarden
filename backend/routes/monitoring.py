@@ -196,7 +196,9 @@ def check_linux_version():
 @require_machine_access
 @threaded_route
 def last_reboot():
-    data = request.json
+    # Audit n°2, L2-23 : `request.json` vaut None sans corps JSON, et `.get`
+    # levait hors de tout `try` (500 HTML).
+    data = request.get_json(silent=True) or {}
     machine_id = data.get('machine_id')
     if not machine_id:
         return jsonify({'success': False, 'message': 'machine_id manquant'}), 400
@@ -220,7 +222,10 @@ def last_reboot():
             return jsonify({'success': False, 'message': 'Aucune donnee de redemarrage trouvee'}), 500
         last_reboot_time = valid_lines[0]
         if not re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", last_reboot_time):
-            return jsonify({'success': False, 'message': 'Format datetime invalide: ' + last_reboot_time}), 500
+            # Audit n°2 : la sortie distante reste au journal, pas a l'ecran.
+            logger.warning("[last_reboot] format inattendu machine_id=%s : %r",
+                           machine_id, last_reboot_time[:80])
+            return jsonify({'success': False, 'message': 'Format datetime invalide'}), 500
         with get_db_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("UPDATE machines SET last_reboot = %s WHERE id = %s", (last_reboot_time, machine_id))
@@ -248,14 +253,19 @@ def reboot_server():
                                   Si 0 ou absent : `systemctl reboot` immediat.
 
     Returns :
-        {success, message} - la connexion SSH est coupee par le serveur des
-        l'execution donc on ne peut pas attendre un retour shell. On considere
-        success si la commande a ete envoyee sans erreur paramiko.
+        {success, message}. Differe : reussite si et seulement si le code
+        retour vaut 0. Immediat : la coupure de connexion est l'issue attendue
+        et vaut reussite, mais un code retour POSITIF (sudo refuse, commande
+        absente) est un echec (502), journalise comme tel (audit n°2, L2-05).
     """
     from ssh_utils import execute_as_root
-    data = request.json or {}
+    data = request.get_json(silent=True) or {}
     machine_id = data.get('machine_id')
-    delay_minutes = max(0, min(int(data.get('delay_minutes') or 0), 1440))  # cap 24h
+    # Audit n°2, L2-23 : le cast etait hors de tout `try` -> 500 HTML.
+    try:
+        delay_minutes = max(0, min(int(data.get('delay_minutes') or 0), 1440))  # cap 24h
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'delay_minutes doit etre un nombre'}), 400
 
     if not machine_id:
         return jsonify({'success': False, 'message': 'machine_id manquant'}), 400
@@ -329,24 +339,52 @@ def reboot_server():
             cmd = f"/sbin/shutdown -r +{delay_minutes} 'Reboot programme par RootWarden dans {delay_minutes} min'"
             msg_action = f"Redemarrage programme dans {delay_minutes} min"
 
+        # ══ LE CODE RETOUR DECIDE — audit n°2, L2-05 ════════════════════════
+        #
+        # Le code d'`execute_as_root` etait JETE et toute exception rangee sous
+        # « connexion coupee (attendu) ». Sur un `shutdown -r +N` differe, aucune
+        # coupure n'est attendue : un sudo refuse ou une commande absente etait
+        # annonce `success: True`, ecrit tel au journal des commandes et au
+        # journal d'audit.
+        #
+        # Differe : seul le code 0 est une reussite, une exception est un echec.
+        # Immediat : la coupure EST l'issue attendue — exception, ou canal ferme
+        # sans statut (code negatif) — et 0 reste une reussite ; un code
+        # POSITIF (sudo refuse, commande introuvable) est un echec constate.
+        rc, cause = None, None
         with ssh_session(row['ip'], row['port'], row['user'], ssh_password, logger=logger,
                          service_account=row.get('service_account_deployed', False)) as client:
             try:
-                # Le reboot tue la session SSH ; on ignore les exceptions de fin
-                # de connexion. Si on a pu envoyer la commande sans paramiko
-                # error, c'est OK.
-                execute_as_root(client, cmd, root_password, logger=logger, timeout=15)
+                _out, _err, rc = execute_as_root(client, cmd, root_password, logger=logger,
+                                                 timeout=15)
             except Exception as exec_err:
-                # Connection drop / timeout = normal sur reboot immediat
-                logger.info("reboot_server : connexion coupee (attendu) : %s", str(exec_err)[:120])
+                cause = exec_err
+                logger.info("reboot_server : connexion coupee pendant la commande : %s",
+                            str(exec_err)[:120])
+
+        if delay_minutes > 0:
+            reussi = cause is None and rc == 0
+        else:
+            reussi = cause is not None or (isinstance(rc, int) and rc <= 0)
 
         # Journal des commandes (trail bastion)
         try:
             from command_logger import log_command
-            log_command(machine_id, user_id, cmd, context='reboot', success=True,
-                        detail=msg_action)
-        except Exception:
-            pass
+            log_command(machine_id, user_id, cmd, context='reboot', success=reussi,
+                        detail=msg_action if reussi else f"echec (code {rc})")
+        except Exception as e:
+            logger.warning("reboot_server : journal des commandes non ecrit : %s", e)
+
+        if not reussi:
+            from audit_chain import journalise
+            journalise(user_id, f"[reboot] ECHEC serveur '{row['name']}' (id={machine_id}) - "
+                                f"code {rc if cause is None else type(cause).__name__}")
+            return jsonify({
+                'success': False,
+                'message': (f"Redemarrage NON effectue sur {row['name']} : la commande a "
+                            f"echoue (code {rc if cause is None else 'connexion perdue'})."),
+                'delay_minutes': delay_minutes,
+            }), 502
 
         # Audit log entry, CHAINE (`prev_hash`/`self_hash`) depuis le 2026-09-05 :
         # l'insertion nue precedente placait la ligne HORS de la chaine de hachage,
