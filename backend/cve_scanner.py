@@ -383,7 +383,12 @@ class OpenCVEClient:
                     params = {'vendor': vendor, 'product': package, 'page': page, 'limit': limit}
 
                 data = self._get('/api/cve', params)
-                batch = data.get('results', [])
+                # Audit n°2, L3-19 (API10) : la forme de la reponse est verifiee.
+                # Un corps inattendu (page d'erreur d'un mandataire, autre API)
+                # rendait « 0 CVE » ou levait plus loin sans le dire.
+                if not isinstance(data, dict) or not isinstance(data.get('results', []), list):
+                    raise ValueError("reponse OpenCVE de forme inattendue")
+                batch = [c for c in data.get('results', []) if isinstance(c, dict)]
                 if not batch:
                     break
 
@@ -406,6 +411,14 @@ class OpenCVEClient:
                         # v2 on-prem: vendor/product 404 → retry with search
                         use_search = True
                         continue
+                    # Audit n°2, L3-19 : en mode recherche, un 404 en PAGE 1 n'est
+                    # pas « aucun resultat » (la recherche rend alors 200 et une
+                    # liste vide) : l'API elle-meme est absente. Il rendait
+                    # « 0 CVE » et le scan passait pour complet. Au-dela de la
+                    # page 1, c'est la fin de la pagination (« Invalid page »).
+                    if page == 1:
+                        raise SourceCveIndisponible(
+                            f"OpenCVE {package} : recherche indisponible (HTTP 404)") from e
                     break
                 # Audit 2026-11-24, BUG-PY-3 : on faisait `break` puis
                 # `return results` — une panne d'OpenCVE rendait « 0 CVE » pour
@@ -536,9 +549,12 @@ def _version_matches_cpe_range(installed: str, cpe_match: dict) -> bool:
         if inst >= _VersionTuple(cpe_match['versionEndExcluding']):
             return False
 
-    # Si CPE generique sans range et sans version exacte -> tout est vulnerable
-    # (ex: cpe:2.3:o:linux:linux_kernel:*:* couvre toutes les versions)
-    return has_range or True
+    # Arrive ici : soit TOUTES les bornes presentes sont respectees (has_range),
+    # soit le CPE est generique, sans borne ni version exacte, et couvre toutes
+    # les versions (ex: cpe:2.3:o:linux:linux_kernel:*:*). Dans les deux cas la
+    # version est vulnerable. L'ecriture `has_range or True` le disait de facon
+    # trompeuse (audit n°2, L3-19) : elle valait toujours True.
+    return True
 
 
 class NVDClient:
@@ -605,6 +621,8 @@ class NVDClient:
                 return []
             resp.raise_for_status()
             data = resp.json()
+            if not isinstance(data, dict) or not isinstance(data.get('vulnerabilities') or [], list):
+                raise ValueError("reponse NVD de forme inattendue")   # L3-19 (API10)
             vulns = data.get('vulnerabilities') or []
             if not vulns:
                 self._cache[cve_id] = (now, [])
@@ -700,6 +718,8 @@ def scan_component_via_nvd(component_name: str, version: str,
                 break
             resp.raise_for_status()
             data = resp.json()
+            if not isinstance(data, dict) or not isinstance(data.get('vulnerabilities', []), list):
+                raise ValueError("reponse NVD de forme inattendue")   # L3-19 (API10)
         except Exception as e:
             # BUG-PY-3 : `break` rendait les pages deja lues (ou rien) comme un
             # resultat complet. Le composant n'est pas verifie : on le dit.
@@ -866,6 +886,32 @@ def detect_os_vendor(ssh_client) -> str:
         return 'debian'
 
 
+def _version_noyau(ssh_client, uname_r: str) -> str:
+    """Version AMONT du noyau (x.y.z), pour la comparer aux plages NVD.
+
+    Audit n°2, L3-19 : on gardait majeure.mineure (`6.1.0-18-amd64` -> `6.1`).
+    Comparee a une plage NVD, `6.1` est AVANT toute version `6.1.z` : faux
+    negatif pour une plage qui commence a `6.1.5`, faux positif pour toute plage
+    qui finit en `6.1.z`. Et `uname -r` d'une distribution porte l'ABI, pas la
+    version amont (Debian : `6.1.0-18` pour un noyau 6.1.76). Ordre :
+      1. Debian : `uname -v` contient `Debian 6.1.76-1` ;
+      2. Ubuntu : `/proc/version_signature` finit par la version amont ;
+      3. a defaut, x.y.z de `uname -r`.
+    """
+    for commande, motif in (
+            ("uname -v 2>/dev/null", r'Debian (\d+\.\d+\.\d+)'),
+            ("cat /proc/version_signature 2>/dev/null", r'(\d+\.\d+\.\d+)\s*$')):
+        try:
+            _, stdout, _ = ssh_client.exec_command(commande, timeout=10)
+            m = re.search(motif, stdout.read().decode(errors='replace').strip())
+            if m:
+                return m.group(1)
+        except Exception as e:
+            _log.debug("Version amont du noyau (%s) : %s", commande, e)
+    m = re.match(r'(\d+\.\d+(?:\.\d+)?)', uname_r)
+    return m.group(1) if m else uname_r
+
+
 def get_system_components(ssh_client) -> list[dict]:
     """
     Collecte les composants systeme (kernel, distro, services) pour le scan CVE.
@@ -880,9 +926,7 @@ def get_system_components(ssh_client) -> list[dict]:
         _, stdout, _ = ssh_client.exec_command("uname -r 2>/dev/null", timeout=10)
         kernel_full = stdout.read().decode().strip()
         if kernel_full:
-            # Extraire la version majeure.mineure (6.1.0-18-amd64 → 6.1)
-            parts = kernel_full.split('.')
-            kernel_short = '.'.join(parts[:2]) if len(parts) >= 2 else kernel_full
+            kernel_short = _version_noyau(ssh_client, kernel_full)
             components.append({
                 'name': 'linux_kernel',
                 'version': kernel_full,

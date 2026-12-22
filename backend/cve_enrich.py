@@ -24,8 +24,11 @@ Strategie reseau / securite :
       le scan CVE n'echoue jamais a cause de l'enrichissement.
 """
 
+import json
 import time
 import logging
+import threading
+from collections import OrderedDict
 
 import requests
 from config import Config
@@ -38,6 +41,62 @@ _log = logging.getLogger(__name__)
 
 class EnrichissementIndisponible(Exception):
     """Une source d'enrichissement n'a rien pu fournir (jamais chargee, refusee)."""
+
+
+# ══ AUDIT n°2, L3-20 : CACHE EPSS ET CATALOGUE KEV BORNES ════════════════════
+#
+# Le cache EPSS etait un `dict` sans borne (une entree par CVE jamais vue, le
+# TTL ne purge rien), comme l'etaient ceux d'OpenCVE et de NVD avant BUG-PY-21.
+# Meme remede : au-dela du maximum, la moins recemment utilisee sort. (Pas
+# d'import de `cve_scanner._CacheBorne` : ce module doit rester chargeable seul.)
+_CACHE_EPSS_MAX = 50_000
+# Le catalogue KEV fait environ 1,5 Mo ; au-dela de 50 Mo la reponse n'est pas
+# un catalogue, et la lire entiere en memoire est le risque.
+_KEV_MAX_OCTETS = 50 * 1024 * 1024
+
+
+class _CacheLru:
+    """Dictionnaire de taille maximale (LRU), sur pour plusieurs threads."""
+
+    def __init__(self, maximum):
+        self.maximum = max(1, int(maximum))
+        self._d = OrderedDict()
+        self._verrou = threading.Lock()
+
+    def get(self, cle, defaut=None):
+        with self._verrou:
+            if cle not in self._d:
+                return defaut
+            self._d.move_to_end(cle)
+            return self._d[cle]
+
+    def __setitem__(self, cle, valeur):
+        with self._verrou:
+            self._d[cle] = valeur
+            self._d.move_to_end(cle)
+            while len(self._d) > self.maximum:
+                self._d.popitem(last=False)
+
+    def __len__(self):
+        return len(self._d)
+
+
+def _json_borne(resp, maximum):
+    """Le JSON d'une reponse lue en flux, refusee au-dela de `maximum` octets."""
+    annonce = (getattr(resp, 'headers', None) or {}).get('Content-Length')
+    if annonce and str(annonce).isdigit() and int(annonce) > maximum:
+        raise ValueError(f"reponse de {annonce} octets refusee (maximum {maximum})")
+    lire = getattr(resp, 'iter_content', None)
+    if lire is None:            # doublure de test sans flux
+        return resp.json()
+    morceaux, total = [], 0
+    for morceau in lire(65536):
+        total += len(morceau)
+        if total > maximum:
+            resp.close()
+            raise ValueError(f"reponse de plus de {maximum} octets refusee")
+        morceaux.append(morceau)
+    return json.loads(b''.join(morceaux))
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -64,8 +123,8 @@ class EPSSClient:
     def __init__(self):
         self.url = Config.EPSS_API_URL.rstrip('/')
         self.cache_ttl = Config.CVE_ENRICH_CACHE_TTL
-        # cve_id -> (ts, {'epss': float, 'percentile': float} | None)
-        self._cache: dict[str, tuple[float, dict | None]] = {}
+        # cve_id -> (ts, {'epss': float, 'percentile': float} | None), borne (L3-20)
+        self._cache = _CacheLru(_CACHE_EPSS_MAX)
 
     def get_scores(self, cve_ids: list[str]) -> dict[str, dict]:
         """
@@ -165,11 +224,15 @@ class KEVCatalog:
             _log.warning("KEV URL refusee (SSRF guard) : %s", self.url)
             return 'URL refusee par le garde SSRF'
         try:
-            resp = _safe_get(self.url, timeout=30)
+            resp = _safe_get(self.url, timeout=30, stream=True)
             resp.raise_for_status()
-            data = resp.json()
+            data = _json_borne(resp, _KEV_MAX_OCTETS)   # L3-20 : taille bornee
+            if not isinstance(data, dict) or not isinstance(data.get('vulnerabilities') or [], list):
+                raise ValueError("catalogue KEV de forme inattendue")
             new_map: dict[str, str] = {}
             for v in data.get('vulnerabilities', []) or []:
+                if not isinstance(v, dict):
+                    continue
                 cid = v.get('cveID')
                 if cid:
                     new_map[cid] = v.get('dateAdded') or ''
