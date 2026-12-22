@@ -26,7 +26,10 @@ class ServicesController extends Controller
 
     public function __invoke(): View
     {
-        $machines = $this->services->machines();
+        $machines = $this->services->machines(
+            (int) request()->session()->get('utilisateur_id', 0),
+            (int) request()->session()->get('role_id', 0),
+        );
 
         $lignes = [];
         foreach ($machines as $m) {

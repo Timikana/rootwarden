@@ -33,7 +33,10 @@ class ClePlateformeController extends Controller
 
     public function __invoke(Request $requete): View
     {
-        $machines = $this->cles->machines();
+        $machines = $this->cles->machines(
+            (int) $requete->session()->get('utilisateur_id', 0),
+            (int) $requete->session()->get('role_id', 0),
+        );
         $compteurs = $this->cles->compteurs($machines);
 
         $lignes = [];

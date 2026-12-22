@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\ScansCve;
 use App\Support\Csv;
+use App\Support\PerimetreMachines;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -62,12 +63,14 @@ class ExportCveController extends Controller
             return $this->introuvable();
         }
 
-        // Cloisonnement : au-dela du role 1, le legacy ne borne rien.
-        if ((int) $requete->session()->get('role_id', 0) < 2) {
-            $idCompte = (int) $requete->session()->get('utilisateur_id', 0);
-            if (! $this->scans->accesMachine($idCompte, (int) $scan->machine_id)) {
-                return $this->introuvable();
-            }
+        // Cloisonnement : au-dela du role 1, le legacy ne borne rien. La regle
+        // vit dans `PerimetreMachines`, la source unique du perimetre.
+        if (! PerimetreMachines::accede(
+            (int) $requete->session()->get('role_id', 0),
+            (int) $requete->session()->get('utilisateur_id', 0),
+            (int) $scan->machine_id,
+        )) {
+            return $this->introuvable();
         }
 
         return $this->fichier($scan, $this->scans->resultats((int) $scan->id));

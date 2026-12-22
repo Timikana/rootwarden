@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\ScansCve;
 use App\Services\SuiviCve;
+use App\Support\PerimetreMachines;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -32,7 +32,6 @@ class SuiviCveController extends Controller
 {
     public function __construct(
         private readonly SuiviCve $suivi,
-        private readonly ScansCve $scans,
     ) {
     }
 
@@ -99,11 +98,10 @@ class SuiviCveController extends Controller
      */
     private function autorise(Request $requete, int $machineId): bool
     {
-        if ((int) $requete->session()->get('role_id', 0) >= 2) {
-            return true;
-        }
-
-        return $this->scans->accesMachine(
-            (int) $requete->session()->get('utilisateur_id', 0), $machineId);
+        return PerimetreMachines::accede(
+            (int) $requete->session()->get('role_id', 0),
+            (int) $requete->session()->get('utilisateur_id', 0),
+            $machineId,
+        );
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\MachineSensible;
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -54,14 +55,22 @@ class ServicesSystemd
      * DISTINGUER la production — ce module pilote des services systemd, et
      * `srv-prod` en fait tourner. Meme raison qu'en `bashrc/` B1.
      */
-    public function machines(): array
+    public function machines(int $idCompte, int $roleId): array
     {
-        return DB::select(
-            'SELECT id, name, ip, port, environment, criticality '
-            . 'FROM machines '
-            . "WHERE lifecycle_status IS NULL OR lifecycle_status != 'archived' "
-            . 'ORDER BY name'
-        );
+        /*
+         * BORNEES AU PERIMETRE DU COMPTE (audit n°2, L5-01). La page s'ouvre au
+         * role 1 porteur de `can_manage_services`, et le backend borne deja ses
+         * gestes par `@require_machine_access` : la page proposait pourtant
+         * tout le parc, machines non attribuees comprises.
+         */
+        $requete = DB::table('machines')
+            ->select('id', 'name', 'ip', 'port', 'environment', 'criticality')
+            ->where(static function ($q) {
+                $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived');
+            });
+        PerimetreMachines::borne($requete, 'id', $roleId, $idCompte);
+
+        return $requete->orderBy('name')->get()->all();
     }
 
     /**

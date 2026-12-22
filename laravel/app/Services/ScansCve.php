@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -112,22 +113,6 @@ class ScansCve
     }
 
     /**
-     * Le compte a-t-il acces a cette machine ?
-     *
-     * A n'appeler que pour un role < 2 : au-dela, le legacy ne cloisonne pas.
-     * L'appelant passe le `machine_id` DU SCAN RESOLU, jamais celui recu dans
-     * l'URL — un garde qui controle le parametre recu ne garde rien des que le
-     * chemin d'acces change.
-     */
-    public function accesMachine(int $idCompte, int $machineId): bool
-    {
-        return DB::table('user_machine_access')
-            ->where('user_id', $idCompte)
-            ->where('machine_id', $machineId)
-            ->exists();
-    }
-
-    /**
      * Les machines visibles par ce compte, dans l'ordre d'affichage.
      *
      * ECART VOULU AVEC LE LEGACY (E-46). `legacy/security/index.php` filtre les
@@ -148,10 +133,7 @@ class ScansCve
                   ->orWhere('lifecycle_status', '!=', 'archived');
             });
 
-        if ($role < 2) {
-            $requete->join('user_machine_access as uma', 'uma.machine_id', '=', 'machines.id')
-                    ->where('uma.user_id', $idCompte);
-        }
+        PerimetreMachines::borne($requete, 'id', $role, $idCompte);
 
         return $requete->orderBy('name')->get()->all();
     }

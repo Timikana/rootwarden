@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\MachineSensible;
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -80,24 +81,15 @@ class Fail2ban
      */
     public function machines(int $idCompte, int $roleId): array
     {
-        if ($roleId >= 2) {
-            return DB::select(
-                'SELECT id, name, ip, port, environment, criticality '
-                . 'FROM machines '
-                . "WHERE lifecycle_status IS NULL OR lifecycle_status != 'archived' "
-                . 'ORDER BY name'
-            );
-        }
+        // Source unique du perimetre (L5-19) : `PerimetreMachines`.
+        $requete = DB::table('machines')
+            ->select('id', 'name', 'ip', 'port', 'environment', 'criticality')
+            ->where(static function ($q) {
+                $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived');
+            });
+        PerimetreMachines::borne($requete, 'id', $roleId, $idCompte);
 
-        return DB::select(
-            'SELECT m.id, m.name, m.ip, m.port, m.environment, m.criticality '
-            . 'FROM machines m '
-            . 'INNER JOIN user_machine_access uma ON uma.machine_id = m.id '
-            . 'WHERE uma.user_id = ? '
-            . "AND (m.lifecycle_status IS NULL OR m.lifecycle_status != 'archived') "
-            . 'ORDER BY m.name',
-            [$idCompte]
-        );
+        return $requete->orderBy('name')->get()->all();
     }
 
     /**
@@ -162,10 +154,31 @@ class Fail2ban
      * resolu. Et le repli `'admin'` n'est pas un identifiant — rien ne le
      * distingue d'un compte reellement nomme `admin`, et l'ecran le dit.
      */
-    public function nomsUtilisateurs(): array
+    public function nomsUtilisateurs(int $idCompte, int $roleId): array
     {
+        $requete = DB::table('users')->select('id', 'name');
+
+        /*
+         * ══ L5-01 : UN ROLE 1 RECEVAIT LE NOM DE TOUS LES COMPTES ════════════
+         *
+         * La table voyageait ENTIERE dans le JSON de la page, quel que soit le
+         * role. Un role 1 n'a besoin que des auteurs des lignes d'historique
+         * qu'il peut lire, donc de celles de SES machines — plus son propre nom.
+         * `performed_by` est une chaine (identifiant ou `'admin'`) : la
+         * comparaison se fait en texte, comme la resolution cote navigateur.
+         */
+        if (! PerimetreMachines::voitToutLeParc($roleId)) {
+            $auteurs = DB::table('fail2ban_history')->select('performed_by')->distinct();
+            PerimetreMachines::borne($auteurs, 'server_id', $roleId, $idCompte);
+            $ids = $auteurs->pluck('performed_by')
+                ->filter(static fn ($v) => is_numeric($v))
+                ->map(static fn ($v) => (int) $v)->all();
+            $ids[] = $idCompte;
+            $requete->whereIn('id', array_values(array_unique($ids)));
+        }
+
         $noms = [];
-        foreach (DB::select('SELECT id, name FROM users') as $u) {
+        foreach ($requete->get() as $u) {
             $noms[(string) $u->id] = (string) $u->name;
         }
 
@@ -286,15 +299,35 @@ class Fail2ban
      * ecarte les archivees. Les deux comptes seraient egaux aujourd'hui ; les
      * confondre serait annoncer un total qui n'est pas celui du geste.
      */
-    public function portee(): array
+    public function portee(int $idCompte, int $roleId): array
     {
         $total = DB::select('SELECT COUNT(*) AS n FROM machines');
-
-        return [
+        $portee = [
             'installer' => $this->porteeInstallation(),
             'bannir'    => $this->porteeBan(),
             'parc'      => (int) ($total[0]->n ?? 0),
         ];
+
+        /*
+         * ══ L5-01 : LA PORTEE NOMMAIT TOUT LE PARC A UN ROLE 1 ═══════════════
+         *
+         * Les deux gestes de parc exigent le role 2 (`@require_role(2)` cote
+         * backend) : un role 1 ne peut pas les lancer, mais la portee lui
+         * listait quand meme chaque machine du parc avec son environnement.
+         * Il ne recoit plus que la part de la portee qui touche SES machines,
+         * et `parc` devient la taille de son perimetre : c'est le seul total
+         * qu'il a le droit de connaitre.
+         */
+        if (! PerimetreMachines::voitToutLeParc($roleId)) {
+            $ids = PerimetreMachines::identifiants($roleId, $idCompte) ?? [];
+            $permis = array_flip($ids);
+            $dans = static fn (array $l) => array_values(array_filter($l, static fn ($c) => isset($permis[$c['id']])));
+            $portee['installer'] = $dans($portee['installer']);
+            $portee['bannir'] = $dans($portee['bannir']);
+            $portee['parc'] = (int) DB::table('machines')->whereIn('id', $ids)->count();
+        }
+
+        return $portee;
     }
 
     /**
