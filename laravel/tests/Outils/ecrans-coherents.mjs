@@ -1335,6 +1335,45 @@ function pageSftp(extra) {
         <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
 }
 
+/* ── L6-20 : journal d'audit — « taper le nombre exact » ne se contourne pas ── */
+
+function pageJournalAudit() {
+    return page(`
+        ${ilot('audit-libelles', libellesDe('journal-audit.js'))}
+        <p data-rw="audit-resultat"></p>
+        <button data-rw="audit-verifier">verifier</button><button data-rw="audit-sceller">sceller</button>
+        <div data-rw="audit-panneau-sceller" hidden><p data-rw="audit-panneau-texte"></p>
+            <p data-rw="audit-panneau-consigne"></p><input data-rw="audit-panneau-saisie">
+            <button data-rw="audit-confirmer" disabled>confirmer</button><button data-rw="audit-annuler">annuler</button></div>`,
+        'journal-audit.js');
+}
+
+scenario('L6-20', 'journal d\'audit : une seconde simulation n\'herite pas de la saisie de la premiere', async () => {
+    const p = pageJournalAudit();
+    p.rw('audit-sceller').click();
+    p.dernier('/journal-audit/sceller?simulation=1').repond(reponse(200, { success: true, orphelines: 5 }));
+    await laisse();
+    p.saisit(p.rw('audit-panneau-saisie'), '5');
+    verifie('temoin : le nombre exact active « confirmer »', ! p.rw('audit-confirmer').disabled);
+    p.rw('audit-sceller').click();
+    const simulations = p.appels.filter((a) => a.url.includes('simulation=1'));
+    simulations[simulations.length - 1].repond(reponse(200, { success: true, orphelines: 7 }));
+    await laisse();
+    verifie('la saisie est videe', p.rw('audit-panneau-saisie').value === '', p.rw('audit-panneau-saisie').value);
+    verifie('« confirmer » est redesactive', p.rw('audit-confirmer').disabled);
+    p.rw('audit-confirmer').disabled = false;
+    p.rw('audit-confirmer').click();
+    await laisse();
+    const scelle = p.appels.filter((a) => a.url === '/journal-audit/sceller');
+    verifie('rien ne part sans le nouveau nombre tape', scelle.length === 0,
+        scelle.map((a) => JSON.stringify(a.corps)).join(' '));
+    p.saisit(p.rw('audit-panneau-saisie'), '7');
+    p.rw('audit-confirmer').click();
+    await laisse();
+    const envoi = p.dernier('/journal-audit/sceller');
+    verifie('temoin : le nombre tape part', !! envoi && envoi.corps.confirmation === 7, envoi && JSON.stringify(envoi.corps));
+});
+
 /* ── L6-20 : le retour arriere nomme la machine, le compte et le deploiement vise ── */
 
 const HISTO_ROLLBACK = (ancre) => `<table><tbody><tr><td>2026-01-02 03:04:05</td><td>x</td>

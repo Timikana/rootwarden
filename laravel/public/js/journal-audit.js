@@ -129,6 +129,10 @@
      * legacy possede et qu'aucun de ses elements n'emet.
      */
     async function ouvreScellement() {
+        // Audit n°2 (L6-20) : une NOUVELLE simulation repart d'un panneau vide.
+        // La saisie de l'ancien nombre restait, « confirmer » restait actif, et
+        // le nouveau nombre partait sans avoir ete tape.
+        fermePanneau();
         btnSceller.disabled = true;
         dis(L.sceller_en_cours, '');
         const r = await appelle('/journal-audit/sceller?simulation=1', { method: 'POST' });
@@ -162,6 +166,9 @@
 
     async function confirmeScellement() {
         const bouton = panneau.querySelector('[data-rw="audit-confirmer"]');
+        // La saisie est REVERIFIEE au clic : le bouton n'en est que le reflet.
+        const tape = panneau.querySelector('[data-rw="audit-panneau-saisie"]').value.trim();
+        if (tape !== String(aSceller)) { bouton.disabled = true; return; }
         bouton.disabled = true;
         dis(L.sceller_en_cours, '');
         const r = await appelle('/journal-audit/sceller', {
