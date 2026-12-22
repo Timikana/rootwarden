@@ -107,6 +107,9 @@ class PortailController extends Controller
         }
 
         $toutes = $requete->input('portee', 'toutes') !== 'machines';
+        if (($refus = $this->reauthentifiePourCle($requete, $idCompte)) !== null) {
+            return $refus->withInput($requete->only('libelle', 'cle_ssh', 'portee', 'machines'));
+        }
         $err = $this->cles->ajoute($idCompte, Saisie::texte($requete->input('libelle', '')),
             Saisie::texte($requete->input('cle_ssh', '')), $toutes, (array) $requete->input('machines', []));
         if ($err !== null) {
@@ -147,8 +150,15 @@ class PortailController extends Controller
         }
 
         $avant = $this->cles->portee($idCompte, $cle);
-        $err = $this->cles->changePortee($idCompte, $cle, $requete->input('portee', 'toutes') !== 'machines',
-            (array) $requete->input('machines', []));
+        $toutes = $requete->input('portee', 'toutes') !== 'machines';
+        $machines = (array) $requete->input('machines', []);
+        // Audit n°2, L4-05 : ELARGIR la portee pose la cle sur des machines de
+        // plus. Restreindre ferme, et reste sans code.
+        if ($avant !== null && self::elargit($avant, $toutes, $machines)
+            && ($refus = $this->reauthentifiePourCle($requete, $idCompte)) !== null) {
+            return $refus;
+        }
+        $err = $this->cles->changePortee($idCompte, $cle, $toutes, $machines);
         if ($err !== null) {
             return redirect()->route('profil')->with('cle_erreur', __($err));
         }
@@ -158,6 +168,51 @@ class PortailController extends Controller
             . ClesPubliques::decrit((array) $avant) . ' → ' . ClesPubliques::decrit($apres) . ')');
 
         return redirect()->route('profil')->with('cle_message', __('profil.cle_portee_modifiee'));
+    }
+
+    /**
+     * ══ AUDIT N°2, L4-05 : POSER SA CLE EXIGE LE SECOND FACTEUR ══════════
+     *
+     * Une session derobee ajoutait une cle SSH au compte — ou elargissait la
+     * portee d'une cle — et devenait un acces SSH DURABLE a toutes ses
+     * machines, au-dela de la vie de la session. Le meme geste fait par un
+     * administrateur exigeait deja `cle_ssh_poser`.
+     *
+     * Meme forme que l'effacement : le code est un champ du formulaire (pas de
+     * modale), et une marque fraiche dispense de le ressaisir. Marque PROPRE au
+     * geste : celle de `cle_ssh_poser` n'ouvre pas celui-ci.
+     *
+     * @return RedirectResponse|null le refus, ou null si la marque est la
+     */
+    private function reauthentifiePourCle(Request $requete, int $idCompte): ?RedirectResponse
+    {
+        if (! $this->stepUp->valide($idCompte, 'profil_cle_ssh')) {
+            $verdict = $this->stepUp->verifie($idCompte, 'profil_cle_ssh',
+                Saisie::texte($requete->input('code_2fa') ?? ''));
+            if ($verdict !== StepUp::OK) {
+                return redirect()->route('profil')->with('cle_erreur', __($verdict));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * La portee demandee pose-t-elle la cle sur une machine ou elle n'etait pas ?
+     *
+     * @param  array{toutes:bool, machines:list<array{id:int, name:string}>}  $avant
+     * @param  list<int|string>  $machines
+     */
+    private static function elargit(array $avant, bool $toutes, array $machines): bool
+    {
+        if ($avant['toutes']) {
+            return false;
+        }
+        if ($toutes) {
+            return true;
+        }
+
+        return array_diff(array_map('intval', $machines), array_column($avant['machines'], 'id')) !== [];
     }
 
     /**

@@ -400,7 +400,10 @@ class InventaireDesGardesTest extends TestCase
             //    tete (BUG-PHP-11), puis 235 -> 253 : mot de passe exige pour
             //    changer d'adresse (audit AUTH-4), et 253 -> 257 : saisies validees
             //    avant la lecture du mot de passe, plus haut. RELU.
-            'PortailController.php:257',      // profil_effacement (E-449)
+            // ⚠ AUDIT N°2 (L4-05) : un site AJOUTE (la cle SSH du profil), et
+            //    257 -> 312 par son insertion plus haut. RELU.
+            'PortailController.php:189',      // profil_cle_ssh (audit n°2 : ajout, ou portee ELARGIE)
+            'PortailController.php:312',      // profil_effacement (E-449)
         ], $sites,
             "Les gardes de step-up vivant dans un CONTROLEUR ont change.\n"
             . "`TableDesGardes` ne peut pas les exprimer : son en-tete les recense, "

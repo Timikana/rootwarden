@@ -41,10 +41,11 @@ namespace Tests\Support;
  *     PermissionsController:240  acces_sudo              (audit n°2, prereglage != none)
  *     PermissionsController:312  cle_ssh_basculer        (audit n°2, a la pose)
  *     PermissionsController:357  cle_ssh_poser
- *     PortailController:257      profil_effacement      (E-449)
+ *     PortailController:189      profil_cle_ssh          (audit n°2, L4-05)
+ *     PortailController:312      profil_effacement      (E-449)
  *     PasserelleController:114   generique, action DERIVEE du chemin
  *
- * Treize sites (six avant l'audit n°2), douze actions nommees du portage et
+ * Quatorze sites (six avant l'audit n°2), treize actions nommees du portage et
  * une garde generique de passerelle. Depuis l'audit n°2, ces gardes sont aussi
  * mesurees par COMPORTEMENT (`StepUpGestesAdministrationTest`), et plus
  * seulement par ce recensement. **Une route de cette table peut donc etre plus gardee qu'elle n'y

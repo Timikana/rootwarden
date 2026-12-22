@@ -213,6 +213,10 @@ class PorteeClesSshTest extends TestCase
         $comptes->method('trouve')->willReturn(['id' => self::COMPTE, 'name' => 'compte', 'role_id' => 1, 'active' => 1]);
         $this->instance(Comptes::class, $comptes);
         $this->instance(JournalAudit::class, $journal ?? $this->createStub(JournalAudit::class));
+        // Audit n°2, L4-05 : ELARGIR la portee depuis le profil exige le second
+        // facteur. Ce fichier mesure la portee, pas la re-authentification
+        // (voir `ProfilCleSshStepUpTest`) : la marque est accordee.
+        $this->instance(StepUp::class, new StepUpFictif(['profil_cle_ssh']));
     }
 
     #[Test]
