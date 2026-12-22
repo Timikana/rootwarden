@@ -319,6 +319,38 @@ curl -k -b cookies.txt -X POST \
 # Puis redéployer le service account sur chaque machine via /deploy_service_account
 ```
 
+L'ancienne paire est **archivée** dans `platform_ssh/archive/`, hors du chemin
+d'authentification, puis détruite après `PLATFORM_KEY_ARCHIVE_DAYS` jours. La
+purge tourne à chaque rotation et par l'ordonnanceur.
+
+| `PLATFORM_KEY_ARCHIVE_DAYS` | effet |
+|---|---|
+| absent ou vide | 30 jours |
+| entier positif | sa valeur |
+| `0` | purge **désactivée** (compatibilité) ; une alerte est journalisée à chaque passage |
+| négatif ou illisible | 30 jours, avec un avertissement |
+
+### Clé plateforme sur le compte root (`PLATFORM_KEY_SUR_ROOT`)
+
+`/deploy_platform_key` posait aussi la clé plateforme dans
+`/root/.ssh/authorized_keys`. Cette copie permettait une connexion root directe,
+et la révocation du compte de service ne la retirait pas. Aucune connexion du
+produit ne l'emploie.
+
+- **`0` (défaut, ou variable absente)** : la clé n'est plus posée sur `/root`.
+  Le compte SSH de connexion et le compte de service reçoivent toujours la leur.
+  Si le compte de connexion est `root`, il la reçoit comme avant.
+- **`1`** : ancien comportement, pour un parc qui en dépendrait. Seule la
+  valeur `1` exacte l'active.
+- Le résultat est journalisé dans les deux cas.
+- **Les copies déjà posées par une version précédente ne sont pas retirées.**
+  Pour les enlever, il faut supprimer la ligne de la clé plateforme dans
+  `/root/.ssh/authorized_keys` de chaque machine, après avoir vérifié qu'aucun
+  outil externe ne s'en sert.
+
+`env-merge.sh` (appelé par `maj.sh` et `start.sh`) signale ce changement quand
+il ajoute la variable à une installation existante.
+
 ---
 
 ## 9. Step-up authentification (re-2FA)
@@ -449,6 +481,68 @@ Réglages (`srv-docker.env`) :
 
 ---
 
+## 15. Gestes distants : comportements et limites à connaître
+
+### Déploiement (`POST /deploy`) : un verrou par processus
+
+Un second déploiement lancé pendant qu'un premier tourne est refusé (`409`,
+« Un déploiement est déjà en cours. ») au lieu de tronquer le même
+`deployment.log` et de configurer les mêmes machines en parallèle.
+
+**Le verrou vaut par processus.** Le backend tourne avec 4 workers Hypercorn
+(`backend/hypercorn_config.py`). Deux requêtes servies par deux workers
+différents ne se voient pas : deux déploiements simultanés restent possibles.
+Il faut donc éviter de lancer deux déploiements en même temps depuis deux
+onglets ou deux comptes.
+
+### Clés SSH DSA (`ssh-dss`)
+
+OpenSSH refuse DSA par défaut depuis la 7.0 et ne le compile plus depuis la
+9.8. Le portail refuse d'enregistrer une clé DSA, et le backend applique la même
+règle.
+
+- **Une nouvelle clé DSA n'est jamais posée.**
+- **Une clé DSA déjà présente** dans `authorized_keys` est conservée, avec une
+  alerte dans le journal du déploiement. Rien n'est retiré.
+- Si la présence ne peut pas être vérifiée, par exemple si la sonde échoue, la
+  clé n'est pas écrite.
+- Une ligne dont le préfixe annonce un algorithme et dont le contenu en porte
+  un autre est refusée. sshd l'ignorait déjà.
+
+Il faut faire remplacer ces clés par des clés Ed25519. Le journal du
+déploiement nomme les comptes concernés.
+
+### Audit sshd : ce que la lecture voit et ne voit pas
+
+- L'audit lit `sshd_config` comme sshd :
+  - mots-clés insensibles à la casse, forme `Mot=valeur` acceptée ;
+  - `Include` développé à sa place ;
+  - la première occurrence l'emporte ;
+  - la lecture de la configuration globale s'arrête au premier `Match`.
+- **Ce n'est pas `sshd -T`.** La configuration effective n'est pas demandée à
+  sshd : il faudrait root et un contexte de connexion. Un `Match` placé dans un
+  fichier inclus n'arrête la lecture que de ce fichier.
+- **La correction automatique et l'activation/désactivation d'une directive ne
+  touchent que la section globale**, en tête de section. Les blocs `Match` ne
+  sont jamais modifiés : une valeur plus faible dans un bloc `Match` reste à
+  corriger à la main.
+
+### Politique sudo « lecture des journaux » (`read_logs`) : une liste fermée
+
+Le préréglage `read_logs` contenait des jokers (`*`). Une ligne sudoers avec
+joker accepte des arguments supplémentaires, donc d'autres fichiers. Il n'autorise plus que :
+
+- `cat`, `tail`, `tail -n 200` et `tail -f` sur `/var/log/syslog`, `messages`,
+  `auth.log`, `kern.log`, `daemon.log` et `dpkg.log` ;
+- `journalctl --no-pager`, seul ou avec `-n 200`, `-b` ou `-k`.
+
+Aucune autre option ni aucun autre fichier. `less` reste exclu (`!sh`). **Un
+fichier sudoers déjà posé par une version précédente garde ses jokers jusqu'au
+prochain déploiement de la politique** : il faut redéployer les politiques
+`read_logs` après la mise à jour.
+
+---
+
 ## Références internes
 
 - [CONTRIBUTING-SECURITY.md](CONTRIBUTING-SECURITY.md) — conventions code sécurité
@@ -457,4 +551,4 @@ Réglages (`srv-docker.env`) :
 
 ---
 
-Dernière mise à jour : 2026-12-22 (audit n°2 : §5, §7, clé du journal, rotation de `SECRET_KEY`, §13).
+Dernière mise à jour : 2026-12-22 (audit n°2 : §5, §7, clé du journal, rotation de `SECRET_KEY`, §8 clé plateforme, §13, §15).
