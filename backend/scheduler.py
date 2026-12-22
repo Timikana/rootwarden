@@ -473,7 +473,7 @@ def _run_scheduled_ssh_audit(schedule: dict):
 
 def _purge_old_logs():
     """Purge les logs et historiques anciens selon LOG_RETENTION_DAYS."""
-    retention_days = _entier_env('LOG_RETENTION_DAYS', 0)
+    retention_days = int(os.environ.get('LOG_RETENTION_DAYS', '0'))
     if retention_days <= 0:
         return
 
@@ -538,6 +538,7 @@ def _purge_old_logs():
 
 
 # Compteur pour lancer la purge une fois par heure (pas a chaque iteration de 60s)
+import os
 _purge_counter = 0
 _PURGE_INTERVAL = 60  # toutes les 60 iterations = 1h
 

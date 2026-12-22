@@ -202,16 +202,16 @@ class Config:
 
     # ══ GEOIP_ENABLED : le SEUL effet sortant qui n'avait pas son interrupteur ══
     #
-    # `fail2ban_manager.geoip_lookup` interroge `ip-api.com` — en HTTP CLAIR, le
-    # tier gratuit n'autorisant pas TLS (le code le dit et l'assume). Neuf autres
+    # `fail2ban_manager.geoip_lookup` interroge `ipwho.is` en HTTPS (il
+    # interrogeait auparavant `ip-api.com` en HTTP CLAIR). Neuf autres
     # effets sortants ont deja leur drapeau (APPROVAL, CHATOPS, CVE_ENRICH,
     # NVD_ENRICHMENT, TICKETING, MAIL, WAZUH, WEBHOOK, BACKUP) ; celui-la n'en
     # avait pas. Pour un outil auto-heberge en environnement clos, « aucun trafic
     # sortant » n'etait donc pas exprimable sur ce geste, sauf a ne pas s'en servir.
     #
     # Defaut `'false'` (SEC-PY-15, audit 2026-11-24). Le defaut etait `'true'`
-    # par iso-comportement ; or ce geste envoie a un tiers, EN CLAIR, des
-    # adresses IP — une donnee personnelle — sans que personne ne l'ait
+    # par iso-comportement ; or ce geste envoie a un tiers des adresses IP
+    # — une donnee personnelle — sans que personne ne l'ait
     # decide. Un appel sortant de cette nature s'ALLUME, il ne s'eteint pas.
     # Rallumer : `GEOIP_ENABLED=true` dans srv-docker.env (documente la-bas) ;
     # la fonction elle-meme est inchangee. Eteinte, l'ecran affiche
