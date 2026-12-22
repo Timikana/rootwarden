@@ -194,7 +194,8 @@ class _MachineDistante:
     Repond aux commandes de l'ancienne ET de la nouvelle verification, pour que
     le meme banc juge les deux versions du code."""
 
-    def __init__(self, existe=True, elevation=True, userdel_ok=True):
+    def __init__(self, existe=True, elevation=True, userdel_ok=True, verification=None):
+        self.verification = verification
         self.existe = existe
         self.elevation = elevation
         self.userdel_ok = userdel_ok
@@ -210,6 +211,8 @@ class _MachineDistante:
                 return '', '', 0
             return 'userdel: user bob is currently used by process 42', '', 8
         if cmd.startswith('if id -u'):
+            if self.verification is not None:
+                return self.verification
             return ('__RW_PRESENT__\n' if self.existe else '__RW_ABSENT__\n'), '', 0
         if cmd.startswith('id '):
             return ('uid=1001(bob)' if self.existe else 'id: bob: no such user'), '', (0 if self.existe else 1)
@@ -245,6 +248,17 @@ def test_elevation_refusee_n_est_pas_une_suppression(suppression):
 def test_temoin_compte_toujours_present_est_un_echec(suppression):
     r = suppression(_MachineDistante(userdel_ok=False))
     assert r.get_json()['success'] is False
+    assert suppression.nettoyages == []
+
+
+@pytest.mark.parametrize('verification', [
+    ('__RW_ABSENT__\n', '', 1),                    # code non nul : la sonde n'a pas abouti
+    ('__RW_PRESENT__\n__RW_ABSENT__\n', '', 0),     # les deux : sortie indecidable
+    ('', '', 0),                                    # rien : pas de reponse
+])
+def test_verification_ambigue_n_est_pas_une_suppression(suppression, verification):
+    r = suppression(_MachineDistante(verification=verification))
+    assert r.get_json()['success'] is False, r.get_json()
     assert suppression.nettoyages == []
 
 

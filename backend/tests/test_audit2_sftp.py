@@ -93,6 +93,14 @@ def test_deploy_sshd_t_en_echec_restaure_la_sauvegarde(machine):
     assert not m.a_lance('systemctl reload'), 'une config invalide ne doit jamais etre rechargee'
 
 
+def test_deploy_sshd_t_non_execute_vaut_echec(machine):
+    """Elevation refusee : pas de marqueur, mais un code non nul — ce n'est pas un « OK »."""
+    m = machine(echecs={'sshd -t': ('', 'sudo: a password is required', 1)})
+    r = sf.deploy_policy(object(), 'x', POLITIQUE)
+    assert r['success'] is False, r
+    assert not m.a_lance('systemctl reload')
+
+
 def test_deploy_sshd_t_en_echec_supprime_un_fichier_nouveau(machine):
     m = machine(existe=False, echecs={'sshd -t': ('__SSHD_KO__', '', 0)})
     r = sf.deploy_policy(object(), 'x', POLITIQUE)
