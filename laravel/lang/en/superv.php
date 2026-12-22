@@ -203,7 +203,7 @@ return [
     'reglages_vide_efface' => 'Clearing a field deletes the setting: the server takes the value from its profile or the global configuration.',
     'reglages_hors_liste' => 'This server also carries settings this screen does not manage: :champs. They remain in effect.',
     'reglages_enregistres' => 'Settings for :nom saved.',
-    'reglages_refuses' => 'Invalid values, not saved: :champs. The other settings were saved.',
+    'reglages_refuses' => 'Invalid values: :champs. Nothing was saved: correct these fields and save again.',
     'reglages_machine_inconnue' => 'Unknown or archived server: nothing was saved.',
     'override_hostname' => 'Declared host name',
     'override_hostname_aide' => 'The name the agent presents to the monitoring server.',

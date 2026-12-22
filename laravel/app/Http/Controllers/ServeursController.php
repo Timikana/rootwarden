@@ -87,6 +87,8 @@ class ServeursController extends Controller
         if ($erreur !== null) {
             return back()->with('erreur', __($erreur));
         }
+        $this->journalise($this->auteur($requete),
+            "Serveur ajoute: '{$brut['name']}' ({$brut['ip']}:{$brut['port']}, compte {$brut['user']})");
 
         return back()->with('succes', __('serveurs.ajoutee', ['nom' => $brut['name']]));
     }
@@ -162,12 +164,17 @@ class ServeursController extends Controller
         $brut['password'] = Saisie::texte($requete->input('password', ''));
         $brut['root_password'] = Saisie::texte($requete->input('root_password', ''));
 
+        // Lu AVANT : la trace dit ce qui a change, pas seulement « modifie ».
+        $avant = DB::table('machines')->where('id', $id)->first(['name', 'ip', 'port', 'user']);
+
         // `cleanup_users` n'est plus offert (option sans effet) : null laisse la
         // colonne telle quelle au lieu de la remettre a 0 a chaque enregistrement.
         $erreur = $this->serveurs->modifie($id, $brut, null);
         if ($erreur !== null) {
             return back()->with('erreur', __($erreur));
         }
+        $this->journalise($this->auteur($requete),
+            "Serveur modifie: '{$brut['name']}' (#{$id})" . $this->ecarts($avant, $brut));
 
         return back()->with('succes', __('serveurs.modifiee', ['nom' => $brut['name']]));
     }
@@ -201,16 +208,18 @@ class ServeursController extends Controller
         return back()->with('succes', __('serveurs.cle_hote_oubliee', ['nom' => (string) $m['name']]));
     }
 
-    public function supprimer(int $id): RedirectResponse
+    public function supprimer(Request $requete, int $id): RedirectResponse
     {
         // Le nom se lit AVANT la suppression : apres, il n'y a plus rien a
         // nommer, et « machine supprimee » sans son nom ne dit pas laquelle.
         $nom = $this->serveurs->nom($id);
+        $ip = DB::table('machines')->where('id', $id)->value('ip');
 
         $erreur = $this->serveurs->supprime($id);
         if ($erreur !== null) {
             return back()->with('erreur', __($erreur));
         }
+        $this->journalise($this->auteur($requete), "Serveur supprime: '{$nom}' (#{$id}, {$ip})");
 
         return back()->with('succes', __('serveurs.supprimee', ['nom' => (string) $nom]));
     }
@@ -232,16 +241,21 @@ class ServeursController extends Controller
 
     public function poserEtiquette(Request $requete, int $id): RedirectResponse
     {
-        $erreur = $this->serveurs->poseEtiquette($id, Saisie::texte($requete->input('etiquette', '')));
+        $etiquette = Saisie::texte($requete->input('etiquette', ''));
+        $erreur = $this->serveurs->poseEtiquette($id, $etiquette);
+        if ($erreur !== null) {
+            return back()->with('erreur', __($erreur));
+        }
+        $this->journalise($this->auteur($requete), "Serveur #{$id}: etiquette '" . trim($etiquette) . "' posee");
 
-        return $erreur !== null
-            ? back()->with('erreur', __($erreur))
-            : back()->with('succes', __('serveurs.etiquette_posee'));
+        return back()->with('succes', __('serveurs.etiquette_posee'));
     }
 
     public function retirerEtiquette(Request $requete, int $id): RedirectResponse
     {
-        $this->serveurs->retireEtiquette($id, Saisie::texte($requete->input('etiquette', '')));
+        $etiquette = Saisie::texte($requete->input('etiquette', ''));
+        $this->serveurs->retireEtiquette($id, $etiquette);
+        $this->journalise($this->auteur($requete), "Serveur #{$id}: etiquette '" . trim($etiquette) . "' retiree");
 
         return back()->with('succes', __('serveurs.etiquette_retiree'));
     }
@@ -253,19 +267,26 @@ class ServeursController extends Controller
         // trace dont on choisit la signature ne trace rien.
         $auteur = (string) $requete->session()->get('utilisateur_nom', '');
         $erreur = $this->serveurs->poseNote($id, Saisie::texte($requete->input('note', '')), $auteur);
+        if ($erreur !== null) {
+            return back()->with('erreur', __($erreur));
+        }
+        // Le CONTENU de la note n'est pas recopie : il vit dans `server_notes`,
+        // et une note peut porter ce qu'un journal n'a pas a garder.
+        $this->journalise($this->auteur($requete), "Serveur #{$id}: note ajoutee");
 
-        return $erreur !== null
-            ? back()->with('erreur', __($erreur))
-            : back()->with('succes', __('serveurs.note_posee'));
+        return back()->with('succes', __('serveurs.note_posee'));
     }
 
-    public function supprimerNote(int $id, int $note): RedirectResponse
+    public function supprimerNote(Request $requete, int $id, int $note): RedirectResponse
     {
         // Resolue par le COUPLE machine + note : viser la note d'une autre
         // machine ne supprime rien. Le legacy resout par le seul identifiant.
-        return $this->serveurs->supprimeNote($id, $note)
-            ? back()->with('succes', __('serveurs.note_supprimee'))
-            : back()->with('erreur', __('serveurs.err_note_introuvable'));
+        if (! $this->serveurs->supprimeNote($id, $note)) {
+            return back()->with('erreur', __('serveurs.err_note_introuvable'));
+        }
+        $this->journalise($this->auteur($requete), "Serveur #{$id}: note #{$note} supprimee");
+
+        return back()->with('succes', __('serveurs.note_supprimee'));
     }
 
     /* ═══ Cycle de vie — sous-lot D6d ═══════════════════════════════════════ */
@@ -280,12 +301,48 @@ class ServeursController extends Controller
     {
         $etat = Saisie::texte($requete->input('etat', ''));
 
-        return match ($this->serveurs->definitCycle($id, $etat)) {
+        $issue = $this->serveurs->definitCycle($id, $etat);
+        if (! in_array($issue, ['etat_refuse', 'introuvable', 'inchange'], true)) {
+            $this->journalise($this->auteur($requete), "Serveur #{$id}: cycle de vie -> {$etat}");
+        }
+
+        return match ($issue) {
             'etat_refuse' => back()->with('erreur', __('serveurs.err_cycle_inconnu')),
             'introuvable' => back()->with('erreur', __('serveurs.err_introuvable')),
             'inchange' => back()->with('succes', __('serveurs.cycle_inchange')),
             default => back()->with('succes', __('serveurs.cycle_' . $etat . '_fait')),
         };
+    }
+
+    private function auteur(Request $requete): int
+    {
+        return (int) $requete->session()->get('utilisateur_id', 0);
+    }
+
+    /**
+     * Ce que la modification a change, pour la trace (audit n°2, L5-04). Les
+     * SECRETS ne sont jamais recopies : seul le fait qu'ils changent l'est.
+     *
+     * @param  array<string, mixed>  $brut
+     */
+    private function ecarts(?object $avant, array $brut): string
+    {
+        $ecarts = [];
+        foreach (['name' => 'nom', 'ip' => 'adresse', 'port' => 'port', 'user' => 'compte'] as $colonne => $libelle) {
+            $ancien = $avant === null ? '' : (string) $avant->{$colonne};
+            $nouveau = trim((string) $brut[$colonne]);
+            if ($ancien !== $nouveau) {
+                $ecarts[] = "{$libelle} {$ancien} -> {$nouveau}";
+            }
+        }
+        if ((string) $brut['password'] !== '') {
+            $ecarts[] = 'mot de passe change';
+        }
+        if ((string) $brut['root_password'] !== '') {
+            $ecarts[] = 'mot de passe root change';
+        }
+
+        return $ecarts === [] ? '' : ' — ' . implode(', ', $ecarts);
     }
 
     /** @return array<string, mixed> */

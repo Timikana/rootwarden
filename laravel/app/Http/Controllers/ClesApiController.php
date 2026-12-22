@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Services\ClesApi;
+use App\Services\JournalAudit;
 use App\Support\Saisie;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 /**
@@ -22,14 +24,17 @@ use Illuminate\View\View;
  */
 class ClesApiController extends Controller
 {
-    public function __construct(private readonly ClesApi $cles) {}
+    public function __construct(
+        private readonly ClesApi $cles,
+        private readonly JournalAudit $journal,
+    ) {}
 
     public function __invoke(): View
     {
         return $this->rendu();
     }
 
-    public function creer(Request $requete): View
+    public function creer(Request $requete): View|Response
     {
         $modules = $requete->input('modules', []);
         $resultat = $this->cles->cree(
@@ -43,19 +48,34 @@ class ClesApiController extends Controller
             return $this->rendu(erreur: __($resultat['erreur']));
         }
 
-        // LA VALEUR EN CLAIR NE VA PAS PLUS LOIN QUE CETTE REPONSE.
-        return $this->rendu(cleUnique: $resultat['cle'], succes: __('cles.creee'));
+        // Audit n°2, L5-04 : une cle d'API ouvre le backend sans session ni
+        // second facteur. Sa creation se signe — le NOM et les modules, jamais
+        // la valeur.
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
+            sprintf("Cle d'API creee: '%s' (modules: %s)", Saisie::texte($requete->input('nom', '')),
+                is_array($modules) && $modules !== [] ? implode(', ', array_map('strval', $modules)) : 'aucun'));
+
+        // LA VALEUR EN CLAIR NE VA PAS PLUS LOIN QUE CETTE REPONSE — et elle
+        // ne reste pas dans un cache (audit n°2, L5-21) : `no-store` interdit au
+        // navigateur et aux mandataires de la garder, y compris dans
+        // l'historique « precedent ».
+        return response($this->rendu(cleUnique: $resultat['cle'], succes: __('cles.creee')))
+            ->header('Cache-Control', 'no-store, private');
     }
 
-    public function revoquer(int $id): RedirectResponse
+    public function revoquer(Request $requete, int $id): RedirectResponse
     {
         // Le nom se lit AVANT : apres, « cle revoquee » sans son nom ne dit pas
         // laquelle. Et une revocation ne rend jamais de secret : redirection.
         $nom = $this->cles->nom($id);
 
-        return $this->cles->revoque($id)
-            ? redirect()->route('cles-api')->with('succes', __('cles.revoquee', ['nom' => (string) $nom]))
-            : redirect()->route('cles-api')->with('erreur', __('cles.err_revocation'));
+        if (! $this->cles->revoque($id)) {
+            return redirect()->route('cles-api')->with('erreur', __('cles.err_revocation'));
+        }
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
+            "Cle d'API revoquee: '{$nom}' (#{$id})");
+
+        return redirect()->route('cles-api')->with('succes', __('cles.revoquee', ['nom' => (string) $nom]));
     }
 
     /** Le rendu commun. `cleUnique` n'est jamais lue depuis la session. */

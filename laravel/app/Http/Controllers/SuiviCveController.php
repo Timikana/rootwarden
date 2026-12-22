@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\JournalAudit;
+use App\Services\ListeBlancheCve;
 use App\Services\SuiviCve;
 use App\Support\PerimetreMachines;
 use Illuminate\Http\JsonResponse;
@@ -32,6 +34,7 @@ class SuiviCveController extends Controller
 {
     public function __construct(
         private readonly SuiviCve $suivi,
+        private readonly JournalAudit $journal,
     ) {
     }
 
@@ -57,13 +60,30 @@ class SuiviCveController extends Controller
     public function store(Request $requete): JsonResponse
     {
         $donnees = (array) $requete->json()->all();
-        $cveId = trim((string) ($donnees['cve_id'] ?? ''));
-        $machineId = (int) ($donnees['machine_id'] ?? 0);
+
+        /*
+         * Audit n°2, L5-08 : UN SCALAIRE, OU UN REFUS. `(int)` d'un tableau
+         * vaut 1 — `{"machine_id": [42]}` visait la machine 1 — et `(string)`
+         * d'un tableau levait une erreur 500. L'identifiant de machine doit en
+         * outre etre un ENTIER : `"7abc"` ne devient plus 7.
+         */
+        foreach (['cve_id', 'machine_id', 'status'] as $champ) {
+            if (isset($donnees[$champ]) && ! is_scalar($donnees[$champ])) {
+                return response()->json(['success' => false,
+                                         'message' => __('suivi.err_parametres')], 400);
+            }
+        }
+        $cveId = strtoupper(trim((string) ($donnees['cve_id'] ?? '')));
+        $brutMachine = $donnees['machine_id'] ?? 0;
+        $machineId = is_int($brutMachine) || (is_string($brutMachine) && ctype_digit($brutMachine))
+            ? (int) $brutMachine : 0;
         $statut = trim((string) ($donnees['status'] ?? ''));
 
         // `cve_remediation.cve_id` est un VARCHAR(50) : au-dela, MySQL strict
-        // rendait une erreur 1406, donc un 500 et non un 400.
-        if ($cveId === '' || mb_strlen($cveId) > 50 || $machineId <= 0) {
+        // rendait une erreur 1406, donc un 500 et non un 400. Audit n°2, L5-09 :
+        // la FORME est celle de la liste blanche — `<img src=x>` passait avec
+        // le statut `accepted`.
+        if ($cveId === '' || preg_match(ListeBlancheCve::MOTIF_CVE, $cveId) !== 1 || $machineId <= 0) {
             return response()->json(['success' => false,
                                      'message' => __('suivi.err_parametres')], 400);
         }
@@ -82,7 +102,14 @@ class SuiviCveController extends Controller
                                      'message' => __('suivi.err_machine')], 404);
         }
 
+        $avant = $this->suivi->statut($cveId, $machineId);
         $this->suivi->definirStatut($cveId, $machineId, $statut);
+        // Audit n°2, L5-04 : ACCEPTER UN RISQUE est une decision, et elle se
+        // signe. Tout changement de statut est trace, avec l'ancien.
+        if ($avant !== $statut) {
+            $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
+                "CVE {$cveId} sur machine #{$machineId}: statut " . ($avant ?? 'aucun') . " -> {$statut}");
+        }
 
         return response()->json([
             'success' => true,

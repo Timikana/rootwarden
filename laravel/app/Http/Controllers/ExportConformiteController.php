@@ -51,6 +51,9 @@ class ExportConformiteController extends Controller
             'Content-Type'        => 'text/csv; charset=utf-8',
             'Content-Disposition' => 'attachment; filename="' . $nom . '"',
             'Pragma'              => 'no-cache',
+            // Audit n°2, L5-13 : sans `no-store`, Symfony pose `no-cache,
+            // private`, qui laisse le navigateur garder une copie du fichier.
+            'Cache-Control'       => 'no-store, private',
         ]);
     }
 

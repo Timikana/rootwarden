@@ -100,6 +100,7 @@ return [
     'err_etiquette_vide' => 'A tag must contain at least one lowercase letter, digit, hyphen or underscore.',
     'err_etiquette_longue' => 'A tag cannot exceed 50 characters.',
     'err_note_vide' => 'A note cannot be empty.',
+    'err_note_longue' => 'The note exceeds 500 characters.',
     'err_note_introuvable' => 'This note does not exist on this machine.',
 
     // Lifecycle and connection — sub-lot D6d

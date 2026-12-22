@@ -203,7 +203,7 @@ return [
     'reglages_vide_efface' => "Un champ vidé supprime le réglage : le serveur reprend la valeur de son profil ou de la configuration globale.",
     'reglages_hors_liste' => "Ce serveur porte aussi des réglages que cet écran ne gère pas : :champs. Ils restent actifs.",
     'reglages_enregistres' => 'Réglages de :nom enregistrés.',
-    'reglages_refuses' => "Valeurs invalides, non enregistrées : :champs. Les autres réglages sont enregistrés.",
+    'reglages_refuses' => "Valeurs invalides : :champs. Rien n'a été enregistré : corrigez ces champs puis enregistrez à nouveau.",
     'reglages_machine_inconnue' => "Serveur inconnu ou archivé : rien n'a été enregistré.",
     'override_hostname' => "Nom d'hôte déclaré",
     'override_hostname_aide' => "Nom sous lequel l'agent se présente au serveur de supervision.",

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Iptables;
+use App\Services\JournalAudit;
 use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,7 +34,7 @@ use Illuminate\View\View;
  */
 class PareFeuController extends Controller
 {
-    public function __construct(private Iptables $iptables)
+    public function __construct(private Iptables $iptables, private JournalAudit $journal)
     {
     }
 
@@ -241,6 +242,11 @@ class PareFeuController extends Controller
         }
 
         $this->iptables->enregistreRegles((int) $machine->id, $v4, $v6);
+        // Audit n°2, L5-04 : la copie est ce que la restauration appliquera.
+        // La remplacer se signe ; le contenu, lui, reste dans `iptables_rules`.
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
+            sprintf("Pare-feu: copie des regles enregistree pour '%s' (#%d, v4 %d octets, v6 %d octets)",
+                $machine->name, (int) $machine->id, strlen($v4), strlen($v6)));
 
         return response()->json([
             'success' => true,

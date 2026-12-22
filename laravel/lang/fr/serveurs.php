@@ -100,6 +100,7 @@ return [
     'err_etiquette_vide' => 'Une étiquette doit contenir au moins un caractère parmi les minuscules, les chiffres, le tiret et le souligné.',
     'err_etiquette_longue' => 'Une étiquette ne peut pas dépasser 50 caractères.',
     'err_note_vide' => 'Une note ne peut pas être vide.',
+    'err_note_longue' => 'La note dépasse 500 caractères.',
     'err_note_introuvable' => "Cette note n'existe pas sur cette machine.",
 
     // Cycle de vie et connexion — sous-lot D6d
