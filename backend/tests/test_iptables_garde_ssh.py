@@ -29,6 +29,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from iptables_garde_ssh import laisse_le_ssh_ouvert
+from tests.conftest import UTILISATEUR_ID
 
 # Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
 # ce fichier exigent `can_manage_iptables` ; le compte admin du banc la porte ici.
@@ -309,30 +310,32 @@ class TestRollbackAccesMachine:
     administrateur, pour qui elle vaut True : la retirer ne rougissait rien.
 
     Ici, la VRAIE `check_machine_access` (routes.helpers) est jouee pour un
-    compte de role 1, et la table `user_machine_access` du banc decide."""
+    compte de role 1 porteur de la permission, et le perimetre accorde par le
+    banc (`accorde(a=UTILISATEUR_ID, machines=[3])`) decide : une variable."""
 
     LIGNE = {'id': 7, 'server_id': 3, 'rules_v4': OUVERT_22, 'rules_v6': '',
              'ip': '192.0.2.10', 'port': 22, 'user': 'admin', 'password': 'enc',
              'root_password': 'enc', 'service_account_deployed': 0, 'platform_key_deployed': 0}
 
-    def _prepare(self, monkeypatch, mock_db, acces):
+    def _prepare(self, monkeypatch, accorde, acces):
         import routes.helpers as helpers
         import routes.iptables as ipt
         inserts, appliques = _harnais(monkeypatch, ligne_historique=dict(self.LIGNE))
         monkeypatch.setattr(ipt, 'check_machine_access', helpers.check_machine_access)
-        # `SELECT 1 FROM user_machine_access ...` : seule requete du banc qui
-        # retombe sur `_results`.
-        mock_db._cursor._results = [(1,)] if acces else []
+        accorde('can_manage_iptables', a=UTILISATEUR_ID)
+        if acces:
+            accorde(a=UTILISATEUR_ID, machines=[self.LIGNE['server_id']])
         return inserts, appliques
 
-    def test_sans_acces_a_la_machine_rien_n_est_applique(self, client, user_headers, mock_db, monkeypatch):
-        inserts, appliques = self._prepare(monkeypatch, mock_db, acces=False)
+    def test_sans_acces_a_la_machine_rien_n_est_applique(self, client, user_headers, mock_db, monkeypatch,
+                                                          accorde):
+        inserts, appliques = self._prepare(monkeypatch, accorde, acces=False)
         resp = client.post('/iptables-rollback', headers=user_headers, json={'history_id': 7})
         assert resp.status_code == 403
         assert appliques == [] and inserts == []
 
-    def test_temoin_avec_acces_le_retour_a_lieu(self, client, user_headers, mock_db, monkeypatch):
-        inserts, appliques = self._prepare(monkeypatch, mock_db, acces=True)
+    def test_temoin_avec_acces_le_retour_a_lieu(self, client, user_headers, mock_db, monkeypatch, accorde):
+        inserts, appliques = self._prepare(monkeypatch, accorde, acces=True)
         resp = client.post('/iptables-rollback', headers=user_headers, json={'history_id': 7})
         assert resp.status_code == 200, resp.get_data(as_text=True)[:200]
         assert appliques == [OUVERT_22]

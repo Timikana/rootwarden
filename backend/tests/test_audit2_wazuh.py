@@ -17,6 +17,13 @@ import pytest
 
 import routes.wazuh as wz
 from tests.test_wazuh_verdicts import banc, client_wazuh, entetes  # noqa: F401
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_manage_wazuh'),
+              pytest.mark.accorde('can_manage_wazuh', a=UTILISATEUR_ID)]
 
 
 SECRET = "1045 (28000): Access denied for user 'rootwarden'@'db-interne' (using password: YES)"

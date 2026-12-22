@@ -17,6 +17,10 @@ import pytest
 import routes.cve as cve
 from tests.banc_droits import Banc
 
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module au compte role 2 (ADMIN_ID).
+pytestmark = pytest.mark.accorde('can_scan_cve')
+
 ADMIN = {'X-API-KEY': 'test-api-key-for-pytest', 'X-User-ID': '6',
          'Content-Type': 'application/json'}
 

@@ -21,6 +21,11 @@ import approvals
 import chatops
 from config import Config
 from tests.base_sqlite import BaseSqlite
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module au compte role 2 (ADMIN_ID).
+pytestmark = pytest.mark.accorde('can_admin_portal')
 
 
 DDL = """
@@ -341,6 +346,7 @@ def test_role_2_sans_can_admin_portal_refuse(methode, chemin, client, api_header
     assert _appelle(client, api_headers, methode, chemin, 1, 2) == (403, 'Permission insuffisante')
 
 
+@pytest.mark.accorde('can_admin_portal', a=UTILISATEUR_ID)
 @pytest.mark.parametrize('methode, chemin', ROUTES_WEB)
 def test_role_1_avec_can_admin_portal_refuse(methode, chemin, client, api_headers, mock_db):
     assert _appelle(client, api_headers, methode, chemin, 10, 1) == (403, 'Permission insuffisante')

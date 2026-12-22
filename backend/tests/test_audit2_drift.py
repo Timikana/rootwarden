@@ -12,6 +12,10 @@ import pytest
 import routes.drift as dr
 from tests.base_sqlite import BaseSqlite
 
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module au compte role 2 (ADMIN_ID).
+pytestmark = pytest.mark.accorde('can_view_compliance')
+
 
 DDL = """
 CREATE TABLE machines (id INTEGER PRIMARY KEY, name TEXT, lifecycle_status TEXT);

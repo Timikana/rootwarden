@@ -21,6 +21,10 @@ import pytest
 import routes.updates as updates
 from tests.banc_droits import Banc
 
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module au compte role 2 (ADMIN_ID).
+pytestmark = pytest.mark.accorde('can_update_linux')
+
 JETON = 'f' * 64
 MACHINE = {'ip': '192.0.2.5', 'port': 22, 'user': 'u', 'password': 'p',
            'root_password': 'r', 'service_account_deployed': False}

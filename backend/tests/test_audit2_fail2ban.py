@@ -16,6 +16,13 @@ import pytest
 import fail2ban_manager as f2b
 import routes.fail2ban as rf
 from tests.base_sqlite import BaseSqlite
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_manage_fail2ban'),
+              pytest.mark.accorde('can_manage_fail2ban', a=UTILISATEUR_ID)]
 
 
 ROLE_1 = {'X-User-ID': '10', 'X-User-Role': '1'}

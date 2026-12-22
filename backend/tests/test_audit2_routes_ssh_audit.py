@@ -22,6 +22,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import routes.ssh_audit as ra  # noqa: E402
+from tests.conftest import UTILISATEUR_ID  # noqa: E402
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_audit_ssh'),
+              pytest.mark.accorde('can_audit_ssh', a=UTILISATEUR_ID)]
 
 
 @pytest.fixture

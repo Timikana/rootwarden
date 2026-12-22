@@ -390,6 +390,7 @@ def test_A04_wazuh_journalise_dans_la_chaine(ac, monkeypatch):
     assert vus == [(7, '[wazuh] restart - machine_id=3 code=0')]
 
 
+@pytest.mark.accorde('can_manage_remote_users')
 def test_A05_remove_user_keys_journalise_le_retrait(ac, monkeypatch, client, admin_headers, mock_cursor):
     import contextlib
     import routes.ssh as ssh

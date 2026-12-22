@@ -29,6 +29,13 @@ import routes.supervision as sup
 from tests.base_sqlite import BaseSqlite
 # Banc du deploiement Zabbix (E-90) : fixtures reutilisees telles quelles.
 from tests.test_supervision_deploiement import banc, deploie, entetes  # noqa: F401
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_manage_supervision'),
+              pytest.mark.accorde('can_manage_supervision', a=UTILISATEUR_ID)]
 
 
 MACHINE = {'id': 2, 'name': 'srv-prod', 'ip': '192.0.2.2', 'port': 22}

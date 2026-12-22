@@ -24,6 +24,13 @@ import approvals
 import maintenance
 import routes.monitoring as mon
 from tests.base_sqlite import BaseSqlite
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_update_linux'),
+              pytest.mark.accorde('can_update_linux', a=UTILISATEUR_ID)]
 
 
 DDL = """

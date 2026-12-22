@@ -17,6 +17,13 @@ import pytest
 
 import routes.graylog as gl
 from tests.test_graylog_etat import _prepare
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_manage_graylog'),
+              pytest.mark.accorde('can_manage_graylog', a=UTILISATEUR_ID)]
 
 
 def _faux_rsyslogd(dossier, code, lignes=1):

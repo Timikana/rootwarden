@@ -31,6 +31,14 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import routes.ssh as rs  # noqa: E402
+from tests.conftest import UTILISATEUR_ID  # noqa: E402
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+_PERMISSIONS_SSH = ('can_manage_remote_users', 'can_deploy_keys', 'can_manage_platform_key')
+pytestmark = [pytest.mark.accorde(*_PERMISSIONS_SSH),
+              pytest.mark.accorde(*_PERMISSIONS_SSH, a=UTILISATEUR_ID)]
 
 # ════════════════════════════════════════════════════════════════════════════
 # Banc commun

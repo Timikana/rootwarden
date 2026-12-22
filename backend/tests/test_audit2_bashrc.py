@@ -19,6 +19,13 @@ import contextlib
 import pytest
 
 import routes.bashrc as bb
+from tests.conftest import UTILISATEUR_ID
+
+# Banc qui refuse par defaut : le fichier accorde la permission de son
+# module, au role 2 (ADMIN_ID) et au role 1 (UTILISATEUR_ID). Les refus
+# eprouves ici retirent la permission ou le perimetre explicitement.
+pytestmark = [pytest.mark.accorde('can_manage_bashrc'),
+              pytest.mark.accorde('can_manage_bashrc', a=UTILISATEUR_ID)]
 
 
 SECRET = "1146 (42S02): Table 'rootwarden.bashrc_templates' doesn't exist"
