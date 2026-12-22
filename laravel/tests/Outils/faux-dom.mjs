@@ -506,13 +506,15 @@ export function creePage(html, options) {
         confirm: (q) => { page.confirmations.push(q); return page.reponseConfirm; },
         alert: () => {},
         prompt: () => null,
-        location: { href: 'https://portail.test/', pathname: '/', search: '', hash: '',
+        location: { href: 'https://portail.test/', origin: 'https://portail.test', pathname: '/', search: '', hash: '',
             reload() { page.rechargements += 1; }, assign() {}, replace() {} },
         navigator: { clipboard: { writeText: () => Promise.resolve() }, userAgent: 'faux-dom' },
-        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
         sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
         requestAnimationFrame: (f) => setTimeout(f, 0),
-        getComputedStyle: () => ({ getPropertyValue: () => '' }),
+        // Le style calcule est FOURNI par le test (`options.styleCalcule`) : un
+        // banc qui le lit dans la vraie feuille (rw.css) mesure l'accord entre
+        // le script et la feuille, pas une constante recopiee des deux cotes.
+        getComputedStyle: (el) => ({ getPropertyValue: (n) => (o.styleCalcule ? String(o.styleCalcule(el, n) ?? '') : '') }),
         matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
         addEventListener: (t, f) => doc.addEventListener(t, f),
         removeEventListener() {},
@@ -520,6 +522,14 @@ export function creePage(html, options) {
         CustomEvent: function (type, init) { return evenement(type, { detail: init && init.detail }); },
         Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
         HTMLElement: Noeud,
+        Element: Noeud,
+        // `instanceof` sur un type de champ : vrai pour la seule balise nommee,
+        // pas pour tout noeud (un test d'appartenance trop large ferait passer
+        // une case a cocher pour un selecteur).
+        HTMLInputElement: { [Symbol.hasInstance]: (n) => n instanceof Noeud && n.localName === 'input' },
+        HTMLSelectElement: { [Symbol.hasInstance]: (n) => n instanceof Noeud && n.localName === 'select' },
+        HTMLTextAreaElement: { [Symbol.hasInstance]: (n) => n instanceof Noeud && n.localName === 'textarea' },
+        localStorage: o.localStorage || { getItem: () => null, setItem() {}, removeItem() {} },
     };
     fenetre.window = fenetre;
     fenetre.self = fenetre;

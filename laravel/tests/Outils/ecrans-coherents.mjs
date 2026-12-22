@@ -28,6 +28,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { creePage, reponse, pageDeConnexion, laisse } from './faux-dom.mjs';
+import { traduit } from './catalogues.mjs';
 
 const ICI = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -46,18 +47,99 @@ function verifie(libelle, ok, detail) {
     verifications.push({ libelle, ok: !! ok, detail: detail === undefined ? '' : String(detail) });
 }
 
-/**
- * Les libelles d'une page, DERIVES du script : chaque cle lue par
- * `libelles.x`, `L.x`, `textes.x`, `S.x` ou `t('x')` rend son propre nom. Un
- * libelle absent ferait lever `.replace` sur `undefined` — une erreur du banc,
- * pas du script.
+/*
+ * ══ LES LIBELLES VIENNENT DU CATALOGUE, PAS DU SCRIPT ══════════════════════
+ *
+ * Audit n°2 (L6-21) : les libelles etaient DERIVES du script — chaque cle lue
+ * par `L.x` rendait son propre nom. Un libelle que le script lit et que le
+ * catalogue n'a pas (`L.err_reseau` de cles-ssh.js) etait donc invisible au
+ * banc PAR CONSTRUCTION. Desormais chaque cle lue doit exister :
+ *
+ *   - dans le catalogue `laravel/lang/fr/<cat>.php` du script (meme nom) ;
+ *   - ou sous un ALIAS (le controleur la renomme : `une` <- `selection_une`) ;
+ *   - ou etre declaree HORS catalogue (une URL, un drapeau calcule par le
+ *     controleur), chaque fois avec sa raison.
+ *
+ * Une cle qui n'est nulle part fait ROUGIR le scenario qui monte la page.
+ * La VALEUR rendue reste le nom de la cle (les assertions s'ecrivent sur des
+ * noms stables) ; `traduit()` donne le vrai texte quand un scenario en a besoin.
  */
-function libellesDe(nom, surcharges) {
+const LIBELLES = {
+    'acces-sftp.js': { cat: ['sftp'] },
+    'approbations.js': { cat: ['appr'] },
+    'audit-ssh.js': { cat: ['ssh_audit'] },
+    'bashrc.js': { cat: ['bashrc'], alias: {
+        aucune: 'aucune_selection', une: 'selection_une', plusieurs: 'selection_n', avec_prod: 'selection_prod',
+        choisir: 'comptes_choisir', plusieurs_cochees: 'comptes_plusieurs', chargement: 'comptes_chargement',
+        echec: 'comptes_echec', aucun: 'comptes_aucun', absent: 'bashrc_absent', root: 'compte_root',
+        root_aide: 'compte_root_aide', taille: 'apercu_taille', g_chargement: 'gabarit_chargement',
+        g_echec: 'gabarit_echec', g_modifie: 'gabarit_modifie', g_enregistre: 'gabarit_enregistre',
+        g_erreur: 'gabarit_erreur', g_encours: 'gabarit_encours', g_confirmer: 'gabarit_confirmer',
+        d_reconnu: 'danger_reconnu', d_confirmer: 'danger_confirmer' },
+    hors: { motifs: 'Bashrc::MOTIFS_DANGEREUX, une donnee' } },
+    'cle-plateforme.js': { cat: ['plateforme'] },
+    'cles-ssh.js': { cat: ['ssh'], hors: { url_comptes_distants: 'route', url_preflight: 'route',
+        url_journal: 'route', url_deployer: 'route', marqueur_fin: 'jeton de protocole',
+        // ⚠ DEPENDANCE, PAS EXEMPTION (audit n°2, L6-21) : `ssh.err_reseau` manque a
+        // lang/fr|en/ssh.php ET a ClesSshController::libelles() — hors du perimetre
+        // du lot JS. Retirer cette ligne quand la cle y sera : le banc la verifiera.
+        err_reseau: 'DEPENDANCE lot portail : cle absente du catalogue et de l\'ilot' } },
+    'comptes.js': { cat: ['comptes'], alias: { mdp_vide: 'err_mdp_vide' } },
+    'comptes-distants.js': { cat: ['distants'], hors: { url_inventaire: 'route' } },
+    'derive-config.js': { cat: ['drift'] },
+    'distants-cles.js': { cat: ['distants'], alias: { confirme: 'cle_confirme', retiree: 'cle_retiree', echec: 'cle_echec' } },
+    'docker.js': { cat: ['docker'] },
+    'fail2ban.js': { cat: ['fail2ban'] },
+    'graylog.js': { cat: ['graylog'] },
+    'groupes.js': { cat: ['groups'] },
+    'journal-audit.js': { cat: ['audit'] },
+    'journal-commandes.js': { cat: ['cmdlog'] },
+    'liste-blanche-cve.js': { cat: ['liste_blanche'], hors: { langue: 'locale de la session', url_liste: 'route' } },
+    'maintenance.js': { cat: ['maint'] },
+    'mises-a-jour.js': { cat: ['maj'] },
+    'pare-feu.js': { cat: ['pare-feu'] },
+    'planification-cve.js': { cat: ['planif'], hors: { langue: 'locale', url_planifs: 'route', url_apercu: 'route' } },
+    'politiques.js': { cat: ['politiques'], hors: { portee: 'Politiques::PORTEE', aide: 'calcule' } },
+    'recherche.js': { cat: ['search'] },
+    'recherche-menu.js': { cat: ['search'] },
+    'sauvegardes.js': { cat: ['backup'] },
+    'scan-cve.js': { cat: ['cve', 'suivi'], hors: { statuts: 'table calculee', choisissables: 'SuiviCve',
+        peut_ticket: 'droit calcule', url_suivi: 'route', url_ticket: 'route', url_reprio: 'route',
+        url_scan: 'route', url_comparaison: 'route', langue: 'locale' } },
+    'services.js': { cat: ['services'] },
+    'supervision.js': { cat: ['superv'], hors: { url_profil: 'route', chemins_config: 'calcule', url_version: 'route',
+        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule' } },
+    'taches.js': { cat: ['tasks'] },
+    'tickets.js': { cat: ['tickets'] },
+    'wazuh.js': { cat: ['wazuh'], hors: { status_: 'prefixe : t(\'status_\' + x)' } },
+};
+
+/** Les cles qu'un script LIT dans ses libelles. */
+function clesLues(nom) {
     const src = readFileSync(join(JS, nom), 'utf8');
+    const l = new Set();
+    for (const m of src.matchAll(/\b(?:libelles|L|textes|S|T)\.([a-z][a-z0-9_]*)/g)) { l.add(m[1]); }
+    for (const m of src.matchAll(/\bt\('([a-z][a-z0-9_]*)'/g)) { l.add(m[1]); }
+    return l;
+}
+
+function libellesDe(nom, surcharges) {
+    const decl = LIBELLES[nom];
+    const s = surcharges || {};
     const l = {};
-    for (const m of src.matchAll(/\b(?:libelles|L|textes|S|T)\.([a-z][a-z0-9_]*)/g)) { l[m[1]] = m[1]; }
-    for (const m of src.matchAll(/\bt\('([a-z][a-z0-9_]*)'/g)) { l[m[1]] = m[1]; }
-    return Object.assign(l, surcharges || {});
+    const manquantes = [];
+    for (const cle of clesLues(nom)) {
+        l[cle] = cle;
+        if (Object.prototype.hasOwnProperty.call(s, cle)) { continue; }
+        if (! decl) { manquantes.push(cle); continue; }
+        const source = (decl.alias && decl.alias[cle]) || cle;
+        const trouvee = decl.cat.some((c) => traduit(c + '.' + source) !== undefined);
+        const horsCatalogue = decl.hors && Object.prototype.hasOwnProperty.call(decl.hors, cle);
+        if (! trouvee && ! horsCatalogue) { manquantes.push(cle); }
+    }
+    verifie('libelles : chaque cle lue par ' + nom + ' existe au catalogue', ! decl ? false : manquantes.length === 0,
+        ! decl ? 'aucun catalogue declare pour ce script' : manquantes.join(', '));
+    return Object.assign(l, s);
 }
 
 /** Un ilot JSON de libelles, a poser dans la fixture. */
@@ -65,8 +147,17 @@ function ilot(id, objet) {
     return '<script id="' + id + '" type="application/json">' + JSON.stringify(objet) + '</script>';
 }
 
+/*
+ * Chaque page charge D'ABORD `socle.js`, comme les deux gabarits du portail :
+ * c'est lui qui pose l'en-tete CSRF sur toute ecriture et qui fournit
+ * `RW.remplit`. Un banc qui ne le chargerait pas mesurerait une page que
+ * personne ne sert.
+ */
+let pagesDuScenario = [];
 function page(html, scripts, options) {
     const p = creePage(html, options);
+    pagesDuScenario.push(p);
+    if (! (options && options.sansSocle)) { p.charge(join(JS, 'socle.js')); }
     (Array.isArray(scripts) ? scripts : [scripts]).forEach((s) => p.charge(join(JS, s)));
     return p;
 }
@@ -414,6 +505,31 @@ scenario('JS-4', 'apres un succes, rouvrir le panneau rend le bouton de confirma
     verifie('le bouton de confirmation est actif a la reouverture', ! p.rw('ssh-confirmer').disabled);
 });
 
+scenario('L6-21', 'cles SSH : une page de connexion en 200 n\'est pas un deploiement reussi', async () => {
+    const p = pageClesSsh();
+    p.document.querySelectorAll('input[name="selected_machines[]"]')[0].click();
+    p.q('#deploy-btn').click();
+    p.rw('ssh-confirmer').click();
+    await laisse();
+    p.dernier('/cles-ssh/deployer').repond(pageDeConnexion());
+    await laisse();
+    verifie('le panneau reste ouvert', ! p.q('#deploy-panneau').hidden);
+    verifie('aucun journal ouvert comme apres un succes', p.appels.filter((a) => a.url.includes('/cles-ssh/journal')).length === 0);
+    verifie('le bouton est rendu pour reessayer', ! p.rw('ssh-confirmer').disabled);
+});
+
+scenario('L6-19', 'cles SSH : rouvrir le panneau pendant un deploiement n\'en fait pas partir un second', async () => {
+    const p = pageClesSsh();
+    p.document.querySelectorAll('input[name="selected_machines[]"]')[0].click();
+    p.q('#deploy-btn').click();
+    p.rw('ssh-confirmer').click();
+    await laisse();
+    p.q('#deploy-btn').click();
+    p.rw('ssh-confirmer').click();
+    await laisse();
+    verifie('un seul deploiement en vol', p.enAttente('/cles-ssh/deployer').length === 1, p.enAttente('/cles-ssh/deployer').length);
+});
+
 /* ═══ JS-5 et JS-10 — bashrc.js ═══════════════════════════════════════════ */
 
 function pageBashrc() {
@@ -535,22 +651,49 @@ scenario('JS-6', 'planification : une page de connexion en 200 n\'annonce pas «
     verifie('le nom saisi est conserve', p.q('#sched-name').value === 'hebdo');
 });
 
+/*
+ * La page du scan CVE NE PORTE PLUS les vulnerabilites : depuis cc79ba27 elles
+ * sont DEMANDEES a la premiere ouverture du detail d'une machine
+ * (`GET /scan-cve/machines/<id>/findings`). L'ancienne fixture posait encore
+ * l'ilot `cve-findings` : la ligne n'etait jamais rendue, le temoin rougissait,
+ * et la garde `success === true` de `creeTicket` n'etait plus prouvee par rien
+ * (audit n°2, L6-02). La fixture suit desormais la vraie page : on deplie, on
+ * repond a la lecture avec la forme que rend `FindingsCveController`.
+ */
 function pageScanCve() {
     return page(`
         ${ilot('cve-libelles', libellesDe('scan-cve.js', { url_reprio: '/api/gateway/cve_reprioritize' }))}
         ${ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
             peut_ticket: true, choisissables: [], statuts: {}, ticket_cree: 'ticket_cree',
             ticket_existant: 'ticket_existant', ticket_echec: 'ticket_echec' })}
-        ${ilot('cve-findings', { 7: [{ c: 'CVE-2024-0001', s: 'HIGH', v: 8.1, p: 'openssl', i: '1.0' }] })}
-        ${ilot('cve-suivi', {})}
         <div class="rw-entete-page"></div>
-        <table><tbody id="findings-body-7"></tbody></table>
+        <div id="server-card-7">
+            <button type="button" class="rw-repliable" id="results-7" data-rw="deplier-7"
+                    data-cible="results-detail-7" aria-expanded="false"><span class="rw-repliable__aide"></span></button>
+            <div id="results-detail-7" hidden data-url-findings="/scan-cve/machines/7/findings">
+                <table><tbody id="findings-body-7"></tbody></table>
+                <span id="findings-count-7"></span>
+                <button id="load-more-7" hidden>plus</button>
+            </div>
+        </div>
         <button id="reprio-btn-7" data-machine="7">reprio</button>
         <div id="reprio-panneau-7" hidden><button data-reprio-confirme="7">oui</button></div>`, 'scan-cve.js');
 }
 
+/** Deplie la machine 7 et rend une ligne, telle que la sert `FindingsCveController`. */
+async function deplieScanCve(p) {
+    p.rw('deplier-7').click();
+    const lecture = p.dernier('/scan-cve/machines/7/findings');
+    verifie('temoin : deplier demande les lignes au serveur', !! lecture && lecture.methode === 'GET');
+    if (! lecture) { return; }
+    lecture.repond(reponse(200, { lignes: [{ b: false, c: 'CVE-2024-0001', s: 'HIGH', v: 8.1, p: 'openssl', i: '1.0' }],
+        total: 1, page: 1, par_page: 50, suivi: {} }));
+    await laisse();
+}
+
 scenario('JS-6', 'scan CVE : un ticket « cree » ne s\'annonce pas sur une page de connexion', async () => {
     const p = pageScanCve();
+    await deplieScanCve(p);
     const bouton = p.rw('cve-ticket-CVE-2024-0001');
     verifie('temoin : la ligne porte son bouton de ticket', !! bouton);
     if (! bouton) { return; }
@@ -559,6 +702,34 @@ scenario('JS-6', 'scan CVE : un ticket « cree » ne s\'annonce pas sur une page
     await laisse();
     const a = p.q('#cve-annonce');
     verifie('le ticket n\'est pas annonce cree', !! a && a.textContent !== 'ticket_cree', a && a.textContent);
+});
+
+scenario('JS-6', 'scan CVE : temoin — un ticket cree par le serveur s\'annonce cree', async () => {
+    const p = pageScanCve();
+    await deplieScanCve(p);
+    const bouton = p.rw('cve-ticket-CVE-2024-0001');
+    verifie('temoin : la ligne porte son bouton de ticket', !! bouton);
+    if (! bouton) { return; }
+    bouton.click();
+    const post = p.dernier('/api/gateway/tickets');
+    verifie('le ticket nomme la CVE et la machine', !! post && post.corps.ref === 'CVE-2024-0001' && post.corps.machine_id === 7,
+        post && JSON.stringify(post.corps));
+    post.repond(reponse(200, { success: true, deduped: false }));
+    await laisse();
+    verifie('le succes est annonce', p.q('#cve-annonce') && p.q('#cve-annonce').textContent === 'ticket_cree',
+        p.q('#cve-annonce') && p.q('#cve-annonce').textContent);
+});
+
+scenario('JS-6', 'scan CVE : un JSON sans `success: true` n\'annonce pas de ticket', async () => {
+    const p = pageScanCve();
+    await deplieScanCve(p);
+    const bouton = p.rw('cve-ticket-CVE-2024-0001');
+    if (! bouton) { verifie('temoin : la ligne porte son bouton de ticket', false); return; }
+    bouton.click();
+    p.dernier('/api/gateway/tickets').repond(reponse(200, { deduped: false, message: '' }));
+    await laisse();
+    const a = p.q('#cve-annonce');
+    verifie('pas d\'annonce « cree » sans success === true', !! a && a.textContent !== 'ticket_cree', a && a.textContent);
 });
 
 scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une page de connexion', async () => {
@@ -1133,17 +1304,229 @@ scenario('JS-12', 'step-up : annuler pendant la verification ne leve rien et ne 
     }
 });
 
+/* ═══ L6-15 / L6-18 / L6-05 — socle.js : theme, jeton, parametres ══════════ */
+
+/*
+ * Le style calcule est LU DANS rw.css : la propriete personnalisee demandee
+ * est cherchee dans le bloc `:root[data-theme="dark"]` si la racine porte
+ * `data-theme="dark"`, sinon dans `:root`. Le banc mesure donc l'ACCORD entre
+ * le script et la feuille — c'est leur desaccord (#0f1722 contre #0c1518) qui
+ * cassait la bascule.
+ */
+const FEUILLE = readFileSync(join(ICI, '..', '..', 'public', 'css', 'rw.css'), 'utf8');
+function blocCss(selecteur) {
+    const i = FEUILLE.indexOf(selecteur + ' {');
+    if (i === -1) { return ''; }
+    return FEUILLE.slice(i, FEUILLE.indexOf('}', i));
+}
+function styleDeLaFeuille(el, nom) {
+    const sombre = el && el.getAttribute && el.getAttribute('data-theme') === 'dark';
+    const bloc = sombre ? blocCss(':root[data-theme="dark"]') : blocCss(':root');
+    const m = new RegExp('(?:^|[;{\\s])' + nom.replace(/[-]/g, '\\-') + '\\s*:\\s*([^;]+);').exec(bloc);
+    return m ? m[1].trim() : '';
+}
+
+scenario('L6-15', 'theme : depuis le sombre, la bascule revient au clair (et repart au sombre)', async () => {
+    const stockage = {};
+    const p = page('<button data-rw="theme-bascule">t</button>', [], {
+        styleCalcule: styleDeLaFeuille,
+        localStorage: { getItem: (k) => stockage[k] ?? null, setItem: (k, v) => { stockage[k] = String(v); }, removeItem() {} },
+    });
+    const racine = p.fenetre.document.documentElement;
+    racine.setAttribute('data-theme', 'dark');
+    verifie('temoin : la feuille declare un theme sombre et un clair',
+        styleDeLaFeuille(racine, '--rw-fond') !== '' && styleDeLaFeuille({ getAttribute: () => null }, '--rw-fond') !== '');
+    p.rw('theme-bascule').click();
+    verifie('depuis le sombre, un clic passe au clair', racine.getAttribute('data-theme') === 'light', racine.getAttribute('data-theme'));
+    verifie('le choix est retenu', stockage['rw-theme'] === 'light', stockage['rw-theme']);
+    p.rw('theme-bascule').click();
+    verifie('depuis le clair, un clic passe au sombre', racine.getAttribute('data-theme') === 'dark', racine.getAttribute('data-theme'));
+});
+
+scenario('L6-18', 'jeton CSRF : pose sur une ecriture locale, jamais envoye a une autre origine', async () => {
+    const p = page('<p>x</p>', []);
+    const f = p.fenetre.fetch;
+    f('/local/ecriture', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    f('https://portail.test/absolu', { method: 'DELETE' });
+    f('/lecture', { method: 'GET' });
+    f('https://tiers.example/x', { method: 'POST', headers: {} });
+    f('//tiers.example/y', { method: 'POST' });
+    f('/deja', { method: 'POST', headers: { 'x-csrf-token': 'autre' } });
+    const de = (u) => p.appels.find((a) => a.url === u);
+    verifie('POST local : jeton pose', enteteCsrf(de('/local/ecriture').entetes) === 'jeton-de-test');
+    verifie('POST local : les autres en-tetes sont gardes', de('/local/ecriture').entetes['Content-Type'] === 'application/json');
+    verifie('DELETE absolu sur la meme origine : jeton pose', enteteCsrf(de('https://portail.test/absolu').entetes) === 'jeton-de-test');
+    verifie('GET : rien d\'ajoute', enteteCsrf(de('/lecture').entetes) === null);
+    verifie('autre origine : JAMAIS de jeton', enteteCsrf(de('https://tiers.example/x').entetes) === null);
+    verifie('`//hote` est une autre origine : JAMAIS de jeton', enteteCsrf(de('//tiers.example/y').entetes) === null);
+    verifie('un jeton deja pose n\'est pas double', enteteCsrf(de('/deja').entetes) === 'autre'
+        && Object.keys(de('/deja').entetes).length === 1, JSON.stringify(de('/deja').entetes));
+    // Le scenario a VOLONTAIREMENT emis des ecritures sans jeton (vers un tiers) :
+    // elles sont retirees du controle general, qui ne vaut que pour les pages.
+    p.appels.splice(0, p.appels.length);
+});
+
+scenario('L6-05', 'RW.remplit : `:n` ne mange pas `:noms`, l\'ordre des cles ne compte pas, `$&` reste une donnee', async () => {
+    const p = page('<p>x</p>', []);
+    const r = p.fenetre.RW.remplit;
+    const modele = traduit('plateforme.panneau_cible_n');
+    verifie('temoin : le libelle reel porte :n et :noms', /:n\b/.test(modele) && /:noms/.test(modele), modele);
+    const t = r(modele, { n: 3, noms: 'srv-a, srv-b, srv-c' });
+    verifie('les cibles sont nommees', t.includes('srv-a, srv-b, srv-c') && ! t.includes('3oms'), t);
+    verifie('ordre inverse, meme texte', r(modele, { noms: 'srv-a, srv-b, srv-c', n: 3 }) === t);
+    verifie('`$&` dans une donnee reste litteral', r('compte :nom', { nom: 'a$&b' }) === 'compte a$&b');
+    verifie('un parametre inconnu reste tel quel', r(':inconnu et :n', { n: 1 }) === ':inconnu et 1');
+});
+
+/* ═══ L6-05 / L6-06 / L6-19 / L6-23 — cle-plateforme.js ═══════════════════ */
+
+function pageClePlateforme() {
+    const textes = libellesDe('cle-plateforme.js', {
+        // Le VRAI libelle : c'est lui qui portait `:n` et `:noms`.
+        panneau_cible_n: traduit('plateforme.panneau_cible_n'),
+        panneau_cible_une: traduit('plateforme.panneau_cible_une'),
+        geste_ligne_echec: traduit('plateforme.geste_ligne_echec'),
+        geste_en_cours: traduit('plateforme.geste_en_cours'),
+        panneaux: {
+            ressaisir: { titre: 'ressaisir', texte: '', effets: [], bouton: 'ressaisir' },
+            deployer: { titre: 'deployer', texte: '', effets: [], bouton: 'deployer' },
+            effacer: { titre: 'effacer', texte: '', effets: [], bouton: 'effacer' },
+        },
+        bornes: {},
+    });
+    const portees = { deployer: { ids: [1, 2, 3], noms: ['srv-a', 'srv-b', 'srv-c'], sensibles: [] } };
+    return page(`
+        ${ilot('cle-textes', textes)}${ilot('cle-portees', portees)}
+        <div data-rw="cle-message"></div><code data-rw="cle-valeur"></code>
+        <button data-geste="ressaisir" data-machine="1" data-nom="srv-a">r</button>
+        <button data-geste="ressaisir" data-machine="2" data-nom="srv-b">r</button>
+        <button data-geste="effacer" data-machine="2" data-nom="srv-b">e</button>
+        <button data-portee="parc" data-geste="deployer">d</button>
+        <div data-rw="cle-panneau" hidden>
+            <h3 data-rw="cle-panneau-titre"></h3><p data-rw="cle-panneau-texte"></p><ul data-rw="cle-panneau-effets"></ul>
+            <p data-rw="cle-panneau-cibles"></p><p data-rw="cle-panneau-prod"></p><p data-rw="cle-panneau-borne"></p>
+            <div data-rw="cle-panneau-champ"><input type="password" data-rw="cle-panneau-mdp"></div>
+            <div data-rw="cle-panneau-motif"><input data-rw="cle-panneau-motif-valeur"></div>
+            <div data-rw="cle-panneau-recopie"><input data-rw="cle-panneau-recopie-valeur"></div>
+            <button data-rw="cle-panneau-annuler">annuler</button><button data-rw="cle-panneau-confirmer">ok</button>
+        </div>
+        <div data-rw="cle-geste-journal"></div><button data-rw="cle-recharger" hidden>r</button>`, 'cle-plateforme.js');
+}
+const boutonLigne = (p, geste, id) => p.q('[data-geste="' + geste + '"][data-machine="' + id + '"]');
+const journalCle = (p) => p.rw('cle-geste-journal').textContent;
+
+scenario('L6-06', 'cle de plateforme : le mot de passe saisi pour A ne part pas vers B', async () => {
+    const p = pageClePlateforme();
+    boutonLigne(p, 'ressaisir', 1).click();
+    p.rw('cle-panneau-mdp').value = 'secret-A';
+    boutonLigne(p, 'ressaisir', 2).click();
+    verifie('temoin : le panneau nomme B', p.rw('cle-panneau-cibles').textContent.includes('srv-b'), p.rw('cle-panneau-cibles').textContent);
+    verifie('le champ est vide a l\'ouverture du panneau de B', p.rw('cle-panneau-mdp').value === '', p.rw('cle-panneau-mdp').value);
+    p.rw('cle-panneau-confirmer').click();
+    await laisse();
+    const envois = p.appels.filter((a) => a.url.endsWith('/reenter_ssh_password'));
+    verifie('aucun envoi sans saisie pour B', envois.length === 0, JSON.stringify(envois.map((a) => a.corps)));
+    p.rw('cle-panneau-mdp').value = 'secret-B';
+    p.rw('cle-panneau-confirmer').click();
+    await laisse();
+    const e = p.dernier('/reenter_ssh_password');
+    verifie('temoin : la saisie pour B part vers B', !! e && e.corps.machine_id === 2 && e.corps.password === 'secret-B',
+        e && JSON.stringify(e.corps));
+});
+
+scenario('L6-05', 'cle de plateforme : le panneau d\'un geste de parc NOMME ses machines', async () => {
+    const p = pageClePlateforme();
+    p.q('[data-portee="parc"]').click();
+    const t = p.rw('cle-panneau-cibles').textContent;
+    verifie('les trois machines sont nommees', ['srv-a', 'srv-b', 'srv-c'].every((n) => t.includes(n)), t);
+    verifie('aucun « 3oms »', ! /\doms/.test(t), t);
+});
+
+scenario('L6-19', 'cle de plateforme : aucun second geste root ne part pendant le premier', async () => {
+    const p = pageClePlateforme();
+    boutonLigne(p, 'effacer', 2).click();
+    p.rw('cle-panneau-confirmer').click();
+    verifie('temoin : le premier geste est en vol', p.enAttente('/remove_ssh_password').length === 1);
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    await laisse();
+    verifie('aucun deploiement ne part pendant l\'effacement', p.appels.filter((a) => a.url.endsWith('/deploy_platform_key')).length === 0,
+        p.appels.map((a) => a.url).join(', '));
+    verifie('le refus se dit dans le journal', journalCle(p).includes('srv-b'), journalCle(p));
+    p.dernier('/remove_ssh_password').repond(reponse(200, { success: true, message: 'ok' }));
+    await laisse();
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    verifie('temoin : une fois le premier rendu, le second part', p.enAttente('/deploy_platform_key').length === 1);
+});
+
+scenario('L6-23', 'cle de plateforme : un refus 403 sans `results` se dit refus, pas « peut-etre »', async () => {
+    const p = pageClePlateforme();
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/deploy_platform_key').repond(reponse(403, { success: false, message: 'Permission refusee' }));
+    await laisse();
+    const j = journalCle(p);
+    verifie('le message du serveur est relaye', j.includes('Permission refusee'), j);
+    verifie('pas d\'annonce « sans verdict »', ! j.includes('geste_sans_verdict'), j);
+});
+
+scenario('L6-23', 'cle de plateforme : temoin — un 502 muet reste « sans verdict »', async () => {
+    const p = pageClePlateforme();
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/deploy_platform_key').repond(reponse(502, '<html>bad gateway</html>', { type: 'text/html' }));
+    await laisse();
+    verifie('l\'incertitude est dite', journalCle(p).includes('geste_sans_verdict'), journalCle(p));
+});
+
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
+
+/*
+ * ══ CHAQUE SCENARIO EST ISOLE ═════════════════════════════════════════════
+ *
+ * Audit n°2 : une exception levee dans un `.then` du script (le faux DOM
+ * refuse un `innerHTML` non vide, par exemple) devenait un rejet non
+ * rattrape, et Node ARRETAIT tout le banc — sans resume, sans nommer le
+ * scenario, les suivants jamais joues. Les rejets et exceptions echappes sont
+ * desormais RATTACHES au scenario en cours, qui rougit, et le banc continue.
+ *
+ * ══ ET CHAQUE ECRITURE PORTE LE JETON CSRF ═══════════════════════════════
+ *
+ * Verifie sur TOUS les scenarios, a la sortie : toute requete autre que
+ * GET/HEAD partie d'une page doit porter `X-CSRF-TOKEN` egal au jeton de la
+ * page (`jeton-de-test`). C'est `socle.js` qui le pose, une fois pour tous.
+ */
+let echappees = [];
+const surEchappee = (e) => { echappees.push(e); };
+process.on('unhandledRejection', surEchappee);
+process.on('uncaughtException', surEchappee);
+
+function enteteCsrf(entetes) {
+    if (! entetes) { return null; }
+    if (typeof entetes.get === 'function') { return entetes.get('X-CSRF-TOKEN'); }
+    const k = Object.keys(entetes).find((x) => x.toLowerCase() === 'x-csrf-token');
+    return k === undefined ? null : entetes[k];
+}
 
 const parConstat = new Map();
 let rouges = 0;
 for (const s of scenarios) {
     if (SEUL && s.constat !== SEUL) { continue; }
     verifications = [];
+    pagesDuScenario = [];
+    echappees = [];
     let exception = null;
     try { await s.corps(); } catch (e) { exception = e; }
+    await laisse(5);
+    const ecritures = pagesDuScenario.flatMap((p) => p.appels).filter((a) => ! ['GET', 'HEAD'].includes(a.methode));
+    const sansJeton = ecritures.filter((a) => enteteCsrf(a.entetes) !== 'jeton-de-test');
+    if (ecritures.length > 0) {
+        verifie('chaque ecriture porte le jeton CSRF', sansJeton.length === 0,
+            sansJeton.map((a) => a.methode + ' ' + a.url).join(', '));
+    }
     const echecs = verifications.filter((v) => ! v.ok);
-    const ok = ! exception && echecs.length === 0 && verifications.length > 0;
+    const ok = ! exception && echappees.length === 0 && echecs.length === 0 && verifications.length > 0;
     if (! ok) { rouges += 1; }
     if (! parConstat.has(s.constat)) { parConstat.set(s.constat, { ok: 0, ko: 0 }); }
     parConstat.get(s.constat)[ok ? 'ok' : 'ko'] += 1;
@@ -1152,6 +1535,10 @@ for (const s of scenarios) {
         if (! v.ok) { console.log(`           ✗ ${v.libelle}${v.detail ? ' — ' + v.detail : ''}`); }
     }
     if (exception) { console.log('           ✗ exception : ' + (exception.stack || exception).toString().split('\n').slice(0, 3).join(' | ')); }
+    for (const e of echappees) {
+        console.log('           ✗ exception ECHAPPEE (rejet ou minuterie) : '
+            + String((e && e.stack) || e).split('\n').slice(0, 3).join(' | '));
+    }
     if (verifications.length === 0 && ! exception) { console.log('           ✗ aucune verification : le scenario ne mesure rien'); }
 }
 
