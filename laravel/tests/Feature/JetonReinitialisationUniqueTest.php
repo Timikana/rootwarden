@@ -124,6 +124,25 @@ class JetonReinitialisationUniqueTest extends TestCase
         $this->assertSame($apresPremier, $this->hache(), 'le lien a servi une seconde fois (M106)');
     }
 
+    public function test_un_succes_invalide_aussi_les_AUTRES_liens_du_compte(): void
+    {
+        $jeton = $this->service()->emet(self::UID, '127.0.0.1');
+        // `emet()` eteint les liens precedents : un second lien VIVANT ne nait
+        // que d'une course entre deux emissions, ou d'une ligne d'avant la
+        // regle. Il est pose ici directement.
+        $autre = bin2hex(random_bytes(32));
+        DB::table('password_reset_tokens')->insert(['user_id' => self::UID,
+            'token_hash' => password_hash($autre, PASSWORD_BCRYPT, ['cost' => 4]),
+            'expires_at' => now()->addHour(), 'created_at' => now()->subMinute()]);
+
+        $this->applique($jeton)->assertRedirect(route('connexion'));
+        $apres = $this->hache();
+
+        $this->applique($autre, 'Encore-Un-Autre-Secret-2028$')
+            ->assertSessionHas('erreur', __('reinit.jeton_invalide'));
+        $this->assertSame($apres, $this->hache(), 'un autre lien vivant du meme compte sert encore (M106)');
+    }
+
     public function test_un_jeton_deja_marque_utilise_est_refuse(): void
     {
         $jeton = $this->service()->emet(self::UID, '127.0.0.1');
