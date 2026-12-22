@@ -165,7 +165,8 @@ def add_cors_headers(response):
 # ─────────────────────────────────────────────────────────────────────────────
 # Configuration des logs
 # ─────────────────────────────────────────────────────────────────────────────
-log_dir = "/app/logs"
+# Meme variable que routes/ssh.py : /app/logs dans le conteneur.
+log_dir = os.getenv('LOG_DIR', '/app/logs')
 os.makedirs(log_dir, exist_ok=True)
 
 _paramiko_level = logging.DEBUG if Config.LOG_LEVEL == 'DEBUG' else logging.WARNING

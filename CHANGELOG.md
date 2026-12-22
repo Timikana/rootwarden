@@ -5,6 +5,40 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Fiabilité du backend : correctifs de l'audit du 2026-11-24
+
+**Mises à jour des serveurs**
+- Le verrou apt est attendu (2 min au plus) au lieu d'être forcé ; « Réparation dpkg » nomme ce
+  qu'elle arrête, et `dpkg --configure` en échec se voit.
+- « Sécurité » n'installe plus que les mises à jour de sécurité (simulation puis paquets
+  `-security`, Debian 10 à 12 et Ubuntu).
+- Les codes de retour d'apt sont lus ; un blocage (hold) posé par l'administrateur n'est plus
+  défait ; une planification « une seule fois » ne revient plus chaque année ; une liste de
+  paquets illisible n'est plus annoncée vide.
+
+**Scans CVE et planificateur**
+- Un scan qui n'a pas tout vérifié est `failed` et ne résout rien (`CVE_SCAN_MAX_SECONDS`) ;
+  les échecs EPSS et CISA KEV remontent ; caches OpenCVE et NVD bornés.
+- Scan planifié : seuil CVSS 0 respecté, machines à clé de plateforme scannées, échec d'une
+  machine signalé.
+- Le courriel d'expiration de mot de passe part, une fois par jour ; scan hebdomadaire des clés
+  à l'heure réelle ; permission temporaire notifiée avant purge.
+
+**Divers**
+- Pare-feu : le backend refuse lui-même un jeu de règles qui couperait SSH (409), restauration
+  comprise.
+- Sauvegardes : une valeur contenant une ligne `--` survit à l'aller-retour ; pas de
+  restauration sans sauvegarde de sécurité.
+- Audit SSH : `created_at` et `audited_at` sur les deux historiques de schéma (migration 068).
+- `server.log` et GELF de nouveau branchés ; connexion SMTP fermée même en échec ; webhooks de
+  reboot et de déploiement signés.
+
+**À faire au déploiement**
+- Appliquer la migration 068 (`db_migrate.py`).
+- `CVE_SCAN_MAX_SECONDS` si 3 h ne suffisent pas à un scan complet.
+
+---
+
 ## Fiabilité du portail : correctifs de l'audit du 2026-11-24
 
 **Écrans**

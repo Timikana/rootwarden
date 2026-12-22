@@ -185,8 +185,11 @@ def _run_scheduled_scan(schedule: dict):
         # Determine les machines cibles. Inclure service_account_deployed
         # pour supporter les machines en mode keypair (password peut etre
         # NULL apres avoir suivi l'onboarding "supprime les MDP de la BDD").
+        # Et platform_key_deployed (audit 2026-11-24, BUG-PY-14) : une machine
+        # qui n'a QUE la cle de plateforme etait ignoree par le scan planifie,
+        # alors que le scan manuel (routes/cve.py) l'accepte.
         base_cols = ("id, name, ip, port, user, password, root_password, "
-                     "service_account_deployed")
+                     "platform_key_deployed, service_account_deployed")
         # ══ E-388 : LE CHEMIN CVE N'AVAIT AUCUNE DES QUATRE PROTECTIONS ═════
         #
         # Miroir de ce que E-280 a tranche sur le chemin SSH (meme fichier,
@@ -258,29 +261,51 @@ def _run_scheduled_scan(schedule: dict):
     finally:
         conn.close()
 
-    min_cvss = float(schedule.get('min_cvss') or 7.0)
+    # BUG-PY-13 : `float(... or 7.0)` changeait un seuil 0 (accepte par
+    # routes/cve.py) en 7.0. Seule une valeur ABSENTE prend le defaut.
+    seuil = schedule.get('min_cvss')
+    try:
+        min_cvss = 7.0 if seuil is None or seuil == '' else float(seuil)
+    except (TypeError, ValueError):
+        min_cvss = 7.0
+    min_cvss = max(0.0, min(10.0, min_cvss))
     scan_source = (schedule.get('scan_source') or 'hybrid').lower()
     if scan_source not in ('fast', 'hybrid', 'precise'):
         scan_source = 'hybrid'
     scanned = 0
     total_findings = 0
     skipped = []
+    # BUG-PY-15 : les echecs par machine etaient avales — la tache finissait
+    # `success` meme a 0/N. Ils sont comptes, et la tache echoue s'il y en a.
+    echecs = []
+    incomplets = []
 
     for m in machines:
         try:
             svc = bool(m.get('service_account_deployed'))
+            has_keypair = svc or bool(m.get('platform_key_deployed'))
             ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
-            if not ssh_pass and not svc:
+            if not ssh_pass and not has_keypair:
                 skipped.append(m['name'])
                 continue
             with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
                              logger=_log, service_account=svc) as client:
+                termine = False
                 for event in scan_server(client, m['id'], m['name'], min_cvss, scan_source=scan_source):
                     if event.get('type') == 'done':
-                        scanned += 1
+                        termine = True
                         total_findings += event.get('total_findings', 0)
+                        if event.get('incomplete'):
+                            incomplets.append(m['name'])
+                        else:
+                            scanned += 1
+                    elif event.get('type') == 'error':
+                        echecs.append(f"{m['name']} ({str(event.get('message', ''))[:120]})")
+                if not termine and not any(e.startswith(f"{m['name']} (") for e in echecs):
+                    echecs.append(f"{m['name']} (scan interrompu)")
         except Exception as e:
             _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
+            echecs.append(f"{m['name']} ({str(e)[:120]})")
 
     if skipped:
         _log.warning(
@@ -288,14 +313,23 @@ def _run_scheduled_scan(schedule: dict):
             "ni keypair deployee) : %s",
             schedule['name'], len(skipped), ', '.join(skipped))
 
-    _log.info("Scheduler: scan '%s' termine - %d serveurs, %d CVE", schedule['name'], scanned, total_findings)
+    _log.info("Scheduler: scan '%s' termine - %d/%d serveur(s) complet(s), %d CVE",
+              schedule['name'], scanned, len(machines), total_findings)
 
-    # Webhook notification
-    try:
-        from webhooks import notify_cve_scan
-        notify_cve_scan(f"Scan planifie: {schedule['name']}", total_findings, 0, 0, 0, scanned)
-    except Exception:
-        pass
+    # PAS de notification agregee ici (BUG-PY-15). Elle partait toujours en
+    # `cve_medium` (critical/high/medium passes a 0), comptait les CVE de la
+    # liste blanche, et doublait celles que scan_server emet deja, machine par
+    # machine, avec les bons compteurs.
+
+    if echecs or incomplets:
+        morceaux = []
+        if echecs:
+            morceaux.append(f"echec sur {len(echecs)} : " + ', '.join(echecs))
+        if incomplets:
+            morceaux.append(f"incomplet sur {len(incomplets)} : " + ', '.join(incomplets))
+        raise RuntimeError(
+            f"Scan planifie '{schedule['name']}' : {scanned}/{len(machines)} machine(s) "
+            f"scannee(s) completement ; " + ' ; '.join(morceaux))
 
 
 def _run_scheduled_ssh_audit(schedule: dict):
@@ -391,8 +425,8 @@ def _run_scheduled_ssh_audit(schedule: dict):
                     # Save result
                     cur.execute(
                         "INSERT INTO ssh_audit_results (machine_id, score, grade, critical_count, high_count, "
-                        "medium_count, low_count, findings_json, config_raw, ssh_version, audited_by) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        "medium_count, low_count, findings_json, config_raw, ssh_version, audited_by, "
+                        "audited_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())",
                         (m['id'], result['score'], result['grade'],
                          result['counts']['critical'], result['counts']['high'],
                          result['counts']['medium'], result['counts']['low'],
@@ -439,15 +473,13 @@ def _purge_old_logs():
         except Exception:
             pass
 
-        # Purge des permissions temporaires expirees
-        try:
-            cur.execute("DELETE FROM temporary_permissions WHERE expires_at < NOW()")
-            expired = cur.rowcount
-            total_deleted += expired
-            if expired > 0:
-                _log.info("Purge: %d permission(s) temporaire(s) expiree(s) supprimee(s)", expired)
-        except Exception:
-            pass
+        # Les permissions temporaires expirees ne sont PLUS purgees ici (audit
+        # 2026-11-24, BUG-PY-16). Cette purge passait AVANT
+        # `_purge_expired_temp_permissions`, dans le meme passage horaire : des
+        # que LOG_RETENTION_DAYS > 0, la ligne etait supprimee avant d'avoir ete
+        # LUE pour notifier l'utilisateur — la notification ne partait jamais.
+        # `_purge_expired_temp_permissions` les supprime elle-meme, apres avoir
+        # notifie, et quelle que soit la retention.
 
         # Purge des tokens de reinitialisation de mot de passe
         # Supprime : tokens expires OU tokens utilises depuis plus de 24h
@@ -539,18 +571,79 @@ def _drift_scan_all_impl(scan_machine):
         _log.info("Drift scan: %d derive(s) detectee(s) sur %d machine(s)", total_drift, len(ids))
 
 
+# ── Scan hebdomadaire des cles SSH : le dimanche a partir de 2 h ────────────
+#
+# Audit 2026-11-24, BUG-PY-17 : ce scan n'etait tente que dans le bloc
+# « horaire », declenche toutes les 60 ITERATIONS de la boucle. Une iteration
+# dure 60 s PLUS le travail qu'elle fait : le bloc derive, et l'heure 2 h — la
+# seule ou le scan acceptait de tourner — pouvait etre sautee (01:58 puis
+# 03:05). Desormais l'heure REELLE est consultee a chaque iteration, et le
+# passage de la semaine est memorise EN BASE (la tache `weekly_user_scan` du
+# centre de taches) : un redemarrage ne le rejoue pas, et un scan manque a 2 h
+# est rattrape dans la journee du dimanche.
+_TACHE_HEBDO = 'weekly_user_scan'
+_dernier_creneau_hebdo = None
+
+
+def _creneau_hebdo(maintenant: datetime) -> datetime:
+    """Le dimanche 02:00 le plus recent (ou maintenant)."""
+    debut = (maintenant - timedelta(days=(maintenant.weekday() - 6) % 7)).replace(
+        hour=2, minute=0, second=0, microsecond=0)
+    if debut > maintenant:
+        debut -= timedelta(days=7)
+    return debut
+
+
+def _scan_hebdo_du(maintenant: datetime) -> bool:
+    """Le scan hebdomadaire doit-il tourner maintenant ?
+
+    Oui le dimanche a partir de 2 h, si aucune tache `weekly_user_scan` n'a
+    commence depuis ce dimanche 2 h. Base illisible : non (on ne relance pas
+    un scan SSH de parc a chaque minute sur une incertitude).
+    """
+    global _dernier_creneau_hebdo
+    if maintenant.weekday() != 6 or maintenant.hour < 2:
+        return False
+    creneau = _creneau_hebdo(maintenant)
+    if _dernier_creneau_hebdo == creneau:
+        return False
+    try:
+        conn = _get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT 1 FROM tasks WHERE task_type = %s AND started_at >= %s LIMIT 1",
+                        (_TACHE_HEBDO, creneau))
+            deja = cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("Scan hebdomadaire : etat illisible, non lance : %s", e)
+        return False
+    if deja:
+        _dernier_creneau_hebdo = creneau
+        return False
+    return True
+
+
+def _lance_scan_hebdo_si_du(maintenant: datetime = None) -> bool:
+    """Appelee a CHAQUE iteration de la boucle ; rend True si le scan a tourne."""
+    global _dernier_creneau_hebdo
+    maintenant = maintenant or datetime.now()
+    if not _scan_hebdo_du(maintenant):
+        return False
+    _dernier_creneau_hebdo = _creneau_hebdo(maintenant)
+    from task_tracker import track
+    with track(_TACHE_HEBDO, 'Scan hebdomadaire des cles SSH du parc'):
+        _weekly_user_scan()
+    return True
+
+
 def _weekly_user_scan():
-    """Scan hebdomadaire des utilisateurs distants - detecte les cles orphelines."""
-    import os
-    from datetime import datetime as dt
+    """Scan hebdomadaire des utilisateurs distants : compte les cles SSH
+    autorisees des comptes (hors root) sur les machines a cle de plateforme.
 
-    # Ne tourner que le dimanche (weekday 6) pour ne pas surcharger
-    if dt.now().weekday() != 6:
-        return
-    # Ne tourner qu'une fois par jour (entre 2h et 3h)
-    if dt.now().hour != 2:
-        return
-
+    Le creneau (dimanche, 2 h) est decide par `_lance_scan_hebdo_si_du`.
+    """
     try:
         conn = _get_db()
         cur = conn.cursor(dictionary=True)
@@ -568,7 +661,7 @@ def _weekly_user_scan():
         platform_pubkey = get_platform_public_key() or ''
         platform_fragment = platform_pubkey.split()[1] if len(platform_pubkey.split()) > 1 else ''
 
-        orphan_count = 0
+        key_count = 0
         for m in machines:
             try:
                 ssh_pass = encryption.decrypt_password(m['password']) if m['password'] else ''
@@ -584,70 +677,61 @@ def _weekly_user_scan():
                         uname, home = parts[0], parts[1]
                         # Patch A03 : home vient du /etc/passwd distant -> shlex.quote
                         # pour eviter une injection si le champ contient ; $() etc.
-                        ak_cmd = f"cat {shlex.quote(home)}/.ssh/authorized_keys 2>/dev/null | wc -l"
+                        # BUG-PY-17 : `wc -l` comptait aussi les commentaires et
+                        # les lignes vides. On ne compte que les lignes de cle.
+                        ak_cmd = (f"grep -cvE '^[[:space:]]*(#|$)' "
+                                  f"{shlex.quote(home)}/.ssh/authorized_keys 2>/dev/null")
                         stdin2, stdout2, _ = client.exec_command(ak_cmd, timeout=5)
-                        count = int(stdout2.read().decode().strip() or '0')
+                        sortie = stdout2.read().decode().strip()
+                        count = int(sortie) if sortie.isdigit() else 0
                         if count > 0 and uname not in ('root',):
-                            orphan_count += count
+                            key_count += count
             except Exception as e:
                 _log.debug("Weekly scan skipped for %s: %s", m['name'], e)
 
-        if orphan_count > 10:
+        _log.info("Scan hebdomadaire : %d cle(s) SSH autorisee(s) hors root sur %d machine(s)",
+                  key_count, len(machines))
+        if key_count > 10:
+            # BUG-PY-17 : l'appel etait `send_webhook('server_offline', {...})`
+            # alors que la signature est (title, message, event, ...) : le titre
+            # valait « server_offline », le message un dict, l'evenement ''.
+            # Et le libelle parlait de cles ORPHELINES alors que le calcul compte
+            # TOUTES les cles autorisees (hors root) : le libelle dit le calcul.
             try:
                 from webhooks import send_webhook
-                send_webhook('server_offline', {
-                    'title': 'Scan hebdomadaire - cles SSH detectees',
-                    'message': f'{orphan_count} cles SSH trouvees sur le parc. Verifiez les cles orphelines.',
-                })
-            except Exception:
-                pass
+                send_webhook(
+                    'Scan hebdomadaire - cles SSH autorisees',
+                    f"{key_count} cle(s) SSH autorisee(s) sur les comptes du parc "
+                    f"(hors root, {len(machines)} machine(s)). Verifiez qu'elles sont "
+                    f"toutes attendues.",
+                    'weekly_key_scan', 'info')
+            except Exception as wh_err:
+                _log.warning("Scan hebdomadaire : webhook non envoye : %s", wh_err)
 
     except Exception as e:
-        _log.debug("Weekly user scan error: %s", e)
+        _log.warning("Weekly user scan error: %s", e)
 
 
-def _check_password_expiry_notifications():
-    """Envoie un email aux utilisateurs dont le mot de passe expire dans les 7 prochains jours."""
-    if os.environ.get('MAIL_ENABLED', '').lower() != 'true':
-        return
-
-    try:
-        conn = _get_db()
-        cur = conn.cursor(dictionary=True)
-        # Users avec password_expires_at dans les 7 prochains jours
-        cur.execute("""
-            SELECT u.name, u.email, u.password_expires_at,
-                   DATEDIFF(u.password_expires_at, NOW()) as days_left
-            FROM users u
-            WHERE u.active = 1
-              AND u.email IS NOT NULL AND u.email != ''
-              AND u.password_expires_at IS NOT NULL
-              AND u.password_expires_at BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
-        """)
-        users = cur.fetchall()
-        conn.close()
-
-        if not users:
-            return
-
-        from mail_utils import send_email
-        for u in users:
-            try:
-                subject = f"[RootWarden] Votre mot de passe expire dans {u['days_left']} jour(s)"
-                body = (
-                    f"Bonjour {u['name']},\n\n"
-                    f"Votre mot de passe RootWarden expire le {u['password_expires_at']}.\n"
-                    f"Il vous reste {u['days_left']} jour(s) pour le changer.\n\n"
-                    f"Connectez-vous sur la plateforme et rendez-vous dans votre Profil "
-                    f"pour mettre a jour votre mot de passe.\n\n"
-                    f"Cordialement,\nRootWarden"
-                )
-                send_email(u['email'], subject, body)
-                _log.info("Password expiry email sent to %s (%d days left)", u['name'], u['days_left'])
-            except Exception as mail_err:
-                _log.debug("Failed to send expiry email to %s: %s", u['name'], mail_err)
-    except Exception as e:
-        _log.debug("Password expiry check error: %s", e)
+def _envoie_mail_expiration(u: dict) -> bool:
+    """Courriel d'expiration de mot de passe pour UN utilisateur (si MAIL_ENABLED)."""
+    if os.environ.get('MAIL_ENABLED', '').lower() != 'true' or not u.get('email'):
+        return False
+    from mail_utils import send_email
+    subject = f"[RootWarden] Votre mot de passe expire dans {u['days_left']} jour(s)"
+    body = (
+        f"Bonjour {u['name']},\n\n"
+        f"Votre mot de passe RootWarden expire le {u['password_expires_at']}.\n"
+        f"Il vous reste {u['days_left']} jour(s) pour le changer.\n\n"
+        f"Connectez-vous sur la plateforme et rendez-vous dans votre Profil "
+        f"pour mettre a jour votre mot de passe.\n\n"
+        f"Cordialement,\nRootWarden"
+    )
+    envoye = send_email(u['email'], subject, body)
+    if envoye:
+        _log.info("Password expiry email sent to %s (%d days left)", u['name'], u['days_left'])
+    else:
+        _log.warning("Courriel d'expiration non envoye a %s", u['name'])
+    return envoye
 
 
 def _scheduler_loop_with_purge():
@@ -736,6 +820,13 @@ def _scheduler_loop_with_purge():
                 except Exception:
                     pass
 
+        # Scan hebdomadaire des users distants (dimanche a partir de 2 h) :
+        # consulte l'heure REELLE a chaque iteration (BUG-PY-17).
+        try:
+            _lance_scan_hebdo_si_du()
+        except Exception as scan_err:
+            _log.warning("Weekly user scan skip: %s", scan_err)
+
         # Purge periodique + backup (1x par heure)
         _purge_counter += 1
         if _purge_counter >= _PURGE_INTERVAL:
@@ -778,17 +869,12 @@ def _scheduler_loop_with_purge():
             # a d'abord ete sauvegarde), et independante de LOG_RETENTION_DAYS.
             _purge_cve_bornee()
 
-            # Notification email pour mots de passe expirant bientot
-            try:
-                _check_password_expiry_notifications()
-            except Exception as pw_err:
-                _log.debug("Password expiry notification skip: %s", pw_err)
-
-            # Notifications in-app pour mots de passe expirant bientot
+            # Mots de passe expirant bientot : notification in-app ET courriel,
+            # une fois par jour et par utilisateur (voir _check_password_expiry_in_app).
             try:
                 _check_password_expiry_in_app()
-            except Exception:
-                pass
+            except Exception as pw_err:
+                _log.warning("Password expiry notification skip: %s", pw_err)
 
             # Purge des notifications lues > 90 jours
             try:
@@ -803,12 +889,6 @@ def _scheduler_loop_with_purge():
             except Exception:
                 pass
 
-            # Scan hebdomadaire des users distants (dimanche 2h)
-            try:
-                _weekly_user_scan()
-            except Exception as scan_err:
-                _log.debug("Weekly user scan skip: %s", scan_err)
-
             # Detection de derive de configuration (toutes les machines)
             try:
                 _drift_scan_all()
@@ -819,12 +899,22 @@ def _scheduler_loop_with_purge():
 
 
 def _check_password_expiry_in_app():
-    """Cree des notifications in-app pour les mots de passe expirant dans 7 jours."""
+    """Notifie (in-app + courriel) les mots de passe expirant dans 7 jours.
+
+    Audit 2026-11-24, BUG-PY-6 : le courriel vivait dans une fonction a part
+    qui importait `mail_utils.send_email` — inexistante, ImportError avalee :
+    aucun courriel ne partait. Et elle n'avait AUCUNE deduplication : reparee
+    telle quelle, elle aurait ecrit a chaque passage horaire, 24 fois par jour.
+    Le courriel part desormais ICI, au moment ou la notification in-app du
+    jour est creee : la meme ligne `notifications` sert de garde « deja
+    prevenu aujourd'hui » aux deux canaux.
+    """
     try:
         conn = _get_db()
         cur = conn.cursor(dictionary=True)
         cur.execute("""
-            SELECT u.id, u.name, DATEDIFF(u.password_expires_at, NOW()) as days_left
+            SELECT u.id, u.name, u.email, u.password_expires_at,
+                   DATEDIFF(u.password_expires_at, NOW()) as days_left
             FROM users u
             WHERE u.active = 1
               AND u.password_expires_at IS NOT NULL
@@ -854,8 +944,12 @@ def _check_password_expiry_in_app():
                     message=f"Changez votre mot de passe avant expiration.",
                     link='/profile.php',
                 )
+                try:
+                    _envoie_mail_expiration(u)
+                except Exception as mail_err:
+                    _log.warning("Courriel d'expiration a %s : %s", u['name'], mail_err)
     except Exception as e:
-        _log.debug("Password expiry in-app check error: %s", e)
+        _log.warning("Password expiry check error: %s", e)
 
 
 def _purge_expired_temp_permissions():

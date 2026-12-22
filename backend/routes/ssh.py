@@ -1112,11 +1112,10 @@ def deploy_platform_key():
                     # Webhook notification
                     try:
                         from webhooks import send_webhook
-                        send_webhook('deploy_complete', {
-                            'title': f"Keypair deployee sur {m['name']}",
-                            'message': f"Le serveur {m['name']} ({m['ip']}) utilise maintenant l'auth keypair Ed25519."
-                                       + (" Service account rootwarden actif." if sa_ok else ""),
-                        })
+                        send_webhook(f"Keypair deployee sur {m['name']}",
+                                     f"Le serveur {m['name']} ({m['ip']}) utilise maintenant l'auth keypair Ed25519."
+                                     + (" Service account rootwarden actif." if sa_ok else ""),
+                                     'deploy_complete')
                     except Exception:
                         pass
                 except Exception as test_err:
@@ -1581,10 +1580,9 @@ def deploy_service_account():
             # Webhook notification
             try:
                 from webhooks import send_webhook
-                send_webhook('deploy_complete', {
-                    'title': f"Service account deploye sur {m['name']}",
-                    'message': f"Le serveur {m['name']} ({m['ip']}) dispose maintenant du compte rootwarden (NOPASSWD sudo).",
-                })
+                send_webhook(f"Service account deploye sur {m['name']}",
+                             f"Le serveur {m['name']} ({m['ip']}) dispose maintenant du compte rootwarden (NOPASSWD sudo).",
+                             'deploy_complete')
             except Exception:
                 pass
 

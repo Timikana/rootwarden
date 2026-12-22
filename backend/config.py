@@ -187,6 +187,12 @@ class Config:
     # (necessaire pour kernel/openssl qui ont des milliers de CVE indexees).
     CVE_PAGE_LIMIT   = int(os.getenv('CVE_PAGE_LIMIT', '100'))
     CVE_MAX_PAGES    = int(os.getenv('CVE_MAX_PAGES', '20'))
+    # Plafond de duree d'un scan CVE PAR MACHINE (secondes, 0 = sans plafond).
+    # Au-dela, le scan s'arrete et est enregistre INCOMPLET (status 'failed') :
+    # une source CVE qui repond au compte-gouttes ne bloque plus le scheduler
+    # des heures. Large par defaut : sans cle NVD, le filtre de version espace
+    # ses appels de 6 s et un premier scan peut legitimement durer.
+    CVE_SCAN_MAX_SECONDS = int(os.getenv('CVE_SCAN_MAX_SECONDS', '10800'))
     # Enrichissement via NVD 2.0 API pour filtrer par version installee.
     # Sans ca, OpenCVE renvoie toutes les CVE d'un produit sans tenir compte
     # de la version courante -> bcp de faux positifs.

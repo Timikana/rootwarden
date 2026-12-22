@@ -108,13 +108,21 @@ class ConnexionSansEnumerationTest extends TestCase
 
         $this->poseCompte('reel', 12);
         $this->connexion('reel', 'mauvais');  // chauffe
-        $t = microtime(true);
-        $this->connexion('reel', 'mauvais');
-        $connu = microtime(true) - $t;
 
-        $t = microtime(true);
-        $this->connexion('inconnu', 'mauvais');
-        $inconnu = microtime(true) - $t;
+        // Le MINIMUM de trois mesures de chaque cote : une seule mesure rougissait
+        // sur une machine chargee (278 ms contre 647 ms, mesure du 2026-12-22),
+        // sans rien dire du leurre. Le minimum ecarte le bruit et garde l'ecart
+        // d'un facteur ~50 que le leurre absent produirait.
+        $connu = $inconnu = INF;
+        for ($i = 0; $i < 3; $i++) {
+            $t = microtime(true);
+            $this->connexion('reel', 'mauvais');
+            $connu = min($connu, microtime(true) - $t);
+
+            $t = microtime(true);
+            $this->connexion('inconnu', 'mauvais');
+            $inconnu = min($inconnu, microtime(true) - $t);
+        }
 
         $this->assertGreaterThan($connu * 0.5, $inconnu,
             sprintf('compte inconnu %.0f ms, compte connu %.0f ms : la duree revele l\'existence', $inconnu * 1000, $connu * 1000));

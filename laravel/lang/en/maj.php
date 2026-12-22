@@ -101,8 +101,8 @@ return [
     'btn_save_sched' => 'Save the schedule',
     'tip_save_sched' => 'Writes the cron file on the machine, as root, and restarts cron.',
 
-    'titre_secu'    => "Schedule a package update",
-    'desc_secu'     => "On :machine — apt-get update then apt-get upgrade (all installed packages, no security filter), logged to /var/log/auto_security_update.log. The date shows in the \"Scheduling\" column.",
+    'titre_secu'    => "Schedule security updates",
+    'desc_secu'     => "On :machine — apt-get update then installation of the updates coming from a security repository only, logged to /var/log/auto_security_update.log. The date shows in the \"Scheduling\" column.",
 
     'apercu_incomplet' => 'Pick a date and a time to see what will be written on the machine.',
     'apercu_daily'     => 'Every day at :heure',
@@ -170,13 +170,13 @@ return [
     // Simulation and security updates
     'btn_simulation' => 'Dry run',
     'tip_simulation' => 'Shows what an update would change, without installing anything. Refreshes the package index.',
-    'btn_secu_action' => "Update packages",
-    'tip_secu_action' => 'Upgrades the installed packages (apt-get upgrade), without removing any.',
+    'btn_secu_action' => "Security updates",
+    'tip_secu_action' => "Applies only the updates coming from a security repository, without removing any package.",
 
-    'secu_titre'        => "Update installed packages",
+    'secu_titre'        => "Apply security updates",
     'secu_machines'     => ':nombre machine(s): :machines',
-    'secu_consequences' => 'Packages with a newer version are upgraded, without removing any and without rebooting the machine. A service may be restarted.',
-    'secu_verrous'      => 'If apt or dpkg is already running, it is force-stopped, its locks removed and the dpkg database repaired: an installation in progress will be interrupted.',
+    'secu_consequences' => "Only the packages whose new version comes from a security repository (Debian-Security, *-security) are upgraded, with their dependencies, without removing any and without rebooting the machine. A service may be restarted.",
+    'secu_verrous'      => "If apt or dpkg is already running, the update waits up to 2 minutes for the lock to be released. If it is still held, the update stops without interrupting anything: use \"Repair dpkg\" then.",
     'secu_consigne'     => "Type PACKAGES to enable the button",
     'secu_mot'          => "PACKAGES",
     'btn_secu_confirmer' => 'Apply',
@@ -189,19 +189,19 @@ return [
     'simulation_en_cours' => 'Dry run in progress...',
     'simulation_fin'      => 'Simulation finished on :nombre machine(s). Nothing was installed.',
 
-    'secu_en_cours' => "Package update in progress...",
-    'secu_fin'      => "Packages updated on :nombre machine(s).",
+    'secu_en_cours' => "Security updates in progress...",
+    'secu_fin'      => "Security updates applied on :nombre machine(s).",
 
     // Full upgrade and dpkg repair
     'btn_autres'   => 'More actions',
     'btn_complete' => 'Full upgrade',
     'tip_complete' => 'Upgrades every package (apt full-upgrade), installing or removing others if needed.',
     'btn_dpkg'     => 'Repair dpkg',
-    'tip_dpkg'     => 'Force-stops apt and dpkg, removes their locks and repairs the package database.',
+    'tip_dpkg'     => "Waits at most 30 s for apt and dpkg to release their lock, force-stops those still holding it, then repairs the package database.",
 
     'complete_titre'        => 'Upgrade every package',
     'complete_consequences' => 'apt full-upgrade upgrades every package and may install or remove others. Services may be restarted.',
-    'complete_reserve'      => 'If apt or dpkg is already running, it is force-stopped, its locks removed and the dpkg database repaired: an installation in progress will be interrupted.',
+    'complete_reserve'      => "If apt or dpkg is already running, the update waits up to 2 minutes for the lock to be released. If it is still held, the update stops without interrupting anything: use \"Repair dpkg\" then.",
     'complete_mot'          => 'UPGRADE',
     'complete_consigne'     => 'Type UPGRADE to enable the button',
     'complete_bouton'       => 'Upgrade',
@@ -209,7 +209,7 @@ return [
     'complete_fin'          => 'Full upgrade complete on :nombre machine(s).',
 
     'dpkg_titre'        => 'Repair the package database',
-    'dpkg_consequences' => 'The apt, apt-get and dpkg processes are killed (killall -9), their locks removed, then dpkg --configure -a finishes interrupted installations.',
+    'dpkg_consequences' => "If apt, apt-get or dpkg still holds the lock after a 30 s wait, those processes are killed (killall -9) and named in the log, their locks removed, then dpkg --configure -a finishes interrupted installations.",
     'dpkg_reserve'      => 'Use only when the machine refuses every update because of a lock: an installation in progress will be lost and must be started again.',
     'dpkg_mot'          => 'REPAIR',
     'dpkg_consigne'     => 'Type REPAIR to enable the button',

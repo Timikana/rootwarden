@@ -45,26 +45,6 @@ def notify_admins(type: str, title: str, message: str, link: str = None):
     notify(user_id=0, type=type, title=title, message=message, link=link)
 
 
-def notify_all_users(type: str, title: str, message: str, link: str = None):
-    """Cree une notification pour chaque utilisateur actif."""
-    try:
-        conn = get_db_connection()
-        try:
-            cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT id FROM users WHERE active = 1")
-            users = cur.fetchall()
-            for u in users:
-                cur.execute(
-                    "INSERT INTO notifications (user_id, type, title, message, link) VALUES (%s, %s, %s, %s, %s)",
-                    (u['id'], type, title[:255], message[:2000], link)
-                )
-            conn.commit()
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning("Echec creation notifications broadcast: %s", e)
-
-
 def get_subscribed_emails(event_type: str, machine_id: int = None) -> list[str]:
     """Retourne les emails des users abonnes a un type d'evenement.
 
