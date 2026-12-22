@@ -111,3 +111,44 @@ class TestEnregistrementDeLaConfiguration:
         r = client.post('/graylog/config', headers=admin_headers,
                         json={'server_host': 'graylog.example', 'ratelimit_burst': '10'})
         assert r.status_code == 200
+
+
+class TestGardeDesModeles:
+    """D14 (RAPPORT-L2 §4) : `save_template` sans `@require_role(2)` survivait.
+    Une variable a la fois : le role, toutes permissions accordees."""
+
+    @pytest.fixture
+    def ecritures(self, monkeypatch):
+        faites = []
+
+        class _Conn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def cursor(self, *a, **k):
+                return self
+
+            def execute(self, sql, params=None):
+                faites.append(sql)
+
+            def commit(self):
+                pass
+
+        monkeypatch.setattr(gl, 'get_db_connection', _Conn)
+        monkeypatch.setattr(gl, '_audit', lambda *a, **k: None)
+        return faites
+
+    def _poste(self, client, headers):
+        return client.post('/graylog/templates', headers=headers,
+                           json={'name': 'ssh', 'content': 'auth.* /var/log/x\n'})
+
+    def test_role_1_refuse(self, client, user_headers, mock_db, ecritures):
+        assert self._poste(client, user_headers).status_code == 403
+        assert ecritures == []
+
+    def test_temoin_role_2(self, client, admin_headers, mock_db, ecritures):
+        assert self._poste(client, admin_headers).status_code == 200
+        assert ecritures
