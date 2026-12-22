@@ -29,7 +29,6 @@ x-secrets-banc: &secrets_banc
   INIT_SUPERADMIN_PASSWORD: ""
 # Lus par le backend SEUL (backend/config.py et voisins).
 x-secrets-backend-seul: &secrets_backend_seul
-  OLD_SECRET_KEY: ""
   ENCRYPTION_KEY: ""
   OPENCVE_PASSWORD: ""
   OPENCVE_TOKEN: ""
@@ -44,6 +43,9 @@ x-secrets-backend-seul: &secrets_backend_seul
 # MySQL recoit le meme mot de passe par MYSQL_PASSWORD.
 x-secrets-applicatifs: &secrets_applicatifs
   SECRET_KEY: ""
+  # Lue aussi par le portail depuis l'audit n°2 : relecture des secrets TOTP
+  # pendant une rotation de SECRET_KEY (laravel/app/Support/TotpCrypto.php).
+  OLD_SECRET_KEY: ""
   API_KEY: ""
   AUDIT_HMAC_KEY: ""
   DB_PASSWORD: ""

@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\Log;
+
 /**
  * Chiffrement et dechiffrement des secrets TOTP stockes en base.
  *
@@ -15,7 +17,9 @@ namespace App\Support;
  *   totp:aes:base64(iv[16] + chiffre)     — CBC non authentifie, LECTURE SEULE
  *   (sans prefixe)                        — clair, historique
  *
- * La cle vient de SECRET_KEY, partagee avec le backend Python. Elle est lue
+ * La cle vient de SECRET_KEY, partagee avec le backend Python. Apres une
+ * rotation, OLD_SECRET_KEY (l'ancienne) sert a la RELECTURE seulement ; on ne
+ * chiffre jamais qu'avec SECRET_KEY. Les deux sont lues
  * dans config/rootwarden.php et non par un env() direct : hors de config/,
  * un env() rend null des le premier config:cache.
  */
@@ -91,10 +95,39 @@ class TotpCrypto
         }
 
         $cle = (string) config('rootwarden.secret_key', '');
-        if ($cle === '') {
-            return '';
+        if ($cle !== '') {
+            $clair = self::dechiffreAvec($valeur, $cle);
+            if ($clair !== '') {
+                return $clair;
+            }
         }
 
+        /*
+         * ROTATION DE SECRET_KEY (audit n°2, constat du lot exploitation).
+         * La procedure pose SECRET_KEY = nouvelle et OLD_SECRET_KEY = ancienne ;
+         * le backend relit deja sous l'ancienne, le portail ne le faisait pas :
+         * tous les secrets TOTP devenaient illisibles, donc tous les comptes a
+         * double facteur bloques. L'ancienne cle est interpretee comme la
+         * nouvelle (64 hexadecimaux -> 32 octets). Elle ne sert qu'ici, jamais
+         * a chiffrer : `chiffre()` ne lit que SECRET_KEY.
+         */
+        $ancienne = (string) config('rootwarden.old_secret_key', '');
+        if ($ancienne !== '' && $ancienne !== $cle) {
+            $clair = self::dechiffreAvec($valeur, $ancienne);
+            if ($clair !== '') {
+                Log::warning('Secret TOTP relu avec OLD_SECRET_KEY : rechiffrer les secrets du portail '
+                    . '(scripts/migrate_crypto.php) avant de retirer OLD_SECRET_KEY');
+
+                return $clair;
+            }
+        }
+
+        return '';
+    }
+
+    /** Dechiffre un blob prefixe avec UNE cle ; vide si la cle ne l'ouvre pas. */
+    private static function dechiffreAvec(string $valeur, string $cle): string
+    {
         if (str_starts_with($valeur, 'totp:sodium:')) {
             return self::dechiffreSodium(substr($valeur, strlen('totp:sodium:')), $cle);
         }
