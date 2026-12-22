@@ -36,6 +36,39 @@ executor = ThreadPoolExecutor(max_workers=max(4, _tp_workers))
 # Logger global
 logger = logging.getLogger('rootwarden')
 
+
+# ══ UNE LIGNE DE JOURNAL NE SE FORGE PAS — audit n°2, L8-12 ═══════════════════
+#
+# `request.path`, un nom de cle ou un message d'erreur distant finissent dans
+# les journaux. Un `%0A` dans l'URL y ajoutait une ligne entiere, au format du
+# journal, que rien ne distinguait d'une vraie. Le retour chariot et le saut de
+# ligne sont donc ECHAPPES (`\\r`, `\\n`) dans le message, quel que soit son
+# auteur. La trace d'une exception (exc_info) n'est pas touchee : elle est
+# produite par le journal lui-meme, pas par une valeur recue.
+def neutralise_retours(texte):
+    """Rend `texte` sur une seule ligne : CR et LF deviennent `\\r` et `\\n`."""
+    return str(texte).replace('\r', '\\r').replace('\n', '\\n')
+
+
+class FiltreRetoursLigne(logging.Filter):
+    """Filtre de journal : neutralise CR/LF dans le message deja formate.
+
+    Pose sur le journal `rootwarden` (toutes les routes) et, par `server.py`,
+    sur chaque gestionnaire (fichier, console) pour les autres journaux."""
+
+    def filter(self, record):
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True       # un message mal forme reste l'affaire du journal
+        if '\r' in message or '\n' in message:
+            record.msg = neutralise_retours(message)
+            record.args = None
+        return True
+
+
+logger.addFilter(FiltreRetoursLigne())
+
 # Timeout SSH
 SSH_TIMEOUT = int(os.getenv('SSH_TIMEOUT', 360))
 
@@ -128,8 +161,12 @@ def require_api_key(func):
     """
     @wraps(func)
     def decorated(*args, **kwargs):
+        # Audit n°2, L3-25 (a) : une requete OPTIONS appelait la VUE sans aucune
+        # authentification. Code mort tant que Flask repond seul aux OPTIONS,
+        # mais un piege des qu'une route declare OPTIONS : elle repond desormais
+        # sans executer la vue (le preflight CORS est servi par server.py).
         if request.method == 'OPTIONS':
-            return func(*args, **kwargs)
+            return '', 204
         key = request.headers.get('X-API-KEY', '')
         if not key:
             logger.warning("Requete refusee : X-API-KEY absent depuis %s", request.remote_addr)
@@ -522,7 +559,11 @@ def require_machine_access(func):
     chemin desormais couverts reduisent fortement les cas restants."""
     @wraps(func)
     def wrapper(*args, **kwargs):
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        # Audit n°2, L3-18 : un corps JSON qui est une LISTE (ou un nombre)
+        # faisait lever `data.get` -> 500. Il ne porte aucun identifiant lisible.
+        if not isinstance(data, dict):
+            data = {}
         ids = []
         # TOUTES les sources, pas la premiere : une valeur presente est une valeur
         # a controler, quelle que soit celle que la route finira par lire.
