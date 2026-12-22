@@ -41,7 +41,8 @@ class TotpCrypto
      * quand `SECRET_KEY` manquait — un secret 2FA lisible par tout acces en
      * lecture a la base. On ne reintroduit pas ce repli.
      *
-     * @throws \RuntimeException  si la cle manque ou si le chiffrement echoue
+     * @throws CleSecreteInvalide  si la cle manque ou n'est pas 64 caracteres hexadecimaux
+     * @throws \RuntimeException    si le chiffrement echoue
      */
     public static function chiffre(string $secret): string
     {
@@ -49,26 +50,19 @@ class TotpCrypto
             return '';
         }
 
-        $cleHex = (string) config('rootwarden.secret_key', '');
-        if ($cleHex === '') {
-            throw new \RuntimeException(
-                'SECRET_KEY indisponible : chiffrement TOTP impossible.'
-            );
-        }
+        // Audit n°2, L4-02 : une cle non hexadecimale (ou courte) chiffrait
+        // sous une cle NULLE. L'ecriture la refuse ; une cle valide derive
+        // exactement comme avant (32 octets, meme HKDF).
+        $brut = CleSecrete::pourEcriture((string) config('rootwarden.secret_key', ''));
 
         if (function_exists('sodium_crypto_secretbox')) {
             $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-            $cle   = hash_hkdf(
-                'sha256',
-                self::cleBrute($cleHex, SODIUM_CRYPTO_SECRETBOX_KEYBYTES),
-                32,
-                self::HKDF_INFO,
-            );
+            $cle   = hash_hkdf('sha256', $brut, 32, self::HKDF_INFO);
 
             return 'totp:sodium:' . base64_encode($nonce . sodium_crypto_secretbox($secret, $nonce, $cle));
         }
 
-        $cle     = hash_hkdf('sha256', self::cleBrute($cleHex, 32), 32, self::HKDF_INFO);
+        $cle     = hash_hkdf('sha256', $brut, 32, self::HKDF_INFO);
         $iv      = random_bytes(12);
         $tag     = '';
         $chiffre = openssl_encrypt($secret, 'AES-256-GCM', $cle, OPENSSL_RAW_DATA, $iv, $tag, '', 16);
@@ -115,16 +109,13 @@ class TotpCrypto
         return '';
     }
 
-    /** Cle brute de n octets, derivee de SECRET_KEY hexadecimale. */
+    /**
+     * Cle brute de n octets, pour la RELECTURE. Tolerante a une cle mal formee
+     * (retrocompatibilite, voir `CleSecrete::pourLecture`), qui le signale.
+     */
     private static function cleBrute(string $cleHex, int $octets): string
     {
-        $brut = @hex2bin($cleHex);
-        if ($brut === false) {
-            $brut = '';
-        }
-        $brut = substr($brut, 0, $octets);
-
-        return strlen($brut) < $octets ? str_pad($brut, $octets, "\0") : $brut;
+        return CleSecrete::pourLecture($cleHex, $octets);
     }
 
     private static function dechiffreSodium(string $b64, string $cleHex): string

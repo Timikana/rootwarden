@@ -307,4 +307,6 @@ return [
     'depl_verif_divergente' => 'Warning: detected version :trouvee, requested version :attendue.',
     'depl_verif_absente' => 'Warning: no agent is detected on :nom.',
     'depl_verif_impossible' => 'The check did not complete: what is actually installed is unknown.',
+
+    'err_cle_secrete' => 'The server encryption key (SECRET_KEY) is missing or malformed: the configuration was not saved. It must be 64 hexadecimal characters.',
 ];

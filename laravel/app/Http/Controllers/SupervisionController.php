@@ -317,13 +317,23 @@ class SupervisionController extends Controller
             }
         }
 
-        $this->supervision->enregistreConfiguration(
-            $plateforme,
-            $valeurs,
-            // Un PSK vide veut dire « ne change rien », jamais « efface ».
-            $plateforme === 'zabbix' ? Saisie::texte($requete->input('tls_psk_value', '')) : null,
-            (int) $requete->session()->get('utilisateur_id', 0),
-        );
+        try {
+            $this->supervision->enregistreConfiguration(
+                $plateforme,
+                $valeurs,
+                // Un PSK vide veut dire « ne change rien », jamais « efface ».
+                $plateforme === 'zabbix' ? Saisie::texte($requete->input('tls_psk_value', '')) : null,
+                (int) $requete->session()->get('utilisateur_id', 0),
+            );
+        } catch (\App\Support\CleSecreteInvalide $e) {
+            // Audit n°2, L5-03 : le PSK n'est pas chiffre sous une cle
+            // previsible, et RIEN n'est enregistre (le chiffrement precede
+            // l'ecriture).
+            \Illuminate\Support\Facades\Log::critical('supervision: ' . $e->getMessage());
+
+            return redirect()->route('supervision')
+                ->with('superv_erreur', __('superv.err_cle_secrete'));
+        }
 
         return redirect()->route('supervision')
             ->with('superv_message', __('superv.enregistrement_fait', [

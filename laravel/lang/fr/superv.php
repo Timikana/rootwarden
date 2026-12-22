@@ -307,4 +307,6 @@ return [
     'depl_verif_divergente' => 'Attention : version détectée :trouvee, version demandée :attendue.',
     'depl_verif_absente' => "Attention : aucun agent n'est détecté sur :nom.",
     'depl_verif_impossible' => "La vérification n'a pas abouti : ce qui est réellement installé n'est pas connu.",
+
+    'err_cle_secrete' => "La clé de chiffrement du serveur (SECRET_KEY) est absente ou mal formée : la configuration n'a pas été enregistrée. Elle doit compter 64 caractères hexadécimaux.",
 ];
