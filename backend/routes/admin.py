@@ -133,8 +133,12 @@ def restore_backup_route():
     filename = data.get('filename', '')
     # Restaurer sans sauvegarde de securite exige un booleen EXPLICITE (BUG-PY-12).
     sans_filet = data.get('sans_sauvegarde_securite') is True
+    # Audit n°2, L3-14 : un dump sans empreinte sha256 ne se restaure que sur
+    # demande explicite (meme booleen strict).
+    sans_empreinte = data.get('sans_empreinte') is True
     try:
-        res = _restore(filename, sans_sauvegarde_securite=sans_filet)
+        res = _restore(filename, sans_sauvegarde_securite=sans_filet,
+                       sans_empreinte=sans_empreinte)
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     # Journal des commandes (trail bastion) : la restauration est une operation majeure
