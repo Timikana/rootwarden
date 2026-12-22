@@ -69,6 +69,7 @@ return [
     'err_backend_injoignable' => 'The deployment service is unreachable. Nothing was deployed.',
     'err_preflight_refuse' => 'The pre-deployment check was refused. Nothing was deployed.',
     'err_preflight_sans_resultat' => 'The pre-deployment check returned no result. Nothing was deployed.',
+    'preflight_machine_sans_resultat' => 'no check result for this machine, unknown or removed',
     'err_preflight_echoue' => 'Check failed for: :machines. Nothing was deployed: fix those machines or unselect them.',
     'err_aucun_compte_avec_cle' => 'No active account holds an SSH key on this fleet: the deployment would remove every access. Nothing was deployed; add a key to at least one account.',
 ];

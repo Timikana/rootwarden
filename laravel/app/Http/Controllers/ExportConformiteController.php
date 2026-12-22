@@ -44,7 +44,7 @@ class ExportConformiteController extends Controller
 
     public function __invoke(): Response
     {
-        $r = $this->conformite->rapport(date('d/m/Y H:i'));
+        $r = $this->conformite->rapport(\App\Support\Horodatage::maintenant()->format('d/m/Y H:i'));
         $nom = 'rapport_conformite_' . date('Y-m-d') . '.csv';
 
         return response($this->csv($r), 200, [

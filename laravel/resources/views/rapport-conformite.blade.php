@@ -10,7 +10,7 @@
             <h1 class="rw-titre">{{ __('conformite.title') }}</h1>
             <p class="rw-sous-titre rw-prose">{{ __('conformite.desc') }}</p>
             <p class="rw-aide">
-                {{ __('conformite.generated_by') }} {{ $date }}@if ($genereePar !== '') — {{ $genereePar }}@endif
+                {{ __('conformite.generated_by') }} {{ $date }} ({{ \App\Support\Horodatage::nomFuseau() }})@if ($genereePar !== '') — {{ $genereePar }}@endif
             </p>
         </div>
         <div class="rw-entete-page__actions">

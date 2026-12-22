@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\Horodatage;
 use Cron\CronExpression;
 use Illuminate\Support\Facades\DB;
 
@@ -89,6 +90,16 @@ class PlanificationsCve
                      'u.name as auteur')
             ->orderByDesc('s.created_at')
             ->get()
+            // `next_run` et `last_run` sont stockes en UTC par le planificateur
+            // Python : ils s'affichent dans le fuseau d'AFFICHAGE, le meme que
+            // celui de l'apercu, sans quoi les deux colonnes et l'apercu se
+            // contrediraient de l'ecart entre les fuseaux.
+            ->map(static function ($p) {
+                $p->next_run = $p->next_run === null ? null : Horodatage::affiche((string) $p->next_run);
+                $p->last_run = $p->last_run === null ? null : Horodatage::affiche((string) $p->last_run);
+
+                return $p;
+            })
             ->all();
     }
 
@@ -105,6 +116,11 @@ class PlanificationsCve
      * traduisible par aucun mecanisme du portage. Les cinq dates reelles, mises
      * en forme dans la langue de la session, disent la meme chose et davantage.
      *
+     * DEUX FUSEAUX, ET L'ECRAN LES NOMME. L'expression est evaluee dans celui du
+     * planificateur (UTC, comme `app.timezone`) ; les dates rendues le sont dans
+     * le fuseau d'AFFICHAGE (`Horodatage`). « 0 3 * * * » s'annonce donc 04:00
+     * ou 05:00 a Paris — c'est l'heure a laquelle le scan partira vraiment.
+     *
      * @return array{valide:bool,prochaines:list<string>,intervalle:?int}
      */
     public function apercu(string $expression): array
@@ -118,7 +134,7 @@ class PlanificationsCve
         $depuis = new \DateTime();
         for ($i = 0; $i < 5; $i++) {
             $depuis = $cron->getNextRunDate($depuis);
-            $prochaines[] = $depuis->format('Y-m-d H:i:s');
+            $prochaines[] = Horodatage::instant($depuis);
         }
 
         return [
@@ -135,10 +151,15 @@ class PlanificationsCve
      * severite des controles. C'est precisement la ou le legacy se relache : son
      * `PUT` ne revalide ni le cron, ni le nom, ni le seuil.
      *
+     * `$cibleEnregistree` est la cible DEJA en base, a la modification : un
+     * `target_value` envoye SEUL se valide contre elle. Sans cela, une liste de
+     * machines vide ou illisible passait au `PUT` — et cote scheduler une cible
+     * `machines` illisible retombe sur tout le parc.
+     *
      * @param  array<string,mixed>  $d
      * @return array<string,string>  champ => raison
      */
-    public function valide(array $d, bool $creation): array
+    public function valide(array $d, bool $creation, ?string $cibleEnregistree = null): array
     {
         $refus = [];
 
@@ -155,7 +176,12 @@ class PlanificationsCve
 
         if ($creation || array_key_exists('cron_expression', $d)) {
             $expr = trim((string) ($d['cron_expression'] ?? ''));
-            if (! CronExpression::isValidExpression($expr)) {
+            if (mb_strlen($expr) > 50) {
+                // `cron_expression` est un VARCHAR(50) (migration 007) : une
+                // expression valide mais plus longue rendait une erreur 1406,
+                // donc un 500 et non un 400.
+                $refus['cron_expression'] = 'cron_trop_long';
+            } elseif (! CronExpression::isValidExpression($expr)) {
                 $refus['cron_expression'] = 'cron_invalide';
             } else {
                 $intervalle = $this->intervalle($expr);
@@ -180,11 +206,14 @@ class PlanificationsCve
             }
         }
 
-        if ($creation || array_key_exists('target_type', $d)) {
+        if ($creation || array_key_exists('target_type', $d) || array_key_exists('target_value', $d)) {
             // PAS de defaut. Un champ absent rend '' , qui n'est pas dans
             // CIBLES, donc refuse. Le defaut `'all'` faisait de l'omission un
-            // scan du parc entier.
-            $cible = (string) ($d['target_type'] ?? '');
+            // scan du parc entier. A la modification, la cible absente est
+            // celle qui est enregistree.
+            $cible = (string) (array_key_exists('target_type', $d)
+                ? $d['target_type']
+                : ($creation ? '' : ($cibleEnregistree ?? '')));
             if (! in_array($cible, self::CIBLES, true)) {
                 $refus['target_type'] = 'cible_inconnue';
             } elseif ($cible === 'tag' && trim((string) ($d['target_value'] ?? '')) === '') {

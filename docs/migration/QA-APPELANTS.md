@@ -72,6 +72,14 @@ du backend Python ; les contrôleurs Laravel la respectent aussi, mais tous leur
 portent déjà un statut d'erreur. Confondre les deux familles produirait un relevé de
 28 « fautifs » dont 27 ne le sont pas.
 
+> **Rectification du 2026-12-17 (audit 2026-11-24, JS-6).** « Tous leurs refus portent
+> déjà un statut d'erreur » était vrai des refus du CONTRÔLEUR, pas de ceux qui
+> s'arrêtent avant lui : une session expirée servait la page de connexion en **200**
+> (redirection suivie sans bruit par `fetch`), et un appelant qui ne lisait que le
+> statut annonçait un succès. Les gardes de session rendent désormais 401/409 JSON à un
+> appel de script, et `envoie()` de `liste-blanche-cve.js` et `planification-cve.js`
+> exige `success === true` : ces deux sites sont sortis de la liste à examiner.
+
 ---
 
 ## 3. Le seul site qui mérite qu'on y revienne — `cles-ssh.js:189`

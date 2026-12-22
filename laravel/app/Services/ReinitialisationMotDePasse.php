@@ -196,13 +196,31 @@ final class ReinitialisationMotDePasse
             ->update(['used_at' => now()]);
     }
 
-    /** Le compte porteur de cette adresse, ou `null`. Actifs seulement. */
+    /**
+     * Le compte porteur de cette adresse, ou `null`. Actifs seulement.
+     *
+     * L'unicite de l'adresse est imposee par le portail (creation, import,
+     * profil) mais PAS par le schema : des doublons anterieurs peuvent exister.
+     * Le choix est alors DETERMINISTE (le plus ancien compte) et SIGNALE au
+     * journal, au lieu de dependre de l'ordre physique des lignes.
+     */
     public function compteParCourriel(string $courriel): ?object
     {
-        return DB::table('users')
+        $comptes = DB::table('users')
             ->where('email', $courriel)
             ->where('active', 1)
-            ->first(['id', 'name', 'email']);
+            ->orderBy('id')
+            ->limit(2)
+            ->get(['id', 'name', 'email']);
+
+        if ($comptes->count() > 1) {
+            \Illuminate\Support\Facades\Log::warning(
+                'reinitialisation : adresse portee par plusieurs comptes actifs, le plus ancien est retenu',
+                ['compte' => (int) $comptes->first()->id]
+            );
+        }
+
+        return $comptes->first();
     }
 
     private function cout(): int

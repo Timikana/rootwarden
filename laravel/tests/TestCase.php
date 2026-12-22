@@ -50,6 +50,48 @@ abstract class TestCase extends BaseTestCase
     /** Le double installe par le dernier appel a `connecte()`. */
     protected ?DroitsFictifs $droits = null;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->fonctionsMySqlSurSqlite();
+    }
+
+    /**
+     * Declare au SQLite du harnais les deux fonctions de date MySQL que le
+     * journal d'audit emploie : `FROM_UNIXTIME` a l'ecriture, `UNIX_TIMESTAMP`
+     * a la verification.
+     *
+     * Elles simulent une SESSION MySQL en UTC, FIXE, independante du fuseau de
+     * PHP : c'est ce qui permet a un test de changer le fuseau de PHP et de
+     * mesurer que la chaine reste verifiable. Un test peut les redeclarer
+     * (`ScellementDesarmeTest` le fait pour ses propres donnees).
+     *
+     * Pose ici, au socle, plutot que dans chaque test : tout geste journalise
+     * passe par `JournalAudit::ajoute`, et sans elles l'ecriture echouerait en
+     * silence (la journalisation est best-effort et avale l'erreur).
+     */
+    protected function fonctionsMySqlSurSqlite(): void
+    {
+        $pdo = \Illuminate\Support\Facades\DB::connection()->getPdo();
+        if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+            return;
+        }
+        $declare = static function (string $nom, callable $f, int $arite) use ($pdo): void {
+            method_exists($pdo, 'createFunction')
+                ? $pdo->createFunction($nom, $f, $arite)
+                : $pdo->sqliteCreateFunction($nom, $f, $arite);
+        };
+        $declare('FROM_UNIXTIME', static fn ($ts): ?string => $ts === null ? null : gmdate('Y-m-d H:i:s', (int) $ts), 1);
+        $declare('UNIX_TIMESTAMP', static function ($date): int {
+            if ($date === null) {
+                return 0;
+            }
+            $d = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', substr((string) $date, 0, 19), new \DateTimeZone('UTC'));
+
+            return $d === false ? 0 : $d->getTimestamp();
+        }, 1);
+    }
+
     /**
      * Pose une session COMPLETEMENT authentifiee et le jeu de permissions du
      * compte, sans toucher la base.

@@ -407,6 +407,14 @@ class SupervisionController extends Controller
             return redirect()->route('supervision')
                 ->with('superv_profil_erreur', __('superv.profil_nom_exige'));
         }
+        // `name` VARCHAR(100), `description` VARCHAR(255) (migration 039) : au-dela,
+        // MySQL strict rendait une erreur 1406, donc un 500.
+        $description = $requete->input('description');
+        if (mb_strlen($nom) > 100
+            || (is_string($description) && mb_strlen(trim($description)) > 255)) {
+            return redirect()->route('supervision')
+                ->with('superv_profil_erreur', __('superv.profil_trop_long'));
+        }
 
         $valeurs = [];
         foreach (array_keys(self::CHAMPS_PROFIL) as $colonne) {
@@ -917,6 +925,8 @@ class SupervisionController extends Controller
             'releve_voir_taches' => __('superv.releve_voir_taches'),
             // ── Sous-lot V9 : l'ecriture distante et la restauration ───────
             'editeur_change_serveur' => __('superv.editeur_change_serveur'),
+            // JS-1 : la bascule de plateforme vide l'editeur, et le dit pareil.
+            'editeur_change_plateforme' => __('superv.editeur_change_plateforme'),
             'editeur_sauver_vide' => __('superv.editeur_sauver_vide'),
             'editeur_sauver_cout' => __('superv.editeur_sauver_cout', ['chemin' => '{chemin}']),
             'editeur_sauver_en_cours' => __('superv.editeur_sauver_en_cours'),

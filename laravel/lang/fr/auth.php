@@ -87,5 +87,9 @@ return [
      */
     'changement_requis'          => "Votre mot de passe doit être changé. Le formulaire est sur cette page, juste en dessous.",
 
+    // JS-6 : refus rendus a un SCRIPT (fetch) au lieu d'une redirection.
+    'script_session_absente'        => "Votre session a expiré ou a été fermée : rien n'a été fait. Reconnectez-vous, puis recommencez.",
+    'script_mot_de_passe_a_changer' => "Votre mot de passe doit être changé avant toute autre action : rien n'a été fait.",
+
     // Migration
 ];

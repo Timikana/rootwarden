@@ -277,6 +277,13 @@ class PorteeClesSshTest extends TestCase
             $t->integer('user_id')->nullable();
             $t->dateTime('read_at')->nullable();
         });
+        // Migration 068 : l'etat de lecture des diffusions, par compte.
+        Schema::create('notification_user_state', function (Blueprint $t) {
+            $t->integer('notification_id');
+            $t->integer('user_id');
+            $t->dateTime('read_at')->nullable();
+            $t->dateTime('hidden_at')->nullable();
+        });
 
         $vue = $this->view('profil', [
             'cles' => $this->cles()->duCompte(self::COMPTE),

@@ -83,6 +83,7 @@ return [
     'profil_titre_nouveau' => 'Nouveau profil',
     'profil_titre_modifier' => 'Modifier le profil :nom',
     'profil_nom_exige' => 'Le nom est obligatoire.',
+    'profil_trop_long' => 'Le nom est limité à 100 caractères et la description à 255 : rien n\'a été enregistré.',
     'profil_doublon' => "Un profil « :nom » existe déjà pour :plateforme.",
     'profil_introuvable' => "Ce profil n'existe pas, ou plus.",
     'profil_cree' => 'Profil « :nom » créé.',
@@ -186,6 +187,7 @@ return [
     'restaurer_refus' => 'Restauration refusée (statut :statut).',
     'restaurer_echec' => "La restauration n'a pas abouti.",
     'editeur_change_serveur' => "Serveur changé : la zone d'édition a été vidée sans enregistrer.",
+    'editeur_change_plateforme' => "Plateforme changée : la zone d'édition a été vidée sans enregistrer.",
 
     // ── Reglages par machine ─────────────────────────────────────────────
     'reglages_lien' => 'Réglages',

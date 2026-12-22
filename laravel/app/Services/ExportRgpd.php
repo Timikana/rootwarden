@@ -155,8 +155,12 @@ class ExportRgpd
             )),
             'notification_preferences' => $this->lit(
                 'notification_preferences',
+                // Les colonnes REELLES (`mysql/migrations/027`) : `channel` et
+                // `enabled`. Les noms `email` / `in_app` n'existent pas : la
+                // section echouait a chaque export.
                 fn () => DB::table('notification_preferences')->where('user_id', $idCompte)
-                    ->select('event_type', 'email', 'in_app')->get(),
+                    ->orderBy('event_type')
+                    ->select('event_type', 'channel', 'enabled')->get(),
             ),
             // PROTECTION 2 : les DATES seulement. Jamais `password_hash`.
             'password_history' => $this->lit(

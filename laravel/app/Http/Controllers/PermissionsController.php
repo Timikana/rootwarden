@@ -76,16 +76,13 @@ class PermissionsController extends Controller
     public function __invoke(Request $requete, Machines $machines): View
     {
         $comptes = $this->comptes->liste();
-        $droits = [];
-        $acces = [];
-        $presets = [];
-        $cles = [];
-        foreach ($comptes as $c) {
-            $droits[$c['id']] = $this->permissions->pour($c['id']);
-            $acces[$c['id']] = $this->permissions->machinesDe($c['id']);
-            $presets[$c['id']] = $this->permissions->presetsDe($c['id']);
-            $cles[$c['id']] = $this->cles->duCompte($c['id']);
-        }
+        // Des lectures GROUPEES pour toute la page : lire compte par compte
+        // faisait cinq requetes par ligne affichee.
+        $ids = array_map(static fn ($c) => (int) $c['id'], $comptes);
+        $droits = $this->permissions->pourLes($ids);
+        $acces = $this->permissions->machinesDesComptes($ids);
+        $presets = $this->permissions->presetsDesComptes($ids);
+        $cles = $this->cles->desComptes($ids);
 
         [$moi, $monRole] = $this->qui($requete);
 

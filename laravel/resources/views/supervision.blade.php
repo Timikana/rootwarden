@@ -343,6 +343,7 @@
                                                        id="prof-{{ $plateforme }}-{{ $colonne }}"
                                                        name="{{ $colonne }}"
                                                        value="{{ ($profilModifie && $profilModifie->platform === $plateforme) ? $profilModifie->$colonne : '' }}"
+                                                       @if ($colonne === 'name') maxlength="100" @elseif ($colonne !== 'listen_port') maxlength="255" @endif
                                                        data-rw="superv-profil-champ-{{ $colonne }}">
                                             @endif
                                         </td>

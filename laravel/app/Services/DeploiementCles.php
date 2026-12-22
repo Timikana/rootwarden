@@ -134,6 +134,22 @@ class DeploiementCles
             }
         }
 
+        /*
+         * CHAQUE MACHINE DEMANDEE DOIT AVOIR SON RESULTAT. Le backend lit les
+         * machines par `WHERE id IN (...)` : un identifiant inconnu ou retire
+         * entre-temps disparait de `results` sans erreur. Sans ce controle, une
+         * machine jamais verifiee partait dans le laissez-passer, puisque zero
+         * resultat la concernant valait zero echec.
+         */
+        $couvertes = array_map(static fn ($r) => (int) ($r['machine_id'] ?? 0), $resultats);
+        foreach ($machines as $id) {
+            if (! in_array((int) $id, $couvertes, true)) {
+                $nom = '#' . (int) $id;
+                $echecs[] = $nom;
+                $raisons[$nom] = [__('ssh.preflight_machine_sans_resultat')];
+            }
+        }
+
         if ($echecs !== []) {
             return array_merge($vide, ['echecs' => $echecs, 'raisons' => $raisons, 'brut' => $reponse]);
         }

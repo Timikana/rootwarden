@@ -36,7 +36,7 @@ final class ClesPubliques
      * l'algorithme — c'est la que vivent les options d'`authorized_keys`
      * (`command=`, `from=`, `no-pty`), qui changent le sens de la ligne deployee.
      *
-     * Regle remontee de `Comptes::verifieCleSsh`, qui y delegue : une seule regle.
+     * Regle remontee de l'ancien `Comptes::verifieCleSsh` : une seule regle.
      *
      * @return string|null la cle du message d'erreur, ou null si la forme est bonne
      */
@@ -71,10 +71,26 @@ final class ClesPubliques
      */
     public function duCompte(int $idCompte): array
     {
-        $cles = DB::table('user_ssh_keys')->where('user_id', $idCompte)
+        return $this->desComptes([$idCompte])[$idCompte];
+    }
+
+    /**
+     * Les cles de PLUSIEURS comptes, en deux requetes quel que soit leur
+     * nombre. La page des permissions appelait `duCompte()` pour chaque ligne.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, list<array<string, mixed>>>
+     */
+    public function desComptes(array $ids): array
+    {
+        $sortie = array_fill_keys(array_map('intval', $ids), []);
+        if ($ids === []) {
+            return $sortie;
+        }
+        $cles = DB::table('user_ssh_keys')->whereIn('user_id', $ids)
             ->orderBy('created_at')->orderBy('id')->get();
         if ($cles->isEmpty()) {
-            return [];
+            return $sortie;
         }
         $portees = DB::table('user_ssh_key_machines as km')
             ->join('machines as m', 'm.id', '=', 'km.machine_id')
@@ -83,7 +99,17 @@ final class ClesPubliques
             ->get(['km.key_id', 'm.id', 'm.name'])
             ->groupBy('key_id');
 
-        return $cles->map(fn ($c) => [
+        foreach ($cles as $c) {
+            $sortie[(int) $c->user_id][] = $this->cleEtPortee($c, $portees);
+        }
+
+        return $sortie;
+    }
+
+    /** Une cle et sa portee, telles que l'ecran les lit. */
+    private function cleEtPortee(object $c, \Illuminate\Support\Collection $portees): array
+    {
+        return [
             'id' => (int) $c->id,
             'libelle' => (string) $c->libelle,
             'cle' => (string) $c->cle,
@@ -93,7 +119,7 @@ final class ClesPubliques
             'machines' => ($portees[$c->id] ?? collect())
                 ->map(fn ($m) => ['id' => (int) $m->id, 'name' => (string) $m->name])->values()->all(),
             'created_at' => (string) $c->created_at,
-        ])->values()->all();
+        ];
     }
 
     /**

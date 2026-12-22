@@ -358,8 +358,10 @@ class InventaireDesGardesTest extends TestCase
             //    APP_URL), plus haut. RELUS : le step-up y est inchange.
             // ⚠ 675 -> 676 et 700 -> 701 le 2026-12-22 : `use App\Support\Saisie;`
             //    ajoute en tete (BUG-PHP-11, sites laisses aux autres lots). RELUS.
-            'ComptesController.php:676',      // compte_supprimer
-            'ComptesController.php:701',      // compte_anonymiser
+            // ⚠ 676 -> 692 et 701 -> 717 le 2026-12-22 : courriel unique a la
+            //    creation (BUG-PHP-4), plus haut. RELUS.
+            'ComptesController.php:692',      // compte_supprimer
+            'ComptesController.php:717',      // compte_anonymiser
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un
@@ -369,11 +371,13 @@ class InventaireDesGardesTest extends TestCase
             //    passees a la vue, plus haut (portee des cles). RELU.
             // ⚠ 181 -> 182 et 317 -> 318 le 2026-12-17 : `use App\Support\Saisie;`
             //    ajoute en tete (BUG-PHP-11). RELUS : le step-up y est inchange.
-            'PermissionsController.php:182',  // permission_definir
+            // ⚠ 182 -> 179 le 2026-12-22 : lecture groupee des comptes
+            //    (BUG-PHP-17), plus haut. RELU.
+            'PermissionsController.php:179',  // permission_definir
             // AJOUTE le 2026-11-19 : poser une cle dans le compte d'autrui.
             // ⚠ 318 -> 330 le 2026-12-17 : garde de rang ajoutee a `cle()`
-            //    (audit AUTH-9), plus haut. RELU.
-            'PermissionsController.php:330',  // cle_ssh_poser
+            //    (audit AUTH-9), puis 330 -> 327 (BUG-PHP-17). RELU.
+            'PermissionsController.php:327',  // cle_ssh_poser
             // ⚠ 196 -> 208 le 2026-11-02 : `ajouterCleSsh` / `retirerCleSsh`
             //    remplacent `definirCleSsh` plus haut (plusieurs cles, migration
             //    067). Site RELU : le step-up de l'effacement y est inchange.
