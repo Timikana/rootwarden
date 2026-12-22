@@ -62,6 +62,9 @@
     /** La pastille de l'en-tete suit le compte rendu par le serveur. */
     function majPastille(nombre) {
         if (! pastille) return;
+        // Audit n°2 (L6-27) : un compte absent ou illisible ne s'affiche pas
+        // « undefined » ; la pastille garde ce qu'elle montrait.
+        if (typeof nombre !== 'number' || ! isFinite(nombre) || nombre < 0) return;
         pastille.textContent = String(nombre);
         pastille.hidden = nombre === 0;
     }
@@ -116,7 +119,9 @@
         const r = await appelle('/notifications/tout-lire', 'POST');
         btnToutLire.disabled = false;
 
-        if (! r.corps || ! r.ok) {
+        // Audit n°2 (L6-23) : le verdict est `success === true`. Une page de
+        // connexion servie en 200 n'est pas « tout est lu ».
+        if (! r.corps || ! r.ok || r.corps.success !== true) {
             dis(L.err_reseau.replace(':statut', () => r.statut), 'echec');
 
             return;

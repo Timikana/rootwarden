@@ -162,7 +162,7 @@
         lien.className = 'rw-lien';
         lien.href = 'https://www.cve.org/CVERecord?id=' + encodeURIComponent(f.c || '');
         lien.target = '_blank';
-        lien.rel = 'noopener';
+        lien.rel = 'noopener noreferrer';  // audit n°2, L6-27 : l'URL du portail ne part pas en Referer
         // Le prefixe « CVE- » s'efface quand la place manque : il est le meme sur
         // toutes les lignes, donc il n'apprend rien, et il coute 35 px par ligne.
         const brut = String(f.c || '');

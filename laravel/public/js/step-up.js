@@ -57,6 +57,9 @@ window.rwStepUp = (function () {
 
         function ferme() {
             if (o.panneau) { o.panneau.hidden = true; }
+            // Audit n°2 (L6-27) : le code consomme ne reste pas dans le champ
+            // masque, ou un defi suivant le renverrait (refuse par l'anti-rejeu).
+            if (o.champ) { o.champ.value = ''; }
             enAttente = null;
         }
 

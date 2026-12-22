@@ -96,6 +96,7 @@ const LIBELLES = {
     'journal-commandes.js': { cat: ['cmdlog'] },
     'liste-blanche-cve.js': { cat: ['liste_blanche'], hors: { langue: 'locale de la session', url_liste: 'route' } },
     'maintenance.js': { cat: ['maint'] },
+    'notifications.js': { cat: ['notif'] },
     'mises-a-jour.js': { cat: ['maj'] },
     'pare-feu.js': { cat: ['pare-feu'] },
     'planification-cve.js': { cat: ['planif'], hors: { langue: 'locale', url_planifs: 'route', url_apercu: 'route' } },
@@ -1959,6 +1960,62 @@ scenario('JS-12', 'step-up : annuler pendant la verification ne leve rien et ne 
     } finally {
         process.off('unhandledRejection', ecoute);
     }
+});
+
+/* ── L6-27 : step-up, notifications, lien CVE ── */
+
+scenario('L6-27', 'step-up : le code consomme ne reste pas dans le champ apres un defi reussi', async () => {
+    const p = pagePolitiques();
+    p.rw('politique-deployer').click();
+    p.rw('politique-confirmer').click();
+    p.dernier('/policy/sudo/deploy').repond(reponse(403, { success: false, step_up_required: true,
+        action: 'policy_sudo_deploy' }));
+    await laisse();
+    verifie('temoin : le defi est ouvert', ! p.rw('politiques-panneau-stepup').hidden);
+    p.rw('politiques-stepup-code').value = '123456';
+    p.rw('politiques-stepup-valider').click();
+    p.dernier('/profil/step-up').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('temoin : le geste est rejoue', p.enAttente('/policy/sudo/deploy').length === 1);
+    verifie('le champ du code est vide', p.rw('politiques-stepup-code').value === '', p.rw('politiques-stepup-code').value);
+});
+
+function pageNotifications() {
+    return page(`
+        ${ilot('notif-libelles', libellesDe('notifications.js', { err_reseau: 'echec :statut', tout_lu: ':nombre lues' }))}
+        <span data-rw="notif-pastille">3</span><p data-rw="notif-annonce"></p>
+        <table><tbody data-rw="notif-corps"></tbody></table>
+        <button data-rw="notif-tout-lire">tout lire</button>`, 'notifications.js');
+}
+
+scenario('L6-23', 'notifications : « tout lire » sans success === true n\'annonce rien de lu', async () => {
+    const p = pageNotifications();
+    p.rw('notif-tout-lire').click();
+    p.dernier('/notifications/tout-lire').repond(reponse(200, { message: 'autre contrat' }));
+    await laisse();
+    const dit = p.rw('notif-annonce').textContent;
+    verifie('l\'echec est dit', dit.startsWith('echec'), dit);
+    verifie('la pastille garde son compte', p.rw('notif-pastille').textContent === '3');
+});
+
+scenario('L6-27', 'notifications : un compte absent ne s\'affiche pas « undefined »', async () => {
+    const p = pageNotifications();
+    p.rw('notif-tout-lire').click();
+    p.dernier('/notifications/tout-lire').repond(reponse(200, { success: true, touchees: 2 }));
+    await laisse();
+    verifie('la pastille ne dit pas undefined', p.rw('notif-pastille').textContent !== 'undefined',
+        p.rw('notif-pastille').textContent);
+    verifie('temoin : le verdict est dit', p.rw('notif-annonce').textContent === '2 lues', p.rw('notif-annonce').textContent);
+});
+
+scenario('L6-27', 'scan CVE : le lien vers cve.org ne transmet pas l\'adresse du portail', async () => {
+    const p = pageScanCve();
+    await deplieScanCve(p);
+    const a = p.q('#findings-body-7').querySelector('a');
+    verifie('temoin : le lien est rendu', !! a);
+    if (! a) { return; }
+    const rel = String(a.rel || a.getAttribute('rel') || '');
+    verifie('noopener et noreferrer', /\bnoopener\b/.test(rel) && /\bnoreferrer\b/.test(rel), rel);
 });
 
 /* ═══ L6-15 / L6-18 / L6-05 — socle.js : theme, jeton, parametres ══════════ */
