@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\MachineSensible;
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -80,24 +81,15 @@ class Fail2ban
      */
     public function machines(int $idCompte, int $roleId): array
     {
-        if ($roleId >= 2) {
-            return DB::select(
-                'SELECT id, name, ip, port, environment, criticality '
-                . 'FROM machines '
-                . "WHERE lifecycle_status IS NULL OR lifecycle_status != 'archived' "
-                . 'ORDER BY name'
-            );
-        }
+        // Source unique du perimetre (L5-19) : `PerimetreMachines`.
+        $requete = DB::table('machines')
+            ->select('id', 'name', 'ip', 'port', 'environment', 'criticality')
+            ->where(static function ($q) {
+                $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived');
+            });
+        PerimetreMachines::borne($requete, 'id', $roleId, $idCompte);
 
-        return DB::select(
-            'SELECT m.id, m.name, m.ip, m.port, m.environment, m.criticality '
-            . 'FROM machines m '
-            . 'INNER JOIN user_machine_access uma ON uma.machine_id = m.id '
-            . 'WHERE uma.user_id = ? '
-            . "AND (m.lifecycle_status IS NULL OR m.lifecycle_status != 'archived') "
-            . 'ORDER BY m.name',
-            [$idCompte]
-        );
+        return $requete->orderBy('name')->get()->all();
     }
 
     /**
@@ -162,10 +154,31 @@ class Fail2ban
      * resolu. Et le repli `'admin'` n'est pas un identifiant — rien ne le
      * distingue d'un compte reellement nomme `admin`, et l'ecran le dit.
      */
-    public function nomsUtilisateurs(): array
+    public function nomsUtilisateurs(int $idCompte, int $roleId): array
     {
+        $requete = DB::table('users')->select('id', 'name');
+
+        /*
+         * ══ L5-01 : UN ROLE 1 RECEVAIT LE NOM DE TOUS LES COMPTES ════════════
+         *
+         * La table voyageait ENTIERE dans le JSON de la page, quel que soit le
+         * role. Un role 1 n'a besoin que des auteurs des lignes d'historique
+         * qu'il peut lire, donc de celles de SES machines — plus son propre nom.
+         * `performed_by` est une chaine (identifiant ou `'admin'`) : la
+         * comparaison se fait en texte, comme la resolution cote navigateur.
+         */
+        if (! PerimetreMachines::voitToutLeParc($roleId)) {
+            $auteurs = DB::table('fail2ban_history')->select('performed_by')->distinct();
+            PerimetreMachines::borne($auteurs, 'server_id', $roleId, $idCompte);
+            $ids = $auteurs->pluck('performed_by')
+                ->filter(static fn ($v) => is_numeric($v))
+                ->map(static fn ($v) => (int) $v)->all();
+            $ids[] = $idCompte;
+            $requete->whereIn('id', array_values(array_unique($ids)));
+        }
+
         $noms = [];
-        foreach (DB::select('SELECT id, name FROM users') as $u) {
+        foreach ($requete->get() as $u) {
             $noms[(string) $u->id] = (string) $u->name;
         }
 
@@ -240,17 +253,18 @@ class Fail2ban
      * etat sans sa date se prend pour un etat courant, et ici cette date decide
      * du parc atteint par un geste irreversible.
      *
-     * ══ UNE CIBLE QUE LE SELECTEUR NE MONTRE PAS ════════════════════════
+     * ══ UNE MACHINE ARCHIVEE N'EST PLUS UNE CIBLE (audit n°2, L2-16) ════
      *
-     * Ni l'une ni l'autre requete ne filtre `lifecycle_status`, alors que le
+     * Les deux routes ne filtraient pas `lifecycle_status`, alors que le
      * selecteur de cette page ECARTE les machines archivees (`machines()`
-     * ci-dessus). Une machine retiree du parc reste donc une cible des gestes
-     * de parc, sans figurer nulle part a l'ecran. Aucune machine n'est archivee
-     * aujourd'hui — la branche est donc reelle et non exercee —, mais la portee
-     * la MARQUE plutot que de la taire : c'est exactement le defaut « deux
-     * sources pour la meme table » qui a laisse une machine archivee recevoir
-     * un `apt full-upgrade` dans `update/`.
+     * ci-dessus) : une machine retiree du parc restait une cible des gestes
+     * de parc, sans figurer a l'ecran. Le backend les ecarte desormais
+     * (`_NON_ARCHIVEE` de `routes/fail2ban.py`), et la portee recopie ce
+     * filtre : elle annonce le parc que le geste atteindra, pas un autre.
      */
+
+    /** Le filtre des gestes de parc, a l'identique de `_NON_ARCHIVEE` cote backend. */
+    private const NON_ARCHIVEE = "(m.lifecycle_status IS NULL OR m.lifecycle_status <> 'archived')";
 
     /** Les cibles de `POST /fail2ban/install_all`, avec le SQL de la route. */
     public function porteeInstallation(): array
@@ -260,7 +274,7 @@ class Fail2ban
             . 'f.last_checked, f.server_id '
             . 'FROM machines m '
             . 'LEFT JOIN fail2ban_status f ON m.id = f.server_id '
-            . 'WHERE f.installed IS NULL OR f.installed = 0 '
+            . 'WHERE (f.installed IS NULL OR f.installed = 0) AND ' . self::NON_ARCHIVEE . ' '
             . 'ORDER BY m.name'
         );
     }
@@ -273,7 +287,7 @@ class Fail2ban
             . 'f.last_checked, f.server_id '
             . 'FROM machines m '
             . 'INNER JOIN fail2ban_status f ON m.id = f.server_id '
-            . 'WHERE f.running = 1 '
+            . 'WHERE f.running = 1 AND ' . self::NON_ARCHIVEE . ' '
             . 'ORDER BY m.name'
         );
     }
@@ -281,20 +295,41 @@ class Fail2ban
     /**
      * La portee complete, telle qu'elle voyage vers l'ecran.
      *
-     * `parc` est le nombre total de machines de la table — celui sur lequel les
-     * deux routes travaillent, donc PAS le nombre d'entrees du selecteur, qui
-     * ecarte les archivees. Les deux comptes seraient egaux aujourd'hui ; les
-     * confondre serait annoncer un total qui n'est pas celui du geste.
+     * `parc` est le nombre de machines NON ARCHIVEES — celui sur lequel les
+     * deux routes travaillent depuis l'audit n°2 (L2-16), et le meme que le
+     * selecteur.
      */
-    public function portee(): array
+    public function portee(int $idCompte, int $roleId): array
     {
-        $total = DB::select('SELECT COUNT(*) AS n FROM machines');
-
-        return [
+        $total = DB::select('SELECT COUNT(*) AS n FROM machines m WHERE ' . self::NON_ARCHIVEE);
+        $portee = [
             'installer' => $this->porteeInstallation(),
             'bannir'    => $this->porteeBan(),
             'parc'      => (int) ($total[0]->n ?? 0),
         ];
+
+        /*
+         * ══ L5-01 : LA PORTEE NOMMAIT TOUT LE PARC A UN ROLE 1 ═══════════════
+         *
+         * Les deux gestes de parc exigent le role 2 (`@require_role(2)` cote
+         * backend) : un role 1 ne peut pas les lancer, mais la portee lui
+         * listait quand meme chaque machine du parc avec son environnement.
+         * Il ne recoit plus que la part de la portee qui touche SES machines,
+         * et `parc` devient la taille de son perimetre : c'est le seul total
+         * qu'il a le droit de connaitre.
+         */
+        if (! PerimetreMachines::voitToutLeParc($roleId)) {
+            $ids = PerimetreMachines::identifiants($roleId, $idCompte) ?? [];
+            $permis = array_flip($ids);
+            $dans = static fn (array $l) => array_values(array_filter($l, static fn ($c) => isset($permis[$c['id']])));
+            $portee['installer'] = $dans($portee['installer']);
+            $portee['bannir'] = $dans($portee['bannir']);
+            $portee['parc'] = (int) DB::table('machines')->whereIn('id', $ids)
+                ->where(static fn ($q) => $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived'))
+                ->count();
+        }
+
+        return $portee;
     }
 
     /**

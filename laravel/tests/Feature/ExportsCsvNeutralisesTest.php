@@ -69,6 +69,8 @@ class ExportsCsvNeutralisesTest extends TestCase
     {
         $this->mock(JournalAudit::class, function ($m): void {
             $m->shouldReceive('filtres')->andReturn([]);
+            // Audit n°2, L5-04 : l'export est lui-meme journalise.
+            $m->shouldReceive('ajoute')->once();
             $m->shouldReceive('toutesPourExport')->andReturnUsing(static function () {
                 yield ['id' => 1, 'created_at' => '2026-11-24 10:00:00',
                        'utilisateur' => self::PIEGE, 'action' => '+cmd|calc'];

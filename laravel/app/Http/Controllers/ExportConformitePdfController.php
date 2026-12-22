@@ -77,13 +77,16 @@ class ExportConformitePdfController extends Controller
         // que ce commentaire aurait affirme le contraire.
         $octets = (string) $dompdf->output();
         if (! str_starts_with($octets, '%PDF-') || ! str_contains($octets, '%%EOF')) {
-            abort(500, 'Le rendu PDF n\'a pas produit un document valide.');
+            abort(500, __('conformite.err_pdf_invalide'));
         }
 
         return response($octets, 200, [
             'Content-Type'        => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="' . $nom . '"',
             'Pragma'              => 'no-cache',
+            // Audit n°2, L5-13 : sans `no-store`, Symfony pose `no-cache,
+            // private`, qui laisse le navigateur garder une copie du fichier.
+            'Cache-Control'       => 'no-store, private',
         ]);
     }
 }

@@ -43,10 +43,9 @@ class Fail2banController extends Controller
          * valeurs viennent de la SESSION, ou elles ont ete posees apres
          * verification en base au second facteur.
          */
-        $machines = $this->fail2ban->machines(
-            (int) request()->session()->get('utilisateur_id', 0),
-            (int) request()->session()->get('role_id', 0)
-        );
+        $idCompte = (int) request()->session()->get('utilisateur_id', 0);
+        $roleId = (int) request()->session()->get('role_id', 0);
+        $machines = $this->fail2ban->machines($idCompte, $roleId);
         $statuts = $this->fail2ban->dernierStatut();
 
         // ── F2 : ce qu'il faut pour que l'ecran ne mente pas ────────────
@@ -57,7 +56,7 @@ class Fail2banController extends Controller
         // noms de comptes — se lisent ici, en deux requetes, et voyagent avec
         // la page.
         $totaux = $this->fail2ban->totauxHistorique();
-        $noms = $this->fail2ban->nomsUtilisateurs();
+        $noms = $this->fail2ban->nomsUtilisateurs($idCompte, $roleId);
 
         $lignes = [];
         foreach ($machines as $m) {
@@ -168,7 +167,7 @@ class Fail2banController extends Controller
             'total'     => count($machines),
             'textes'    => $textes,
             // ── F6 ──────────────────────────────────────────────────────
-            'portee'    => $this->fail2ban->portee(),
+            'portee'    => $this->fail2ban->portee($idCompte, $roleId),
             /*
              * LES DEUX GESTES DE PARC EXIGENT LE ROLE 2, ET EUX SEULS.
              *
@@ -188,7 +187,7 @@ class Fail2banController extends Controller
              * **Branche non exercee sur le banc, et c'est dit** : aucun compte de
              * role 1 ne porte `can_manage_fail2ban`, donc aucun n'atteint la page.
              */
-            'peutParc'  => ((int) request()->session()->get('role_id', 0)) >= 2,
+            'peutParc'  => \App\Support\PerimetreMachines::voitToutLeParc($roleId),
         ]);
     }
 
@@ -203,7 +202,12 @@ class Fail2banController extends Controller
     {
         return response()->json([
             'success' => true,
-            'portee'  => $this->fail2ban->portee(),
+            // Le meme perimetre que la page (L5-01) : la relecture ne doit pas
+            // rendre ce que le premier rendu a borne.
+            'portee'  => $this->fail2ban->portee(
+                (int) request()->session()->get('utilisateur_id', 0),
+                (int) request()->session()->get('role_id', 0),
+            ),
         ]);
     }
 }

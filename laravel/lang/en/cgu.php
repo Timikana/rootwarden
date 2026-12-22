@@ -50,4 +50,5 @@ return [
     's8_p1' => 'For any questions regarding these terms or to report a security incident, contact the administration team:',
     'support_title' => 'Support the project',
     'support_desc' => ':nom is an independent open-source project. If you use it and it saves you time, you can support its development.',
+    'support_lien' => 'Buy me a coffee',
 ];

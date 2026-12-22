@@ -82,7 +82,7 @@ rules:
           - pattern: $X === $Y
           - pattern: $X == $Y
           # ⚠ LES FORMES NEGATIVES MANQUAIENT, ET C'ETAIT LA MOITIE DU DOMAINE.
-          #    `laravel/app/Services/JournalAudit.php:192` porte
+          #    `JournalAudit::parcourt()` (laravel/app/Services) porte
           #    `$l->prev_hash !== $tete` — une comparaison de hachage que cette
           #    regle ne voyait pas. Une regle qui ne couvre que `===` laisse
           #    passer tout ce qui s'ecrit « si ca NE correspond PAS », et c'est
@@ -98,7 +98,7 @@ rules:
       - pattern-not: $X === $_SESSION[...]
       - pattern-not: $_SESSION[...] === $X
       # ⚠ UN TEST DE NULLITE N'EST PAS UNE COMPARAISON DE HACHAGE.
-      #    `JournalAudit.php:178` porte `if ($l->self_hash === null)`. La regle
+      #    `JournalAudit::parcourt()` porte `if ($l->self_hash === null)`. La regle
       #    l'accusait parce que le NOM de la variable contient « hash » — elle
       #    apparie le nom, pas la nature de l'operande droite. Il n'y a aucune
       #    fuite de temps a comparer a `null` : la valeur secrete n'est pas du

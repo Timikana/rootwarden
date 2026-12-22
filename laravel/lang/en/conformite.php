@@ -116,4 +116,5 @@ return [
     'sans_config'      => 'no configuration',
     'footer_generated' => 'Report generated on',
     'empreinte'        => 'Report SHA-256 digest',
+    'err_pdf_invalide' => 'The PDF rendering did not produce a valid document.',
 ];

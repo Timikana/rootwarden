@@ -36,6 +36,7 @@ return [
     'verifier_aide' => 'Queries the checked servers read-only. Deploys nothing.',
     'verif_en_cours' => 'Checking…',
     'verif_echec' => 'The check failed (code :statut)',
+    'err_reseau' => 'Network error: no response received.',
     'verif_non_concluante' => 'The check is not conclusive: the server returned no verdict.',
     'verif_pret' => 'No missing prerequisite',
     'verif_bloque' => ':nombre server(s) blocked: fix below or uncheck them',

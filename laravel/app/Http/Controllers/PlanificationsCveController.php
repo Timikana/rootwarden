@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\JournalAudit;
 use App\Services\PlanificationsCve;
 use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
@@ -28,8 +29,16 @@ use Illuminate\Http\Request;
  */
 class PlanificationsCveController extends Controller
 {
-    public function __construct(private readonly PlanificationsCve $planifs)
+    public function __construct(
+        private readonly PlanificationsCve $planifs,
+        private readonly JournalAudit $journal,
+    ) {
+    }
+
+    /** Audit n°2, L5-04 : une planification decide de ce qui est scanne, et quand. */
+    private function journalise(Request $requete, string $action): void
     {
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0), $action);
     }
 
     public function index(): JsonResponse
@@ -78,6 +87,9 @@ class PlanificationsCveController extends Controller
             $donnees,
             (int) $requete->session()->get('utilisateur_id', 0),
         );
+        $this->journalise($requete, sprintf("Planification de scan CVE #%d creee: '%s' (%s, cible %s)",
+            $id, trim((string) $donnees['name']), trim((string) $donnees['cron_expression']),
+            (string) ($donnees['target_type'] ?? '')));
 
         return response()->json(['success' => true, 'id' => $id]);
     }
@@ -102,18 +114,27 @@ class PlanificationsCveController extends Controller
         }
 
         $this->planifs->modifier($id, $donnees);
+        $champs = array_intersect(array_keys($donnees),
+            ['name', 'cron_expression', 'min_cvss', 'scan_source', 'target_type', 'target_value', 'enabled']);
+        $this->journalise($requete, "Planification de scan CVE #{$id} modifiee (" . implode(', ', $champs) . ')');
 
         return response()->json(['success' => true]);
     }
 
-    public function destroy(int $id): JsonResponse
+    public function destroy(Request $requete, int $id): JsonResponse
     {
-        if (! $this->planifs->parId($id)) {
+        $existante = $this->planifs->parId($id);
+        if (! $existante) {
             return response()->json(['success' => false,
                                      'message' => __('planif.err_introuvable')], 404);
         }
 
-        return response()->json(['success' => true, 'deleted' => $this->planifs->supprimer($id)]);
+        $supprimee = $this->planifs->supprimer($id);
+        if ($supprimee) {
+            $this->journalise($requete, "Planification de scan CVE #{$id} supprimee: '{$existante->name}'");
+        }
+
+        return response()->json(['success' => true, 'deleted' => $supprimee]);
     }
 
     /**

@@ -163,6 +163,17 @@ class PlanificationsCve
     {
         $refus = [];
 
+        // Audit n°2, L5-08 : un champ envoye en TABLEAU (`{"name": ["x"]}`)
+        // faisait lever `(string)` — un 500 au lieu d'un refus.
+        foreach (['name', 'cron_expression', 'min_cvss', 'scan_source', 'target_type', 'target_value', 'enabled'] as $champ) {
+            if (array_key_exists($champ, $d) && $d[$champ] !== null && ! is_scalar($d[$champ])) {
+                $refus[$champ] = 'valeur_invalide';
+            }
+        }
+        if ($refus !== []) {
+            return $refus;
+        }
+
         if ($creation || array_key_exists('name', $d)) {
             $nom = trim((string) ($d['name'] ?? ''));
             if ($nom === '') {
@@ -306,19 +317,51 @@ class PlanificationsCve
     }
 
     /**
-     * L'intervalle, en secondes, entre les deux prochaines executions.
+     * Le PLUS PETIT intervalle, en secondes, entre deux executions.
      *
-     * Deux occurrences suffisent pour un cron periodique. Rend `null` si
-     * l'expression ne se calcule pas — l'appelant a deja verifie sa validite.
+     * ══ AUDIT N°2, L5-10 : L'ANCIEN CALCUL DEPENDAIT DE L'HEURE ═════════════
+     *
+     * Il mesurait l'ecart entre les DEUX PROCHAINES executions. `0,1 3 * * *`
+     * etait refuse a 02:59 (60 s) et accepte a 03:00:30 (86 340 s) — et le scan
+     * tournait ensuite deux fois a une minute d'ecart, chaque nuit.
+     *
+     * Le calcul porte desormais sur la JOURNEE TYPE : les minutes ou les champs
+     * minute et heure declenchent, sur un jour de reference fixe (UTC, sans
+     * changement d'heure). L'ecart minimal est le plus petit des ecarts entre
+     * deux minutes consecutives, ET de l'ecart qui enjambe minuit (derniere
+     * minute du jour -> premiere du lendemain). Ce dernier est compte meme si
+     * les champs de jour ne retiennent jamais deux jours consecutifs : c'est le
+     * choix prudent, le seul cas refuse a tort etant une expression qui
+     * declenche a moins de 10 minutes de part et d'autre de minuit sur des jours
+     * non contigus.
+     *
+     * Rend `null` si l'expression ne se calcule pas — l'appelant a deja
+     * verifie sa validite.
      */
     private function intervalle(string $expression): ?int
     {
         try {
             $cron = new CronExpression($expression);
-            $premiere = $cron->getNextRunDate();
-            $seconde = $cron->getNextRunDate($premiere);
+            $journee = new CronExpression($cron->getExpression(0) . ' ' . $cron->getExpression(1) . ' * * *');
+            $reference = new \DateTimeImmutable('2024-01-01 00:00:00', new \DateTimeZone('UTC'));
 
-            return $seconde->getTimestamp() - $premiere->getTimestamp();
+            $minutes = [];
+            for ($m = 0; $m < 1440; $m++) {
+                if ($journee->isDue($reference->modify("+{$m} minutes"), 'UTC')) {
+                    $minutes[] = $m;
+                }
+            }
+            if ($minutes === []) {
+                return null;
+            }
+
+            // Une seule minute par jour : un jour plein entre deux executions.
+            $ecart = 1440 - end($minutes) + $minutes[0];
+            for ($i = 1, $n = count($minutes); $i < $n; $i++) {
+                $ecart = min($ecart, $minutes[$i] - $minutes[$i - 1]);
+            }
+
+            return $ecart * 60;
         } catch (\Throwable) {
             return null;
         }

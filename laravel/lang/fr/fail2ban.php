@@ -75,12 +75,14 @@ return [
 
     // ══ F8 — LA GEOLOCALISATION D'UNE ADRESSE BANNIE ══════════════════════
     //
-    // ⚠ CE GESTE EST UN APPEL SORTANT VERS UN TIERS, EN CLAIR.
+    // ⚠ CE GESTE EST UN APPEL SORTANT VERS UN TIERS.
     //
-    // Le panneau NOMME le tiers et l'absence de chiffrement. « Un service
-    // tiers » laisse croire a une relation contractuelle ; « ip-api.com, en
-    // clair » dit ce qui se passe. Un panneau de decision qui reste vague ne
-    // decide rien.
+    // Le panneau NOMME le tiers. « Un service tiers » laisse croire a une
+    // relation contractuelle ; « ipwho.is » dit ce qui se passe. Depuis l'audit
+    // n°2 l'appel part en HTTPS (il partait en HTTP vers ip-api.com) et il est
+    // desactive par defaut : le chiffrement du transport ne change rien au fait
+    // qu'une adresse IP, donnee personnelle, quitte l'infrastructure. Un
+    // panneau de decision qui reste vague ne decide rien.
     //
     // Il porte AUSSI le fait rassurant, mesure : les adresses privees, de
     // bouclage et reservees ne partent pas — `fail2ban_manager.py` les rend
@@ -95,7 +97,7 @@ return [
     // justification.
     'geo_bouton'     => 'Géolocaliser',
     'geo_conf_titre' => 'Interroger un service tiers sur :ip ?',
-    'geo_conf_texte' => "L'adresse :ip sera envoyée en clair (HTTP) à ip-api.com, un service tiers. Les adresses privées et réservées ne sont jamais envoyées.",
+    'geo_conf_texte' => "L'adresse :ip sera envoyée à ipwho.is, un service tiers (en HTTPS) : une adresse IP est une donnée personnelle qui quitte alors votre infrastructure. Les adresses privées et réservées ne sont jamais envoyées.",
     'geo_en_cours'   => 'Interrogation en cours…',
     /*
      * ⚠ LE RESULTAT RENDU DANS LA LIGNE NE REPETE PAS L'ADRESSE.
@@ -130,8 +132,8 @@ return [
     'geo_desactivee' => "géolocalisation désactivée (GEOIP_ENABLED) : aucune requête envoyée.",
     /*
      * ⚠ ETEINT, IL N'Y A PAS DE CONSENTEMENT A DEMANDER — IL Y A UN ETAT A DIRE.
-     * `geo_conf_texte` annonce que l'adresse « sera transmise a ip-api.com EN
-     * CLAIR ». Interrupteur eteint, cette phrase est FAUSSE : rien ne part.
+     * `geo_conf_texte` annonce que l'adresse « sera envoyée à ipwho.is ».
+     * Interrupteur eteint, cette phrase est FAUSSE : rien ne part.
      *
      * Et elle se trompe du cote PRUDENT, ce qui est precisement ce qui la rend
      * nuisible : l'exploitant consent, rien ne part, et il apprend que
@@ -139,7 +141,7 @@ return [
      * phrase-la, c'est la credibilite de toutes les autres.
      */
     'geo_off_titre' => 'Géolocalisation désactivée',
-    'geo_off_texte' => "Aucune adresse ne sera envoyée à ip-api.com. Pour l'activer, réglez GEOIP_ENABLED=true sur le serveur.",
+    'geo_off_texte' => "Aucune adresse n'est envoyée. L'activer (GEOIP_ENABLED=true sur le serveur) enverra les adresses IP géolocalisées à ipwho.is, un service tiers.",
     'geo_journal'    => ':ip — :detail',
     'geo_echec'      => "La géolocalisation a échoué. :message",
 

@@ -55,7 +55,7 @@ mais les secrets qu'ils ne lisent pas y sont ECRASES A VIDE (`env` prime sur
 */}}
 {{- define "rw.secrets.racine-mysql" -}}MYSQL_ROOT_PASSWORD{{- end -}}
 {{- define "rw.secrets.banc" -}}TEST_SERVER_ROOT_PASSWORD TEST_SERVER_USER_PASSWORD INIT_SUPERADMIN_PASSWORD{{- end -}}
-{{- define "rw.secrets.backend-seul" -}}OLD_SECRET_KEY ENCRYPTION_KEY OPENCVE_PASSWORD OPENCVE_TOKEN NVD_API_KEY TICKETING_TOKEN TICKETING_APP_TOKEN CHATOPS_SLACK_SIGNING_SECRET CHATOPS_TOKEN WEBHOOK_SECRET DOCKER_REGISTRY_TOKENS{{- end -}}
+{{- define "rw.secrets.backend-seul" -}}ENCRYPTION_KEY OPENCVE_PASSWORD OPENCVE_TOKEN NVD_API_KEY TICKETING_TOKEN TICKETING_APP_TOKEN CHATOPS_SLACK_SIGNING_SECRET CHATOPS_TOKEN WEBHOOK_SECRET DOCKER_REGISTRY_TOKENS{{- end -}}
 {{- define "rw.secrets.portail-seul" -}}APP_KEY{{- end -}}
 
 {{/* Entrees `env` qui ecrasent a vide les noms donnes (liste separee par des espaces). */}}

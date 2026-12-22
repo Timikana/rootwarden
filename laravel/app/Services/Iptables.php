@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\MachineSensible;
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -59,24 +60,16 @@ class Iptables
      */
     public function machines(int $idCompte, int $roleId): array
     {
-        if ($roleId >= 2) {
-            return DB::select(
-                'SELECT id, name, ip, port, environment, criticality '
-                . 'FROM machines '
-                . "WHERE lifecycle_status IS NULL OR lifecycle_status != 'archived' "
-                . 'ORDER BY name'
-            );
-        }
+        // Le perimetre vient de `PerimetreMachines`, la source unique (L5-19) :
+        // cette methode en portait une des six copies.
+        $requete = DB::table('machines')
+            ->select('id', 'name', 'ip', 'port', 'environment', 'criticality')
+            ->where(static function ($q) {
+                $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived');
+            });
+        PerimetreMachines::borne($requete, 'id', $roleId, $idCompte);
 
-        return DB::select(
-            'SELECT m.id, m.name, m.ip, m.port, m.environment, m.criticality '
-            . 'FROM machines m '
-            . 'INNER JOIN user_machine_access uma ON uma.machine_id = m.id '
-            . 'WHERE uma.user_id = ? '
-            . "AND (m.lifecycle_status IS NULL OR m.lifecycle_status != 'archived') "
-            . 'ORDER BY m.name',
-            [$idCompte]
-        );
+        return $requete->orderBy('name')->get()->all();
     }
 
     /**
@@ -158,25 +151,15 @@ class Iptables
      */
     public function machineAccessible(int $idCompte, int $roleId, int $machineId): ?object
     {
-        if ($roleId >= 2) {
-            $lignes = DB::select(
-                'SELECT id, name, ip, port FROM machines WHERE id = ? '
-                . "AND (lifecycle_status IS NULL OR lifecycle_status != 'archived')",
-                [$machineId]
-            );
+        $requete = DB::table('machines')
+            ->select('id', 'name', 'ip', 'port')
+            ->where('id', $machineId)
+            ->where(static function ($q) {
+                $q->whereNull('lifecycle_status')->orWhere('lifecycle_status', '!=', 'archived');
+            });
+        PerimetreMachines::borne($requete, 'id', $roleId, $idCompte);
 
-            return $lignes[0] ?? null;
-        }
-
-        $lignes = DB::select(
-            'SELECT m.id, m.name, m.ip, m.port FROM machines m '
-            . 'INNER JOIN user_machine_access uma ON uma.machine_id = m.id '
-            . 'WHERE m.id = ? AND uma.user_id = ? '
-            . "AND (m.lifecycle_status IS NULL OR m.lifecycle_status != 'archived')",
-            [$machineId, $idCompte]
-        );
-
-        return $lignes[0] ?? null;
+        return $requete->first();
     }
 
     /**

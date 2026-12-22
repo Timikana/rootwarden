@@ -18,6 +18,13 @@ return [
     'secret_key' => env('SECRET_KEY', ''),
 
     /*
+     * Ancienne SECRET_KEY, pendant une rotation SEULEMENT : relecture des
+     * secrets TOTP encore chiffres sous elle (TotpCrypto), jamais chiffrement.
+     * Meme variable que le backend (backend/config.py). Vide hors rotation.
+     */
+    'old_secret_key' => env('OLD_SECRET_KEY', ''),
+
+    /*
      * Journal d'audit. La chaine de hachage de `user_logs` est signee par
      * `AUDIT_HMAC_KEY` quand elle existe, et par `secret_key` sinon — l'ordre
      * exact du legacy (`adm/includes/audit_log.php:44-58`). Mesure du
@@ -36,6 +43,13 @@ return [
 
     'audit' => [
         'cle_hmac' => env('AUDIT_HMAC_KEY', ''),
+        /*
+         * Plus grand identifiant de `user_logs` qui peut encore porter un
+         * SHA-256 nu (lignes scellees avant le passage au HMAC). Vide : la
+         * valeur figee par la migration 071 en base. La poser ici la met hors
+         * de portee de qui n'ecrit QU'EN BASE (audit n°2, L5-02).
+         */
+        'sha256_max_id' => env('AUDIT_SHA256_MAX_ID'),
     ],
 
     /*

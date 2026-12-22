@@ -284,8 +284,17 @@ class Serveurs
      */
     public function ajoute(array $brut): ?string
     {
-        $mdp = SecretExploitation::chiffre(trim((string) ($brut['password'] ?? '')));
-        $mdpRoot = SecretExploitation::chiffre(trim((string) ($brut['root_password'] ?? '')));
+        try {
+            $mdp = SecretExploitation::chiffre(trim((string) ($brut['password'] ?? '')));
+            $mdpRoot = SecretExploitation::chiffre(trim((string) ($brut['root_password'] ?? '')));
+        } catch (\App\Support\CleSecreteInvalide $e) {
+            // Audit n°2, L5-03 : la cle de chiffrement est absente ou mal
+            // formee. On refuse ICI, avec la raison, plutot que de stocker le
+            // mot de passe root sous une cle previsible.
+            Log::critical('serveurs: ' . $e->getMessage());
+
+            return 'serveurs.err_cle_secrete';
+        }
         if ($mdp === null || $mdpRoot === null) {
             return 'serveurs.err_secret';
         }
@@ -526,11 +535,19 @@ class Serveurs
             $valeurs['cleanup_users'] = $nettoieComptes ? 1 : 0;
         }
 
-        $mdp = SecretExploitation::chiffre(trim((string) ($brut['password'] ?? '')));
+        try {
+            $mdp = SecretExploitation::chiffre(trim((string) ($brut['password'] ?? '')));
+            $mdpRoot = SecretExploitation::chiffre(trim((string) ($brut['root_password'] ?? '')));
+        } catch (\App\Support\CleSecreteInvalide $e) {
+            // Rien n'est ecrit : une modification partielle (adresse changee,
+            // mot de passe abandonne) serait annoncee comme complete.
+            Log::critical('serveurs: ' . $e->getMessage());
+
+            return 'serveurs.err_cle_secrete';
+        }
         if ($mdp !== null) {
             $valeurs['password'] = $mdp;
         }
-        $mdpRoot = SecretExploitation::chiffre(trim((string) ($brut['root_password'] ?? '')));
         if ($mdpRoot !== null) {
             $valeurs['root_password'] = $mdpRoot;
         }
@@ -644,6 +661,9 @@ class Serveurs
             ->delete();
     }
 
+    /** Longueur maximale d'une note, en caracteres : celle du champ de la page (`maxlength`), revalidee ici (audit n°2, L5-11). */
+    public const NOTE_MAX = 500;
+
     /**
      * Pose une note. L'auteur vient de la SESSION, jamais du formulaire : une
      * note dont on choisit l'auteur ne vaut rien comme trace.
@@ -655,6 +675,12 @@ class Serveurs
         $contenu = trim($contenu);
         if ($contenu === '') {
             return 'serveurs.err_note_vide';
+        }
+        // Audit n°2, L5-11 : `content` est un TEXT (65 535 octets). Au-dela,
+        // MySQL strict rend une erreur 1406 — un 500 — et MySQL permissif
+        // TRONQUE en silence. La borne se dit avant l'ecriture.
+        if (mb_strlen($contenu) > self::NOTE_MAX) {
+            return 'serveurs.err_note_longue';
         }
         if (DB::table('machines')->where('id', $machine)->doesntExist()) {
             return 'serveurs.err_introuvable';

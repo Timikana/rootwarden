@@ -43,7 +43,10 @@ class MisesAJourController extends Controller
                 (int) $session->get('role_id', 0),
                 (int) $session->get('utilisateur_id', 0),
             ),
-            'etiquettes' => $machines->etiquettes(),
+            'etiquettes' => $machines->etiquettes(
+                (int) $session->get('role_id', 0),
+                (int) $session->get('utilisateur_id', 0),
+            ),
         ]);
     }
 }

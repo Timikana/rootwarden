@@ -103,6 +103,9 @@ class ClesSshController extends Controller
             // ── Le constat avant deploiement (sous-lot K2) ────────────────
             'verif_en_cours' => __('ssh.verif_en_cours'),
             'verif_echec' => __('ssh.verif_echec', ['statut' => '{statut}']),
+            // Lu par `cles-ssh.js` quand la reponse n'arrive pas : sans lui, la
+            // zone de message restait vide sur une erreur reseau.
+            'err_reseau' => __('ssh.err_reseau'),
             'verif_non_concluante' => __('ssh.verif_non_concluante'),
             'verif_pret' => __('ssh.verif_pret'),
             'verif_bloque' => __('ssh.verif_bloque', ['nombre' => '{nombre}']),

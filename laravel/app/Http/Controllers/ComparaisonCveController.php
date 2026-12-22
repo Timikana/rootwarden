@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\ScansCve;
+use App\Support\PerimetreMachines;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -40,13 +41,14 @@ class ComparaisonCveController extends Controller
             return response()->json(['erreur' => __('cve.machine_invalide')], 400);
         }
 
-        if ((int) $requete->session()->get('role_id', 0) < 2) {
-            $idCompte = (int) $requete->session()->get('utilisateur_id', 0);
-            if (! $this->scans->accesMachine($idCompte, $machineId)) {
-                // Le meme code que pour une machine inexistante : distinguer les
-                // deux revelerait l'existence des machines d'autrui.
-                return response()->json(['erreur' => __('cve.machine_invalide')], 404);
-            }
+        if (! PerimetreMachines::accede(
+            (int) $requete->session()->get('role_id', 0),
+            (int) $requete->session()->get('utilisateur_id', 0),
+            $machineId,
+        )) {
+            // Le meme code que pour une machine inexistante : distinguer les
+            // deux revelerait l'existence des machines d'autrui.
+            return response()->json(['erreur' => __('cve.machine_invalide')], 404);
         }
 
         $c = $this->scans->comparaison($machineId);

@@ -52,6 +52,7 @@ return [
     'acces_nopasswd_derive' => "Only « full sudo » waives the password; the other presets require it.",
     'err_preset' => 'This sudo preset is not offered.',
     'err_reseau' => 'The portal did not answer (status :statut). Nothing was changed.',
+    'err_incertain' => 'Response without a verdict (status :statut): the change may have been applied. Reload the page to see the actual state.',
 
     // The eighteen permissions, named one by one.
     'p_can_deploy_keys' => 'Deploy SSH keys',

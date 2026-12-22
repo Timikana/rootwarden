@@ -52,6 +52,9 @@ class JournalAuditController extends Controller
             'lignes' => $this->journal->lignes($filtres, $page),
             'peutSceller' => $peutSceller,
             'horsChaine' => $peutSceller ? $this->journal->nombreHorsChaine() : 0,
+            // Sans cle HMAC, les nouvelles lignes ne sont plus scellees : un
+            // journal qui se tait la-dessus se lit comme protege (L3-15).
+            'sansCle' => ! $this->journal->cleConfiguree(),
         ]);
     }
 
@@ -91,6 +94,11 @@ class JournalAuditController extends Controller
 
         rewind($tampon);
 
+        // Audit n°2, L5-04 : sortir le journal est un geste qui se journalise
+        // — l'export porte les comptes et leurs actions.
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
+            'Journal d\'audit exporte (CSV' . (array_filter($filtres) === [] ? '' : ', filtre') . ')');
+
         return response()->streamDownload(
             static function () use ($tampon): void {
                 $sortie = fopen('php://output', 'w');
@@ -99,7 +107,12 @@ class JournalAuditController extends Controller
                 fclose($tampon);
             },
             $nom,
-            ['Content-Type' => 'text/csv; charset=utf-8']
+            [
+                'Content-Type' => 'text/csv; charset=utf-8',
+                // Audit n°2, L5-13 : `no-store`, pas le `no-cache, private`
+                // par defaut — une copie du journal ne reste pas en cache.
+                'Cache-Control' => 'no-store, private',
+            ]
         );
     }
 

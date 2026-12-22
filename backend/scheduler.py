@@ -472,28 +472,66 @@ def _run_scheduled_ssh_audit(schedule: dict):
 
 
 def _purge_old_logs():
-    """Purge les logs et historiques anciens selon LOG_RETENTION_DAYS."""
-    retention_days = int(os.environ.get('LOG_RETENTION_DAYS', '0'))
-    if retention_days <= 0:
-        return
+    """Purge les journaux anciens et les etats expires.
+
+    Audit n°2, L8-04 — trois choses distinctes, qui ne partagent plus un seul
+    interrupteur :
+
+    - `user_logs` (journal d'audit CHAINE) : `AUDIT_LOG_RETENTION_DAYS`, a
+      defaut `LOG_RETENTION_DAYS` (comportement d'avant). La purge passe par
+      `audit_chain.purge_ancree`, qui scelle une ancre : la chaine reste
+      verifiable au lieu d'etre declaree rompue apres chaque purge.
+      `AUDIT_LOG_RETENTION_DAYS=0` garde le journal d'audit tout en purgeant
+      le reste.
+    - `login_history`, `login_attempts` : `LOG_RETENTION_DAYS`.
+    - sessions inactives depuis 7 jours et jetons de reinitialisation expires :
+      purges A CHAQUE passage, quelle que soit la retention. Ce sont des etats
+      perimes, pas des journaux : les garder ne sert personne.
+    """
+    def _jours_de_retention(nom: str) -> int:
+        """Duree de retention en jours. Mal formee : 0 (rien n'est purge).
+
+        `int('30j')` levait hors de tout `try` et tuait la boucle du
+        planificateur (audit n°2, L3-03). Une retention illisible ne purge
+        rien et le DIT.
+        """
+        brut = os.environ.get(nom, '0')
+        try:
+            return int(str(brut).strip() or '0')
+        except (TypeError, ValueError):
+            _log.error("Purge: %s=%r illisible, aucune purge sur cette retention", nom, brut)
+            return 0
+
+    retention_days = _jours_de_retention('LOG_RETENTION_DAYS')
+    audit_brut = os.environ.get('AUDIT_LOG_RETENTION_DAYS', '')
+    retention_audit = (_jours_de_retention('AUDIT_LOG_RETENTION_DAYS')
+                       if str(audit_brut).strip() != '' else retention_days)
 
     try:
         conn = _get_db()
         cur = conn.cursor()
-        cutoff = datetime.now().replace(hour=0, minute=0, second=0) - __import__('datetime').timedelta(days=retention_days)
-
-        tables = [
-            ("user_logs", "created_at"),
-            ("login_history", "created_at"),
-            ("login_attempts", "attempted_at"),
-        ]
+        minuit = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         total_deleted = 0
-        for table, col in tables:
+
+        if retention_audit > 0:
             try:
-                cur.execute(f"DELETE FROM {table} WHERE {col} < %s", (cutoff,))
-                total_deleted += cur.rowcount
+                from audit_chain import purge_ancree
+                total_deleted += purge_ancree(cur, minuit - timedelta(days=retention_audit))
             except Exception as e:
-                _log.debug("Purge %s skipped: %s", table, e)
+                _log.error("Purge user_logs ignoree: %s", e)
+
+        if retention_days > 0:
+            cutoff = minuit - timedelta(days=retention_days)
+            tables = [
+                ("login_history", "created_at"),
+                ("login_attempts", "attempted_at"),
+            ]
+            for table, col in tables:
+                try:
+                    cur.execute(f"DELETE FROM {table} WHERE {col} < %s", (cutoff,))
+                    total_deleted += cur.rowcount
+                except Exception as e:
+                    _log.debug("Purge %s skipped: %s", table, e)
 
         # Purge des anciennes sessions inactives (> 7 jours)
         try:
@@ -525,14 +563,15 @@ def _purge_old_logs():
         except Exception:
             pass
 
-        # La retention des scans CVE n'est PLUS ici : cette fonction s'arrete
-        # quand LOG_RETENTION_DAYS vaut 0 (defaut), et elle ne tournait donc
-        # jamais. Voir `retention_cve.py` et `_purge_cve_bornee`.
+        # La retention des scans CVE n'est PLUS ici : elle dependait de
+        # LOG_RETENTION_DAYS (0 par defaut) et ne tournait donc jamais. Voir
+        # `retention_cve.py` et `_purge_cve_bornee`.
 
         conn.commit()
         conn.close()
         if total_deleted > 0:
-            _log.info("Purge: %d enregistrements supprimes (retention %d jours)", total_deleted, retention_days)
+            _log.info("Purge: %d enregistrements supprimes (retention %d jours, audit %d jours)",
+                      total_deleted, retention_days, retention_audit)
     except Exception as e:
         _log.error("Purge error: %s", e)
 

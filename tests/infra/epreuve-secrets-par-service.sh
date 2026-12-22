@@ -12,7 +12,7 @@ AUDIT_HMAC_KEY:laravel,python
 DB_PASSWORD:laravel,python
 MAIL_SMTP_PASSWORD:laravel,python
 MYSQL_ROOT_PASSWORD:db
-OLD_SECRET_KEY:python
+OLD_SECRET_KEY:laravel,python
 ENCRYPTION_KEY:python
 OPENCVE_PASSWORD:python
 OPENCVE_TOKEN:python

@@ -73,4 +73,5 @@ return [
     'creee'                   => 'Planification ajoutee.',
     'supprimee'               => 'Planification supprimee.',
     'modifiee'                => 'Planification mise a jour.',
+    'err_valeur_invalide' => 'Valeur invalide : une chaîne ou un nombre est attendu.',
 ];

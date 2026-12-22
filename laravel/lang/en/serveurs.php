@@ -76,6 +76,7 @@ return [
     'err_introuvable' => 'This machine does not exist.',
     'err_cycle_inconnu' => 'This lifecycle state does not exist: nothing changed.',
     'err_secret' => 'Both passwords are required on creation, and the encryption service must be available.',
+    'err_cle_secrete' => 'The server encryption key (SECRET_KEY) is missing or malformed: nothing was saved. It must be 64 hexadecimal characters.',
 
     // Tags and notes — sub-lot D6b
     'etiquettes_titre' => 'Tags',
@@ -99,6 +100,7 @@ return [
     'err_etiquette_vide' => 'A tag must contain at least one lowercase letter, digit, hyphen or underscore.',
     'err_etiquette_longue' => 'A tag cannot exceed 50 characters.',
     'err_note_vide' => 'A note cannot be empty.',
+    'err_note_longue' => 'The note exceeds 500 characters.',
     'err_note_introuvable' => 'This note does not exist on this machine.',
 
     // Lifecycle and connection — sub-lot D6d

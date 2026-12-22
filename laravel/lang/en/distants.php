@@ -24,6 +24,7 @@ return [
     'motif_trop_long' => "name longer than 32 characters",
     'motif_composant_de_chemin' => "not a name but a path component",
     'motif_caracteres_interdits' => "characters not allowed in an account name",
+    'motif_nom_reserve' => "Reserved name: all-uppercase names (such as ALL) are sudoers aliases.",
     'motif_inconnu' => "reason not recognised by this screen",
     'scan_non_concluant' => "Scan not conclusive. Failed reads: :sources. The inventory shown was not modified.",
     'scan_comptes_lus' => "The accounts were read; only the key counts are stale.",
@@ -65,6 +66,7 @@ return [
     'geste_en_cours' => 'Action running…',
     'geste_fait' => "Action finished. Run a scan again to read the machine's state.",
     'geste_echec' => 'The action did not complete.',
+    'geste_incertain' => 'Unknown outcome: no response received. The action may have happened; run a scan to check.',
     'cles_titre' => 'Keys of :nom',
     'cles_desc' => "Only fingerprints are kept, not the keys.",
     'col_type' => 'Type',
@@ -93,5 +95,6 @@ return [
     'cle_confirme' => "Permanently remove key :empreinte from this account? It is deleted from the machine's authorized_keys file.",
     'cle_retiree' => 'Key removed from the machine.',
     'cle_echec' => 'Removal failed. The key is still in place.',
+    'cle_incertain' => 'Unknown outcome: no response received. The key may have been removed; reload the list to check.',
     'cle_du_compte' => 'Account :compte — :cle',
 ];

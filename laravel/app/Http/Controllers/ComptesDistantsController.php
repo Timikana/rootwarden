@@ -81,6 +81,7 @@ class ComptesDistantsController extends Controller
                 'motif_trop_long' => __('distants.motif_trop_long'),
                 'motif_composant_de_chemin' => __('distants.motif_composant_de_chemin'),
                 'motif_caracteres_interdits' => __('distants.motif_caracteres_interdits'),
+                'motif_nom_reserve' => __('distants.motif_nom_reserve'),
                 'motif_inconnu' => __('distants.motif_inconnu'),
                 'scan_non_concluant' => __('distants.scan_non_concluant', ['sources' => '{sources}']),
                 'scan_comptes_lus' => __('distants.scan_comptes_lus'),
@@ -92,6 +93,9 @@ class ComptesDistantsController extends Controller
                 'geste_en_cours' => __('distants.geste_en_cours'),
                 'geste_fait' => __('distants.geste_fait'),
                 'geste_echec' => __('distants.geste_echec'),
+                // Reponse sans verdict : le geste a pu avoir lieu (lu par le JS
+                // a partir de l'audit n°2, repli sur `geste_echec` sinon).
+                'geste_incertain' => __('distants.geste_incertain'),
                 'panneau_cles_titre' => __('distants.panneau_cles_titre', ['nom' => '__NOM__']),
                 'panneau_cles_texte' => __('distants.panneau_cles_texte', ['nom' => '__NOM__', 'machine' => '__MACHINE__']),
                 'panneau_sshd_titre' => __('distants.panneau_sshd_titre', ['nom' => '__NOM__']),
@@ -165,6 +169,7 @@ class ComptesDistantsController extends Controller
                 'confirme' => __('distants.cle_confirme'),
                 'retiree'  => __('distants.cle_retiree'),
                 'echec'    => __('distants.cle_echec'),
+                'incertain' => __('distants.cle_incertain'),
             ],
         ]);
     }
