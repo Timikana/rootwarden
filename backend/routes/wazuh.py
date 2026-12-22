@@ -193,9 +193,17 @@ def _validate_xml_python(content: str):
     Le contenu est enveloppe dans `<root>` : une declaration `<!DOCTYPE` (et
     donc toute `<!ENTITY`) ne peut preceder que l'element racine, elle est
     REFUSEE a l'interieur. Aucune expansion d'entite n'est donc possible.
+
+    Les declarations sont AUSSI refusees avant l'analyse : la surete ne depend
+    plus de l'enveloppe, qu'une modification de ce code pourrait retirer.
     """
+    if re.search(r'<!\s*(DOCTYPE|ENTITY)', content, re.IGNORECASE):
+        return False, 'XML invalide : declaration DOCTYPE ou ENTITY refusee'
     try:
-        ElementTree.fromstring(f"<root>\n{content}\n</root>")
+        # Sans DOCTYPE ni ENTITY (refuses ci-dessus), et sous l'enveloppe <root>,
+        # aucune entite ne peut etre declaree ni etendue
+        # (tests/test_audit2_wazuh.py::TestValidationXmlSansXmllint).
+        ElementTree.fromstring(f"<root>\n{content}\n</root>")  # nosec B314
     except ElementTree.ParseError as e:
         return False, f'XML invalide : {e}'[:500]
     return True, ''

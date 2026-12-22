@@ -31,12 +31,18 @@ FAUX
 printf '#!/bin/sh\nexit 0\n' > "$T/bin2/sleep"
 chmod +x "$T/bin2/docker" "$T/bin2/sleep"
 
+# Le script interroge `node` des son premier prealable (identifiants du banc).
+# Sur un runner, node n'est pas dans /usr/bin : sans son repertoire dans le
+# PATH, le script s'arretait AVANT la garde et l'epreuve ne mesurait rien.
+_node=$(command -v node) || { echo "   ECHEC node introuvable : l'epreuve ne peut rien mesurer"; exit 1; }
+DIR_NODE=$(dirname "$_node")
+
 # joue <env-du-conteneur|absent> [contenu de laravel/.env]
 joue() {
     : > "$T/docker.argv"
     rm -f -- "$R/laravel/.env"
     [ $# -lt 2 ] || printf '%b' "$2" > "$R/laravel/.env"
-    env -i PATH="$T/bin2:$T/bin:/usr/bin:/bin" HOME="$T" FAUX_PS= \
+    env -i PATH="$T/bin2:$T/bin:$DIR_NODE:/usr/bin:/bin" HOME="$T" FAUX_PS= \
         FAUX_PORTAIL="$1" LOT_JOURNAUX="$T/journaux" E2E_BANC_FICHIER="$T/absent.env" \
         E2E_TEST_PASS=x E2E_TOTP_RW_TEST_USER=x E2E_TOTP_RW_TEST_ADMIN=x \
         E2E_TOTP_RW_TEST_SUPER=x E2E_PROD_NOM=x E2E_PROD_IP=192.0.2.1 \

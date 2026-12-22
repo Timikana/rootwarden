@@ -489,7 +489,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install semgrep
-        run: pip install "semgrep==1.100.0"  # version FIXEE (audit n°2, L8-08)
+        run: pip install "semgrep==1.100.0" "setuptools<81"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
       - name: Run semgrep
         # Configs specifiques (--config=auto exige metrics on, on prefere off).
         # ⚠ p/owasp-top-ten est TIRE DU REGISTRE a chaque run (audit n°2, L7-15) :
@@ -543,7 +543,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install semgrep
-        run: pip install "semgrep==1.100.0"  # version FIXEE (audit n°2, L8-08)
+        run: pip install "semgrep==1.100.0" "setuptools<81"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
       # ⛔ CE PAS ETAIT ROUGE A CHAQUE EXECUTION, ET C'EST PIRE QU'INUTILE.
       #    `--error` fait sortir semgrep en 1 des qu'il trouve QUELQUE CHOSE,
       #    et le depot en contient 105 (mesure du 2026-09-08 : 6 regles,
@@ -653,7 +653,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install semgrep
-        run: pip install "semgrep==1.100.0"  # version FIXEE (audit n°2, L8-08)
+        run: pip install "semgrep==1.100.0" "setuptools<81"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
 
       - name: Forger les deux fixtures
         run: |
@@ -1096,7 +1096,9 @@ jobs:
           if [ "${n_ok:-0}" -lt 1 ]; then
             echo "::error::aucun verdict OK lu — le format de sortie a change ?"; exit 1
           fi
-          grep -E '^\s*ABST\s+\[' "$RUNNER_TEMP/cs.txt" | while read -r _ _ nom; do
+          # `|| true` : sans abstention, grep rend 1, et `bash -e` + pipefail
+          # faisaient echouer l'etape alors que tous les controles passaient.
+          { grep -E '^\s*ABST\s+\[' "$RUNNER_TEMP/cs.txt" || true; } | while read -r _ _ nom; do
             echo "::warning::controle statique ABSTENU (ne rien conclure) : $nom"
           done
           exit 0
