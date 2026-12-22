@@ -215,6 +215,25 @@ def test_route_enable_jail_dit_l_echec(appli, api_headers, mock_db, banc, monkey
         f2b.Fail2banEchec('redemarrage de fail2ban : echec (code 1)')))
     r = appli.post('/fail2ban/enable_jail', json={'machine_id': 5, 'jail': 'sshd'},
                    headers={**api_headers, **ROLE_2})
+    assert r.status_code == 502 and r.get_json()['success'] is False
+
+
+# Un echec rend un statut NON-200 : un appelant qui ne lit que `reponse.ok`
+# ne doit pas le prendre pour une reussite (famille du « 200 menteur »).
+@pytest.mark.parametrize('route,fonction,corps', [
+    ('/fail2ban/enable_jail', 'enable_jail', {'machine_id': 5, 'jail': 'sshd'}),
+    ('/fail2ban/disable_jail', 'disable_jail', {'machine_id': 5, 'jail': 'sshd'}),
+    ('/fail2ban/whitelist', 'manage_whitelist',
+     {'machine_id': 5, 'action': 'add', 'ip': '192.0.2.7'}),
+    ('/fail2ban/status', 'get_status', {'machine_id': 5}),
+], ids=['enable', 'disable', 'whitelist', 'status'])
+def test_route_echec_rend_502(route, fonction, corps, appli, api_headers, mock_db, banc,
+                              monkeypatch):
+    monkeypatch.setattr(rf, fonction, lambda *a, **k: (_ for _ in ()).throw(
+        f2b.Fail2banEchec('etape : echec (code 1)')))
+    monkeypatch.setattr(rf, '_update_status_cache', lambda *a: None)
+    r = appli.post(route, json=corps, headers={**api_headers, **ROLE_2})
+    assert r.status_code == 502, r.get_json()
     assert r.get_json()['success'] is False
 
 
@@ -294,6 +313,7 @@ def test_route_statut_illisible_n_ecrit_pas_le_cache(appli, api_headers, mock_db
         f2b.Fail2banEchec('etat indetermine')))
     monkeypatch.setattr(rf, '_update_status_cache', lambda *a: ecrits.append(a))
     r = appli.post('/fail2ban/status', json={'machine_id': 5}, headers={**api_headers, **ROLE_2})
+    assert r.status_code == 502
     assert r.get_json()['success'] is False and ecrits == []
 
 

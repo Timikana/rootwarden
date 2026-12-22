@@ -150,7 +150,9 @@ def fail2ban_status():
             return jsonify({'success': True, **status})
     except Fail2banEchec as e:
         # Audit n°2, L2-18 : un etat illisible n'ecrit PAS le cache.
-        return jsonify({'success': False, 'message': str(e)})
+        # Statut non-200 : un appelant qui ne lit que `reponse.ok` ne doit pas
+        # prendre l'echec pour une reussite (test_verdicts_deux_cents).
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.error("[fail2ban/status] %s", e)
         return erreur_interne(e)
@@ -456,7 +458,7 @@ def fail2ban_enable_jail():
             return jsonify({'success': True, 'message': msg})
     except Fail2banEchec as e:
         # Audit n°2, L2-14 : une etape ratee n'est plus annoncee reussie.
-        return jsonify({'success': False, 'message': f"Jail {jail} NON activee : {e}"})
+        return jsonify({'success': False, 'message': f"Jail {jail} NON activee : {e}"}), 502
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -487,7 +489,7 @@ def fail2ban_disable_jail():
             msg = disable_jail(client, root_pass, jail)
             return jsonify({'success': True, 'message': msg})
     except Fail2banEchec as e:
-        return jsonify({'success': False, 'message': f"Jail {jail} NON desactivee : {e}"})
+        return jsonify({'success': False, 'message': f"Jail {jail} NON desactivee : {e}"}), 502
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -524,7 +526,7 @@ def fail2ban_whitelist():
             result = manage_whitelist(client, root_pass, action, target_ip)
             return jsonify(result)
     except Fail2banEchec as e:
-        return jsonify({'success': False, 'message': f"Liste blanche NON modifiee : {e}"})
+        return jsonify({'success': False, 'message': f"Liste blanche NON modifiee : {e}"}), 502
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
