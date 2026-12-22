@@ -1323,6 +1323,14 @@ a.rw-bouton { display: inline-block; }
  */
 .rw-resultat--externe { padding-right: 24px; }
 
+/* Politiques sudo / SFTP : un geste qui laisse la machine dans un etat
+   INTERMEDIAIRE, ou dont l'etat precedent est illisible, n'est pas un echec
+   ordinaire. Cadre plein et fond teinte, y compris au survol. */
+.rw-resultat--etat-intermediaire,
+.rw-resultat--etat-intermediaire:hover { border: 2px solid var(--rw-danger); border-radius: 8px; background: var(--rw-danger-fond); }
+.rw-resultat--etat-illisible,
+.rw-resultat--etat-illisible:hover { border: 2px solid var(--rw-avertissement); border-radius: 8px; background: var(--rw-avert-fond); }
+
 .rw-resultat__marqueur {
     position: absolute;
     top: 10px;

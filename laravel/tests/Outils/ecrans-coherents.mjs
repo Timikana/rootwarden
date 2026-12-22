@@ -2844,6 +2844,102 @@ scenario('LOT-D', 'wazuh : aucun ecran n\'emet `set_group` (501 au lot D) — la
     verifie('aucun script ne vise /wazuh/group', ! sources.some((s) => /['"`]\/wazuh\/group/.test(s)));
 });
 
+/*
+ * ── LOT-D : politiques sudo / SFTP — `etat_intermediaire` et `etat_illisible`
+ * sont des ALERTES distinctes d'un echec ordinaire. Le texte est le `message`
+ * du backend, pose en texte (jamais interprete) ; un `output` partiel ne le
+ * masque pas. Le temoin d'echec ordinaire garde son apparence d'echec.
+ */
+const MESSAGE_PIEGE = 'Etat intermediaire : <b>verifier</b> la machine';
+
+function etatAffiche(p, prefixe) {
+    const zone = p.rw(prefixe + '-resultat');
+    return {
+        visible: ! zone.hidden,
+        texte: p.rw(prefixe + '-sortie').textContent,
+        enfants: p.rw(prefixe + '-sortie').children.length,
+        intermediaire: zone.classList.contains('rw-resultat--etat-intermediaire'),
+        illisible: zone.classList.contains('rw-resultat--etat-illisible'),
+        role: zone.getAttribute('role'),
+        echec: zone.classList.contains('rw-resultat--externe'),
+    };
+}
+
+scenario('LOT-D', 'politiques sudo : un deploiement en etat intermediaire s\'affiche en alerte distincte, son message en texte', async () => {
+    const p = pagePolitiques();
+    p.rw('politique-deployer').click();
+    p.rw('politique-confirmer').click();
+    p.dernier('/policy/sudo/deploy').repond(reponse(400, { success: false, etat_intermediaire: true,
+        message: MESSAGE_PIEGE, validation_output: 'sortie partielle', output: 'sortie partielle' }));
+    await laisse();
+    const e = etatAffiche(p, 'politique');
+    verifie('temoin : le resultat est affiche', e.visible);
+    verifie('le texte est le message du backend, tel quel', e.texte === MESSAGE_PIEGE, e.texte);
+    verifie('aucun balisage n\'est interprete', e.enfants === 0, e.enfants);
+    verifie('l\'alerte « etat intermediaire » est posee', e.intermediaire, JSON.stringify(e));
+    verifie('elle est annoncee (role alert)', e.role === 'alert', e.role);
+    verifie('ce n\'est pas l\'alerte « illisible »', ! e.illisible);
+});
+
+scenario('LOT-D', 'acces SFTP : un audit sur etat illisible (502) s\'affiche en alerte distincte', async () => {
+    const p = pageSftp();
+    p.rw('sftp-auditer').click();
+    p.dernier('/policy/sftp/audit').repond(reponse(502, { success: false, etat_illisible: true,
+        message: 'Etat de la machine illisible : aucun changement.' }));
+    await laisse();
+    const e = etatAffiche(p, 'sftp');
+    verifie('le texte est le message du backend', e.texte === 'Etat de la machine illisible : aucun changement.', e.texte);
+    verifie('l\'alerte « etat illisible » est posee', e.illisible, JSON.stringify(e));
+    verifie('elle est annoncee (role alert)', e.role === 'alert', e.role);
+    verifie('ce n\'est pas l\'alerte « intermediaire »', ! e.intermediaire);
+});
+
+scenario('LOT-D', 'acces SFTP : un retour arriere en etat intermediaire s\'affiche en alerte, un contenu partiel ne masque pas le message', async () => {
+    const p = pageSftp(`<table><tr><td>2026-12-01</td><td><button data-rw="sftp-rollback" data-deploiement="7">annuler</button></td></tr></table>`);
+    p.rw('sftp-rollback').click();
+    p.dernier('/policy/rollback').repond(reponse(400, { success: false, etat_intermediaire: true,
+        message: MESSAGE_PIEGE, content: 'Match User alice' }));
+    await laisse();
+    const e = etatAffiche(p, 'sftp');
+    verifie('temoin : la question a ete posee', p.confirmations.length === 1, p.confirmations.length);
+    verifie('le texte est le message, pas le contenu partiel', e.texte === MESSAGE_PIEGE, e.texte);
+    verifie('l\'alerte « etat intermediaire » est posee', e.intermediaire && e.role === 'alert', JSON.stringify(e));
+});
+
+scenario('LOT-D', 'politiques sudo : un retrait refuse sur etat illisible (502) s\'affiche en alerte distincte', async () => {
+    const p = pagePolitiques();
+    p.rw('politique-retirer').click();
+    p.rw('politique-confirmer').click();
+    p.dernier('/policy/sudo/remove').repond(reponse(502, { success: false, etat_illisible: true,
+        message: 'Etat de la machine illisible : aucun changement.' }));
+    await laisse();
+    const e = etatAffiche(p, 'politique');
+    verifie('l\'alerte « etat illisible » est posee', e.illisible && e.role === 'alert', JSON.stringify(e));
+});
+
+scenario('LOT-D', 'temoin : un echec ordinaire reste un echec, sans alerte d\'etat, et une alerte precedente est levee', async () => {
+    for (const [nom, fabrique, prefixe, chemin] of [
+        ['politiques', pagePolitiques, 'politique', '/policy/sudo/deploy'],
+        ['acces SFTP', pageSftp, 'sftp', '/policy/sftp/deploy'],
+    ]) {
+        const p = fabrique();
+        p.rw(prefixe + '-deployer').click();
+        p.rw(prefixe + '-confirmer').click();
+        p.dernier(chemin).repond(reponse(400, { success: false, etat_intermediaire: true, message: 'premier' }));
+        await laisse();
+        verifie(nom + ' — temoin : la premiere reponse pose l\'alerte', etatAffiche(p, prefixe).intermediaire);
+        p.rw(prefixe + '-deployer').click();
+        p.rw(prefixe + '-confirmer').click();
+        p.dernier(chemin).repond(reponse(400, { success: false, message: 'visudo a refuse la regle' }));
+        await laisse();
+        const e = etatAffiche(p, prefixe);
+        verifie(nom + ' — le texte est la cause', e.texte === 'visudo a refuse la regle', e.texte);
+        verifie(nom + ' — c\'est un echec', e.echec);
+        verifie(nom + ' — sans alerte d\'etat ni role alert', ! e.intermediaire && ! e.illisible && e.role === null,
+            JSON.stringify(e));
+    }
+});
+
 scenario('JS-10', 'graylog : le gabarit ouvert en premier ne remplace pas celui choisi ensuite', async () => {
     const p = pageGraylog();
     p.q('[data-onglet="templates"]').click();
