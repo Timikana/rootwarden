@@ -34,6 +34,14 @@ return [
 
     'lifetime' => (int) env('SESSION_LIFETIME', 120),
 
+    /*
+     * DUREE ABSOLUE, en minutes — audit n°2, L4-09. `lifetime` ne mesure que
+     * l'INACTIVITE : une session utilisee sans pause de deux heures vivait sans
+     * fin. Au-dela de cette duree depuis le second facteur, la session est
+     * fermee quelle que soit l'activite (`SessionAuthentifiee`). 0 desactive.
+     */
+    'duree_absolue' => (int) env('SESSION_ABSOLUTE_LIFETIME', 720),
+
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 
     /*
@@ -135,9 +143,20 @@ return [
     |
     */
 
+    /*
+     * PREFIXE `__Host-` — audit n°2, L4-09. Le navigateur n'accepte alors le
+     * cookie que `Secure`, sans `Domain` et sur `/` : un sous-domaine ou une
+     * page en clair ne peut plus le poser ni l'ecraser. Pose seulement quand
+     * ces trois conditions sont celles de la configuration (un portail servi en
+     * clair, `SSL_MODE=disabled`, garde l'ancien nom), et jamais par-dessus un
+     * `SESSION_COOKIE` explicite. Changer de nom ferme une fois les sessions
+     * ouvertes : chacun se reconnecte au premier passage apres la mise a jour.
+     */
     'cookie' => env(
         'SESSION_COOKIE',
-        Str::slug((string) env('APP_NAME', 'laravel')).'-session'
+        ((bool) env('SESSION_SECURE_COOKIE', env('SSL_MODE', 'auto') !== 'disabled')
+            && env('SESSION_DOMAIN') === null && env('SESSION_PATH', '/') === '/' ? '__Host-' : '')
+        . Str::slug((string) env('APP_NAME', 'laravel')).'-session'
     ),
 
     /*

@@ -318,6 +318,8 @@ class SecondFacteurController extends Controller
         $requete->session()->regenerate();
         $requete->session()->forget(['compte_temporaire', 'tentatives_2fa']);
         $requete->session()->put('utilisateur_id', (int) $compte->id);
+        // Audit n°2, L4-09 : l'horloge de la duree ABSOLUE part d'ici.
+        $requete->session()->put('session_ouverte_a', time());
 
         /*
          * E-203 — la ligne de revocation, posee APRES `regenerate()`.
