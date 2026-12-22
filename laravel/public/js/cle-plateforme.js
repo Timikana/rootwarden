@@ -146,13 +146,11 @@ window.RW_CLE_PLATEFORME = true;
         journal.scrollIntoView({ block: 'nearest' });
     }
 
+    /* Audit n°2, L6-05 : la substitution par boucle sur les cles remplacait
+     * `:n` AVANT `:noms` (« 3 machines visees : 3oms »). Elle passe par
+     * l'utilitaire commun de `socle.js`, qui lit le nom ENTIER du parametre. */
     function remplit(modele, valeurs) {
-        var t = textes[modele] || '';
-        Object.keys(valeurs).forEach(function (c) {
-            t = t.split(':' + c).join(String(valeurs[c]));
-        });
-
-        return t;
+        return window.RW.remplit(textes[modele] || '', valeurs);
     }
 
     [].slice.call(document.querySelectorAll('[data-rw^="cle-tester-"]'))
@@ -326,6 +324,12 @@ window.RW_CLE_PLATEFORME = true;
         }).catch(function () { /* joursArchive reste null, et le panneau le dira */ });
 
     var enCours = null;
+    // UN GESTE A LA FOIS (audit n°2, L6-19) : pendant qu'une ecriture root est
+    // en vol, aucun autre panneau ne s'ouvre. Sinon un second geste pouvait
+    // partir avant la reponse du premier, et le `finally` du premier refermait
+    // le panneau du second.
+    var enVol = false;
+    var ciblesEnVol = '';
 
     function noteGeste(texte, classe) {
         if (! jGeste) { return; }
@@ -356,8 +360,26 @@ window.RW_CLE_PLATEFORME = true;
     }
 
     function ouvre(geste, cibles) {
+        if (enVol) {
+            // Le refus se DIT, avec ce qui est en cours : un clic sans effet ni
+            // explication ferait recliquer.
+            noteGeste(remplit('geste_en_cours', { cibles: ciblesEnVol }), 'rw-annonce--attention');
+
+            return;
+        }
         var p = (textes.panneaux || {})[geste] || {};
         enCours = { geste: geste, cibles: cibles };
+
+        // ══ AUCUNE SAISIE NE PASSE D'UN PANNEAU A L'AUTRE (audit n°2, L6-06) ══
+        //
+        // Ouvrir le panneau de la machine B sans avoir annule celui de A
+        // gardait le mot de passe tape pour A (champ masque) : la confirmation
+        // l'envoyait comme mot de passe SSH de B. Un secret partait vers un
+        // autre hote. Mot de passe, motif et recopie sont VIDES a chaque
+        // ouverture, quel que soit le chemin par lequel on y arrive.
+        if (pMdp) { pMdp.value = ''; }
+        if (pMotifVal) { pMotifVal.value = ''; }
+        if (pRecopieVal) { pRecopieVal.value = ''; }
 
         // Les valeurs substituees dans le panneau. `jours` vaut le texte
         // « inconnu » quand la route n'a pas repondu — donc l'effet se lit
@@ -372,12 +394,7 @@ window.RW_CLE_PLATEFORME = true;
         // voit pas, puisqu'il ne verifie que la syntaxe.
         enCours.titre = '';
         var subst = function (t) {
-            var s = String(t == null ? '' : t);
-            Object.keys(valeurs).forEach(function (c) {
-                s = s.split(':' + c).join(String(valeurs[c]));
-            });
-
-            return s;
+            return window.RW.remplit(t, valeurs);
         };
 
         enCours.titre = subst(p.titre);
@@ -462,9 +479,22 @@ window.RW_CLE_PLATEFORME = true;
      * `deploy_platform_key` rend `success: all(...)` : sur trois machines dont
      * une echoue, le global est faux et deux machines ont pourtant recu la cle.
      * Lire le global seul perdrait ces deux-la. */
-    function noteResultats(d, cibles) {
+    function noteResultats(d, cibles, statut, titre) {
         var res = (d && Array.isArray(d.results)) ? d.results : null;
         if (! res) {
+            // UN REFUS CERTAIN N'EST PAS UNE INCERTITUDE (audit n°2, L6-23).
+            // Un 4xx (session, droit, validation) ou un JSON `success: false`
+            // sans `results` dit que RIEN n'a ete fait, et pourquoi : son
+            // message est relaye. Seule l'absence de verdict lisible (5xx muet,
+            // corps illisible) reste « l'action a peut-etre eu lieu ».
+            if (refusCertain(d, statut)) {
+                noteGeste(remplit('geste_ligne_echec', {
+                    machine: String(titre || ''),
+                    message: messageDuRefus(d, statut),
+                }), 'rw-non-resolu');
+
+                return;
+            }
             noteGeste(textes.geste_sans_verdict || '', 'rw-non-resolu');
 
             return;
@@ -504,6 +534,16 @@ window.RW_CLE_PLATEFORME = true;
      * des etats DEFINIS, et les confondre avec « absence de verdict » ferait
      * dire « je ne sais pas » a un serveur qui vient de dire precisement
      * pourquoi rien n'a ete fait. */
+    function refusCertain(d, statut) {
+        return (typeof statut === 'number' && statut >= 400 && statut < 500)
+            || (d !== null && typeof d === 'object' && d.success === false);
+    }
+
+    function messageDuRefus(d, statut) {
+        var m = d && (d.message || d.error);
+        return String(m || statut || '');
+    }
+
     function envoie(route, corps) {
         return fetch(PASSERELLE + route, {
             method: 'POST',
@@ -638,6 +678,8 @@ window.RW_CLE_PLATEFORME = true;
 
         pConfirmer.disabled = true;
         if (pAnnuler) { pAnnuler.disabled = true; }
+        enVol = true;
+        ciblesEnVol = cibles.noms.join(', ') || titreGeste;
         noteGeste(remplit('geste_en_cours', { cibles: cibles.noms.join(', ') }), 'rw-aide');
 
         var travail;
@@ -662,7 +704,7 @@ window.RW_CLE_PLATEFORME = true;
             if (def.motif) { charge.reason = motif; }
             travail = envoie(def.route, charge).then(function (rep) {
                 if (noteIssueDePorte(rep.corps)) { return; }
-                noteResultats(rep.corps, cibles);
+                noteResultats(rep.corps, cibles, rep.statut, titreGeste);
             });
         } else if (geste === 'effacer' && cibles.ids.length > 1) {
             travail = effaceEnSerie(cibles);
@@ -691,6 +733,7 @@ window.RW_CLE_PLATEFORME = true;
                 message: String((e && e.message) || ''),
             }), 'rw-non-resolu');
         }).finally(function () {
+            enVol = false;
             pConfirmer.disabled = false;
             if (pAnnuler) { pAnnuler.disabled = false; }
             // Le mot de passe ne SURVIT PAS au geste, meme en cas d'echec : le

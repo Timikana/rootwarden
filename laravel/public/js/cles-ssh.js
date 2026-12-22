@@ -462,8 +462,13 @@
      * succes il restait desactive, et rien ne le reactivait.
      */
     let selectionFigee = [];
+    // Un deploiement EN VOL (audit n°2, L6-19) : rouvrir le panneau pendant
+    // l'envoi remettait « Confirmer » actif, et un second POST pouvait partir
+    // avant la reponse du premier.
+    let deploiementEnVol = false;
 
     document.getElementById('deploy-btn')?.addEventListener('click', () => {
+        if (deploiementEnVol) { return; }
         const panneau = document.getElementById('deploy-panneau');
         const cibles = document.getElementById('deploy-cibles');
         const confirmer = document.querySelector('[data-rw="ssh-confirmer"]');
@@ -503,7 +508,8 @@
         // JS-4 : la selection NOMMEE a l'ouverture du panneau, pas celle du clic.
         const cibles = selectionFigee.map((m) => Number(m.id));
 
-        if (cibles.length === 0) { return; }
+        if (cibles.length === 0 || deploiementEnVol) { return; }
+        deploiementEnVol = true;
         if (bouton) { bouton.disabled = true; }
 
         let r = { ok: false, d: {} };
@@ -517,10 +523,15 @@
                 },
                 body: JSON.stringify({ machines: cibles }),
             });
-            r = { ok: rep.ok, d: await rep.json().catch(() => ({})) };
+            const d = await rep.json().catch(() => ({}));
+            // UNE REUSSITE SE LIT (audit n°2, L6-21) : `rep.ok` seul prenait
+            // pour un succes la page de connexion servie en 200 apres une
+            // redirection (compte suspendu). Le serveur dit `success: true`.
+            r = { ok: rep.ok && d !== null && typeof d === 'object' && d.success === true, d: d || {} };
         } catch {
             r = { ok: false, d: {} };
         }
+        deploiementEnVol = false;
 
         /*
          * LE MESSAGE DU SERVEUR EST RENDU TEL QUEL, et il dit TOUJOURS ce qui n'a
