@@ -37,6 +37,18 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         /*
+         * AUDIT N°2, L4-07 : les proxies de confiance se reglent par
+         * `TRUSTED_PROXIES` (`config/trustedproxy.php`, vide par defaut). Ici,
+         * les SEULS en-tetes crus d'un proxy de confiance : adresse du client,
+         * port et schema. Pas `X-Forwarded-Host` ni `X-Forwarded-Prefix` : un
+         * hote ou un prefixe dicte par l'amont n'a rien a decider dans ce
+         * portail.
+         */
+        $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_FOR
+            | Request::HEADER_X_FORWARDED_PORT
+            | Request::HEADER_X_FORWARDED_PROTO);
+
+        /*
          * LE SEUL CHEMIN PUBLIC QUI ECRIT — et il faut dire pourquoi.
          *
          * `/chatops/webhook` est appele par Slack, qui ne peut presenter ni
