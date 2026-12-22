@@ -177,5 +177,5 @@
     </section>
 
     <script id="ssh-libelles" type="application/json">@json($libelles)</script>
-    <script src="{{ asset('js/cles-ssh.js') }}" defer></script>
+    <script src="/js/cles-ssh.js?v={{ @filemtime(public_path('js/cles-ssh.js')) ?: '0' }}" defer></script>
 @endsection

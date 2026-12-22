@@ -1132,6 +1132,6 @@
     </section>
 
     <script id="superv-libelles" type="application/json">@json($libelles)</script>
-    <script src="{{ asset('js/menu-ligne.js') }}" defer></script>
-    <script src="{{ asset('js/supervision.js') }}" defer></script>
+    <script src="/js/menu-ligne.js?v={{ @filemtime(public_path('js/menu-ligne.js')) ?: '0' }}" defer></script>
+    <script src="/js/supervision.js?v={{ @filemtime(public_path('js/supervision.js')) ?: '0' }}" defer></script>
 @endsection
