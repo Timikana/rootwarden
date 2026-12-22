@@ -938,6 +938,15 @@ def schedule_advanced_security_update():
     except (ValueError, TypeError) as e:
         return jsonify({'success': False,
                         'message': f"Champ « date » invalide : {e}"}), 400
+    # BUG-PY-18 : une execution UNIQUE a une date passee ne partirait jamais.
+    # Les repetitions, elles, ne se servent de la date que comme ancre.
+    _unique = repeat not in ('daily', 'weekly', 'monthly')
+    if _unique:
+        import datetime as _dt
+        if _dt.date(_annee, _mois, _jour) < _dt.date.today():
+            return jsonify({'success': False,
+                            'message': "Champ « date » invalide : date passee pour une "
+                                       "execution unique"}), 400
 
     try:
         # Récupération des infos SSH depuis la BDD
@@ -969,7 +978,7 @@ def schedule_advanced_security_update():
             cron_time = f"{_minute} {_heure} * * {day_of_week}"
         elif repeat == 'monthly':
             cron_time = f"{_minute} {_heure} {_jour} * *"
-        else:  # 'none'
+        else:  # 'none' : execution UNIQUE, voir la ligne cron plus bas
             cron_time = f"{_minute} {_heure} {_jour} {_mois} *"
 
         # Commande de mise à jour de sécurité (BUG-PY-10). Le sous-shell porte
@@ -1001,8 +1010,25 @@ def schedule_advanced_security_update():
             f"-H 'X-Update-Token: {exec_token}' "
             f"-d '{{\"machine_id\": {machine_id}}}' {backend_url}/update_security_exec"
         )
-        cron_job = f"{cron_time} root {security_command} && {callback_command}\n"
         cron_file = "/etc/cron.d/auto_security_update_advanced"
+        if not _unique:
+            cron_job = f"{cron_time} root {security_command} && {callback_command}\n"
+        else:
+            # ══ Audit 2026-11-24, BUG-PY-18 ══════════════════════════════════
+            # `M H J Mo *` ne veut pas dire « une fois » mais « chaque annee » :
+            # l'execution unique se repetait tous les ans, et le fichier restait.
+            # Deux gardes, choisies plutot que `at` (absent des installations
+            # minimales, et une file `at` echappe a la lecture des planifications
+            # que fait `/scheduled_updates`) :
+            #   - l'annee : la ligne ne fait rien hors de l'annee demandee ;
+            #   - le fichier se retire lui-meme apres l'execution, qu'elle ait
+            #     reussi ou non.
+            # `\%` : dans cron.d, un `%` nu devient un saut de ligne ; cron retire
+            # la barre oblique avant de passer la commande au shell.
+            cron_job = (
+                f"{cron_time} root [ \"$(date +\\%Y)\" = \"{_annee:04d}\" ] && "
+                f"{{ {security_command} && {callback_command}; rm -f {cron_file}; }}\n"
+            )
 
         import base64
         encoded = base64.b64encode(cron_job.encode('utf-8')).decode('ascii')
