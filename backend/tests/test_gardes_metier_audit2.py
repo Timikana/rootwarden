@@ -6,6 +6,8 @@ X03  : le contournement des fenetres de maintenance est reserve au superadmin.
 U09  : /update exige can_update_linux (banc de droits, pas le MockCursor permissif).
 SC01 : server_checks.decrypt_password echoue FERME (chaine vide, jamais le chiffre).
 L8-12: un echec de command_logger se voit au niveau WARNING.
+Y01  : task_tracker.track marque la tache en erreur ET relance l'exception.
+L3-26: hypercorn_config, module sans test, fige ses reglages de production.
 """
 import importlib.util
 import logging
@@ -105,3 +107,44 @@ def test_L8_12_temoin_une_journalisation_reussie_ne_dit_rien(caplog):
             caplog.at_level(logging.INFO):
         cl.log_command(5, 1, 'uptime', context='manual')
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# ── Y01 : task_tracker.track ────────────────────────────────────────────────
+
+def _charge(nom):
+    spec = importlib.util.spec_from_file_location(f'{nom}_reel_audit2', _RACINE / f'{nom}.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_Y01_track_relance_l_exception_apres_l_avoir_inscrite():
+    tt = _charge('task_tracker')
+    with patch.object(tt, 'create_task', return_value=42), \
+            patch.object(tt, 'update_task') as maj:
+        try:
+            with tt.track('cve_scan', 'Scan planifie'):
+                raise RuntimeError('source muette')
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("track a avale l'exception : la tache planifiee passe pour reussie")
+    assert maj.call_args.kwargs['status'] == 'error'
+
+
+def test_Y01_temoin_une_sortie_normale_est_un_succes():
+    tt = _charge('task_tracker')
+    with patch.object(tt, 'create_task', return_value=42), \
+            patch.object(tt, 'update_task') as maj:
+        with tt.track('cve_scan', 'Scan planifie'):
+            pass
+    assert maj.call_args.kwargs['status'] == 'success'
+
+
+# ── L3-26 : hypercorn_config ────────────────────────────────────────────────
+
+def test_L3_26_hypercorn_reste_en_tls_sans_rechargement():
+    hc = _charge('hypercorn_config')
+    assert hc.use_reloader is False
+    assert hc.certfile and hc.keyfile
+    assert hc.bind == ['0.0.0.0:5000'] and hc.workers >= 1
