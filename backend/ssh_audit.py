@@ -81,11 +81,30 @@ _BACKUP_TS_FORMAT = '%Y%m%d_%H%M%S'
 
 # ── Parsing ───────────────────────────────────────────────────────────────────
 
+_LIGNE_DIRECTIVE_RE = re.compile(r'([A-Za-z][A-Za-z0-9]*)(?:\s*=\s*|\s+)(.*)', re.DOTALL)
+
+# Les cles d'AUDIT_RULES par leur forme minuscule : sshd lit les mots-cles sans
+# tenir compte de la casse, l'audit doit faire de meme (audit n°2, L1-07).
+_CLES_CANONIQUES = {}
+
+
 def _parse_sshd_config(text):
     """Parse le contenu de sshd_config en dict {directive: valeur}.
 
     Ignore les commentaires et les lignes vides.
     Les directives en double conservent la premiere occurrence (comportement sshd).
+
+    ══ CE QUE sshd LIT, PAS CE QUI RESSEMBLE A sshd (audit n°2, L1-07) ══
+
+    Trois ecarts donnaient de faux « conforme » :
+      - la casse : `permitrootlogin yes` est lu par sshd, et ne l'etait pas ici ;
+      - `Mot=valeur` (et `Mot = valeur`) est une syntaxe valide de sshd ;
+      - un bloc `Match` ne s'applique qu'aux connexions qu'il designe : ce qui le
+        suit n'est PAS la configuration globale. La lecture s'arrete donc au
+        premier `Match` (une valeur dans un bloc ne masque plus l'absence
+        globale, et ne la remplace plus).
+    Les cles rendues sont celles d'`AUDIT_RULES` (`PermitRootLogin`) quand la
+    directive en fait partie ; sinon la forme lue.
     """
     config = {}
     if not text:
@@ -94,12 +113,23 @@ def _parse_sshd_config(text):
         line = line.strip()
         if not line or line.startswith('#'):
             continue
-        parts = line.split(None, 1)
-        if len(parts) == 2:
-            key, value = parts
-            if key not in config:
-                config[key] = value
+        m = _LIGNE_DIRECTIVE_RE.fullmatch(line)
+        if not m:
+            continue
+        key, value = m.group(1), m.group(2).strip()
+        if key.lower() == 'match':
+            break
+        if not value:
+            continue
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        key = _CLES_CANONIQUES.get(key.lower(), key)
+        if key not in config:
+            config[key] = value
     return config
+
+
+_CLES_CANONIQUES.update({r['key'].lower(): r['key'] for r in AUDIT_RULES})
 
 
 # ── Recuperation de la config et version SSH ──────────────────────────────────
@@ -115,14 +145,24 @@ def get_sshd_config(client, root_pass):
         _log.warning("Impossible de lire sshd_config: rc=%d stderr=%s", rc, stderr)
         return ''
 
-    config_text = stdout or ''
+    principal = stdout or ''
+    # ══ L'INCLUDE EST DEVELOPPE A SA PLACE (audit n°2, L1-07) ══
+    # Le contenu des fichiers inclus etait AJOUTE A LA FIN. Or sshd lit un
+    # `Include` a l'endroit ou il figure — en tete du fichier sur Debian — et
+    # garde la PREMIERE valeur : un `PermitRootLogin yes` dans
+    # `sshd_config.d/` l'emportait sur un `no` du fichier principal, et l'audit
+    # disait « conforme ». Le texte rendu garde la ligne `Include`, puis le
+    # contenu inclus, a cette position.
+    lignes_rendues = []
 
     # Tente de recuperer les fichiers Include (avec validation anti-traversal)
     _INCLUDE_PATH_RE = re.compile(r'^/etc/ssh/[a-zA-Z0-9_./*-]+$')
-    for line in config_text.splitlines():
+    for line in principal.splitlines():
+        lignes_rendues.append(line)
         stripped = line.strip()
-        if stripped.lower().startswith('include '):
-            include_path = stripped.split(None, 1)[1].strip()
+        m_inc = re.fullmatch(r'(?i)include(?:\s*=\s*|\s+)(\S.*)', stripped)
+        if m_inc:
+            include_path = m_inc.group(1).strip()
             # ⛔ DEUX GARDES, ET LA SECONDE MANQUAIT.
             #
             #    Le motif ci-dessus contient `.` et `/` dans sa classe : `..` y
@@ -155,8 +195,11 @@ def get_sshd_config(client, root_pass):
             inc_cmd = f"cat {include_path} 2>/dev/null"
             inc_out, _, inc_rc = execute_as_root(client, inc_cmd, root_pass, logger=_log)
             if inc_rc == 0 and inc_out:
-                config_text += '\n# --- Include: ' + include_path + ' ---\n'
-                config_text += inc_out
+                lignes_rendues.append('# --- Include: ' + include_path + ' ---')
+                lignes_rendues.extend(inc_out.splitlines())
+                lignes_rendues.append('# --- fin Include: ' + include_path + ' ---')
+
+    config_text = '\n'.join(lignes_rendues) + ('\n' if principal.endswith('\n') else '')
 
     return config_text
 
@@ -365,10 +408,19 @@ def apply_fix(client, root_pass, key, value):
     motif_cle_regex = re.escape(key)
     new_line = f"{key} {value}"
     b64_line = base64.b64encode(new_line.encode()).decode()
+    # ══ LA NOUVELLE LIGNE VA EN TETE, PAS EN FIN (audit n°2, L1-07) ══
+    # Elle etait AJOUTEE A LA FIN du fichier : apres un bloc `Match`, elle ne
+    # valait que pour ce bloc ; et sshd gardant la PREMIERE valeur, une
+    # directive de `sshd_config.d/` (incluse en tete) l'emportait. Inseree en
+    # PREMIERE ligne, elle precede l'`Include` et tout `Match` : c'est elle que
+    # sshd retient. Les anciennes occurrences ACTIVES de la section globale
+    # sont commentees ; celles d'un bloc `Match` (qui en est la fin) sont
+    # laissees, et la casse est ignoree comme le fait sshd.
     fix_cmd = (
-        f"grep -qiE '^\\s*#?\\s*{motif_cle_regex}\\b' /etc/ssh/sshd_config && "
-        f"sed -i '/^\\s*#*\\s*{motif_cle_regex}\\b/s/^/# /' /etc/ssh/sshd_config; "
-        f"printf '%s\\n' \"$(echo {b64_line} | base64 -d)\" >> /etc/ssh/sshd_config"
+        f"sed -i -e '/^[[:space:]]*match[[:space:]]/I,$b' "
+        f"-e '/^[[:space:]]*{motif_cle_regex}\\([[:space:]=]\\|$\\)/Is/^/# /' /etc/ssh/sshd_config && "
+        f"t=$(mktemp) && {{ echo {b64_line} | base64 -d; echo; cat /etc/ssh/sshd_config; }} > \"$t\" "
+        f"&& cat \"$t\" > /etc/ssh/sshd_config; rc=$?; rm -f \"$t\"; exit $rc"
     )
     _, stderr, rc = execute_as_root(client, fix_cmd, root_pass, logger=_log)
     if rc != 0:
@@ -479,12 +531,19 @@ def toggle_directive(client, root_pass, key, enable):
     #    ⚠ Elargir `ALLOWED_DIRECTIVES` rendrait ces lignes injectables SANS les
     #    toucher. C'est la garde qu'il faut lire, pas celle-ci.
     motif_cle_regex = re.escape(key)
+    # Audit n°2, L1-28 : `enable` decommentait TOUTES les occurrences —
+    # y compris l'ancienne valeur dangereuse que `apply_fix` venait de
+    # commenter (`# PermitRootLogin yes`). Seule la PREMIERE occurrence
+    # commentee de la section globale est desormais reactivee (`apply_fix`
+    # ecrit la sienne en tete). Les deux sens s'arretent au premier `Match` :
+    # un bloc `Match` n'est pas la configuration globale.
     if enable:
-        # Uncomment: remove leading # from lines matching the key
-        cmd = f"sed -i 's/^\\s*#\\s*\\({motif_cle_regex}\\b\\)/\\1/' /etc/ssh/sshd_config"
+        cmd = (f"sed -i -e '/^[[:space:]]*match[[:space:]]/I,$b' "
+               f"-e '0,/^[[:space:]]*#[[:space:]]*{motif_cle_regex}\\([[:space:]=]\\|$\\)/I"
+               f"s/^[[:space:]]*#[[:space:]]*\\({motif_cle_regex}\\)/\\1/I' /etc/ssh/sshd_config")
     else:
-        # Comment: add # before lines matching the key
-        cmd = f"sed -i 's/^\\s*\\({motif_cle_regex}\\b\\)/# \\1/' /etc/ssh/sshd_config"
+        cmd = (f"sed -i -e '/^[[:space:]]*match[[:space:]]/I,$b' "
+               f"-e '/^[[:space:]]*{motif_cle_regex}\\([[:space:]=]\\|$\\)/Is/^/# /' /etc/ssh/sshd_config")
 
     _, stderr, rc = execute_as_root(client, cmd, root_pass, logger=_log)
     if rc != 0:
