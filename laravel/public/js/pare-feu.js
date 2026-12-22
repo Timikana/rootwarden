@@ -977,14 +977,19 @@
      * le statut seul : `rwRetourPareFeu` distingue les huit cas, dont QUATRE
      * portent `sur: false` — ils disent « je ne sais pas », jamais « ca a echoue ».
      */
-    function rendLeRetour(r) {
+    function rendLeRetour(r, machinePerimee) {
         var verdict = window.rwRetourPareFeu
             ? window.rwRetourPareFeu(r.corps, r.statut, r.statut === 0)
             : { ton: 'inabouti', titre: 'ipt_retour_contrat_inconnu', detail: '', sur: false };
 
         var variante = verdict.ton === 'succes' ? 'ok'
             : (verdict.ton === 'echec' ? 'echec' : 'attention');
-        annonceApplDire(t(verdict.titre), variante);
+        // Audit n°2, L6-12 : un verdict revenu apres un changement de machine
+        // porte le NOM de la machine visee — sinon il se lirait comme celui de
+        // la machine affichee. On ne le tait pas : le geste a eu lieu.
+        annonceApplDire(machinePerimee
+            ? machinePerimee + ' — ' + t(verdict.titre)
+            : t(verdict.titre), variante);
         if (etatApplZone) {
             etatApplZone.replaceChildren();
             if (verdict.detail) {
@@ -997,7 +1002,8 @@
 
         // Un geste dont le verdict n'est PAS sur laisse l'historique a relire :
         // c'est la seule facon de savoir ce que la machine porte vraiment.
-        if (verdict.sur === true && verdict.ton === 'succes') { chargeHistorique(); }
+        // Perime : l'historique affiche est celui d'une AUTRE machine.
+        if (!machinePerimee && verdict.sur === true && verdict.ton === 'succes') { chargeHistorique(); }
     }
 
     function applique() {
@@ -1006,6 +1012,10 @@
         if (!id) { annonceApplDire(t('aucune_machine_choisie'), 'echec'); return; }
 
         fermeConsentement();
+        // L6-12 (JS-3) : la machine et le jeton sont retenus AU DEPART.
+        var mien = jetonMachine;
+        var o = optionChoisie();
+        var nomVise = (o ? (o.textContent || '').trim() : '') || String(id);
         var repos = boutonAppl.textContent;
         boutonAppl.disabled = true;
         boutonAppl.textContent = t('appl_en_cours');
@@ -1017,8 +1027,14 @@
             machine_id: Number(id),
             rules_v4: jeuCourant.regles
         }).then(function (r) {
-            boutonAppl.disabled = false;
             boutonAppl.textContent = repos;
+            if (mien !== jetonMachine) {
+                // Le bouton suit le jeu COURANT (aucun tant que rien n'est compose).
+                boutonAppl.disabled = !jeuCourant;
+                rendLeRetour(r, nomVise);
+                return;
+            }
+            boutonAppl.disabled = false;
             rendLeRetour(r);
         });
     }

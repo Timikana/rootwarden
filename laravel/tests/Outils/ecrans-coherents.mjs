@@ -543,6 +543,48 @@ scenario('JS-3', 'une copie ou un historique de A arrives apres le passage a B n
     verifie('le bouton de chargement est rendu', ! p.rw('ipt-copie-charger').disabled);
 });
 
+/* ── L6-12 : le verdict d'une application revenu apres un changement de machine ── */
+
+function appliqueSurA(p) {
+    p.choisit(p.rw('ipt-serveur'), '1');
+    const g = p.rw('ipt-appl-gabarit');
+    const nom = g.options[1] && g.options[1].value;
+    p.choisit(g, nom);
+    p.rw('ipt-appl-bouton').click();
+    p.rw('ipt-appl-conf-ok').click();
+    return nom;
+}
+
+scenario('L6-12', 'le verdict de A revenu sous B nomme A et ne relit pas l\'historique de B', async () => {
+    const p = pagePareFeu();
+    const nom = appliqueSurA(p);
+    const app = p.dernier('/iptables-apply');
+    verifie('temoin : l\'application est partie sur la machine 1', !! nom && app && app.corps.machine_id === 1,
+        app ? JSON.stringify(app.corps) : 'aucun appel');
+    p.choisit(p.rw('ipt-serveur'), '2');
+    const histosAvant = p.appels.filter((a) => a.url === '/pare-feu/historique').length;
+    app.repond(reponse(200, { success: true, message: 'ok', output: '' }));
+    await laisse();
+    const dit = p.rw('ipt-appl-annonce').textContent;
+    verifie('l\'annonce nomme la machine visee', dit.startsWith('a — '), dit);
+    verifie('l\'annonce porte le verdict', dit.endsWith('ipt_retour_succes'), dit);
+    verifie('l\'historique de B n\'est pas relu pour le geste de A',
+        p.appels.filter((a) => a.url === '/pare-feu/historique').length === histosAvant);
+    verifie('le bouton suit le jeu de B (aucun gabarit choisi sous B)', p.rw('ipt-appl-bouton').disabled);
+});
+
+scenario('L6-12', 'temoin : sans bascule, le verdict est dit sans prefixe et l\'historique relu', async () => {
+    const p = pagePareFeu();
+    appliqueSurA(p);
+    const histosAvant = p.appels.filter((a) => a.url === '/pare-feu/historique').length;
+    p.dernier('/iptables-apply').repond(reponse(200, { success: true, message: 'ok', output: '' }));
+    await laisse();
+    const dit = p.rw('ipt-appl-annonce').textContent;
+    verifie('le verdict seul', dit === 'ipt_retour_succes', dit);
+    verifie('l\'historique est relu', p.appels.filter((a) => a.url === '/pare-feu/historique').length === histosAvant + 1);
+    verifie('le bouton est rendu', ! p.rw('ipt-appl-bouton').disabled);
+});
+
 /* ═══ JS-4 — cles-ssh.js ══════════════════════════════════════════════════ */
 
 function pageClesSsh() {
