@@ -53,6 +53,19 @@ _log = logging.getLogger(__name__)
 # privees RFC1918 restent autorisees (OpenCVE/Wazuh/Zabbix on-prem sur LAN
 # = cas legitime). Si DNS echoue : fail-open temporaire pour ne pas casser
 # les flows legitimes (FQDN public mal resolu) - le caller verra l'erreur.
+_NAT64 = ipaddress.ip_network('64:ff9b::/96')
+
+
+def _deballe(ip):
+    """L'IPv4 embarquee d'une adresse NAT64 bien connue (64:ff9b::/96), sinon ip.
+
+    Audit n°2, L3-22 : `64:ff9b::a9fe:a9fe` atteint 169.254.169.254 (metadonnees)
+    a travers une passerelle NAT64, et passait la garde."""
+    if ip.version == 6 and ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip
+
+
 def _url_is_safe_external(url: str) -> bool:
     try:
         parsed = urlparse(url)
@@ -62,7 +75,7 @@ def _url_is_safe_external(url: str) -> bool:
         if not host:
             return False
         try:
-            ip = ipaddress.ip_address(host)
+            ip = _deballe(ipaddress.ip_address(host))
             return not (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified)
         except ValueError:
             pass
@@ -71,7 +84,7 @@ def _url_is_safe_external(url: str) -> bool:
             for fam, _, _, _, sockaddr in addrs:
                 ip_str = sockaddr[0]
                 try:
-                    ip = ipaddress.ip_address(ip_str)
+                    ip = _deballe(ipaddress.ip_address(ip_str))
                     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
                         return False
                 except ValueError:

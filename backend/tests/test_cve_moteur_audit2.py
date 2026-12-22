@@ -44,6 +44,21 @@ def test_V01_un_litteral_interne_est_refuse(cs, url):
     assert cs._url_is_safe_external(url) is False
 
 
+@pytest.mark.parametrize('url', ['http://[64:ff9b::a9fe:a9fe]/latest', 'http://[64:ff9b::7f00:1]/x'])
+def test_L3_22_une_adresse_nat64_vers_l_interne_est_refusee(cs, url):
+    assert cs._url_is_safe_external(url) is False
+
+
+def test_L3_22_une_resolution_nat64_vers_l_interne_est_refusee(cs):
+    with patch.object(cs.socket, 'getaddrinfo',
+                      lambda *a, **k: [(socket.AF_INET6, None, None, None, ('64:ff9b::a9fe:a9fe', 0, 0, 0))]):
+        assert cs._url_is_safe_external('https://piege.example.com/x') is False
+
+
+def test_L3_22_temoin_une_nat64_publique_passe(cs):
+    assert cs._url_is_safe_external('http://[64:ff9b::cb00:7105]/x') is True   # 203.0.113.5
+
+
 def test_V01_temoin_un_litteral_public_passe(cs):
     assert cs._url_is_safe_external('https://203.0.113.5/x') is True
 
