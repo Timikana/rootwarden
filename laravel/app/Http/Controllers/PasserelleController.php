@@ -67,9 +67,16 @@ class PasserelleController extends Controller
          * identifiant de messagerie en porte (`29:…` chez Teams) et qu'ils
          * n'ont aucun sens special dans un CHEMIN relaye derriere `$base`.
          * Le modificateur `D` empeche `$` d'accepter un saut de ligne final.
+         *
+         * Audit n°2, L4-01 : refuser `..` et `//` ne suffisait pas. `/./` passait,
+         * le motif ANCRE du step-up ne le reconnaissait pas, et libcurl retirait
+         * le segment avant l'envoi : `/policy/./sudo/deploy` partait en
+         * `/policy/sudo/deploy` sans re-authentification. Le chemin doit donc
+         * etre CANONIQUE (aucun segment vide, `.` ou `..`) : ce qui est decide
+         * ci-dessous est alors exactement ce qui est emis.
          */
         if (preg_match('#^/[A-Za-z0-9/_.:@\-]+$#D', $chemin) !== 1
-            || str_contains($chemin, '..') || str_contains($chemin, '//')) {
+            || str_contains($chemin, '..') || ! RoutesBackend::estCanonique($chemin)) {
             return $this->refus(400, 'passerelle.chemin_invalide');
         }
 

@@ -366,7 +366,10 @@ class InventaireDesGardesTest extends TestCase
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un
             //    chemin dont `?` et `#` ont ete refuses avant lui.
-            'PasserelleController.php:107',   // generique, action DERIVEE du chemin
+            // ⚠ 107 -> 114 (audit n°2, L4-01) : chemin canonique exige, plus
+            //    haut. RELU : le step-up y est inchange et ne voit plus que des
+            //    chemins sans segment vide, `.` ni `..`.
+            'PasserelleController.php:114',   // generique, action DERIVEE du chemin
             // ⚠ 174 -> 181 le 2026-11-19 : injection de `ClesPubliques` et cles
             //    passees a la vue, plus haut (portee des cles). RELU.
             // ⚠ 181 -> 182 et 317 -> 318 le 2026-12-17 : `use App\Support\Saisie;`

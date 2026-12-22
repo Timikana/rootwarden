@@ -35,7 +35,7 @@ namespace Tests\Support;
  *     PermissionsController:179  permission_definir
  *     PermissionsController:327  cle_ssh_poser
  *     PortailController:257      profil_effacement      (E-449)
- *     PasserelleController:107   generique, action DERIVEE du chemin
+ *     PasserelleController:114   generique, action DERIVEE du chemin
  *
  * Six sites, cinq actions nommees du portage et une garde generique de
  * passerelle. **Une route de cette table peut donc etre plus gardee qu'elle n'y
