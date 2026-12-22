@@ -1496,11 +1496,11 @@ scenario('JS-10', 'services : une liste de A arrivee apres celle de B ne la remp
         !! p.rw('services-action-restart-postgres') && ! p.rw('services-action-restart-nginx'));
 });
 
-function pageFail2ban() {
+function pageFail2ban(portee) {
     return page(`
         ${ilot('f2b-textes', libellesDe('fail2ban.js'))}
         ${ilot('f2b-noms', {})}
-        ${ilot('f2b-portee-donnees', { installer: [], bannir: [] })}
+        ${ilot('f2b-portee-donnees', portee || { installer: [], bannir: [] })}
         ${fixtureParAncres('fail2ban.js', { 'f2b-serveur': SERVEURS('f2b-serveur') })}`, 'fail2ban.js');
 }
 
@@ -1523,6 +1523,132 @@ scenario('JS-10', 'fail2ban : temoin — un releve de la machine choisie s\'affi
     p.dernier('/fail2ban/status').repond(reponse(200, { success: true, installed: true, running: true, jails: [] }));
     await laisse();
     verifie('le statut est affiche', ! p.rw('f2b-statut').hidden);
+});
+
+/* ── L6-13 : les huit lectures de fail2ban retiennent leur machine ── */
+
+const RELEVE_F2B = { success: true, installed: true, running: true, jails: [] };
+
+/** Releve sur A (installe) : ouvre les lectures, lance services et liste blanche. */
+async function f2bReleveSurA(p) {
+    p.choisit(p.rw('f2b-serveur'), '1');
+    p.rw('f2b-relever').click();
+    p.dernier('/fail2ban/status').repond(reponse(200, RELEVE_F2B));
+    await laisse();
+}
+
+scenario('L6-13', 'fail2ban : configuration, journal, services et liste blanche de A n\'apparaissent pas sous B', async () => {
+    const p = pageFail2ban();
+    await f2bReleveSurA(p);
+    verifie('temoin : la lecture de la configuration est offerte', ! p.rw('f2b-voir-config').hidden);
+    p.rw('f2b-voir-config').click();
+    p.rw('f2b-voir-logs').click();
+    const config = p.dernier('/fail2ban/config');
+    const logs = p.dernier('/fail2ban/logs');
+    const services = p.dernier('/fail2ban/services');
+    const blanche = p.appels.find((a) => a.url.endsWith('/fail2ban/whitelist') && a.corps.action === 'list');
+    verifie('temoin : les quatre lectures sont parties sur la machine 1',
+        [config, logs, services, blanche].every((a) => a && a.corps.machine_id === 1), p.appels.map((a) => a.methode + ' ' + a.url).join(' ; '));
+    p.choisit(p.rw('f2b-serveur'), '2');
+    config.repond(reponse(200, { success: true, config: 'config-de-A' }));
+    logs.repond(reponse(200, { success: true, logs: 'journal-de-A' }));
+    services.repond(reponse(200, { success: true, services: [{ name: 'service-de-A', installed: true, jails: [] }] }));
+    blanche.repond(reponse(200, { success: true, ips: ['192.0.2.7'], lue: true }));
+    await laisse();
+    verifie('la configuration de A n\'est pas affichee', p.rw('f2b-config').hidden
+        && ! p.rw('f2b-config-contenu').textContent.includes('config-de-A'));
+    verifie('le journal de A n\'est pas affiche', p.rw('f2b-logs').hidden
+        && ! p.rw('f2b-logs-contenu').textContent.includes('journal-de-A'));
+    verifie('les services de A ne sont pas affiches', p.rw('f2b-services-bloc').hidden
+        && ! p.rw('f2b-services').textContent.includes('service-de-A'));
+    verifie('la liste blanche de A n\'est pas affichee', p.rw('f2b-blanche').hidden
+        && ! p.rw('f2b-blanche-liste').textContent.includes('192.0.2.7'));
+    verifie('les boutons de lecture sont rendus', ! p.rw('f2b-voir-config').disabled && ! p.rw('f2b-voir-logs').disabled);
+});
+
+scenario('L6-13', 'fail2ban : temoin — sans bascule, configuration et liste blanche s\'affichent', async () => {
+    const p = pageFail2ban();
+    await f2bReleveSurA(p);
+    p.rw('f2b-voir-config').click();
+    p.dernier('/fail2ban/config').repond(reponse(200, { success: true, config: 'config-de-A' }));
+    p.appels.find((a) => a.url.endsWith('/fail2ban/whitelist')).repond(reponse(200, { success: true, ips: ['192.0.2.7'], lue: true }));
+    await laisse();
+    verifie('la configuration est affichee', p.rw('f2b-config-contenu').textContent.includes('config-de-A'));
+    verifie('la liste blanche est affichee', p.rw('f2b-blanche-liste').textContent.includes('192.0.2.7'));
+});
+
+scenario('L6-13', 'fail2ban : historique et frise de A arrives sous B ne s\'affichent pas', async () => {
+    const p = pageFail2ban();
+    p.choisit(p.rw('f2b-serveur'), '1');
+    const histoA = p.dernier('/fail2ban/history');
+    const friseA = p.dernier('/fail2ban/stats');
+    verifie('temoin : historique et frise demandes pour la machine 1',
+        !! histoA && histoA.url.includes('server_id=1') && !! friseA && friseA.url.includes('server_id=1'));
+    p.choisit(p.rw('f2b-serveur'), '2');
+    histoA.repond(reponse(200, { success: true, history: [{ created_at: '2026-01-01 00:00:00', action: 'ban', ip: '198.51.100.9', jail: 'histo-de-A', performed_by: 'x' }] }));
+    friseA.repond(reponse(200, { success: true, stats: [{ day: '2026-01-01', jail: 'sshd', bans: 3, unbans: 0 }] }));
+    await laisse();
+    verifie('l\'historique de A n\'est pas rendu', ! p.rw('f2b-historique-corps').textContent.includes('histo-de-A'));
+    verifie('la frise de A n\'est pas rendue', p.rw('f2b-frise-cadre').hidden);
+});
+
+scenario('L6-13', 'fail2ban : le detail d\'une jail de A, ou d\'une jail refermee, ne se peint pas', async () => {
+    const p = pageFail2ban();
+    p.choisit(p.rw('f2b-serveur'), '1');
+    p.rw('f2b-relever').click();
+    p.dernier('/fail2ban/status').repond(reponse(200, { ...RELEVE_F2B,
+        jails: [{ name: 'sshd', currently_banned: 1 }, { name: 'nginx', currently_banned: 0 }] }));
+    await laisse();
+    const carte = p.rw('f2b-jail-sshd');
+    verifie('temoin : la carte de la jail est rendue', !! carte);
+    if (! carte) { return; }
+    carte.click();
+    const lectureSshd = p.dernier('/fail2ban/jail');
+    p.rw('f2b-jail-nginx').click();
+    lectureSshd.repond(reponse(200, { success: true, config: { bantime: '600' }, banned_ips: ['203.0.113.5'] }));
+    await laisse();
+    verifie('les bannies de sshd ne s\'affichent pas sous nginx', ! p.rw('f2b-bannies-corps').textContent.includes('203.0.113.5'));
+    const lectureNginx = p.dernier('/fail2ban/jail');
+    p.choisit(p.rw('f2b-serveur'), '2');
+    lectureNginx.repond(reponse(200, { success: true, config: { bantime: '600' }, banned_ips: ['203.0.113.6'] }));
+    await laisse();
+    verifie('les bannies de A ne s\'affichent pas sous B', ! p.rw('f2b-bannies-corps').textContent.includes('203.0.113.6'));
+});
+
+scenario('L6-24', 'fail2ban : la recopie du nombre de machines est reverifiee au clic', async () => {
+    const parc = [{ id: 1, nom: 'srv-a', sensible: false, jamais: false }, { id: 2, nom: 'srv-b', sensible: false, jamais: false }];
+    const p = pageFail2ban({ installer: parc, bannir: [] });
+    p.rw('f2b-installer-parc').click();
+    verifie('temoin : le panneau exige la recopie', p.rw('f2b-confirmer').disabled);
+    // Le bouton reactive a la main (ou par un evenement `input` manque) ne suffit pas.
+    p.rw('f2b-confirmer').disabled = false;
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    verifie('rien ne part sans le nombre recopie', p.enAttente('/fail2ban/install_all').length === 0);
+    p.saisit(p.rw('f2b-recopie'), '2');
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    verifie('temoin : le nombre recopie fait partir le geste', p.enAttente('/fail2ban/install_all').length === 1);
+});
+
+scenario('L6-13', 'fail2ban : un geste de liste blanche de A revenu sous B est journalise avec le nom de A', async () => {
+    const p = pageFail2ban();
+    await f2bReleveSurA(p);
+    p.appels.find((a) => a.url.endsWith('/fail2ban/whitelist')).repond(reponse(200, { success: true, ips: [], lue: true }));
+    await laisse();
+    p.saisit(p.rw('f2b-blanche-ip'), '192.0.2.8');
+    p.rw('f2b-blanche-ajouter').click();
+    p.rw('f2b-confirmer').click();
+    const geste = p.appels.find((a) => a.url.endsWith('/fail2ban/whitelist') && a.corps.action === 'add');
+    verifie('temoin : le geste est parti sur la machine 1', geste && geste.corps.machine_id === 1,
+        geste ? JSON.stringify(geste.corps) : 'aucun geste');
+    if (! geste) { return; }
+    p.choisit(p.rw('f2b-serveur'), '2');
+    geste.repond(reponse(200, { success: true, message: 'ajoutee', ips: ['192.0.2.8'], lue: true }));
+    await laisse();
+    verifie('la liste de A n\'est pas peinte sous B', ! p.rw('f2b-blanche-liste').textContent.includes('192.0.2.8'));
+    const j = p.rw('f2b-journal').textContent;
+    verifie('le verdict est journalise avec le nom de A', j.includes('srv-a — '), j);
 });
 
 scenario('JS-10', 'audit SSH : l\'historique et la politique de A n\'apparaissent pas sous B', async () => {

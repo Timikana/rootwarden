@@ -186,10 +186,22 @@ window.RW_FAIL2BAN = true;
      */
     var releveCourant = 0;
 
+    /*
+     * Audit n°2, L6-13 : le numero de la MACHINE affichee. Il ne change qu'au
+     * changement de machine (un releve sur la meme machine ne perime pas
+     * l'historique qu'il vient lui-meme de redemander). Chaque lecture retient
+     * le sien au depart ; au retour, s'il a change, elle n'ecrit rien : la
+     * configuration, le journal, l'historique, la frise, les services, la jail
+     * et la liste blanche de A ne s'affichent plus sous le nom de B.
+     */
+    var machineCourante = 0;
+    function perimee(mien) { return mien !== machineCourante; }
+
     choix.addEventListener('change', function () {
         majChoix();
         // JS-10 : le statut et les jails de A ne restent pas sous le nom de B.
         releveCourant += 1;
+        machineCourante += 1;
         if (blocStatut) { blocStatut.hidden = true; }
         if (blocJails) { blocJails.hidden = true; }
         // L'HISTORIQUE SE CHARGE AU CHOIX, PAS AU RELEVE. Il est en base et ne
@@ -508,7 +520,9 @@ window.RW_FAIL2BAN = true;
         compteHisto.textContent = '';
         messageHisto.innerHTML = '';
 
+        var mien = machineCourante;
         litGet('/fail2ban/history?server_id=' + m.id).then(function (d) {
+            if (perimee(mien)) { return; }
             if (! d) {
                 poseMessage(messageHisto, 'histo_echec_titre', 'histo_echec', true);
 
@@ -612,7 +626,9 @@ window.RW_FAIL2BAN = true;
         messageFrise.innerHTML = '';
         cadreFrise.hidden = true;
 
+        var mien = machineCourante;
         litGet('/fail2ban/stats?server_id=' + m.id + '&days=30').then(function (d) {
+            if (perimee(mien)) { return; }
             if (! d) {
                 poseMessage(messageFrise, 'histo_echec_titre', 'histo_echec', true);
 
@@ -699,8 +715,10 @@ window.RW_FAIL2BAN = true;
         var o = machineChoisie();
         if (! o) { return; }
         voirConfig.disabled = true;
+        var mien = machineCourante;
         litDistant('/fail2ban/config', { machine_id: parseInt(o.value, 10) }).then(function (d) {
             voirConfig.disabled = false;
+            if (perimee(mien)) { return; }
             rendFichier({
                 section: sectionConfig, source: sourceConfig,
                 message: messageConfig, contenu: contenuConfig,
@@ -713,9 +731,11 @@ window.RW_FAIL2BAN = true;
         var o = machineChoisie();
         if (! o) { return; }
         voirLogs.disabled = true;
+        var mien = machineCourante;
         litDistant('/fail2ban/logs', { machine_id: parseInt(o.value, 10), lines: 100 })
             .then(function (d) {
                 voirLogs.disabled = false;
+                if (perimee(mien)) { return; }
                 rendFichier({
                     section: sectionLogs, source: sourceLogs,
                     message: messageLogs, contenu: contenuLogs,
@@ -787,8 +807,10 @@ window.RW_FAIL2BAN = true;
     function detecteServices() {
         var o = machineChoisie();
         if (! o) { return; }
+        var mien = machineCourante;
         litDistant('/fail2ban/services', { machine_id: parseInt(o.value, 10) })
             .then(function (d) {
+                if (perimee(mien)) { return; }
                 if (! d) {
                     listeServices.innerHTML = '';
                     messageServices.innerHTML = '';
@@ -930,8 +952,11 @@ window.RW_FAIL2BAN = true;
         messageBannies.innerHTML = '';
         cadreBannies.hidden = true;
 
+        var mien = machineCourante;
         litDistant('/fail2ban/jail', { machine_id: parseInt(o.value, 10), jail: nom })
             .then(function (d) {
+                // Perimee aussi si une AUTRE jail a ete ouverte entre-temps.
+                if (perimee(mien) || jailCourante !== nom) { return; }
                 if (! d) {
                     poseMessage(messageBannies, 'lecture_echec_titre', 'lecture_echec', true);
                     rendConfigJail(null);
@@ -1297,6 +1322,16 @@ window.RW_FAIL2BAN = true;
     if (boutonTout) { boutonTout.addEventListener('click', demandeToutDebannir); }
     if (confirmer) { confirmer.addEventListener('click', function () {
         var g = gestEnAttente;
+        // Audit n°2 (L6-24) : la recopie est REVERIFIEE au clic. Le bouton
+        // n'en est que le reflet : un `disabled` retire a la main, ou un
+        // evenement `input` qui ne part pas, ne doit pas suffire.
+        if (attendueRecopie !== null
+            && (champRecopie ? (champRecopie.value || '').trim() : '') !== attendueRecopie) {
+            if (messageRecopie) { messageRecopie.hidden = false; }
+            confirmer.disabled = true;
+
+            return;
+        }
         if (g) { g(); }
     }); }
     if (annuler) { annuler.addEventListener('click', ferme); }
@@ -1398,8 +1433,10 @@ window.RW_FAIL2BAN = true;
     function chargeBlanche() {
         var o = machineChoisie();
         if (! blocBlanche || ! o) { return; }
+        var mien = machineCourante;
         litDistant('/fail2ban/whitelist', { machine_id: parseInt(o.value, 10), action: 'list' })
             .then(function (d) {
+                if (perimee(mien)) { return; }
                 if (! d) {
                     listeBlanche.innerHTML = '';
                     messageBlanche.innerHTML = '';
@@ -1448,7 +1485,18 @@ window.RW_FAIL2BAN = true;
 
     function agitBlanche(envoi) {
         ferme();
+        var mien = machineCourante;
+        var nomVise = nomMachineChoisie();
         litDistant('/fail2ban/whitelist', envoi).then(function (d) {
+            // Le geste a eu lieu sur A : son verdict s'ecrit au journal, NOMME,
+            // mais la liste de A ne se peint pas sous B (L6-13).
+            if (perimee(mien)) {
+                journalise(nomVise + ' — ' + (d
+                    ? remplit('geste_reussi', { message: d.message || '' })
+                    : remplit('geste_echoue', { message: textes.lecture_echec || '' })), ! d);
+
+                return;
+            }
             if (! d) {
                 journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
                 chargeBlanche();
