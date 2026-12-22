@@ -5,6 +5,19 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Dépendances PHP : 71 alertes de sécurité corrigées
+
+`composer audit` signalait 71 alertes (dont 9 hautes) sur 12 paquets : `laravel/framework`,
+`symfony/http-foundation`, `http-kernel`, `routing`, `mime`, `mailer`, `error-handler`,
+`guzzlehttp/guzzle`, `league/commonmark`, `nesbot/carbon`, `spomky-labs/otphp`,
+`vlucas/phpdotenv`. La CI de `main` bloquait donc l'étiquette, et `maj.sh` ne déployait rien.
+
+- Laravel 13.42 → 13.48, Symfony 8.1 → 8.2, Guzzle 8.5 → 8.8.1, otphp 11.5 → 11.6.
+- `composer.lock` seul : aucune contrainte de `composer.json` n'a changé.
+- Au déploiement : `maj.sh` réinstalle les dépendances depuis le `composer.lock`.
+
+---
+
 ## Fiabilité du backend : correctifs de l'audit du 2026-11-24
 
 **Mises à jour des serveurs**
