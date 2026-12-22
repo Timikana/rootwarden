@@ -68,4 +68,6 @@ return [
 
     'annuler' => 'Cancel',
     'confirmer' => 'Seal',
+
+    'sans_cle' => 'No HMAC key is configured (AUDIT_HMAC_KEY or SECRET_KEY): new entries are written unsealed and the integrity check proves nothing. Configure a key.',
 ];

@@ -73,4 +73,6 @@ return [
 
     'annuler' => 'Annuler',
     'confirmer' => 'Sceller',
+
+    'sans_cle' => "Aucune clé HMAC n'est configurée (AUDIT_HMAC_KEY ou SECRET_KEY) : les nouvelles entrées sont écrites sans scellement et la vérification d'intégrité ne prouve rien. Configurez une clé.",
 ];

@@ -42,6 +42,12 @@
         </div>
     </div>
 
+    @if ($sansCle)
+        {{-- Audit n°2, L3-15 : sans cle, plus aucune ligne n'est scellee, et
+             la verification ne prouve rien. Le dire en tete de page. --}}
+        <p class="rw-annonce rw-annonce--attention" data-rw="audit-sans-cle" role="alert">{{ __('audit.sans_cle') }}</p>
+    @endif
+
     {{-- Region d'annonce persistante : une bulle fugace ne dit plus, quand on
          relit les valeurs, si elles datent d'avant ou d'apres. --}}
     <p class="rw-annonce" data-rw="audit-resultat" role="status" aria-live="polite"></p>

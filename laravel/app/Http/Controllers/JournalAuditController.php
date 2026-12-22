@@ -52,6 +52,9 @@ class JournalAuditController extends Controller
             'lignes' => $this->journal->lignes($filtres, $page),
             'peutSceller' => $peutSceller,
             'horsChaine' => $peutSceller ? $this->journal->nombreHorsChaine() : 0,
+            // Sans cle HMAC, les nouvelles lignes ne sont plus scellees : un
+            // journal qui se tait la-dessus se lit comme protege (L3-15).
+            'sansCle' => ! $this->journal->cleConfiguree(),
         ]);
     }
 

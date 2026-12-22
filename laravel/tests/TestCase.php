@@ -50,10 +50,17 @@ abstract class TestCase extends BaseTestCase
     /** Le double installe par le dernier appel a `connecte()`. */
     protected ?DroitsFictifs $droits = null;
 
+    /** Cle HMAC du journal d'audit pour le banc : aucune n'est configuree en test. */
+    public const CLE_JOURNAL = 'cle-hmac-du-banc-de-test';
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->fonctionsMySqlSurSqlite();
+        // Sans cle, `JournalAudit::ajoute()` ecrit HORS chaine (audit n°2,
+        // L3-15) : le banc en pose une, comme toute installation. Un test qui
+        // mesure l'absence de cle la retire lui-meme.
+        config(['rootwarden.audit.cle_hmac' => self::CLE_JOURNAL]);
     }
 
     /**

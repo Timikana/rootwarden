@@ -1,0 +1,94 @@
+{
+  "_note": "Vecteurs PARTAGES par backend/tests/test_audit_chain.py et laravel/tests/Feature/JournalAuditConcordanceTest.php. Meme entree, meme empreinte, des deux cotes. Ne pas regenerer pour faire passer un test : une divergence est un defaut.",
+  "empreintes": [
+    {
+      "cle": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "precedent": "GENESIS",
+      "utilisateur": 42,
+      "action": "geste-test",
+      "ts": 1766400000,
+      "attendu": "fdb75c91823ecc938a07e92ae8911093f5177b9d7e28920b8290416ab0eac64d"
+    },
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "precedent": "GENESIS",
+      "utilisateur": 1,
+      "action": "Connexion reussie",
+      "ts": 1700000000,
+      "attendu": "71f46dcb98e941f87aef22528c5f952654f65cfeba50860be7fc11faae109139"
+    },
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "precedent": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "utilisateur": 90001,
+      "action": "[serveurs] modification de srv-prod : adresse 192.0.2.10 -> 198.51.100.7",
+      "ts": 1766412345,
+      "attendu": "9451f8f20dd021983d76b22ecae7c54e6e2ddc0fd25ede5886199a0638b460d6"
+    },
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "precedent": "0000000000000000000000000000000000000000000000000000000000000000",
+      "utilisateur": 3,
+      "action": "accent : éàü — « guillemets »",
+      "ts": 1766400001,
+      "attendu": "f742c40041c2e3fabf0974ee7430eaa8f2ff453758cad5c71e03d9abc1b31191"
+    },
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "precedent": "GENESIS",
+      "utilisateur": 0,
+      "action": "",
+      "ts": 0,
+      "attendu": "3af320e763c7784cd9116bb4afb9f2be6778309004544ea3c18b6b7b422c7aae"
+    },
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "precedent": "GENESIS",
+      "utilisateur": 5,
+      "action": "un|tube|dans|l action",
+      "ts": 1766400002,
+      "attendu": "1a8d357629270d0f4d518d5533879abd5788f53a0fbb4ae400c2003333ee713c"
+    }
+  ],
+  "ancres": [
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "jusqua": 3,
+      "tete": "GENESIS",
+      "attendu": "1de17efe9ebb74caceb69abda3a42bc498475ff276d24bff51e8e6b4b49f760c"
+    },
+    {
+      "cle": "cle-de-concordance-0123456789abcdef",
+      "jusqua": 1234,
+      "tete": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "attendu": "1d7b62a1434890789267348403a95efa8272f947dcedd2068910364c7bb9855c"
+    }
+  ],
+  "scenario_purge": {
+    "cle": "cle-de-concordance-0123456789abcdef",
+    "lignes": [
+      {
+        "id": 4,
+        "user_id": 7,
+        "action": "geste 3",
+        "created_at": "2025-12-20 19:33:20",
+        "prev_hash": "8563226e44fdbe3e7392f42be5636eef54bb874cf708144ccac5bff71c350b91",
+        "self_hash": "50bd5edfdd1a02dba9bc160d9ccc9f2c9cef4ecfc9c9b7db24ca37166efcc973"
+      },
+      {
+        "id": 5,
+        "user_id": 7,
+        "action": "geste 4",
+        "created_at": "2025-12-21 19:33:20",
+        "prev_hash": "50bd5edfdd1a02dba9bc160d9ccc9f2c9cef4ecfc9c9b7db24ca37166efcc973",
+        "self_hash": "fff3a0247f4cdb307fed805c4b44b031a344413e0deab0711263bd609a7ea89c"
+      }
+    ],
+    "ancre": {
+      "purged_through_id": 3,
+      "head_hash": "8563226e44fdbe3e7392f42be5636eef54bb874cf708144ccac5bff71c350b91",
+      "purged_rows": 3,
+      "anchor_hash": "65c72a6d6883daeb6d364d41e12933fb007610cb037eebcd651276d44dee8237"
+    }
+  }
+}

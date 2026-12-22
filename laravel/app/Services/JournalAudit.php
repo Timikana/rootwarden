@@ -87,6 +87,14 @@ class JournalAudit
 
     private ?string $cleHmac = null;
 
+    private ?int $borneSha256 = null;
+
+    /**
+     * L'ancienne cle par defaut, PUBLIQUE. Lue en verification seulement, pour
+     * les lignes qu'elle a deja signees ; jamais en ecriture (L3-15).
+     */
+    private const CLE_HISTORIQUE = 'rootwarden-audit-default';
+
     /* ═══ Lecture paginee ═══════════════════════════════════════════════════ */
 
     /**
@@ -204,10 +212,42 @@ class JournalAudit
         $erreur = null;
         $aSceller = [];
 
+        /*
+         * ══ L'ANCRE DE PURGE (audit n°2, L8-04) ════════════════════════════
+         *
+         * La purge de retention (`backend/scheduler.py`, `_purge_old_logs`)
+         * supprimait les lignes anciennes : le premier maillon restant pointait
+         * alors sur une ligne disparue, et la chaine etait declaree ROMPUE pour
+         * toujours apres la premiere purge. La purge scelle desormais une ANCRE
+         * (`user_logs_anchors`) : l'identifiant jusqu'auquel elle a supprime et
+         * la tete de chaine a cet endroit, signes par la cle HMAC. Le parcours
+         * repart de cette tete, apres ce point.
+         *
+         * Une ancre se forge aussi mal qu'une ligne : sans la cle, pas de
+         * signature valide, et une ancre ALTEREE arrete la verification. La
+         * supprimer remet la tete a GENESIS, donc le premier maillon restant
+         * rompt — l'effacement reste visible.
+         */
+        $depart = 0;
+        $ancre = $this->derniereAncre();
+        if ($ancre !== null) {
+            if (! $this->verifieAncre($ancre)) {
+                $erreur = [
+                    'id' => (int) $ancre->purged_through_id,
+                    'type' => 'ANCRE_ALTEREE',
+                    'attendu' => $this->abrege($this->signatureAncre((int) $ancre->purged_through_id, (string) $ancre->head_hash)),
+                    'trouve' => $this->abrege((string) $ancre->anchor_hash),
+                ];
+            }
+            $depart = (int) $ancre->purged_through_id;
+            $tete = (string) $ancre->head_hash;
+        }
+
         // Par lots d'`id` croissant (voir `LOT`) : l'ordre de la chaine, sans
         // charger la table entiere en memoire.
         $lignes = DB::table('user_logs')
             ->selectRaw('id, user_id, action, UNIX_TIMESTAMP(created_at) as ts, prev_hash, self_hash')
+            ->where('id', '>', $depart)
             ->lazyById(self::LOT, 'id');
 
         foreach ($lignes as $l) {
@@ -231,21 +271,20 @@ class JournalAudit
             // La regle vise la comparaison d'un secret en temps non constant. Le
             // canal temporel suppose qu'un attaquant FOURNISSE un cote et OBSERVE le
             // temps pour deviner l'autre. Ici il ne fournit ni l'un ni l'autre :
-            //   `parcourt()` ne prend AUCUN argument (:162) ;
-            //   `$tete` vaut `self::GENESE` (constante de classe, :164) ou
-            //     `(string) $l->self_hash` (:216), une colonne ;
-            //   `$l->prev_hash` est une colonne du meme SELECT (:171).
+            //   `parcourt()` ne prend AUCUN argument ;
+            //   `$tete` vaut `self::GENESE`, la tete d'une ancre de purge, ou le
+            //     `self_hash` de la ligne precedente — des valeurs de la BASE ;
+            //   `$l->prev_hash` est une colonne du meme SELECT.
             // Aucune requete n'atteint un operande, et le resultat n'est pas une
             // decision d'authentification : c'est un verdict d'integrite de chaine,
             // rendu en bloc a la fin du parcours.
-            // LE TEMOIN EST DANS CE FICHIER : :415 et :419 utilisent `hash_equals`,
-            // parce que `verifieEmpreinte(string $stockee, ...)` RECOIT l'empreinte en
-            // parametre. La distinction est donc deja tracee ici, deliberement — et
-            // c'est elle qui rend cette exemption verifiable au lieu d'affirmable.
+            // LE TEMOIN EST DANS CE FICHIER : `verifieEmpreinte()` et `verifieAncre()`
+            // utilisent `hash_equals`, parce qu'elles RECOIVENT une empreinte en
+            // parametre. (Les numeros de ligne qu'on citait ici s'etaient perimes :
+            // on cite les fonctions, audit n°2 L8-13.)
             // ⚠ CE QUE CETTE EXEMPTION NE DIT PAS : elle ne dit rien de la solidite de
-            // la chaine ni de la cle qui la signe (cf. le commentaire de `cle()` sur
-            // `AUDIT_HMAC_KEY` absente). Elle ne couvre que l'absence de canal
-            // temporel sur CETTE comparaison.
+            // la chaine ni de la cle qui la signe. Elle ne couvre que l'absence de
+            // canal temporel sur CETTE comparaison.
             // nosemgrep: rw-php-equals-on-hash
             if ($erreur === null && $l->prev_hash !== $tete) {
                 $erreur = [
@@ -258,7 +297,7 @@ class JournalAudit
 
             if ($erreur === null && ! $this->verifieEmpreinte(
                 (string) $l->self_hash, (string) $l->prev_hash,
-                (int) $l->user_id, (string) $l->action, (int) $l->ts
+                (int) $l->user_id, (string) $l->action, (int) $l->ts, (int) $l->id
             )) {
                 $erreur = [
                     'id' => (int) $l->id,
@@ -281,7 +320,39 @@ class JournalAudit
             'tete' => $scellees > 0 ? $this->abrege($tete) : null,
             'erreur' => $erreur,
             'aSceller' => $aSceller,
+            'purgees_jusqua' => $depart,
         ];
+    }
+
+    /** La derniere ancre de purge, ou `null` (aucune purge, ou table absente). */
+    private function derniereAncre(): ?object
+    {
+        try {
+            return DB::table('user_logs_anchors')
+                ->orderByDesc('purged_through_id')->orderByDesc('id')
+                ->first(['purged_through_id', 'head_hash', 'anchor_hash']);
+        } catch (\Throwable) {
+            // Table absente (migration 072 non jouee) : aucune purge ancree.
+            return null;
+        }
+    }
+
+    /**
+     * Signature d'une ancre. Le message a TROIS champs (`PURGE|id|tete`), une
+     * ligne en a quatre : une signature de ligne ne peut pas servir d'ancre.
+     * Meme formule que `audit_chain.signature_ancre` cote Python.
+     */
+    public function signatureAncre(int $jusqua, string $tete): string
+    {
+        return hash_hmac('sha256', implode('|', ['PURGE', (string) $jusqua, $tete]), $this->cleVerification());
+    }
+
+    private function verifieAncre(object $ancre): bool
+    {
+        return hash_equals(
+            $this->signatureAncre((int) $ancre->purged_through_id, (string) $ancre->head_hash),
+            (string) $ancre->anchor_hash
+        );
     }
 
     /**
@@ -293,6 +364,15 @@ class JournalAudit
     public function nombreHorsChaine(): int
     {
         return DB::table('user_logs')->whereNull('self_hash')->count();
+    }
+
+    /**
+     * Une cle HMAC est-elle configuree ? Sans elle, rien n'est scelle et la
+     * page le DIT (audit n°2, L3-15).
+     */
+    public function cleConfiguree(): bool
+    {
+        return $this->cle() !== null;
     }
 
     /** Le verdict d'integrite, sans rien ecrire. */
@@ -307,6 +387,11 @@ class JournalAudit
             'orphelines' => $p['orphelines'],
             'tete' => $p['tete'],
             'erreur' => $p['erreur'],
+            'purgees_jusqua' => $p['purgees_jusqua'],
+            // Aucune cle configuree : la verification relit les lignes signees
+            // par la constante publique, mais ce verdict ne prouve alors RIEN
+            // contre qui ecrit en base. On le DIT au lieu de le taire (L3-15).
+            'cle_par_defaut' => $this->cle() === null,
         ];
     }
 
@@ -443,6 +528,37 @@ class JournalAudit
     public function ajoute(int $auteur, string $action): void
     {
         $action = mb_substr($action, 0, 255);
+
+        /*
+         * ══ SANS CLE, ON TRACE SANS SCELLER (audit n°2, L3-15) ═════════════
+         *
+         * Sans `AUDIT_HMAC_KEY` ni `SECRET_KEY`, la chaine etait signee par la
+         * constante PUBLIQUE `rootwarden-audit-default` : une signature que
+         * n'importe qui recalcule, donc une integrite affichee et nulle. La
+         * ligne est desormais ecrite HORS CHAINE (empreintes nulles) — la trace
+         * du geste n'est pas perdue, le compteur « hors chaine » la montre —
+         * et l'absence de cle se journalise en CRITIQUE a chaque ecriture.
+         */
+        if ($this->cle() === null) {
+            \Illuminate\Support\Facades\Log::critical(
+                'journal d\'audit : aucune cle HMAC (AUDIT_HMAC_KEY, SECRET_KEY) — ligne ecrite SANS scellement'
+            );
+            try {
+                DB::table('user_logs')->insert([
+                    'user_id' => $auteur,
+                    'action' => $action,
+                    'created_at' => DB::raw('FROM_UNIXTIME(' . (int) time() . ')'),
+                ]);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('journal d\'audit : ecriture impossible', [
+                    'auteur' => $auteur,
+                    'erreur' => $e->getMessage(),
+                ]);
+            }
+
+            return;
+        }
+
         try {
             DB::transaction(function () use ($auteur, $action): void {
                 $tete = DB::table('user_logs')->whereNotNull('self_hash')
@@ -478,44 +594,96 @@ class JournalAudit
 
     public function empreinte(string $precedent, int $utilisateur, string $action, int $ts): string
     {
-        return hash_hmac('sha256', implode('|', [$precedent, (string) $utilisateur, $action, (string) $ts]), $this->cle());
+        return hash_hmac('sha256', implode('|', [$precedent, (string) $utilisateur, $action, (string) $ts]), $this->cleVerification());
     }
 
     /**
-     * Accepte l'empreinte HMAC (format courant) OU le SHA-256 nu des lignes
-     * scellees avant le correctif A08-02. Sans ce second essai, toutes les
-     * lignes anciennes seraient declarees alterees.
+     * Accepte l'empreinte HMAC (format courant) OU, pour les SEULES lignes
+     * scellees avant le passage au HMAC, le SHA-256 nu du legacy.
+     *
+     * ══ LE REPLI ETAIT OUVERT A TOUTE LIGNE (audit n°2, L5-02 / L8-01) ═══
+     *
+     * Le SHA-256 nu se calcule SANS la cle. Accepte pour n'importe quelle
+     * ligne, il permettait a qui ecrit dans `user_logs` de reecrire une ligne
+     * puis de reforger toute la suite : `verifie()` rendait « integre ». Il
+     * est desormais borne aux lignes d'identifiant <= `borneSha256()`, figee
+     * par la migration 071 (l'identifiant le plus haut au moment du
+     * deploiement). Une ligne posterieure ne passe plus que par le HMAC.
+     *
+     * Et une reecriture des lignes anciennes ne passe pas non plus : la
+     * premiere ligne HMAC qui suit la borne porte dans son `prev_hash` la tete
+     * d'origine, et la reforger demande la cle.
      */
-    public function verifieEmpreinte(string $stockee, string $precedent, int $utilisateur, string $action, int $ts): bool
+    public function verifieEmpreinte(string $stockee, string $precedent, int $utilisateur, string $action, int $ts, int $id): bool
     {
-        if (hash_equals($stockee, $this->empreinte($precedent, $utilisateur, $action, $ts))) {
+        if (hash_equals($this->empreinte($precedent, $utilisateur, $action, $ts), $stockee)) {
             return true;
         }
 
+        if ($id > $this->borneSha256()) {
+            return false;
+        }
+
         return hash_equals(
-            $stockee,
-            hash('sha256', implode('|', [$precedent, (string) $utilisateur, $action, (string) $ts]))
+            hash('sha256', implode('|', [$precedent, (string) $utilisateur, $action, (string) $ts])),
+            $stockee
         );
     }
 
     /**
-     * `AUDIT_HMAC_KEY` si elle existe, `SECRET_KEY` sinon — l'ordre exact du
-     * legacy (`adm/includes/audit_log.php:44-58`). Mesure de cet environnement
-     * au 2026-08-25 : la premiere est ABSENTE, donc les deux portails signent
-     * avec `SECRET_KEY`. Separer les deux cles est une decision d'exploitation,
-     * pas un detour de portage : la changer ici rendrait illisibles les 3311
-     * lignes deja scellees.
+     * Le plus grand identifiant qui peut encore porter un SHA-256 nu.
+     *
+     * `AUDIT_SHA256_MAX_ID` (configuration) l'emporte : c'est la seule forme
+     * qu'un attaquant qui n'ecrit QU'EN BASE ne peut pas deplacer. A defaut,
+     * la valeur figee par la migration 071 dans `audit_chain_settings`. Table
+     * ou ligne absente : 0, aucun repli — l'echec est ferme et bruyant (les
+     * lignes legacy seraient signalees), jamais silencieux.
      */
-    private function cle(): string
+    public function borneSha256(): int
+    {
+        if ($this->borneSha256 === null) {
+            $configuree = config('rootwarden.audit.sha256_max_id');
+            if (is_numeric($configuree)) {
+                $this->borneSha256 = max(0, (int) $configuree);
+            } else {
+                try {
+                    $valeur = DB::table('audit_chain_settings')
+                        ->where('name', 'sha256_legacy_max_id')->value('value');
+                    $this->borneSha256 = is_numeric($valeur) ? max(0, (int) $valeur) : 0;
+                } catch (\Throwable) {
+                    $this->borneSha256 = 0;
+                }
+            }
+        }
+
+        return $this->borneSha256;
+    }
+
+    /**
+     * `AUDIT_HMAC_KEY` si elle existe, `SECRET_KEY` sinon — l'ordre exact du
+     * legacy (`adm/includes/audit_log.php:44-58`), repris par
+     * `backend/audit_chain.py`. `null` quand aucune n'est configuree : il n'y
+     * a alors AUCUNE cle, et l'ecriture refuse de sceller (voir `ajoute`).
+     */
+    private function cle(): ?string
     {
         if ($this->cleHmac === null) {
             $dediee = (string) config('rootwarden.audit.cle_hmac', '');
-            $this->cleHmac = $dediee !== ''
-                ? $dediee
-                : ((string) config('rootwarden.secret_key', '') ?: 'rootwarden-audit-default');
+            $this->cleHmac = $dediee !== '' ? $dediee : (string) config('rootwarden.secret_key', '');
         }
 
-        return $this->cleHmac;
+        return $this->cleHmac === '' ? null : $this->cleHmac;
+    }
+
+    /**
+     * La cle de VERIFICATION. Sans cle configuree, la constante historique
+     * `rootwarden-audit-default` : les lignes deja signees avec elle restent
+     * relisibles (decision retrocompatible), mais `verifie()` le signale par
+     * `cle_par_defaut`. Elle ne sert plus jamais a SCELLER.
+     */
+    private function cleVerification(): string
+    {
+        return $this->cle() ?? self::CLE_HISTORIQUE;
     }
 
     private function abrege(string $empreinte): string
