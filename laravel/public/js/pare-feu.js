@@ -137,7 +137,10 @@
         return fetch(PASSERELLE + chemin, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
+            // Audit n°2 (L6-23, B-1) : sans `Accept`, une session expiree rendait
+            // la page de connexion en 200 — lue `{}`, donc « regles invalides ».
+            // Avec, le portail rend un refus JSON, qui n'est pas un verdict.
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify(corps)
         }).then(function (r) {
             return r.text().then(function (brut) {
@@ -515,6 +518,21 @@
         if (!id) { annonceCopieDire(t('aucune_machine_choisie'), 'echec'); return; }
         if (!dernierReleve) { annonceCopieDire(t('copie_rien_a_enregistrer'), 'echec'); return; }
 
+        /*
+         * Audit n°2 (L6-24, B-4) : LA COPIE N'ENREGISTRE QUE DES FICHIERS.
+         *
+         * Le repli sur `current_rules_v4` enregistrait la sortie de
+         * `iptables -L -v -n` — un affichage, pas un jeu rejouable par
+         * `iptables-restore` — et `file_rules_v6` pouvait etre le MARQUEUR
+         * d'absence `No IPv6 rules`, enregistre comme s'il etait des regles.
+         * Sans fichier v4 lu, il n'y a rien a enregistrer ; le marqueur v6
+         * devient une chaine vide (machine sans regle IPv6, cas normal).
+         */
+        var v4 = String(dernierReleve.file_rules_v4 == null ? '' : dernierReleve.file_rules_v4);
+        var v6 = String(dernierReleve.file_rules_v6 == null ? '' : dernierReleve.file_rules_v6);
+        if (v6.trim() === MARQUEUR_V6_ABSENT) { v6 = ''; }
+        if (v4.trim() === '') { annonceCopieDire(t('copie_rien_a_enregistrer'), 'echec'); return; }
+
         var repos = reposEnreg;
         var mien = jetonMachine;
         boutonEnreg.disabled = true;
@@ -531,8 +549,8 @@
          */
         appellePortage('/pare-feu/copie/enregistrer', {
             machine_id: Number(id),
-            rules_v4: String(dernierReleve.file_rules_v4 || dernierReleve.current_rules_v4 || ''),
-            rules_v6: String(dernierReleve.file_rules_v6 || '')
+            rules_v4: v4,
+            rules_v6: v6
         }).then(function (r) {
             boutonEnreg.textContent = repos;
             // JS-3 : perime, on ne dit rien sous l'autre machine — et le bouton
@@ -810,7 +828,10 @@
             // 2. Elle est partie et n'a pas rendu 200 : refus, regles vides,
             //    identifiants irresolus, erreur interne. Toujours pas un verdict
             //    sur les regles — on ne l'affiche donc pas comme tel.
-            if (r.statut !== 200) {
+            //    Audit n°2 (L6-23, B-1) : un 200 dont le corps n'a pas de
+            //    `success` booleen (page HTML d'une session expiree, corps
+            //    illisible) n'en est pas un non plus.
+            if (r.statut !== 200 || typeof corps.success !== 'boolean') {
                 annonceValidDire(String(corps.message || t('echec')), 'echec');
                 detailValid(t('valid_echec_titre'), t('valid_echec'), corps.output);
                 return;
@@ -845,7 +866,7 @@
     //
     // ⚠ CE QUE CE SOUS-LOT CREE, ET CE QU'IL NE CREE PAS.
     //
-    // `RoutesBackend:114` porte `/iptables-` et compare PAR PREFIXE :
+    // `RoutesBackend` (liste des prefixes) porte `/iptables-` et compare PAR PREFIXE :
     // `/iptables-apply` traverse DEJA la passerelle sans cet ecran. I5 ne cree
     // donc pas l'atteignabilite du geste — il cree l'ECRAN. Un geste qui n'etait
     // atteignable que par requete forgee devient un bouton, et c'est pour cela que
@@ -1144,7 +1165,7 @@
      * n'est pas ECRITE se perd au premier refactor : celle-ci l'est maintenant.**
      *
      * ⚠ ET IL VIT DANS `rbRemetAZero()`, PAS DANS `litLaVersion()`. Les deux
-     * appelants comptent : changer de machine (`:211`) perime aussi une lecture
+     * appelants comptent : changer de machine (`surChoix`) perime aussi une lecture
      * en vol, et le docblock de ce site le disait deja — « changer de cible
      * perime donc tout ». Le jeton ne fait qu'y ajouter ce qui n'etait pas encore
      * arrivable au moment ou il a ete ecrit.
@@ -1162,6 +1183,22 @@
         if (rbConfOk) { rbConfOk.disabled = true; }
     }
 
+    /*
+     * Audit n°2 (L6-24, B-2) : le libelle de REPOS du bouton est lu UNE fois.
+     * Il etait recapture a chaque geste : une validation perimee laissait
+     * « rb_valid_en_cours » sur le bouton, que le geste suivant prenait pour
+     * son repos. Et un retour arriere EN VOL n'est pas relancable : le bouton
+     * ne se rearme pas tant qu'il n'a pas rendu, meme sur une autre version.
+     */
+    var rbReposTexte = rbBouton ? rbBouton.textContent : '';
+    var rbEnVol = false;
+
+    function rbRearme() {
+        if (!rbBouton) { return; }
+        rbBouton.textContent = rbReposTexte;
+        rbBouton.disabled = rbEnVol || !versionCourante;
+    }
+
     function rbRemetAZero() {
         // Toute lecture en vol devient perimee ICI : voir le docblock du jeton.
         jetonLecture += 1;
@@ -1170,7 +1207,7 @@
         if (rbApercu) { rbApercu.textContent = ''; }
         if (rbArchive) { rbArchive.textContent = ''; }
         if (rbSsh) { rbSsh.textContent = ''; rbSsh.className = 'rw-annonce'; }
-        if (rbBouton) { rbBouton.disabled = true; }
+        rbRearme();
         if (rbEtatZone) { rbEtatZone.replaceChildren(); }
         fermeRbConsentement();
         rbDire('');
@@ -1224,7 +1261,7 @@
                     rbSsh.textContent = t('rb_ssh_ouvert', { port: port });
                     rbSsh.className = 'rw-annonce rw-annonce--ok';
                     versionCourante = { id: Number(versionId), date: date, regles: regles, port: port };
-                    if (rbBouton) { rbBouton.disabled = false; }
+                    rbRearme();
 
                     return;
                 }
@@ -1303,12 +1340,14 @@
      * allait arriver.*
      */
     function restaure() {
-        if (!versionCourante) { return; }
+        if (!versionCourante || rbEnVol) { return; }
         var id = selecteur ? selecteur.value : '';
         if (!id) { rbDire(t('aucune_machine_choisie'), 'echec'); return; }
 
         fermeRbConsentement();
-        var repos = rbBouton.textContent;
+        var oVisee = optionChoisie();
+        var nomVise = oVisee ? (oVisee.textContent || '').trim() : '';
+        rbEnVol = true;
         rbBouton.disabled = true;
         rbBouton.textContent = t('rb_valid_en_cours');
         rbDire(t('rb_valid_en_cours'));
@@ -1330,11 +1369,17 @@
             machine_id: Number(id),
             rules_v4: version.regles
         }).then(function (rv) {
-            if (mien !== jetonLecture) { return; }
-
             var cv = rv.corps || {};
-            rbBouton.disabled = false;
-            rbBouton.textContent = repos;
+            // Une validation n'ecrit rien : perimee, elle se tait. Elle rend
+            // seulement le bouton a son repos.
+            if (mien !== jetonLecture) { rbEnVol = false; rbRearme(); return; }
+            if (cv.success === true && rv.statut === 200) {
+                // 4. Valide. C'est le SEUL chemin qui applique.
+                appliqueLeRetour(version, nomVise);
+                return;
+            }
+            rbEnVol = false;
+            rbRearme();
 
             // 1. Rien n'est parti : ni valide, ni invalide. AVEU.
             if (rv.statut === 0) {
@@ -1344,7 +1389,9 @@
 
             // 2. Partie, mais pas de verdict sur les REGLES : identifiants
             //    irresolus, regles vides, erreur interne. AVEU, pas accusation.
-            if (rv.statut !== 200) {
+            //    Un 200 sans `success: false` (corps illisible, page de
+            //    connexion) non plus — audit n°2, L6-23 (B-1).
+            if (rv.statut !== 200 || cv.success !== false) {
                 rbDire(t('rb_valid_indecidable', {
                     motif: String(cv.message || t('echec'))
                 }), 'attention');
@@ -1353,36 +1400,40 @@
             }
 
             // 3. Un verdict, et il refuse. ACCUSATION — elle porte sur les regles.
-            if (cv.success !== true) {
-                rbDire(t('rb_valid_invalide'), 'echec');
-                rbDetail(cv.output);
-                return;
-            }
-
-            // 4. Valide. C'est le SEUL chemin qui applique.
-            appliqueLeRetour(version, repos);
+            rbDire(t('rb_valid_invalide'), 'echec');
+            rbDetail(cv.output);
         });
     }
 
     /** Le geste lui-meme. Atteint UNIQUEMENT apres un verdict `valide`. */
-    function appliqueLeRetour(version, repos) {
+    function appliqueLeRetour(version, nomVise) {
         var mien = jetonLecture;
         rbBouton.disabled = true;
         rbBouton.textContent = t('rb_en_cours');
         rbDire(t('rb_en_cours'));
 
         appelle('/iptables-rollback', { history_id: version.id }).then(function (r) {
-            if (mien !== jetonLecture) { return; }
-
-            rbBouton.disabled = false;
-            rbBouton.textContent = repos;
-
+            rbEnVol = false;
             // Q3 — le meme juge que I5, donc la meme phrase pour le meme cas.
             var verdict = window.rwRetourPareFeu
                 ? window.rwRetourPareFeu(r.corps, r.statut, r.statut === 0)
                 : { ton: 'inabouti', titre: 'ipt_retour_contrat_inconnu', detail: '', sur: false };
             var variante = verdict.ton === 'succes' ? 'ok'
                 : (verdict.ton === 'echec' ? 'echec' : 'attention');
+
+            /*
+             * Audit n°2 (L6-24, B-2) : PERIME, LE GESTE A EU LIEU. Une autre
+             * version (ou machine) est affichee : on ne rend ni detail ni
+             * historique sous elle, mais le verdict est DIT, avec la machine
+             * visee — le taire laisserait croire que rien n'est parti.
+             */
+            if (mien !== jetonLecture) {
+                rbRearme();
+                rbDire((nomVise ? nomVise + ' — ' : '') + t(verdict.titre), variante);
+                return;
+            }
+
+            rbRearme();
             rbDire(t(verdict.titre), variante);
             if (rbEtatZone && verdict.detail) {
                 var pre = document.createElement('pre');

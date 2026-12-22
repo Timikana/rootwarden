@@ -570,6 +570,159 @@ scenario('JS-3', 'une copie ou un historique de A arrives apres le passage a B n
     verifie('le bouton de chargement est rendu', ! p.rw('ipt-copie-charger').disabled);
 });
 
+/* ── L6-24 (B-4) : la copie n'enregistre que des FICHIERS de regles ── */
+
+scenario('L6-24', 'pare-feu : sans fichier v4, la sortie de `iptables -L` n\'est pas enregistree comme copie', async () => {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.rw('ipt-relever').click();
+    p.dernier('/iptables').repond(reponse(200, { ...RELEVE_A, file_rules_v4: '' }));
+    await laisse();
+    p.rw('ipt-copie-enregistrer').click();
+    await laisse();
+    verifie('rien ne part', ! p.dernier('/pare-feu/copie/enregistrer'),
+        p.dernier('/pare-feu/copie/enregistrer') && JSON.stringify(p.dernier('/pare-feu/copie/enregistrer').corps));
+    verifie('la raison est dite', p.rw('ipt-copie-annonce').textContent === 'copie_rien_a_enregistrer',
+        p.rw('ipt-copie-annonce').textContent);
+});
+
+scenario('L6-24', 'pare-feu : le marqueur « No IPv6 rules » n\'est pas enregistre comme regles v6', async () => {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.rw('ipt-relever').click();
+    p.dernier('/iptables').repond(reponse(200, { ...RELEVE_A, file_rules_v6: 'No IPv6 rules\n' }));
+    await laisse();
+    p.rw('ipt-copie-enregistrer').click();
+    await laisse();
+    const e = p.dernier('/pare-feu/copie/enregistrer');
+    verifie('temoin : la copie v4 part', !! e && e.corps.rules_v4.includes('regles-de-A'), e && JSON.stringify(e.corps));
+    verifie('le v6 part vide', !! e && e.corps.rules_v6 === '', e && JSON.stringify(e.corps));
+});
+
+/* ── L6-24 (B-2) et L6-23 (B-1) : le retour arriere ── */
+
+const REGLES_OUVERTES = '*filter\n:INPUT DROP [0:0]\n-A INPUT -p tcp --dport 22 -j ACCEPT\nCOMMIT\n';
+
+async function versionLue(p, v) {
+    p.rw('ipt-rb-choisir-' + v).click();
+    const lect = p.appels.filter((a) => a.url === '/pare-feu/version' && a.corps.version_id === v).pop();
+    lect.repond(reponse(200, { success: true, rules_v4: REGLES_OUVERTES, port_ssh: 22, created_at: 'd' + v }));
+    await laisse();
+}
+
+async function pagePareFeuHistorique() {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.appels.filter((a) => a.url === '/pare-feu/historique').forEach((h) => h.repond(reponse(200, { success: true,
+        versions: [{ id: 7, date: 'd7', auteur: 'x', motif: 'm' }, { id: 8, date: 'd8', auteur: 'x', motif: 'm' }], total: 2 })));
+    await laisse();
+    await versionLue(p, 7);
+    return p;
+}
+
+function lanceRetour(p) {
+    p.rw('ipt-rb-bouton').click();
+    p.rw('ipt-rb-conf-ok').click();
+}
+
+scenario('L6-24', 'pare-feu : une validation perimee ne laisse pas son libelle « en cours » au bouton du geste suivant', async () => {
+    const p = await pagePareFeuHistorique();
+    verifie('temoin : le bouton est arme', ! p.rw('ipt-rb-bouton').disabled);
+    lanceRetour(p);
+    const valid = p.dernier('/iptables-validate');
+    verifie('temoin : la validation part', !! valid);
+    await versionLue(p, 8);
+    verifie('le bouton a repris son libelle de repos', p.rw('ipt-rb-bouton').textContent === 'ipt-rb-bouton',
+        p.rw('ipt-rb-bouton').textContent);
+    valid.repond(reponse(200, { success: true, output: '' }));
+    await laisse();
+    verifie('la validation perimee ne lance rien', ! p.dernier('/iptables-rollback'));
+    lanceRetour(p);
+    p.dernier('/iptables-validate').repond(reponse(200, { success: false, output: 'ligne 3' }));
+    await laisse();
+    verifie('apres le geste suivant, le libelle est toujours celui de repos',
+        p.rw('ipt-rb-bouton').textContent === 'ipt-rb-bouton', p.rw('ipt-rb-bouton').textContent);
+});
+
+scenario('L6-24', 'pare-feu : un retour arriere en vol ne se relance pas sur une autre version, et son verdict est dit', async () => {
+    const p = await pagePareFeuHistorique();
+    lanceRetour(p);
+    p.dernier('/iptables-validate').repond(reponse(200, { success: true, output: '' }));
+    await laisse();
+    const rb = p.dernier('/iptables-rollback');
+    verifie('temoin : le retour arriere part', !! rb && ! rb.regle);
+    await versionLue(p, 8);
+    verifie('le bouton reste desarme tant que le geste est en vol', p.rw('ipt-rb-bouton').disabled);
+    p.rw('ipt-rb-bouton').disabled = false;
+    lanceRetour(p);
+    await laisse();
+    verifie('aucune seconde validation ne part', p.appels.filter((a) => a.url.endsWith('/iptables-validate')).length === 1);
+    rb.repond(reponse(200, { success: true, message: 'ok', output: '' }));
+    await laisse();
+    const dit = p.rw('ipt-rb-annonce').textContent;
+    verifie('le verdict perime est dit avec la machine', dit.startsWith('a — '), dit);
+    verifie('le bouton se rearme sur la version affichee', ! p.rw('ipt-rb-bouton').disabled
+        && p.rw('ipt-rb-bouton').textContent === 'ipt-rb-bouton', p.rw('ipt-rb-bouton').textContent);
+});
+
+scenario('L6-23', 'pare-feu : une page de connexion rendue a la validation n\'accuse pas les regles', async () => {
+    const p = await pagePareFeuHistorique();
+    lanceRetour(p);
+    const v = p.dernier('/iptables-validate');
+    verifie('la validation demande du JSON', !! v && v.entetes.Accept === 'application/json', v && JSON.stringify(v.entetes));
+    v.repond(pageDeConnexion());
+    await laisse();
+    const dit = p.rw('ipt-rb-annonce').textContent;
+    verifie('retour arriere : pas « regles invalides »', dit !== 'rb_valid_invalide', dit);
+    p.rw('ipt-copie-charger').click();
+    p.appels.filter((a) => a.url === '/pare-feu/copie').pop()
+        .repond(reponse(200, { success: true, rules_v4: '-A INPUT -j ACCEPT', rules_v6: '', lignes: 1 }));
+    await laisse();
+    p.rw('ipt-valid-lancer').click();
+    const va = p.dernier('/iptables-validate');
+    verifie('temoin : la validation a blanc part', !! va && va !== v);
+    va.repond(pageDeConnexion());
+    await laisse();
+    verifie('validation a blanc : pas « regles invalides »', p.rw('ipt-valid-annonce').textContent !== 'valid_invalide_court',
+        p.rw('ipt-valid-annonce').textContent);
+});
+
+/* ── P11 (lot E) : le DOUTE de Q2 refuse, a l'application comme au retour arriere ──
+ *
+ * Le juge `rwLaisseLeSshOuvert` (lot E) rend true, false ou null. On le
+ * remplace ici par un juge qui rend la valeur voulue : ce qui est mesure est
+ * la LECTURE que fait pare-feu.js de ces trois valeurs, pas le juge.
+ */
+for (const [nom, juge, arme] of [['doute (null)', null, false], ['temoin : ouvert (true)', true, true]]) {
+    scenario('P11', `pare-feu : Q2 rend ${nom} — l'application ${arme ? 's\'arme' : 'ne s\'arme pas'}`, async () => {
+        const p = pagePareFeu();
+        p.fenetre.rwLaisseLeSshOuvert = () => juge;
+        p.choisit(p.rw('ipt-serveur'), '1');
+        const g = p.rw('ipt-appl-gabarit');
+        p.choisit(g, g.options[1] && g.options[1].value);
+        verifie(arme ? 'le bouton s\'arme' : 'le bouton reste desarme', p.rw('ipt-appl-bouton').disabled === ! arme);
+        p.rw('ipt-appl-bouton').disabled = false;
+        p.rw('ipt-appl-bouton').click();
+        p.rw('ipt-appl-conf-ok').click();
+        await laisse();
+        verifie(arme ? 'l\'application part' : 'aucune application ne part', !! p.dernier('/iptables-apply') === arme);
+    });
+    scenario('P11', `pare-feu : Q2 rend ${nom} — le retour arriere ${arme ? 's\'arme' : 'ne s\'arme pas'}`, async () => {
+        const p = pagePareFeu();
+        p.fenetre.rwLaisseLeSshOuvert = () => juge;
+        p.choisit(p.rw('ipt-serveur'), '1');
+        p.appels.filter((a) => a.url === '/pare-feu/historique').forEach((h) => h.repond(reponse(200, { success: true,
+            versions: [{ id: 7, date: 'd7', auteur: 'x', motif: 'm' }], total: 1 })));
+        await laisse();
+        await versionLue(p, 7);
+        verifie(arme ? 'le bouton s\'arme' : 'le bouton reste desarme', p.rw('ipt-rb-bouton').disabled === ! arme);
+        p.rw('ipt-rb-bouton').disabled = false;
+        lanceRetour(p);
+        await laisse();
+        verifie(arme ? 'la validation part' : 'aucune validation ne part', !! p.dernier('/iptables-validate') === arme);
+    });
+}
+
 /* ── L6-12 : le verdict d'une application revenu apres un changement de machine ── */
 
 function appliqueSurA(p) {
