@@ -132,14 +132,17 @@ def _audit(user_id, action, details):
 # `GET /graylog/config`, les colonnes de l'ancien schema que la migration 033
 # laisse en place sur une base mise a jour (`server_url`, `api_token`) — un
 # jeton d'API Graylog relaye au navigateur.
-_COLONNES_CONFIG = ('id, server_host, server_port, protocol, tls_ca_path, '
-                    'ratelimit_burst, ratelimit_interval, updated_by, updated_at')
+# Requete LITTERALE, sans f-string : rien n'y est interpole (cliquet semgrep
+# rw-sql-fstring-execute).
+_SELECT_CONFIG = ('SELECT id, server_host, server_port, protocol, tls_ca_path, '
+                  'ratelimit_burst, ratelimit_interval, updated_by, updated_at '
+                  'FROM graylog_config ORDER BY id DESC LIMIT 1')
 
 
 def _get_config():
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
-        cur.execute(f"SELECT {_COLONNES_CONFIG} FROM graylog_config ORDER BY id DESC LIMIT 1")
+        cur.execute(_SELECT_CONFIG)
         return cur.fetchone()
 
 
