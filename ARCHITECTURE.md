@@ -490,12 +490,11 @@ Gestion_SSH_KEY/
 │   ├── 📄 db_backup.py            Backup MySQL pure Python (gzip). create_backup(),
 │   │                              cleanup_old_backups(), list_backups()
 │   ├── 📄 webhooks.py        Notifications Slack/Teams/Discord/generic.
-│   │                              notify_cve_scan(), notify_deploy(), notify_server_offline()
+│   │                              send_webhook(), notify_cve_scan()
 │   ├── 📄 configure_servers.py    Déploiement config SSH en masse (ThreadPoolExecutor).
 │   │                              Classes : CustomFormatter, MachineLoggerAdapter,
 │   │                              décorateur retry()
-│   ├── 📄 server_checks.py        check_server_status() (socket), get_linux_version()
-│   │                              (channel SSH), decrypt_password() → Encryption
+│   ├── 📄 server_checks.py        parse_os_release(), decrypt_password() → Encryption
 │   ├── 📄 utils.py                Logging par utilisateur dans /app/logs/{type}-{uid}.log
 │   │                              get_user_log_file(), log_action()
 │   ├── 📄 hypercorn_config.py     Config serveur ASGI : bind 0.0.0.0:5000, 4 workers,

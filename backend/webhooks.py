@@ -184,28 +184,3 @@ def notify_cve_scan(machine_name: str, total_cves: int, critical: int, high: int
         "Paquets": packages_scanned,
     }
     return send_webhook(title, message, event, severity, fields)
-
-
-def notify_deploy(machine_name: str, status: str, user: str = ''):
-    """Envoie une notification après un déploiement SSH."""
-    if status == 'success':
-        title = f"✅ Deploiement SSH termine sur {machine_name}"
-        severity = 'success'
-    else:
-        title = f"❌ Deploiement SSH echoue sur {machine_name}"
-        severity = 'critical'
-
-    fields = {"Serveur": machine_name, "Statut": status}
-    if user:
-        fields["Par"] = user
-    return send_webhook(title, f"Deploiement des cles SSH {status}.", 'deploy_complete', severity, fields)
-
-
-def notify_server_offline(machine_name: str, ip: str):
-    """Envoie une notification quand un serveur est détecté offline."""
-    return send_webhook(
-        f"⚠️ Serveur offline : {machine_name}",
-        f"{machine_name} ({ip}) ne repond plus.",
-        'server_offline', 'warning',
-        {"Serveur": machine_name, "IP": ip}
-    )
