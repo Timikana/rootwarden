@@ -184,9 +184,21 @@ class AppelantsDuBackendTest extends TestCase
              * annoncait une entree posee, une planification creee.
              */
             'planification-cve.js:78',    // route Laravel
-            // 722 -> 725 le 2026-12-17 (JS-6) : deux commentaires inseres plus
-            // haut. Site RELU : la comparaison de scans, inchangee.
-            'scan-cve.js:725',            // route Laravel
+            /*
+             * 2026-11-24 — le detail CVE n'est plus dans la page (85 133 findings
+             * y epuisaient les 128 Mo de PHP) : il arrive par page.
+             * `scan-cve.js:90` est ce NOUVEAU site, `charge()`, vers
+             * `GET /scan-cve/{machine}/findings`. Lu et qualifie : route Laravel,
+             * dont chaque refus porte un statut (404 hors perimetre, 422 filtre
+             * hors liste) ; le script lit `rep.ok` et dit l'echec dans le tableau.
+             * Il envoie `Accept: application/json` : une session expiree lui rend
+             * 401 (JS-6), pas la page de connexion en 200.
+             *
+             * La comparaison, inchangee : 722 -> 775 sous l'ajout de #16, puis
+             * 775 -> 778 (deux commentaires de JS-6 plus haut). Site RELU.
+             */
+            'scan-cve.js:90',             // route Laravel
+            'scan-cve.js:778',            // route Laravel
         ];
 
         $reels = array_map(

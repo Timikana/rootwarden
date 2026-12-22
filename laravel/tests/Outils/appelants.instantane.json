@@ -3,12 +3,12 @@
   "dossier": "laravel/public/js",
   "totaux": {
     "fichiers": 44,
-    "appels": 75,
+    "appels": 76,
     "verifie": 34,
     "flux": 7,
     "delegue": 30,
     "delegue_sans_lecteur": 1,
-    "ignore": 3,
+    "ignore": 4,
     "illisible": 0
   },
   "empreintes": {
@@ -47,7 +47,7 @@
     "recherche-menu.js": "0e3df004a94fbe74",
     "recherche.js": "6f995bf681bed08c",
     "sauvegardes.js": "6961602f8d87e282",
-    "scan-cve.js": "2f745687f65de0f1",
+    "scan-cve.js": "e7f792244b42cdff",
     "serveurs.js": "e748e57bf08b441f",
     "services.js": "fa16197da12fdcbc",
     "socle.js": "250aecdd87cb035f",
@@ -103,7 +103,20 @@
     },
     {
       "fichier": "scan-cve.js",
-      "ligne": 725,
+      "ligne": 90,
+      "fonction": "charge",
+      "cible": "base + '?' + params.toString()",
+      "success": false,
+      "ok": true,
+      "verdict": "ignore",
+      "chemins_appelants": [],
+      "origine": null,
+      "prefixe": null,
+      "fichier_consulte_success": true
+    },
+    {
+      "fichier": "scan-cve.js",
+      "ligne": 778,
       "fonction": "(anonyme)",
       "cible": "L.url_comparaison + '?machine_id=' + encodeURIComponent(mid)",
       "success": false,
