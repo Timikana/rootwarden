@@ -12,16 +12,23 @@ optionnel par hote peut etre fourni via la variable d'env DOCKER_REGISTRY_TOKENS
 (JSON {"ghcr.io": "ghp_xxx", "registry.interne:5000": "..."}).
 
 Securite :
-  - SSRF : on reutilise _url_is_safe_external (autorise les IP privees RFC1918 -
-    cas legitime d'un registre interne sur le LAN - mais bloque loopback /
-    link-local / metadata cloud).
+  - SSRF : on reutilise _url_is_safe_external (bloque loopback / link-local /
+    metadata cloud).
+  - Audit n°2, L3-21 : l'hote, le depot et le tag viennent de la sortie
+    `docker ps` d'un serveur GERE, donc d'une machine qu'un attaquant peut
+    controler. Un hote qui resout vers une adresse PRIVEE (RFC1918, ULA) n'est
+    interroge que s'il est DECLARE : cle de DOCKER_REGISTRY_TOKENS, ou liste
+    DOCKER_REGISTRY_PRIVATE_HOSTS (separee par des virgules). Le depot et le tag
+    sont valides contre la grammaire de la distribution OCI.
   - Aucun token n'est journalise.
 Best-effort : toute erreur reseau -> digest distant inconnu -> pas de mise a jour
 signalee (on ne crie jamais au loup faute d'info).
 """
+import ipaddress
 import json
 import os
 import re
+import socket
 import logging
 
 from cve_scanner import _url_is_safe_external, _safe_get
@@ -32,6 +39,10 @@ _log = logging.getLogger(__name__)
 # confusions d'userinfo (ex 'legit.io@169.254.169.254') et autres injections
 # d'hote provenant de la sortie 'docker ps' du serveur surveille.
 _HOST_RE = re.compile(r'^[A-Za-z0-9._-]+(:\d+)?$')
+
+# Grammaire OCI (distribution-spec) : composants de depot et tag.
+_REPO_RE = re.compile(r'[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*')
+_TAG_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]{0,127}')
 
 _DOCKER_HUB = 'registry-1.docker.io'
 _MANIFEST_ACCEPT = ', '.join([
@@ -52,6 +63,31 @@ def _tokens():
         return d if isinstance(d, dict) else {}
     except Exception:
         return {}
+
+
+def _hotes_prives_declares():
+    brut = os.getenv('DOCKER_REGISTRY_PRIVATE_HOSTS', '')
+    return {h.strip().lower() for h in brut.split(',') if h.strip()} | \
+        {str(h).lower() for h in _tokens()}
+
+
+# Reseaux PRIVES au sens de L3-21 : ceux d'un LAN d'entreprise. Loopback,
+# link-local et metadata sont deja refuses par `_url_is_safe_external`.
+_RESEAUX_PRIVES = tuple(ipaddress.ip_network(n) for n in (
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', 'fc00::/7'))
+
+
+def _resout_vers_le_prive(host):
+    """True si l'hote (sans port) designe ou resout vers une adresse privee."""
+    nom = host.rsplit(':', 1)[0] if host.count(':') == 1 else host
+    try:
+        adresses = [ipaddress.ip_address(nom)]
+    except ValueError:
+        try:
+            adresses = [ipaddress.ip_address(i[4][0]) for i in socket.getaddrinfo(nom, None)]
+        except (OSError, ValueError):
+            return False   # nom non resolu : la requete echouera de toute facon
+    return any(any(a in r for r in _RESEAUX_PRIVES if a.version == r.version) for a in adresses)
 
 
 def parse_image_ref(ref):
@@ -116,6 +152,13 @@ def get_remote_digest(image_ref):
 
     if not _HOST_RE.fullmatch(host or ''):
         _log.warning("Hote de registre invalide, ignore : %r", host)
+        return None
+    if not _REPO_RE.fullmatch(repo or '') or not _TAG_RE.fullmatch(tag or ''):
+        _log.warning("Reference d'image invalide, ignoree : %r", image_ref)
+        return None
+    if host.lower() not in _hotes_prives_declares() and _resout_vers_le_prive(host):
+        _log.warning("Registre %s sur une adresse privee non declare : ignore (le declarer "
+                     "dans DOCKER_REGISTRY_PRIVATE_HOSTS s'il est legitime)", host)
         return None
     base = f"https://{host}"
     url = f"{base}/v2/{repo}/manifests/{tag}"

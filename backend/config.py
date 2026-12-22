@@ -310,3 +310,7 @@ class Config:
     MAIL_SMTP_USER     = os.getenv('MAIL_SMTP_USER', '')
     MAIL_SMTP_PASSWORD = os.getenv('MAIL_SMTP_PASSWORD', '')
     MAIL_SMTP_TLS      = os.getenv('MAIL_SMTP_TLS', 'true').lower() == 'true'
+    # Audit n°2, L3-11 : les identifiants SMTP ne partent JAMAIS sur une
+    # connexion en clair (ni STARTTLS ni port 465). Ce drapeau, a eviter,
+    # retablit l'ancien comportement pour un relais qui l'exigerait.
+    MAIL_SMTP_LOGIN_EN_CLAIR = os.getenv('MAIL_SMTP_LOGIN_EN_CLAIR', 'false').lower() == 'true'
