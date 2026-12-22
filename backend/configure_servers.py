@@ -28,6 +28,7 @@ import sys
 import logging
 import string
 import secrets
+import shlex
 import time
 import argparse
 import functools
@@ -52,47 +53,29 @@ from identite_distante import en_tant_que
 
 # Patch A03 (command injection, defense en profondeur) : configure_servers.py
 # etait le SEUL module a interpoler username brut dans des commandes shell root
-# (useradd/chown/mkdir/sudoers...) sans la validation pourtant presente dans
-# sudo_manager, sftp_manager et routes/ssh.py. Meme regex stricte ici.
-_USERNAME_RE = re.compile(r'^[a-zA-Z0-9._-]{1,32}$')
-
-
-# Motifs de refus d'un nom de compte. CE SONT DES CODES, pas des phrases :
-# l'ecran les affiche et doit pouvoir SEPARER les causes. « pas de bouton parce
-# que le nom est invalide » et « pas de bouton parce que je n'ai pas la
-# permission » sont deux causes pour un meme vide, et un texte libre ne se
-# distingue pas par programme.
-MOTIF_NOM_VIDE = 'vide'
-MOTIF_NOM_TROP_LONG = 'trop_long'
-MOTIF_NOM_COMPOSANT_DE_CHEMIN = 'composant_de_chemin'
-MOTIF_NOM_CARACTERES_INTERDITS = 'caracteres_interdits'
+# (useradd/chown/mkdir/sudoers...) sans validation.
+#
+# ══ LA REGLE VIT DANS `identite_distante` (audit n°2, L1-29) ══════════════
+#
+# Ce module portait sa propre expression, `^[a-zA-Z0-9._-]{1,32}$` : elle
+# acceptait un TIRET en tete (`-D` lu comme une option par `useradd`/`userdel`,
+# L1-15) et `ALL` (`ALL ALL=(ALL:ALL) NOPASSWD: ALL` : tous les comptes root,
+# L1-02). Les codes de motif et la regle sont desormais ceux de
+# `identite_distante` — une seule source pour tout le backend.
+from identite_distante import (
+    MOTIF_NOM_VIDE, MOTIF_NOM_TROP_LONG, MOTIF_NOM_COMPOSANT_DE_CHEMIN,
+    MOTIF_NOM_CARACTERES_INTERDITS, MOTIF_NOM_RESERVE,
+    motif_nom_invalide as _motif_regle_unique, nom_utilisable_dans_sudoers,
+)
 
 
 def _motif_nom_invalide(username):
     """Rend le CODE du motif de refus, ou None si le nom est valide.
 
-    UNE SEULE REGLE, DEUX FORMES. `_valid_username` en derive plutot que de
-    porter sa propre copie : une regle recopiee finit par diverger de celle qui
-    decide, et ce chantier en compte deja trois occurrences (E-195, E-196,
-    E-197). Ici la question « valide ? » et la question « pourquoi pas ? » ont
-    la meme source, par construction.
-
-    L'ordre des tests porte le sens, il n'est pas arbitraire : un nom vide
-    passerait `strip('.') == ''` et serait annonce « composant de chemin », ce
-    qui serait faux. Le motif le plus PRECIS gagne.
+    UNE SEULE REGLE, DEUX FORMES : `_valid_username` en derive, et la regle
+    elle-meme vit dans `identite_distante.motif_nom_invalide`.
     """
-    nom = str(username or '')
-    if not nom:
-        return MOTIF_NOM_VIDE
-    if len(nom) > 32:
-        return MOTIF_NOM_TROP_LONG
-    if nom.strip('.') == '':
-        # `.`, `..`, `...` — E-197. Total pour la classe, la ou tester deux
-        # valeurs a la main laisserait passer la troisieme.
-        return MOTIF_NOM_COMPOSANT_DE_CHEMIN
-    if not _USERNAME_RE.fullmatch(nom):
-        return MOTIF_NOM_CARACTERES_INTERDITS
-    return None
+    return _motif_regle_unique(username)
 
 
 def _valid_username(username) -> bool:
@@ -188,6 +171,21 @@ class MachineLoggerAdapter(logging.LoggerAdapter):
 # ===================================================
 # Fonction de Réessai pour les Opérations SSH
 # ===================================================
+def _echec_non_rejouable(e) -> bool:
+    """Vrai si rejouer l'operation ne peut rien changer — ou aggraverait.
+
+    Audit n°2, L1-24 : `connect` etait rejoue quatre fois sur TOUTE exception.
+    Un mot de passe refuse produisait donc quatre echecs d'authentification en
+    quelques secondes — de quoi faire bannir l'adresse du backend par fail2ban.
+    Une cle d'hote changee (refus TOFU) ou un hote refuse par la liste de
+    blocage ne changent pas non plus d'une tentative a l'autre.
+    """
+    import paramiko
+    if isinstance(e, (paramiko.AuthenticationException, paramiko.BadHostKeyException, ValueError)):
+        return True
+    return type(e).__name__ == 'CleHoteChangee'
+
+
 def retry(ExceptionToCheck, tries=3, delay=2, backoff=2):
     """
     Décorateur de réessai exponentiel pour les opérations SSH fragiles.
@@ -221,6 +219,8 @@ def retry(ExceptionToCheck, tries=3, delay=2, backoff=2):
                 try:
                     return f(*args, **kwargs)
                 except ExceptionToCheck as e:
+                    if _echec_non_rejouable(e):
+                        raise
                     if hasattr(self, 'logger') and isinstance(self.logger, MachineLoggerAdapter):
                         self.logger.warning(f"Échec avec l'erreur {e}, nouvelle tentative dans {mdelay} secondes...")
                     else:
@@ -353,6 +353,15 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
         if logger:
             logger.error(f"add_to_sudoers : username invalide refuse : {username!r}")
         return
+    # Le fichier `/etc/sudoers.d/rootwarden-<nom>` exige le domaine sudoers :
+    # un point dans le nom et sudo IGNORE le fichier en silence (sudoers(5)) —
+    # une regle ecrite et jamais appliquee. `ALL` et les alias sont deja
+    # refuses par `_valid_username` (audit n°2, L1-02).
+    if not (policy and policy.get('preset') == 'none') and not nom_utilisable_dans_sudoers(username):
+        if logger:
+            logger.error(f"add_to_sudoers : {username!r} n'est pas utilisable dans sudoers "
+                         "(point ou chiffre en tete) : AUCUN sudoers ecrit")
+        return
     # Cas preset='none' : ne rien deployer, et supprimer si existait
     if policy and policy.get('preset') == 'none':
         remove_from_sudoers(channel, username, logger=logger)
@@ -459,15 +468,30 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
                 else:
                     logger.error(f"[{username}] visudo -cf : resultat illisible (fail-closed) - deploy annule")
             return
-        # 3. mv atomique
-        execute_command_as_root(channel, f"mv {tmp} {sudoers_file}", logger=logger)
+        # 3. mv atomique — et son EFFET est verifie (audit n°2, L1-24) : la
+        #    fonction journalisait « Sudoers deploye » sans savoir si le `mv`
+        #    avait abouti. `execute_command_as_root` ne rend pas de code : le
+        #    marqueur positif, assemble par concatenation shell (echo PTY), est
+        #    emis seulement si le `mv` reussit ET que la source a disparu.
+        sortie_mv = execute_command_as_root(
+            channel,
+            f'mv {tmp} {sudoers_file} && test ! -e {tmp} && test -f {sudoers_file} '
+            f'&& echo "__RW_""MV_OK__"',
+            logger=logger)
+        if not any(ligne.strip() == '__RW_MV_OK__'
+                   for ligne in str(sortie_mv or '').splitlines()):
+            execute_command_as_root(channel, f"rm -f {tmp}", logger=logger)
+            if logger:
+                logger.error(f"[{username}] Sudoers NON deploye : le `mv` vers {sudoers_file} "
+                             "n'a pas abouti (aucun marqueur) - la politique precedente reste en place")
+            return
         # 4. purge de l'ancien fichier a nom nu (evite un doublon qui, lu apres
         #    rootwarden-<user> ? non : lu AVANT, mais il pourrait subsister avec une
         #    regle contradictoire). On garde une seule source de verite par user.
         _purge_legacy_sudoers(channel, username, logger=logger)
         if logger:
             preset_label = (policy or {}).get('preset', 'legacy_all_nopasswd')
-            logger.info(f"[{username}] Sudoers deploye ({sudoers_file}, preset={preset_label})")
+            logger.info(f"[{username}] Sudoers deploye et verifie ({sudoers_file}, preset={preset_label})")
     except Exception as e:
         if logger:
             logger.error(f"[{username}] Erreur lors de l'ajout aux sudoers : {e}")
@@ -535,7 +559,7 @@ def user_exists(channel, username: str, logger=None) -> bool:
             logger.error(f"user_exists : username invalide refuse : {username!r}")
         return False
     try:
-        output = execute_command_as_root(channel, f"id -u {username}", logger=logger)
+        output = execute_command_as_root(channel, f"id -u -- {username}", logger=logger)
         # PIEGE mode legacy (PTY) : la sortie contient l'echo de la commande et
         # le prompt -> `output.strip().isdigit()` etait TOUJOURS False et les
         # utilisateurs existants etaient revus comme "a creer" (useradd
@@ -560,20 +584,77 @@ def user_exists(channel, username: str, logger=None) -> bool:
 # portail. Le portail valide a l'ecriture ; ce filtre est une defense de plus :
 # une ligne qui ne commence pas par un algorithme (donc qui porterait une option
 # `command=` ou `from=`) n'est jamais ecrite dans `authorized_keys`.
+#
+# Audit n°2, L1-24 : `ssh-dss` n'est plus dans cette liste. OpenSSH le refuse
+# par defaut depuis la 7.0 et ne le compile plus depuis la 9.8 ; le portail le
+# refuse a l'enregistrement (L4-13). Une cle DSA n'est donc plus jamais posee
+# sur une machine qui ne la porte pas deja. Celle qui y est DEJA y reste (voir
+# `cles_pour_machine`) : la retirer couperait un acces qu'un administrateur a
+# pu rouvrir expres (`PubkeyAcceptedAlgorithms +ssh-dss` sur un OpenSSH < 9.8).
+_ALGO_DSA = 'ssh-dss'
 _ALGOS_SSH = (
-    'ssh-rsa', 'ssh-ed25519', 'ssh-dss',
+    'ssh-rsa', 'ssh-ed25519',
     'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
     'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com',
 )
 
+# RSA : en dessous de 1024 bits, OpenSSH (>= 9.1, `RequiredRSASize`) refuse la
+# cle — on ne l'ecrit pas. Entre 1024 et 2047, elle FONCTIONNE encore : la
+# refuser couperait un acces existant, on la journalise en alerte (decision :
+# alerte plutot que refus quand un refus casserait le parc).
+RSA_BITS_MINIMUM = 1024
+RSA_BITS_RECOMMANDES = 2048
 
-def cles_pour_machine(user: dict, machine_id, logger=None) -> list:
+
+def _algo_du_blob(cle: str):
+    """L'algorithme que le blob base64 ANNONCE (son premier champ), ou None s'il est illisible.
+
+    sshd compare ce champ au prefixe de la ligne et ignore la cle s'ils
+    different : une telle ligne n'ouvre rien, l'ecrire ne fait que tromper
+    celui qui lit `authorized_keys` (L4-13, la meme verification cote portail).
+    """
+    import base64 as _b64
+    import struct
+    try:
+        blob = _b64.b64decode(cle.split()[1], validate=True)
+        (n,) = struct.unpack('>I', blob[:4])
+        if n == 0 or n > 64 or len(blob) < 4 + n:
+            return None
+        return blob[4:4 + n].decode('ascii')
+    except Exception:
+        return None
+
+
+def _bits_rsa(cle: str):
+    """Taille du module d'une cle `ssh-rsa`, ou None si le blob est illisible."""
+    import base64 as _b64
+    import struct
+    try:
+        blob = _b64.b64decode(cle.split()[1], validate=True)
+        champs, i = [], 0
+        while i < len(blob) and len(champs) < 3:
+            (n,) = struct.unpack('>I', blob[i:i + 4])
+            champs.append(blob[i + 4:i + 4 + n])
+            i += 4 + n
+        if len(champs) < 3 or champs[0] != b'ssh-rsa':
+            return None
+        return int.from_bytes(champs[2], 'big').bit_length()
+    except Exception:
+        return None
+
+
+def cles_pour_machine(user: dict, machine_id, logger=None, dsa_deja_posee=None) -> list:
     """Les lignes `authorized_keys` du compte SUR CETTE MACHINE, dans l'ordre d'ajout.
 
     Migration 067 : un compte a plusieurs cles, chacune posee sur toutes ses
     machines (`toutes`) ou seulement sur celles de `machines`. La portee
     RESTREINT : le compte doit de toute facon avoir acces a la machine pour que
     cette fonction soit appelee.
+
+    `dsa_deja_posee(cle) -> bool` dit si une cle `ssh-dss` est DEJA dans
+    l'`authorized_keys` de la machine. Seule une cle DSA deja posee est
+    reecrite (avec une alerte) ; sans sonde, ou si la sonde echoue, la cle DSA
+    n'est pas ecrite — une NOUVELLE cle DSA n'est jamais deployee.
     """
     lignes = []
     for c in user.get('ssh_keys') or []:
@@ -582,10 +663,41 @@ def cles_pour_machine(user: dict, machine_id, logger=None) -> list:
             continue
         if not (c.get('toutes') or machine_id in (c.get('machines') or ())):
             continue
-        if cle.split()[0] not in _ALGOS_SSH or '\n' in cle or '\r' in cle:
+        algo = cle.split()[0]
+        if algo not in _ALGOS_SSH + (_ALGO_DSA,) or '\n' in cle or '\r' in cle:
             if logger:
                 logger.error(f"[{user.get('name')}] cle ignoree : forme refusee ({cle[:30]}...)")
             continue
+        if _algo_du_blob(cle) != algo:
+            if logger:
+                logger.error(f"[{user.get('name')}] cle ignoree : le blob n'annonce pas "
+                             f"l'algorithme {algo} du prefixe (sshd l'ignorerait)")
+            continue
+        if algo == _ALGO_DSA:
+            try:
+                deja = bool(dsa_deja_posee and dsa_deja_posee(cle))
+            except Exception as e:
+                deja = False
+                if logger:
+                    logger.error(f"[{user.get('name')}] sonde DSA echouee ({type(e).__name__})")
+            if not deja:
+                if logger:
+                    logger.error(f"[{user.get('name')}] cle DSA NON deployee : algorithme "
+                                 f"retire, et absente de cette machine")
+                continue
+            if logger:
+                logger.warning(f"[{user.get('name')}] cle DSA conservee (deja posee sur cette "
+                               f"machine) : algorithme retire d'OpenSSH, a remplacer")
+        if cle.split()[0] == 'ssh-rsa':
+            bits = _bits_rsa(cle)
+            if bits is None or bits < RSA_BITS_MINIMUM:
+                if logger:
+                    logger.error(f"[{user.get('name')}] cle RSA ignoree : {bits or 'taille illisible'} bits "
+                                 f"(< {RSA_BITS_MINIMUM}, refusee par OpenSSH)")
+                continue
+            if bits < RSA_BITS_RECOMMANDES and logger:
+                logger.warning(f"[{user.get('name')}] cle RSA de {bits} bits deployee : "
+                               f"en dessous des {RSA_BITS_RECOMMANDES} recommandes, a remplacer")
         lignes.append(cle)
     return lignes
 
@@ -613,7 +725,19 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
     # --- Gestion des cles SSH (migration 067 : plusieurs, chacune avec sa portee) ---
     import base64 as _b64
     authorized_keys_path = f"/home/{username}/.ssh/authorized_keys"
-    lignes = cles_pour_machine(user, machine_id, logger=logger)
+    authorized_keys_path_q = shlex.quote(authorized_keys_path)
+
+    def _dsa_deja_posee(cle: str) -> bool:
+        # Lue SOUS L'IDENTITE DU COMPTE, comme l'ecriture (SEC-PY-1). Le
+        # marqueur est assemble par concatenation shell : l'echo PTY de la
+        # commande ne le contient pas (voir `_absence_verifiee`).
+        sonde = (f"awk -v b={shlex.quote(cle.split()[1])} "
+                 f"'$1 == \"ssh-dss\" && $2 == b {{ t = 1 }} END {{ exit !t }}' "
+                 f"{authorized_keys_path_q} && echo \"__RW_\"\"DSA_POSEE__\"")
+        sortie = execute_command_as_root(channel, en_tant_que(username, sonde), logger=logger) or ''
+        return any(l.strip() == '__RW_DSA_POSEE__' for l in str(sortie).splitlines())
+
+    lignes = cles_pour_machine(user, machine_id, logger=logger, dsa_deja_posee=_dsa_deja_posee)
     contenu = '\n'.join(lignes) + '\n' if lignes else ''
     # ══ SOUS L'IDENTITE DU COMPTE, JAMAIS EN ROOT (audit 2026-11-24, SEC-PY-1) ══
     #
@@ -894,7 +1018,7 @@ class ServerConfigurator:
                 # 3. Supprimer tous les autres utilisateurs
                 self.logger.info(f"[{username}] Non autorisé et non exclu. Suppression en cours...")
                 try:
-                    execute_command_as_root(channel, f"userdel -r {username}", logger=self.logger)
+                    execute_command_as_root(channel, f"userdel -r -- {username}", logger=self.logger)
                     self.logger.info(f"[{username}] Supprimé avec succès.")
                     remove_from_sudoers(channel, username, logger=self.logger)
                 except Exception as e:
@@ -1046,7 +1170,7 @@ class ServerConfigurator:
             if active:
                 if not user_exists(channel, username, logger=self.logger):
                     self.logger.info(f"[{username}] Création de l'utilisateur.")
-                    execute_command_as_root(channel, f"useradd -m -s /bin/bash {username}", logger=self.logger)
+                    execute_command_as_root(channel, f"useradd -m -s /bin/bash -- {username}", logger=self.logger)
                 else:
                     self.logger.info(f"[{username}] L'utilisateur existe déjà.")
             else:

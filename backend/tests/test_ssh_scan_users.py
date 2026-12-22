@@ -60,7 +60,11 @@ INVENTAIRE = [
     {'username': 'bob', 'status': 'managed'},
 ]
 
-DUMP_CLES = '###USER:alice###\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA alice@poste\n###ENDUSER###\n'
+# Depuis l'audit n°2 (L1-08), les marqueurs portent un jeton tire a chaque
+# lecture ; le banc le fige (`_jeton_dump`, dans `banc`) a `JETON`.
+JETON = 'f00d'
+DUMP_CLES = (f'###USER_{JETON}:alice###\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA alice@poste\n'
+             f'###ENDUSER_{JETON}###\n')
 
 # L'empreinte de la cle d'`alice` n'est PAS inventee : elle est DERIVEE du dump
 # ci-dessus par l'analyseur du module lui-meme.
@@ -75,7 +79,7 @@ DUMP_CLES = '###USER:alice###\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAA alice@po
 # du code, jamais ne se recopie.
 def _cles_en_base():
     from routes.ssh import _parse_authorized_keys_dump
-    empreinte_alice = _parse_authorized_keys_dump(DUMP_CLES)['alice'][0]['fingerprint']
+    empreinte_alice = _parse_authorized_keys_dump(DUMP_CLES, JETON)['alice'][0]['fingerprint']
     return [
         # revue dans le dump : elle doit SURVIVRE a la purge
         {'username': 'alice', 'fingerprint_sha256': empreinte_alice},
@@ -223,6 +227,7 @@ def banc(mock_db):
             yield client
 
         with patch('routes.ssh.get_db_connection', return_value=connexion), \
+             patch('routes.ssh._jeton_dump', return_value=JETON), \
              patch('routes.ssh.ssh_session', session), \
              patch('routes.ssh.execute_as_root', return_value=(lance.dump_root, '', lance.dump_root_rc)):
             from flask import Flask

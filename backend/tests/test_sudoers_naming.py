@@ -33,6 +33,10 @@ def capture(monkeypatch):
         if 'visudo -cf' in command:
             # echo PTY de la commande + sortie visudo + marqueur OK execute
             return f"{command}\r\n/tmp/x: parsed OK\r\n__VISUDO_OK__\r\n"
+        if '__RW_""MV_OK__' in command:
+            # audit n°2, L1-24 : le `mv` est verifie par un marqueur positif
+            # (echo PTY de la commande + marqueur reellement execute).
+            return f"{command}\r\n__RW_MV_OK__\r\n"
         return command  # echo PTY seul pour les autres commandes
 
     monkeypatch.setattr(cs, 'execute_command_as_root', fake_exec)
