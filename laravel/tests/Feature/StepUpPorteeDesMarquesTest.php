@@ -183,6 +183,17 @@ class StepUpPorteeDesMarquesTest extends TestCase
             // ouvre une connexion SOUS SON NOM. Nom propre, pour qu'aucune autre
             // marque ne l'ouvre.
             'cle_ssh_poser',
+            // AJOUTEES par l'audit n°2 (L4-04, L4-05) : les gestes qui, seuls ou
+            // combines, PRENNENT un compte ou ouvrent un acces root/SSH. Chacun
+            // son nom : aucune marque n'en ouvre une autre.
+            'compte_mot_de_passe',
+            'compte_lien_acces',
+            'compte_role',
+            'compte_sudo_global',
+            'compte_second_facteur',
+            'acces_sudo',
+            'cle_ssh_basculer',
+            'profil_cle_ssh',
         ], StepUp::ACTIONS_PORTAGE,
             "la liste des actions du portage a change. Une entree neuve ouvre un "
             . "geste destructeur : la motiver ici, et verifier qu'elle ne REUTILISE "

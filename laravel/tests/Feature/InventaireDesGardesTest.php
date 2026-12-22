@@ -360,8 +360,15 @@ class InventaireDesGardesTest extends TestCase
             //    ajoute en tete (BUG-PHP-11, sites laisses aux autres lots). RELUS.
             // ⚠ 676 -> 692 et 701 -> 717 le 2026-12-22 : courriel unique a la
             //    creation (BUG-PHP-4), plus haut. RELUS.
-            'ComptesController.php:692',      // compte_supprimer
-            'ComptesController.php:717',      // compte_anonymiser
+            // ⚠ AUDIT N°2 (L4-04) : cinq sites AJOUTES dans ce controleur, et
+            //    692 -> 720, 717 -> 745 par leur insertion plus haut. RELUS.
+            'ComptesController.php:359',      // compte_mot_de_passe   (audit n°2)
+            'ComptesController.php:414',      // compte_lien_acces     (audit n°2)
+            'ComptesController.php:532',      // compte_role           (audit n°2)
+            'ComptesController.php:568',      // compte_sudo_global    (audit n°2, a l'octroi)
+            'ComptesController.php:720',      // compte_supprimer
+            'ComptesController.php:745',      // compte_anonymiser
+            'ComptesController.php:774',      // compte_second_facteur (audit n°2)
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un
@@ -380,7 +387,10 @@ class InventaireDesGardesTest extends TestCase
             // AJOUTE le 2026-11-19 : poser une cle dans le compte d'autrui.
             // ⚠ 318 -> 330 le 2026-12-17 : garde de rang ajoutee a `cle()`
             //    (audit AUTH-9), puis 330 -> 327 (BUG-PHP-17). RELU.
-            'PermissionsController.php:327',  // cle_ssh_poser
+            // ⚠ AUDIT N°2 (L4-04) : deux sites AJOUTES, et 327 -> 357. RELU.
+            'PermissionsController.php:240',  // acces_sudo        (audit n°2, prereglage != none)
+            'PermissionsController.php:312',  // cle_ssh_basculer  (audit n°2, a la pose)
+            'PermissionsController.php:357',  // cle_ssh_poser
             // ⚠ 196 -> 208 le 2026-11-02 : `ajouterCleSsh` / `retirerCleSsh`
             //    remplacent `definirCleSsh` plus haut (plusieurs cles, migration
             //    067). Site RELU : le step-up de l'effacement y est inchange.

@@ -230,6 +230,22 @@ class PermissionsController extends Controller
             ? Saisie::texte($requete->input('preset') ?? '')
             : null;
 
+        /*
+         * Audit n°2, L4-04 : un prereglage sudo autre que `none` donne des
+         * privileges root sur la machine (`all_nopasswd` les donne TOUS). Seul
+         * l'OCTROI d'un prereglage de la liste est garde : une valeur hors
+         * liste est refusee par le service, un retrait ferme.
+         */
+        if ($accorde && $preset !== null && $preset !== 'none' && in_array($preset, Permissions::PRESETS, true)
+            && ! $this->stepUp->valide($auteur, 'acces_sudo')) {
+            return response()->json([
+                'success' => false,
+                'step_up_required' => true,
+                'action' => 'acces_sudo',
+                'message' => __('perms.err_step_up'),
+            ], 403);
+        }
+
         $err = $this->permissions->definitAcces($id, $machine, $accorde, $auteur, $roleAuteur, $preset);
         if ($err !== null) {
             return response()->json(['success' => false, 'message' => __($err)], 403);
@@ -266,8 +282,10 @@ class PermissionsController extends Controller
      * accessible au compte, une cle valable partout ne se decoche pas ici, et
      * une portee ne se vide pas.
      *
-     * Pas de step-up : ce geste ne fait que REPARTIR des cles deja enregistrees
-     * sur des machines deja ouvertes. Il n'ouvre rien que `acces()` n'ait ouvert.
+     * STEP-UP A LA POSE SEULEMENT (audit n°2, L4-04) : la cle est deja
+     * enregistree et la machine deja ouverte, mais la poser y ouvre une
+     * connexion SSH de plus sous le nom du compte — une session derobee ne doit
+     * pas pouvoir le faire. Le retrait ferme, et reste sans code.
      *
      * ⚠ MAIS LA GARDE DE RANG, OUI — audit du 2026-11-24, AUTH-9. Il touche le
      * MEME objet qu'`ajouterCle()` et `retirerCle()`, qui passent par
@@ -287,6 +305,18 @@ class PermissionsController extends Controller
         }
         $machine = (int) $requete->input('machine_id', 0);
         $posee = $requete->boolean('value');
+        /*
+         * Audit n°2, L4-04 : POSER une cle sur une machine de plus y ouvre une
+         * connexion SSH sous le nom du compte. Le retrait ferme : sans code.
+         */
+        if ($posee && ! $this->stepUp->valide($auteur, 'cle_ssh_basculer')) {
+            return response()->json([
+                'success' => false,
+                'step_up_required' => true,
+                'action' => 'cle_ssh_basculer',
+                'message' => __('perms.err_step_up'),
+            ], 403);
+        }
 
         $avant = $this->cles->portee($id, $cle);
         $err = $this->cles->basculeSurMachine($id, $cle, $machine, $posee);

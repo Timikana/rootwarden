@@ -355,6 +355,10 @@ class ComptesController extends Controller
         if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
             return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
         }
+        // Audit n°2, L4-04 : fixer le mot de passe d'autrui prend son compte.
+        if (($refus = $this->exigeStepUp($auteur, 'compte_mot_de_passe')) !== null) {
+            return $refus;
+        }
 
         $genere = $requete->boolean('generer');
         $mdp = $genere ? $this->comptes->genereMotDePasse() : Saisie::texte($requete->input('mot_de_passe', ''));
@@ -388,15 +392,30 @@ class ComptesController extends Controller
     {
         [$auteur, $roleId] = $this->qui($requete);
         /*
+         * Audit n°2, L4-04 : le lien permet de CHOISIR le mot de passe du
+         * compte. Existence et rang d'abord — un refus de garde ne doit pas
+         * demander un code pour rien —, puis la re-authentification ; `envoie()`
+         * rejoue ses propres controles ensuite.
+         */
+        $cible = $this->comptes->trouve($id);
+        if (! $cible) {
+            return response()->json(['success' => false, 'message' => __('comptes.err_inconnu')], 404);
+        }
+        if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
+            return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
+        }
+        /*
          * INJ-1 (audit du 2026-11-24) : le lien est bati sur `APP_URL`, jamais
          * sur l'hote de la requete. Sans `APP_URL` utilisable, aucun jeton n'est
          * emis : on le dit a l'administrateur plutot que d'envoyer un lien qui
-         * ne mene nulle part.
+         * ne mene nulle part — et AVANT de lui demander un code pour rien.
          */
-        $err = AdresseDesCourriels::origine() === null
-            ? 'comptes.lien_sans_url'
-            : $this->lienAcces->envoie($id, $roleId, (string) $requete->ip(),
-                fn (int $uid, string $jeton) => (string) AdresseDesCourriels::lien('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton]));
+        $err = AdresseDesCourriels::origine() === null ? 'comptes.lien_sans_url' : null;
+        if ($err === null && ($refus = $this->exigeStepUp($auteur, 'compte_lien_acces')) !== null) {
+            return $refus;
+        }
+        $err ??= $this->lienAcces->envoie($id, $roleId, (string) $requete->ip(),
+            fn (int $uid, string $jeton) => (string) AdresseDesCourriels::lien('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton]));
 
         if ($err !== null) {
             if ($err === 'comptes.lien_echec') {
@@ -509,6 +528,10 @@ class ComptesController extends Controller
             ], 422);
         }
         $role = (int) $requete->input('role');
+        // Audit n°2, L4-04 : un role est un ensemble de droits sur le parc.
+        if (($refus = $this->exigeStepUp($auteur, 'compte_role')) !== null) {
+            return $refus;
+        }
         $err = $this->comptes->definitRole($id, $role, $auteur, $roleAuteur);
         if ($err !== null) {
             return response()->json(['success' => false, 'message' => __($err)],
@@ -540,6 +563,11 @@ class ComptesController extends Controller
             ], 422);
         }
         $sudo = $requete->boolean('sudo');
+        // Audit n°2, L4-04 : ACCORDER le repli `NOPASSWD ALL` exige un code ;
+        // le retirer ferme, et n'en demande pas.
+        if ($sudo && ($refus = $this->exigeStepUp($auteur, 'compte_sudo_global')) !== null) {
+            return $refus;
+        }
         $err = $this->comptes->definitSudoGlobal($id, $sudo, $auteur);
         if ($err !== null) {
             return response()->json(['success' => false, 'message' => __($err)],
@@ -740,6 +768,11 @@ class ComptesController extends Controller
         }
         if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
             return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
+        }
+        // Audit n°2, L4-04 : retirer le second facteur d'autrui, puis lui fixer
+        // un mot de passe, prenait son compte sans aucun code.
+        if (($refus = $this->exigeStepUp($auteur, 'compte_second_facteur')) !== null) {
+            return $refus;
         }
         $this->comptes->reinitialiseTotp($id);
         $this->journalise($auteur, "Second facteur reinitialise pour le compte #{$id}");
