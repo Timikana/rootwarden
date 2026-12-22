@@ -11,6 +11,8 @@ Traductions MySQL -> SQLite, limitees a ce que les requetes du backend emploient
   - `%s` -> `?` ;
   - `<=>` -> `IS` (egalite qui accepte NULL) ;
   - `DATE_SUB(NOW(), INTERVAL n DAY)` -> `datetime(NOW(), '-n days')` ;
+  - `ON DUPLICATE KEY UPDATE c = VALUES(c)` -> `ON CONFLICT DO UPDATE SET
+    c = excluded.c` (la table du test porte la cle unique) ;
   - `NOW()` est une fonction enregistree : l'horloge du test, reglable
     (`base.decalage`), pour mesurer un ecart entre deux horloges.
 Les dates passees en parametre sont converties en texte `AAAA-MM-JJ HH:MM:SS`,
@@ -23,10 +25,18 @@ from datetime import date, datetime, timedelta
 
 _FORMAT = '%Y-%m-%d %H:%M:%S'
 _INTERVALLE = re.compile(r"DATE_SUB\(\s*NOW\(\)\s*,\s*INTERVAL\s+(\?|\d+)\s+DAY\s*\)", re.I)
+_DOUBLON = re.compile(r"ON\s+DUPLICATE\s+KEY\s+UPDATE", re.I)
+_VALUES_COL = re.compile(r"VALUES\((\w+)\)")
 
 
 def _traduit(sql):
     sql = sql.replace('%s', '?').replace('<=>', ' IS ')
+    morceaux = _DOUBLON.split(sql, maxsplit=1)
+    if len(morceaux) == 2:
+        # `ON DUPLICATE KEY UPDATE c = VALUES(c)` -> `ON CONFLICT DO UPDATE SET
+        # c = excluded.c` (SQLite >= 3.35, cible de conflit omise).
+        sql = morceaux[0] + ' ON CONFLICT DO UPDATE SET ' + _VALUES_COL.sub(
+            r'excluded.\1', morceaux[1])
     return _INTERVALLE.sub(
         lambda m: ("datetime(NOW(), '-' || ? || ' days')" if m.group(1) == '?'
                    else f"datetime(NOW(), '-{m.group(1)} days')"), sql)
