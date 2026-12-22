@@ -28,6 +28,36 @@ class InventaireDesGardesTest extends TestCase
     /** Les gardes du portage, par opposition a celles du cadre. */
     private const NOTRES = ['session.authentifiee', 'role', 'perm'];
 
+    /**
+     * La pile du groupe authentifie, DANS CET ORDRE (audit n°2, M135 et M136).
+     * `NOTRES` ne connait que `session.authentifiee`, `role` et `perm` : retirer
+     * `session.revoquee` ou `mot.de.passe.a.changer` du groupe laissait la
+     * suite verte.
+     */
+    private const PILE_AUTHENTIFIEE = ['memorisation', 'session.authentifiee', 'compte.en.vigueur',
+        'session.revoquee', 'mot.de.passe.a.changer'];
+
+    #[Test]
+    public function chaque_route_authentifiee_porte_toute_la_pile_dans_l_ordre(): void
+    {
+        $vues = 0;
+        /** @var Route $route */
+        foreach (Routeur::getRoutes() as $route) {
+            $pile = array_values(array_filter($route->gatherMiddleware(), 'is_string'));
+            if (! in_array('session.authentifiee', $pile, true)) {
+                continue;
+            }
+            $vues++;
+            $nom = implode('|', $route->methods()) . ' ' . $route->uri();
+            $presentes = array_values(array_intersect($pile, self::PILE_AUTHENTIFIEE));
+
+            $this->assertSame(self::PILE_AUTHENTIFIEE, $presentes, "pile incomplete ou desordonnee sur $nom");
+        }
+
+        // Temoin : le releve authentifie n'est pas vide, la boucle a mesure.
+        $this->assertSame(count(TableDesGardes::authentifiees()), $vues);
+    }
+
     #[Test]
     public function aucune_route_n_echappe_au_releve(): void
     {
