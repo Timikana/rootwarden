@@ -29,7 +29,7 @@ from flask import Blueprint, jsonify, request, Response
 from routes.helpers import (
     require_api_key, require_role, require_machine_access, require_permission,
     threaded_route, get_db_connection, server_decrypt_password, get_current_user, logger,
-    check_machine_access, erreur_interne,
+    check_machine_access, erreur_interne, _ERREURS_DE_CONNEXION,
 )
 from ssh_utils import ssh_session, validate_machine_id, execute_as_root, execute_as_root_stream
 
@@ -78,7 +78,8 @@ _VALID_PLATFORMS = {'zabbix', 'centreon', 'prometheus', 'telegraf'}
 # `_build_config_lines` les ecrit `cle=valeur` dans `zabbix_agent2.conf` : un saut
 # de ligne dans `host_metadata` y produisait une directive autonome
 # (`AllowKey=system.run[*]`, donc l'execution de commandes par l'agent). Les
-# routes de profils n'exigent que `can_manage_supervision`, sans role 2.
+# routes de profils n'exigeaient alors que `can_manage_supervision` ; elles
+# exigent aussi le role 2 depuis FRT-1 (audit n°2, L2-28 : commentaire mis a jour).
 #
 # `extra_config` n'est PAS concerne : c'est un champ libre multiligne PAR
 # CONCEPTION, reserve au role 2, comme l'ecriture brute du fichier.
@@ -92,6 +93,61 @@ _SERVEUR_ATOME = r'[A-Za-z0-9.:\[\]/_{}-]+'
 _SERVEURS_RE = re.compile(r'^' + _SERVEUR_ATOME + r'(?:\s*[,;]\s*' + _SERVEUR_ATOME + r')*$')
 _TLS_VALEURS = ('unencrypted', 'psk', 'cert')
 _LONGUEURS_MAX = {'tls_psk_identity': 128}
+
+
+def _cause_affichable(e, contexte):
+    """Ce qu'un flux montre d'une exception. Audit n°2, L2-12.
+
+    Les flux relayaient `Exception: {e}` a l'ecran : message `mysql.connector`
+    (schema, requete), chemin, detail paramiko. Meme regle qu'`erreur_interne` :
+    une cause de CONNEXION SSH est dite (l'operateur doit savoir que la machine
+    est injoignable), toute autre reste au journal du backend.
+    """
+    logger.error("[supervision] %s : %s", contexte, e)
+    if isinstance(e, ConfigurationInvalide) or type(e).__name__ in _ERREURS_DE_CONNEXION:
+        return str(e)[:300]
+    return "erreur interne (detail au journal du backend)"
+
+
+def _champs_non_textuels(data, cles):
+    """Audit n°2, L2-23 : les cles de `cles` presentes et non textuelles.
+
+    `(data.get(cle) or '').strip()` levait `AttributeError` hors de tout `try`
+    sur un nombre ou une liste : 500 HTML. Une valeur absente ou `None` passe
+    (la route applique son defaut).
+    """
+    return [cle for cle in cles if data.get(cle) is not None
+            and not isinstance(data.get(cle), str)]
+
+
+def _port_ou_none(valeur, defaut):
+    """Entier dans [1, 65535], ou None si la valeur n'en est pas un."""
+    if valeur is None or valeur == '':
+        return defaut
+    if isinstance(valeur, bool):
+        return None
+    try:
+        port = int(valeur)
+    except (TypeError, ValueError):
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def _version_tuple(texte):
+    """`'7.2'` -> `(7, 2)`, `'7.0.1rc1'` -> `(7, 0, 1)`, `'7'` -> `(7,)`.
+
+    Audit n°8, L8-02 : remplace `packaging.version.parse`, absent en production.
+    Chaque segment pointe garde ses chiffres DE TETE ; la lecture s'arrete au
+    premier segment qui n'en a pas (`'7.x'` -> `(7,)`). Un texte sans chiffre
+    rend `()`, plus petit que toute version. `(7,) < (7, 2)` : `7` vaut `7.0`.
+    """
+    parties = []
+    for segment in str(texte or '').strip().split('.'):
+        tete = re.match(r'\d+', segment)
+        if not tete:
+            break
+        parties.append(int(tete.group(0)))
+    return tuple(parties)
 
 
 def _champs_agent_invalides(data, formes):
@@ -521,7 +577,7 @@ def _write_config_stream(client, root_password, file_path, config_lines):
             yield f"INFO: Fichier {file_path} mis a jour avec succes.\n"
         return echecs
     except Exception as e:
-        yield f"ERROR: write_config_stream: {e}\n"
+        yield f"ERROR: write_config_stream: {_cause_affichable(e, 'write_config_stream')}\n"
         return None
 
 
@@ -539,7 +595,17 @@ def _get_install_commands(platform, global_cfg, os_version):
     if platform == 'centreon':
         return [
             "export DEBIAN_FRONTEND=noninteractive && "
-            "curl -s https://packages.centreon.com/api/security/keypair/default/public | gpg --dearmor -o /usr/share/keyrings/centreon-archive-keyring.gpg 2>/dev/null || true && "
+            # Audit n°2, L2-34 : `curl -s | gpg ... || true` masquait l'echec de
+            # la cle (et `gpg -o` sur un fichier existant echouait toujours en
+            # redeploiement, masque lui aussi). La cle est telechargee dans un
+            # fichier temporaire, `curl -f` echoue sur un code HTTP d'erreur,
+            # `gpg --yes` remplace l'ancienne : un echec arrete la chaine.
+            # Le depot reste fige sur `bookworm` : le changer selon la machine
+            # supposerait que Centreon publie chaque distribution, ce que rien
+            # ici ne verifie. Limite documentee, non modifiee.
+            "k=$(mktemp) && curl -fsSL https://packages.centreon.com/api/security/keypair/default/public -o \"$k\" && "
+            "gpg --batch --yes --dearmor -o /usr/share/keyrings/centreon-archive-keyring.gpg \"$k\"; "
+            "rc=$?; rm -f \"$k\"; [ \"$rc\" -eq 0 ] && "
             "echo 'deb [signed-by=/usr/share/keyrings/centreon-archive-keyring.gpg] https://packages.centreon.com/apt-standard-24.10-stable/ bookworm main' > /etc/apt/sources.list.d/centreon.list && "
             "apt-get update -y && "
             "apt-get install -y centreon-monitoring-agent"
@@ -553,7 +619,9 @@ def _get_install_commands(platform, global_cfg, os_version):
     elif platform == 'telegraf':
         return [
             "export DEBIAN_FRONTEND=noninteractive && "
-            "curl -s https://repos.influxdata.com/influxdata-archive_compat.key | gpg --dearmor -o /usr/share/keyrings/influxdata-archive-keyring.gpg 2>/dev/null || true && "
+            "k=$(mktemp) && curl -fsSL https://repos.influxdata.com/influxdata-archive_compat.key -o \"$k\" && "
+            "gpg --batch --yes --dearmor -o /usr/share/keyrings/influxdata-archive-keyring.gpg \"$k\"; "
+            "rc=$?; rm -f \"$k\"; [ \"$rc\" -eq 0 ] && "
             "echo 'deb [signed-by=/usr/share/keyrings/influxdata-archive-keyring.gpg] https://repos.influxdata.com/debian stable main' > /etc/apt/sources.list.d/influxdata.list && "
             "apt-get update -y && "
             "apt-get install -y telegraf"
@@ -596,8 +664,73 @@ def _dechiffre_token_telegraf(stocke, enc):
     return stocke
 
 
+# ══ LES VALEURS ECRITES DANS UN FICHIER D'AGENT — audit n°2, L2-21 ══════════
+#
+# `centreon_host`, `prometheus_listen`, `prometheus_collectors`, `telegraf_*` et
+# `hostname_pattern` n'etaient valides NULLE PART : un saut de ligne passait dans
+# le YAML Centreon, l'env Prometheus ou le TOML Telegraf et y posait une
+# directive autonome. Le portail ecrit `supervision_config` directement : la
+# garde est donc posee la ou le fichier se FABRIQUE, quel que soit l'auteur de
+# la ligne, et une seconde fois a l'ecriture par la route de ce module.
+#
+# Une valeur tient sur une ligne, sans `"` ni `\` (elle est ecrite entre
+# guillemets). Une liste (collecteurs, entrees) est faite d'identifiants.
+# `extra_config` reste libre PAR CONCEPTION (champ multiligne du role 2).
+_VALEUR_GENEREE_RE = re.compile(r'^[^\x00-\x1f\x7f"\\]*$')
+_LISTE_IDENTIFIANTS_RE = re.compile(r'^\s*[A-Za-z0-9_.-]+(?:\s*,\s*[A-Za-z0-9_.-]+)*\s*$')
+_CHAMPS_LISTE = ('prometheus_collectors', 'telegraf_inputs')
+# Formes plus etroites pour les valeurs qui ne sont pas entre guillemets ou qui
+# sont collees a un argument : une espace dans `prometheus_listen` ajoutait un
+# drapeau a `ARGS="--web.listen-address=..."`.
+_HOTE_PORT_RE = re.compile(r'^[A-Za-z0-9.:\[\]_-]+$')
+_FORMES_STRICTES = {
+    'centreon_host': _HOTE_PORT_RE,
+    'prometheus_listen': _HOTE_PORT_RE,
+    'centreon_port': re.compile(r'^\d{1,5}$'),
+    'telegraf_output_url': re.compile(r'^\S+$'),
+}
+
+
+class ConfigurationInvalide(ValueError):
+    """Une valeur de configuration ne peut pas etre ecrite dans le fichier de
+    l'agent. Son message ne nomme que des CHAMPS : il est montre a l'ecran."""
+
+
+def _champs_generes_invalides(valeurs):
+    """Noms des champs de `valeurs` qui ne peuvent pas entrer dans un fichier."""
+    invalides = []
+    for champ, valeur in valeurs.items():
+        if valeur is None or valeur == '':
+            continue
+        if isinstance(valeur, bool) or not isinstance(valeur, (str, int)):
+            invalides.append(champ)
+            continue
+        texte = str(valeur)
+        if len(texte) > 1024:
+            invalides.append(champ)
+        elif champ in _CHAMPS_LISTE:
+            if not _LISTE_IDENTIFIANTS_RE.fullmatch(texte):
+                invalides.append(champ)
+        elif not _VALEUR_GENEREE_RE.fullmatch(texte):
+            invalides.append(champ)
+        elif champ in _FORMES_STRICTES and not _FORMES_STRICTES[champ].fullmatch(texte):
+            invalides.append(champ)
+    return invalides
+
+
+def _exige_valeurs_generables(platform, valeurs):
+    invalides = _champs_generes_invalides(valeurs)
+    if invalides:
+        raise ConfigurationInvalide(
+            f"configuration {platform} invalide, champ(s) : {', '.join(sorted(invalides))}")
+
+
 def _build_agent_config_content(platform, global_cfg, machine_row, overrides=None):
-    """Genere le contenu du fichier de config pour un agent non-Zabbix."""
+    """Genere le contenu du fichier de config pour un agent non-Zabbix.
+
+    Leve `ConfigurationInvalide` si une valeur ne tient pas sur une ligne
+    (audit n°2, L2-21) : rien n'est alors ecrit sur la machine.
+    """
     overrides = overrides or {}
     hostname = (overrides.get('Hostname') or
                 global_cfg.get('hostname_pattern', '{machine.name}').replace(
@@ -607,13 +740,21 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
         host = overrides.get('centreon_host') or global_cfg.get('centreon_host') or ''
         port = overrides.get('centreon_port') or global_cfg.get('centreon_port', 4317)
         log_level = overrides.get('log_level') or 'info'
+        _exige_valeurs_generables(platform, {'hostname_pattern': hostname,
+                                             'centreon_host': host, 'centreon_port': port,
+                                             'log_level': log_level})
+        # Audit n°2, L2-22 : `insecure: true` etait ECRIT EN DUR. Le choix est
+        # desormais porte par `centreon_tls_insecure` (migration 073) : les
+        # configurations anterieures gardent 1, une nouvelle verifie (0). Une
+        # valeur absente (colonne pas encore migree) vaut verification.
+        insecure = 'true' if str(global_cfg.get('centreon_tls_insecure') or 0) == '1' else 'false'
         content = (
             f"name: {hostname}\n"
             f"host: \"{host}\"\n"
             f"port: {port}\n"
             f"log_level: \"{log_level}\"\n"
             f"tls:\n"
-            f"  insecure: true\n"
+            f"  insecure: {insecure}\n"
         )
         if global_cfg.get('extra_config'):
             content += global_cfg['extra_config'] + '\n'
@@ -622,6 +763,8 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
     elif platform == 'prometheus':
         listen = overrides.get('listen') or global_cfg.get('prometheus_listen', ':9100')
         collectors = global_cfg.get('prometheus_collectors') or ''
+        _exige_valeurs_generables(platform, {'prometheus_listen': listen,
+                                             'prometheus_collectors': collectors})
         args = f'ARGS="--web.listen-address={listen}'
         if collectors:
             for c in collectors.split(','):
@@ -642,6 +785,11 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
         output_org = global_cfg.get('telegraf_output_org') or ''
         output_bucket = global_cfg.get('telegraf_output_bucket') or ''
         inputs = global_cfg.get('telegraf_inputs') or 'cpu,mem,disk,diskio,net,system'
+        _exige_valeurs_generables(platform, {
+            'hostname_pattern': hostname, 'interval': interval,
+            'telegraf_output_url': output_url, 'telegraf_output_token': output_token,
+            'telegraf_output_org': output_org, 'telegraf_output_bucket': output_bucket,
+            'telegraf_inputs': inputs})
 
         content = (
             f'[agent]\n'
@@ -799,6 +947,14 @@ def save_config():
     """Sauvegarde la configuration globale de supervision."""
     data = request.get_json(silent=True) or {}
 
+    non_textuels = _champs_non_textuels(data, ('zabbix_server', 'agent_version', 'agent_type'))
+    listen_port = _port_ou_none(data.get('listen_port'), 10050)
+    if listen_port is None:
+        non_textuels.append('listen_port')
+    if non_textuels:
+        return jsonify({'success': False, 'champs_refuses': non_textuels,
+                        'message': 'Valeur invalide : ' + ', '.join(non_textuels)}), 400
+
     zabbix_server = (data.get('zabbix_server') or '').strip()
     if not zabbix_server:
         return jsonify({'success': False, 'message': 'zabbix_server requis'}), 400
@@ -853,7 +1009,7 @@ def save_config():
                     agent_version,
                     zabbix_server,
                     data.get('zabbix_server_active') or None,
-                    int(data.get('listen_port', 10050)),
+                    listen_port,
                     data.get('hostname_pattern', '{machine.name}'),
                     data.get('tls_connect', 'unencrypted'),
                     data.get('tls_accept', 'unencrypted'),
@@ -878,7 +1034,7 @@ def save_config():
                     agent_version,
                     zabbix_server,
                     data.get('zabbix_server_active') or None,
-                    int(data.get('listen_port', 10050)),
+                    listen_port,
                     data.get('hostname_pattern', '{machine.name}'),
                     data.get('tls_connect', 'unencrypted'),
                     data.get('tls_accept', 'unencrypted'),
@@ -958,9 +1114,11 @@ def zabbix_deploy():
                     yield f"ERROR_MACHINE::{machine_id}::OS non supporte: {linux_version}\n"
                     continue
 
-                # URL du repo Zabbix
-                from packaging import version as pkg_version
-                release_segment = 'release/' if pkg_version.parse(agent_version) >= pkg_version.parse('7.2') else ''
+                # URL du repo Zabbix. Audit n°8, L8-02 : `packaging` n'est dans
+                # aucun requirements (il n'arrivait que par pytest) ; en
+                # production l'import levait et le deploiement Zabbix echouait
+                # toujours. Comparaison par tuple d'entiers, sans dependance.
+                release_segment = 'release/' if _version_tuple(agent_version) >= (7, 2) else ''
                 repo_url = (
                     f"https://repo.zabbix.com/zabbix/{agent_version}/{release_segment}debian/"
                     f"pool/main/z/zabbix-release/zabbix-release_latest_{agent_version}+{os_version}_all.deb"
@@ -991,7 +1149,13 @@ def zabbix_deploy():
                     f"apt-get update -y && "
                     f"apt-get install -y -o Dpkg::Options::='--force-confold' "
                     f"-o Dpkg::Options::='--force-confdef' "
-                    f"--allow-downgrades --allow-remove-essential --allow-change-held-packages "
+                    # Audit n°2, L2-26 : `--allow-remove-essential` retire. Il
+                    # laissait apt RETIRER un paquet essentiel pour satisfaire
+                    # l'installation d'un agent. Restent `--allow-downgrades`
+                    # (l'operateur choisit une version plus ancienne que celle
+                    # en place) et `--allow-change-held-packages` (un agent
+                    # gele par `apt-mark hold`, deja leve par la purge).
+                    f"--allow-downgrades --allow-change-held-packages "
                     f"{agent_pkg}"
                 )
                 if agent_type == 'zabbix-agent2':
@@ -1079,7 +1243,7 @@ def zabbix_deploy():
                                           config_deployed=True))
 
             except Exception as e:
-                yield f"ERROR_MACHINE::{machine_id}::Exception: {e}\n"
+                yield f"ERROR_MACHINE::{machine_id}::Exception: {_cause_affichable(e, 'machine #' + str(machine_id))}\n"
 
     return Response(generate(), mimetype='text/plain')
 
@@ -1287,7 +1451,7 @@ def zabbix_uninstall():
 
             yield from _conclut_desinstallation(machine_id, 'zabbix', machine_name, code)
         except Exception as e:
-            yield f"ERROR_MACHINE::{machine_id}::Exception: {e}\n"
+            yield f"ERROR_MACHINE::{machine_id}::Exception: {_cause_affichable(e, 'machine #' + str(machine_id))}\n"
 
     return Response(generate(), mimetype='text/plain')
 
@@ -1381,7 +1545,7 @@ def zabbix_reconfigure():
                 yield from _conclut_geste(machine_id, machine_name,
                                           "Reconfiguration", echecs)
             except Exception as e:
-                yield f"ERROR_MACHINE::{machine_id}::Exception: {e}\n"
+                yield f"ERROR_MACHINE::{machine_id}::Exception: {_cause_affichable(e, 'machine #' + str(machine_id))}\n"
 
     return Response(generate(), mimetype='text/plain')
 
@@ -1449,6 +1613,8 @@ def zabbix_config_save():
         return err
 
     new_config = data.get('config', '')
+    if not isinstance(new_config, str):
+        return jsonify({'success': False, 'message': 'config doit etre un texte'}), 400
     if not new_config.strip():
         return jsonify({'success': False, 'message': 'Configuration vide'}), 400
 
@@ -1569,7 +1735,8 @@ def zabbix_restore_backup():
     if err:
         return err
 
-    backup_name = (data.get('backup_name') or '').strip()
+    backup_name = data.get('backup_name') or ''
+    backup_name = backup_name.strip() if isinstance(backup_name, str) else ''
     if not backup_name or not _BACKUP_NAME_RE.fullmatch(backup_name):
         return jsonify({'success': False, 'message': 'Nom de backup invalide'}), 400
 
@@ -1811,11 +1978,16 @@ def get_machine_agents_route(machine_id):
 
 SCAN_ALL_PLATEFORMES = ('zabbix', 'centreon', 'prometheus', 'telegraf')
 
+# Audit n°2, L2-06 : la troisieme issue d'une sonde, « je ne sais pas ». Une
+# valeur distincte de `None` (absent, verdict) et de toute version (present) :
+# un objet, qu'aucune sortie distante ne peut reproduire.
+SONDE_INDETERMINEE = object()
+
 
 def _releve_agents_machine(row, platforms):
     """Releve les versions d'agent d'UNE machine, en UNE session SSH.
 
-    Retourne {plateforme: version_ou_None}. La commande est celle de
+    Retourne {plateforme: version | None | SONDE_INDETERMINEE}. La commande est celle de
     AGENT_REGISTRY, identique a celle des routes par machine : une lecture pure
     (`command -v <binaire> && <binaire> -V | head -1 || echo 'NOT_INSTALLED'`).
     Rien n'installe, rien n'ecrit, rien ne redemarre.
@@ -1834,10 +2006,17 @@ def _releve_agents_machine(row, platforms):
             agent_info = AGENT_REGISTRY.get(plateforme)
             if not agent_info:
                 continue
-            out, _, _rc = execute_as_root(
+            out, _, rc = execute_as_root(
                 client, agent_info['version_cmd'], root_pass, timeout=15)
             out = (out or '').strip()
-            if 'NOT_INSTALLED' in out or not out:
+            # Audit n°2, L2-06 : le code retour etait JETE et une sortie vide
+            # lue comme une absence ; `_run_scan_all_background` effacait alors
+            # l'inventaire sur un sudo refuse ou un delai depasse. La regle est
+            # desormais celle des routes par machine (`_sonde_concluante`).
+            if not _sonde_concluante(rc, out):
+                trouve[plateforme] = SONDE_INDETERMINEE
+                continue
+            if 'NOT_INSTALLED' in out:
                 trouve[plateforme] = None
                 continue
             match = re.search(r'(\d+\.\d+[\.\d]*)', out)
@@ -1861,11 +2040,17 @@ def _run_scan_all_background(machines, platforms, task_id):
         try:
             trouve = _releve_agents_machine(row, platforms)
             for plateforme, version in trouve.items():
-                # Meme regle que les routes par machine : un agent qu'on ne
-                # trouve plus DISPARAIT de l'inventaire. L'inventaire suit
-                # l'etat reel des machines, y compris les desinstallations
-                # faites hors du portail.
-                if version:
+                # Meme regle que les routes par machine (`_sonde_concluante`) :
+                # un agent dont l'absence est CONSTATEE disparait de
+                # l'inventaire (desinstallations faites hors du portail) ; une
+                # sonde non concluante ne touche a rien et compte en erreur.
+                if version is SONDE_INDETERMINEE:
+                    logger.warning("[supervision/scan-all] sonde non concluante "
+                                   "machine #%s plateforme %s : inventaire inchange",
+                                   row['id'], plateforme)
+                    erreurs.append({'machine_id': row['id'], 'platform': plateforme,
+                                    'error': 'sonde non concluante'})
+                elif version:
                     _upsert_agent(row['id'], plateforme, version)
                     ok += 1
                 else:
@@ -2055,6 +2240,15 @@ def generic_deploy(platform):
 
                 echecs = []
 
+                # Audit n°2, L2-21 : la configuration est fabriquee AVANT toute
+                # session. Une valeur refusee (`ConfigurationInvalide`) arrete
+                # la machine avant l'installation, au lieu de laisser un agent
+                # installe sans son fichier.
+                config_content = None
+                if global_cfg:
+                    overrides = _get_overrides(machine_id)
+                    config_content = _build_agent_config_content(platform, global_cfg, row, overrides)
+
                 with ssh_session(ip, port, ssh_user, ssh_pass,
                                  logger=logger, service_account=svc_account) as client:
                     for rang, cmd in enumerate(install_cmds, 1):
@@ -2063,8 +2257,6 @@ def generic_deploy(platform):
                         echecs += _echec(f"installation, commande {rang}", rc_inst)
 
                     if global_cfg:
-                        overrides = _get_overrides(machine_id)
-                        config_content = _build_agent_config_content(platform, global_cfg, row, overrides)
                         if config_content:
                             config_dir = '/'.join(config_path.split('/')[:-1])
                             # `config_path` / `config_dir` / `filename` / `service_name` — catalogue litteral `AGENT_REGISTRY:125`, cf. :1250.
@@ -2100,7 +2292,7 @@ def generic_deploy(platform):
                     lambda: _upsert_agent(machine_id, platform, config_deployed=True))
 
             except Exception as e:
-                yield f"ERROR_MACHINE::{machine_id}::Exception: {e}\n"
+                yield f"ERROR_MACHINE::{machine_id}::Exception: {_cause_affichable(e, 'machine #' + str(machine_id))}\n"
 
     return Response(generate(), mimetype='text/plain')
 
@@ -2199,7 +2391,7 @@ def generic_uninstall(platform):
                     client, agent_info['uninstall_cmd'], root_pass, logger=logger)
             yield from _conclut_desinstallation(machine_id, platform, machine_name, code)
         except Exception as e:
-            yield f"ERROR_MACHINE::{machine_id}::Exception: {e}\n"
+            yield f"ERROR_MACHINE::{machine_id}::Exception: {_cause_affichable(e, 'machine #' + str(machine_id))}\n"
 
     return Response(generate(), mimetype='text/plain')
 
@@ -2284,7 +2476,7 @@ def generic_reconfigure(platform):
                 yield from _conclut_geste(machine_id, machine_name,
                                           f"Reconfiguration {platform}", echecs)
             except Exception as e:
-                yield f"ERROR_MACHINE::{machine_id}::Exception: {e}\n"
+                yield f"ERROR_MACHINE::{machine_id}::Exception: {_cause_affichable(e, 'machine #' + str(machine_id))}\n"
 
     return Response(generate(), mimetype='text/plain')
 
@@ -2354,11 +2546,10 @@ def generic_config_save(platform):
     n'a pas a deviner l'issue en analysant une phrase francaise. Ajout ADDITIF —
     aucune valeur existante ne change.
 
-    RESTE DECLARE ET NON CORRIGE : `_backup_agent_config` execute
-    `test -f X && cp X Y || echo NO_FILE`, ou un `cp` en echec est indiscernable
-    d'un fichier absent (meme sortie, meme rc=0). La sauvegarde rend alors `None`
-    et le repli ci-dessus, garde par `if backup_path:`, est desarme. Six routes
-    en dependent, dont le deploiement : la correction n'a pas ete autorisee ici.
+    `_backup_agent_config` distingue desormais « rien a sauvegarder » de
+    « sauvegarde echouee » (if/then/else, correctif v1.37.44) : la mention qui
+    figurait ici d'un `test -f X && cp X Y || echo NO_FILE` non corrige etait
+    perimee (audit n°2, L2-28).
     """
     if platform == 'zabbix':
         return zabbix_config_save()
@@ -2372,6 +2563,8 @@ def generic_config_save(platform):
         return merr
 
     new_config = data.get('config', '')
+    if not isinstance(new_config, str):
+        return jsonify({'success': False, 'message': 'config doit etre un texte'}), 400
     if not new_config.strip():
         return jsonify({'success': False, 'message': 'Configuration vide'}), 400
 
@@ -2486,7 +2679,8 @@ def generic_restore(platform):
     if merr:
         return merr
 
-    backup_name = (data.get('backup_name') or '').strip()
+    backup_name = data.get('backup_name') or ''
+    backup_name = backup_name.strip() if isinstance(backup_name, str) else ''
     if not backup_name or not _BACKUP_NAME_RE.fullmatch(backup_name):
         return jsonify({'success': False, 'message': 'Nom de backup invalide'}), 400
 
@@ -2571,6 +2765,30 @@ def save_platform_config(platform):
     data = request.get_json(silent=True) or {}
     user_id, _ = get_current_user()
 
+    # Audit n°2, L2-21 / L2-23 : les champs qui finissent dans le fichier de
+    # l'agent sont valides a l'ecriture (la generation les revalide), et le
+    # port est un entier borne au lieu d'un `int()` hors `try` (500 HTML).
+    champs_generes = {c: data.get(c) for c in (
+        'hostname_pattern', 'centreon_host', 'prometheus_listen', 'prometheus_collectors',
+        'telegraf_output_url', 'telegraf_output_org', 'telegraf_output_bucket',
+        'telegraf_inputs')}
+    invalides = _champs_generes_invalides(champs_generes)
+    try:
+        centreon_port = int(data.get('centreon_port', 4317))
+        if not 1 <= centreon_port <= 65535:
+            raise ValueError
+    except (TypeError, ValueError):
+        invalides.append('centreon_port')
+    tls_insecure = data.get('centreon_tls_insecure')
+    if tls_insecure is not None and tls_insecure not in (True, False, 0, 1):
+        invalides.append('centreon_tls_insecure')
+    if invalides:
+        return jsonify({'success': False,
+                        'message': 'Valeur invalide : ' + ', '.join(sorted(invalides))}), 400
+    # Absent = valeur en base conservee (`COALESCE`) : le portail, qui ne
+    # transmet pas encore ce choix, ne le remet pas a zero.
+    tls_insecure = None if tls_insecure is None else int(bool(tls_insecure))
+
     try:
         with get_db_connection() as conn:
             cur = conn.cursor(dictionary=True)
@@ -2587,6 +2805,7 @@ def save_platform_config(platform):
                     UPDATE supervision_config SET
                         hostname_pattern = %s, extra_config = %s,
                         centreon_host = %s, centreon_port = %s,
+                        centreon_tls_insecure = COALESCE(%s, centreon_tls_insecure),
                         prometheus_listen = %s, prometheus_collectors = %s,
                         telegraf_output_url = %s, telegraf_output_token = COALESCE(%s, telegraf_output_token),
                         telegraf_output_org = %s, telegraf_output_bucket = %s,
@@ -2596,7 +2815,8 @@ def save_platform_config(platform):
                     data.get('hostname_pattern', '{machine.name}'),
                     data.get('extra_config') or None,
                     data.get('centreon_host') or None,
-                    int(data.get('centreon_port', 4317)),
+                    centreon_port,
+                    tls_insecure,
                     data.get('prometheus_listen', ':9100'),
                     data.get('prometheus_collectors') or None,
                     data.get('telegraf_output_url') or None,
@@ -2610,18 +2830,19 @@ def save_platform_config(platform):
                 cur.execute("""
                     INSERT INTO supervision_config (
                         platform, hostname_pattern, extra_config,
-                        centreon_host, centreon_port,
+                        centreon_host, centreon_port, centreon_tls_insecure,
                         prometheus_listen, prometheus_collectors,
                         telegraf_output_url, telegraf_output_token,
                         telegraf_output_org, telegraf_output_bucket,
                         telegraf_inputs, updated_by
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     platform,
                     data.get('hostname_pattern', '{machine.name}'),
                     data.get('extra_config') or None,
                     data.get('centreon_host') or None,
-                    int(data.get('centreon_port', 4317)),
+                    centreon_port,
+                    tls_insecure or 0,
                     data.get('prometheus_listen', ':9100'),
                     data.get('prometheus_collectors') or None,
                     data.get('telegraf_output_url') or None,
@@ -2643,6 +2864,14 @@ _PROFILE_NAME_RE = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,99}$')
 
 
 def _profile_fields(data):
+    non_textuels = _champs_non_textuels(data, ('name', 'platform', 'description', 'notes'))
+    if non_textuels:
+        return None, 'Valeur invalide : ' + ', '.join(non_textuels)
+    # `0` valait « absent » (`if data.get('listen_port')`) : conserve.
+    brut = data.get('listen_port')
+    listen_port = None if brut in (None, '', 0) else _port_ou_none(brut, None)
+    if brut not in (None, '', 0) and listen_port is None:
+        return None, 'Valeur invalide : listen_port'
     name = (data.get('name') or '').strip()
     if not _PROFILE_NAME_RE.fullmatch(name):
         return None, 'Nom de profil invalide (alphanumerique, _, -, commence par lettre).'
@@ -2666,7 +2895,7 @@ def _profile_fields(data):
         'zabbix_server': (data.get('zabbix_server') or None),
         'zabbix_server_active': (data.get('zabbix_server_active') or None),
         'zabbix_proxy': (data.get('zabbix_proxy') or None),
-        'listen_port': int(data['listen_port']) if data.get('listen_port') else None,
+        'listen_port': listen_port,
         'tls_connect': (data.get('tls_connect') or None),
         'tls_accept': (data.get('tls_accept') or None),
         'notes': (data.get('notes') or None),
