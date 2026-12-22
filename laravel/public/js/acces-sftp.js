@@ -283,7 +283,13 @@
         if (! bouton) { return; }
         var id = parseInt(bouton.getAttribute('data-deploiement'), 10);
         if (! id) { return; }
-        if (! window.confirm(libelles.rollback_confirme || '')) { return; }
+        // Audit n°2 (L6-20) : la question NOMME ce qu'elle annule — la machine,
+        // le compte et la date du deploiement vise —, pas seulement le geste.
+        var ligne = bouton.closest('tr');
+        var date = ligne && ligne.querySelector('td') ? (ligne.querySelector('td').textContent || '').trim() : '';
+        var cible = [form.dataset.nomMachine || '', form.dataset.nomCompte || '', date]
+            .filter(function (x) { return x !== ''; }).join(' — ');
+        if (! window.confirm((libelles.rollback_confirme || '') + (cible ? '\n\n' + cible : ''))) { return; }
         annule(id, bouton);
     });
 

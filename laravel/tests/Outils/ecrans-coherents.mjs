@@ -1287,8 +1287,9 @@ scenario('L6-19', 'audit SSH : un double clic sur « Suspendre » n\'envoie qu\'
 
 /* ═══ JS-8 — la confirmation envoie ce que le panneau a annonce ════════════ */
 
-function pagePolitiques() {
+function pagePolitiques(extra) {
     return page(`
+        ${extra || ''}
         ${ilot('politiques-libelles', libellesDe('politiques.js', { portee: { borne: 'borne', root_all: 'root' }, aide: {},
             portee_borne: 'portee_borne', portee_root: 'portee_root' }))}
         <form data-rw="politique-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
@@ -1319,8 +1320,9 @@ scenario('JS-8', 'politiques : un prereglage change panneau ouvert ne part pas',
         envoi && JSON.stringify(envoi.corps));
 });
 
-function pageSftp() {
+function pageSftp(extra) {
     return page(`
+        ${extra || ''}
         ${ilot('sftp-libelles', libellesDe('acces-sftp.js'))}
         <form data-rw="sftp-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <input data-rw="sftp-chroot" value="/srv/sftp"><input data-rw="sftp-working" value="">
@@ -1331,6 +1333,28 @@ function pageSftp() {
             <p data-rw="sftp-panneau-texte"></p><p data-rw="sftp-panneau-detail"></p>
             <button data-rw="sftp-confirmer">ok</button><button data-rw="sftp-annuler">non</button></div>
         <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
+}
+
+/* ── L6-20 : le retour arriere nomme la machine, le compte et le deploiement vise ── */
+
+const HISTO_ROLLBACK = (ancre) => `<table><tbody><tr><td>2026-01-02 03:04:05</td><td>x</td>
+    <td><button type="button" data-rw="${ancre}" data-deploiement="41">annuler</button></td></tr></tbody></table>`;
+
+for (const [nom, fabrique, ancre, route] of [
+    ['politiques', pagePolitiques, 'politique-rollback', '/policy/rollback'],
+    ['acces SFTP', pageSftp, 'sftp-rollback', '/policy/rollback'],
+]) {
+    scenario('L6-20', `${nom} : la question du retour arriere nomme sa cible`, async () => {
+        const p = fabrique(HISTO_ROLLBACK(ancre));
+        p.reponseConfirm = false;
+        p.rw(ancre).click();
+        await laisse();
+        const q = p.confirmations[0] || '';
+        verifie('temoin : une question est posee', p.confirmations.length === 1);
+        verifie('elle nomme la machine, le compte et la date',
+            q.includes('srv-b') && q.includes('alice') && q.includes('2026-01-02 03:04:05'), q);
+        verifie('refusee, rien ne part', p.appels.filter((a) => a.methode !== 'GET').length === 0);
+    });
 }
 
 scenario('JS-8', 'acces SFTP : un reglage coche panneau ouvert ne part pas', async () => {
