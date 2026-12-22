@@ -224,6 +224,8 @@ class SupervisionController extends Controller
              */
             'champs' => self::CHAMPS_PAR_PLATEFORME,
             'choix' => self::CHOIX_PAR_COLONNE,
+            // Migration 073 : le reglage n'est propose que si la colonne existe.
+            'tlsCentreon' => $this->supervision->tlsCentreonConfigurable(),
             'champsProfil' => self::CHAMPS_PROFIL,
             /*
              * LE PROFIL EN COURS DE MODIFICATION VIENT DE L'ADRESSE, pas du DOM.
@@ -324,6 +326,24 @@ class SupervisionController extends Controller
                         fn (string $c) => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$c]),
                         $invalides)),
                 ]));
+        }
+
+        /*
+         * LA VERIFICATION DU CERTIFICAT CENTREON (audit n°2, L2-22, migration
+         * 073). Un choix ferme, 0 ou 1, ecrit seulement s'il est soumis et si la
+         * colonne existe : avant la migration, le formulaire ne le propose pas
+         * et rien n'est ecrit. Absent de la requete = inchange.
+         */
+        if ($plateforme === 'centreon' && $requete->has('centreon_tls_insecure')
+            && $this->supervision->tlsCentreonConfigurable()) {
+            $tls = $requete->input('centreon_tls_insecure');
+            if (! is_scalar($tls) || ! in_array((string) $tls, ['0', '1'], true)) {
+                return redirect()->route('supervision')
+                    ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
+                        'champs' => __('superv.champ_centreon_tls'),
+                    ]));
+            }
+            $valeurs['centreon_tls_insecure'] = (int) $tls;
         }
 
         // `listen_port` et `centreon_port` sont des entiers en base : une chaine
