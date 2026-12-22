@@ -191,7 +191,10 @@ class AppelantsDuBackendTest extends TestCase
              * session expiree servait la page de connexion en 200, et `r.ok`
              * annoncait une entree posee, une planification creee.
              */
-            'planification-cve.js:78',    // route Laravel
+            // 78 -> 84 (audit n°2, L6-22) : `charge()` porte desormais un
+            // numero de chargement, plus haut. Site RELU : meme route Laravel,
+            // meme lecture de `rep.ok`.
+            'planification-cve.js:84',    // route Laravel
             /*
              * 2026-11-24 — le detail CVE n'est plus dans la page (85 133 findings
              * y epuisaient les 128 Mo de PHP) : il arrive par page.
