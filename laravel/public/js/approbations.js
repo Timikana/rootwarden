@@ -188,7 +188,15 @@
                     approuver.title = libelles.own_hint;
                 } else {
                     approuver.title = libelles.tip_approve;
-                    approuver.addEventListener('click', () => decide(d.id, 'approve', '', approuver));
+                    // Audit n°2 (L6-20, C7) : approuver autorise une action distante ;
+                    // le rejet avait son panneau, l'approbation partait au premier clic.
+                    // La question nomme l'action, la cible, la machine et le demandeur.
+                    approuver.addEventListener('click', () => {
+                        const quoi = [d.action_type, d.target, d.machine_name || (d.machine_id ? '#' + d.machine_id : ''),
+                            d.requester].filter((x) => x).join(' — ');
+                        if (!window.confirm(`${libelles.tip_approve || libelles.approve || ''}\n\n${quoi}`)) { return; }
+                        decide(d.id, 'approve', '', approuver);
+                    });
                 }
 
                 const rejeter = document.createElement('button');

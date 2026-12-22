@@ -1371,6 +1371,31 @@ scenario('L6-20', 'permissions : le prereglage sudo demande une confirmation qui
         envoi && JSON.stringify(envoi.corps));
 });
 
+/* ── L6-20 : approbations — « Approuver » pose une question qui nomme la demande ── */
+
+scenario('L6-20', 'approbations : approuver demande une confirmation nommee ; refusee, rien ne part', async () => {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals').repond(reponse(200, { success: true, approvals: [{ id: 12, status: 'pending', is_own: false,
+        action_type: 'deploy_key', target: 'alice', machine_name: 'srv-b', requester: 'bob' }],
+        requests: [{ id: 12, status: 'pending', is_own: false,
+        action_type: 'deploy_key', target: 'alice', machine_name: 'srv-b', requester: 'bob' }] }));
+    await laisse();
+    const bouton = [...p.q('#appr-tbody').querySelectorAll('button')].find((b) => b.textContent === 'approve');
+    verifie('temoin : le bouton « Approuver » est rendu', !! bouton);
+    if (! bouton) { return; }
+    p.reponseConfirm = false;
+    bouton.click();
+    await laisse();
+    const q = p.confirmations[0] || '';
+    verifie('la question nomme action, cible, machine et demandeur',
+        ['deploy_key', 'alice', 'srv-b', 'bob'].every((x) => q.includes(x)), q);
+    verifie('refusee, rien ne part', p.appels.filter((a) => a.methode === 'POST').length === 0);
+    p.reponseConfirm = true;
+    bouton.click();
+    await laisse();
+    verifie('temoin : acceptee, la decision part', p.enAttente('/approvals/12/approve').length === 1);
+});
+
 /* ── L6-20 : journal d'audit — « taper le nombre exact » ne se contourne pas ── */
 
 function pageJournalAudit() {
