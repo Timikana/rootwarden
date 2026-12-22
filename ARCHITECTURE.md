@@ -93,6 +93,13 @@ A01/A03/A10). Features opt-in OFF par défaut : `APPROVAL_ENABLED`, `CHATOPS_ENA
 
 ---
 
+> ⚠ **TOUT CE QUI SUIT EST HISTORIQUE** (versions v1.15.1 et antérieures, avant la migration
+> vers Laravel). Ces sections décrivent le legacy retiré : dossiers `php/` et `www/`, pages
+> `adm/*.php`, `/adm/api/audit_verify.php`, `audit_log()`, une CI à 4 jobs et « 139 tests ».
+> Elles ne sont plus tenues à jour et leurs références `fichier:ligne` ne pointent plus rien
+> (audit n°2, L8-13). Pour l'état réel : le début de ce fichier, [OPERATIONS.md](OPERATIONS.md),
+> [docs/KUBERNETES.md](docs/KUBERNETES.md) et `.github/workflows/ci.yml`.
+
 # Architecture & Carte des fichiers - RootWarden v1.15.1
 
 ## CI/CD - SAST bandit fix (v1.15.1)

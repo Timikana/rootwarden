@@ -76,6 +76,7 @@ return [
     'err_introuvable' => 'Cette machine n\'existe pas.',
     'err_cycle_inconnu' => 'Cet état de cycle de vie n\'existe pas : rien n\'a changé.',
     'err_secret' => "Les deux mots de passe sont obligatoires à la création, et le service de chiffrement doit être disponible.",
+    'err_cle_secrete' => "La clé de chiffrement du serveur (SECRET_KEY) est absente ou mal formée : rien n'a été enregistré. Elle doit compter 64 caractères hexadécimaux.",
 
     // Étiquettes et notes — sous-lot D6b
     'etiquettes_titre' => 'Étiquettes',
@@ -99,6 +100,7 @@ return [
     'err_etiquette_vide' => 'Une étiquette doit contenir au moins un caractère parmi les minuscules, les chiffres, le tiret et le souligné.',
     'err_etiquette_longue' => 'Une étiquette ne peut pas dépasser 50 caractères.',
     'err_note_vide' => 'Une note ne peut pas être vide.',
+    'err_note_longue' => 'La note dépasse 500 caractères.',
     'err_note_introuvable' => "Cette note n'existe pas sur cette machine.",
 
     // Cycle de vie et connexion — sous-lot D6d

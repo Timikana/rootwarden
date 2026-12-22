@@ -35,6 +35,10 @@ import json
 
 import pytest
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_admin_portal` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_admin_portal')
+
 
 def _inserts(mock_db):
     """Toutes les requetes executees, avec leurs parametres.

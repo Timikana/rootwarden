@@ -66,7 +66,7 @@ return [
     // banned it.
     'geo_bouton'     => 'Geolocate',
     'geo_conf_titre' => 'Query a third party about :ip?',
-    'geo_conf_texte' => "The address :ip will be sent in clear text (HTTP) to ip-api.com, a third-party service. Private and reserved addresses are never sent.",
+    'geo_conf_texte' => "The address :ip will be sent to ipwho.is, a third-party service (over HTTPS): an IP address is personal data, and it then leaves your infrastructure. Private and reserved addresses are never sent.",
     'geo_en_cours'   => 'Querying…',
     // The in-row result does NOT repeat the address: `go-fail2ban-f4.mjs:566`
     // asserts that a banned address APPEARS in the list, via `includes()` on
@@ -84,7 +84,7 @@ return [
      * happen, and a warning that cries wolf spends the credibility of every
      * other warning, not just its own. */
     'geo_off_titre' => 'Geolocation disabled',
-    'geo_off_texte' => "No address will be sent to ip-api.com. To enable it, set GEOIP_ENABLED=true on the server.",
+    'geo_off_texte' => "No address is sent. Enabling it (GEOIP_ENABLED=true on the server) will send the geolocated IP addresses to ipwho.is, a third-party service.",
     'geo_journal'    => ':ip — :detail',
     'geo_echec'      => 'Geolocation failed. :message',
 

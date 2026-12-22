@@ -19,8 +19,8 @@
 #   MEMOIRE_DEST     ou le poser sur la VM                          facultatif
 #
 # CE QUI EST MIGRE
-#   1. le depot, par `git bundle` — les 32 commits de `Migration-Laravel` ne
-#      sont PAS pousses sur origin, un `git clone` depuis GitHub les perdrait ;
+#   1. le depot, par `git bundle` — toutes branches et etiquettes, commits non
+#      pousses compris (un `git clone` depuis GitHub les perdrait) ;
 #   2. `srv-docker.env` — jamais commite, il porte TOUS les secrets ;
 #   3. la base, par `mysqldump` ;
 #   4. facultatif, un dossier de notes de projet (`MEMOIRE_LOCALE`) — des
@@ -61,7 +61,27 @@ MEMOIRE_DEST="${MEMOIRE_DEST:-}"
 
 
 SEC=0
-[ "${1:-}" = "--dry-run" ] && SEC=1
+# Une option inconnue arrete le script AVANT tout geste (audit n°2, L7-01) :
+# `--dry-rn` lancait la migration reelle, SSH et dump compris.
+case "${1:-}" in
+    "") ;;
+    --dry-run) SEC=1 ;;
+    *) echo "option inconnue : '${1}' (seule option : --dry-run). Rien n'a ete fait." >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "un seul argument attendu (--dry-run). Rien n'a ete fait." >&2; exit 2; }
+
+# ⚠ `fais` passe ses commandes a `eval` (audit n°2, L7-24) : les valeurs
+# fournies par l'exploitant y sont placees ENTRE APOSTROPHES. Une apostrophe,
+# un retour a la ligne ou un `$` dans l'une d'elles refermerait la citation et
+# ferait INTERPRETER la suite. On les refuse donc avant tout geste, plutot que
+# de recrire chaque commande sans `eval`.
+for _nom in VM_HOTE VM_USER VM_CLE VM_CIBLE MEMOIRE_LOCALE MEMOIRE_DEST DEPOT ATELIER; do
+    case "${!_nom}" in
+        *"'"*|*'$'*|*'`'*|*$'\n'*)
+            echo "${_nom} contient une apostrophe, un \$, un accent grave ou un saut de ligne : refuse (les commandes passent par eval)." >&2
+            exit 2 ;;
+    esac
+done
 
 dit()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fais() {

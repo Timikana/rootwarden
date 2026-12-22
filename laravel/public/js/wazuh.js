@@ -154,7 +154,7 @@
     function verdictEcriture(r) {
         if (r.interdit) { return { ok: false, texte: t('enr_echec') }; }
         if (r.reseau) { return { ok: false, texte: t('enr_reseau') }; }
-        if (r.corps && r.corps.success) { return { ok: true, texte: t('enr_ok') }; }
+        if (r.corps && r.corps.success === true) { return { ok: true, texte: t('enr_ok') }; }
         var m = r.corps && r.corps.message ? String(r.corps.message) : '';
         return {
             ok: false,
@@ -196,7 +196,7 @@
     var hoteConfig = document.querySelector('[data-rw="wazuh-config"]');
     if (hoteConfig) {
         lis('/wazuh/config').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteConfig, t('err_config'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteConfig, t('err_config'), true); return; }
             var c = r.corps.config;
             if (! c || Object.keys(c).length === 0) { messageSeul(hoteConfig, t('no_config')); return; }
 
@@ -318,7 +318,7 @@
     var hoteAgents = document.querySelector('[data-rw="wazuh-agents"]');
     if (hoteAgents) {
         lis('/wazuh/servers').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteAgents, t('err_servers'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteAgents, t('err_servers'), true); return; }
             var serveurs = r.corps.servers || [];
             // ZERO n'est pas une panne : le texte le DIT, plutot que de rendre
             // le meme ecran vide que sur une erreur de lecture.
@@ -403,7 +403,7 @@
             messageSeul(hoteOptions, t('loading'));
             lis('/wazuh/options?machine_id=' + encodeURIComponent(id)).then(function (r) {
                 if (mien !== lectureOptions) { return; }
-                if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteOptions, t('err_options'), true); return; }
+                if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteOptions, t('err_options'), true); return; }
                 var o = r.corps.options;
                 if (! o || Object.keys(o).length === 0) { messageSeul(hoteOptions, t('no_options')); return; }
 
@@ -517,7 +517,7 @@
     function rechargeListeRegles() {
         if (! hoteRegles) { return; }
         lis('/wazuh/rules').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteRegles, t('err_rules'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteRegles, t('err_rules'), true); return; }
             var regles = r.corps.rules || [];
             if (! regles.length) { messageSeul(hoteRegles, t('no_rules')); return; }
 
@@ -588,15 +588,36 @@
      */
     var regleOuverte = null;
 
+    /*
+     * ⚠ ET LA REGLE QUE LA QUESTION NOMME (audit n°2, L6-09). La question de
+     * suppression figeait le nom a l'ouverture, mais la confirmation relisait
+     * `regleOuverte` AU CLIC : ouvrir une autre regle (ou en enregistrer une
+     * sous un autre nom) panneau ouvert, puis confirmer, supprimait une regle
+     * que la question ne nommait pas. Le nom vise est desormais celui de la
+     * question, et tout ce qui change la regle ouverte REFERME la question.
+     */
+    var regleASupprimer = null;
+    function fermeQuestion() {
+        regleASupprimer = null;
+        if (panneau) { panneau.hidden = true; }
+    }
+
     function poseBoutonSuppr() {
         if (boutonSuppr) { boutonSuppr.disabled = (regleOuverte === null); }
     }
 
+    // Une reponse d'ouverture PERIMEE (on a ouvert B entre-temps) ne remplit
+    // pas l'editeur : sinon il porterait A sous le nom choisi B (L6-22).
+    var lectureRegle = 0;
+
     function ouvreRegle(nom) {
         if (! nom) { return; }
+        var mienne = ++lectureRegle;
+        fermeQuestion();
         annonce(annonceRegle, t('loading'), false);
         lis('/wazuh/rules/' + encodeURIComponent(nom)).then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success || ! r.corps.rule) {
+            if (mienne !== lectureRegle) { return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true || ! r.corps.rule) {
                 annonce(annonceRegle, t('err_rules'), true);
                 return;
             }
@@ -625,6 +646,8 @@
             e = champ('wazuh-regle-type'); if (e && e.options.length) { e.selectedIndex = 0; }
             // On QUITTE la regle ouverte : sans cette ligne, « Nouveau » puis
             // « Supprimer » viserait la precedente, invisible a l'ecran.
+            lectureRegle += 1;
+            fermeQuestion();
             regleOuverte = null;
             poseBoutonSuppr();
             annonce(annonceRegle, '', false);
@@ -639,6 +662,7 @@
             // aller-retour pour un champ manifestement vide n'apprend rien.
             // Sa FORME, elle, reste jugee par le serveur — voir `regle_aide_nom`.
             if (! nom) { annonce(annonceRegle, t('enr_echec'), true); return; }
+            fermeQuestion();
             boutonEnrRegle.disabled = true;
             annonce(annonceRegle, t('enr_encours'), false);
             ecris('regle', {
@@ -665,26 +689,28 @@
              * La question NOMME la regle. `textContent`, jamais `innerHTML` :
              * le nom vient de la base, et un nom n'est pas du balisage.
              */
+            regleASupprimer = regleOuverte;
             if (question) {
-                question.textContent = t('suppr_question').split(':nom').join(regleOuverte);
+                question.textContent = window.RW.remplit(t('suppr_question'), { nom: regleASupprimer });
             }
             panneau.hidden = false;
         });
     }
     var boutonAnnuler = document.querySelector('[data-rw="wazuh-suppr-annuler"]');
     if (boutonAnnuler && panneau) {
-        boutonAnnuler.addEventListener('click', function () { panneau.hidden = true; });
+        boutonAnnuler.addEventListener('click', fermeQuestion);
     }
     var boutonConfirmer = document.querySelector('[data-rw="wazuh-suppr-confirmer"]');
     if (boutonConfirmer) {
         boutonConfirmer.addEventListener('click', function () {
-            if (regleOuverte === null) { return; }
-            var vise = regleOuverte;
+            // LA REGLE NOMMEE PAR LA QUESTION, jamais celle relue au clic.
+            if (regleASupprimer === null || panneau.hidden) { return; }
+            var vise = regleASupprimer;
             boutonConfirmer.disabled = true;
             annonce(annonceRegle, t('enr_encours'), false);
             ecris('regleSuppr', null, vise).then(function (r) {
                 boutonConfirmer.disabled = false;
-                if (panneau) { panneau.hidden = true; }
+                fermeQuestion();
                 /*
                  * ⚠ `delete_rule` REND 200 AVEC `success: false` QUAND RIEN N'A
                  * ETE SUPPRIME (`wazuh.py:1166` : `'success': deleted > 0`).
@@ -699,7 +725,7 @@
                 }
                 var v = verdictEcriture(r);
                 annonce(annonceRegle, v.ok ? t('suppr_ok') : v.texte, ! v.ok);
-                if (v.ok) {
+                if (v.ok && regleOuverte === vise) {
                     var e;
                     e = champ('wazuh-regle-nom'); if (e) { e.value = ''; }
                     e = champ('wazuh-regle-contenu'); if (e) { e.value = ''; }

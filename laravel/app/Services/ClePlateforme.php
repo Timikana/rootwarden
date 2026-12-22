@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\MachineSensible;
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -41,10 +42,18 @@ class ClePlateforme
      * (`platform_keys.php:18`), et la page decrit l'etat de la cle sur toutes
      * les machines connues. Le releve reste fidele.
      */
-    public function machines(): array
+    public function machines(int $idCompte, int $roleId): array
     {
-        return DB::select(
-            'SELECT id, name, ip, port, user, online_status, environment, criticality, '
+        /*
+         * BORNEES AU PERIMETRE DU COMPTE (audit n°2, L5-01). La page s'ouvre au
+         * role 1 porteur de `can_manage_platform_key` ; elle lui montrait le
+         * parc entier, avec l'utilisateur SSH, l'adresse et la presence d'un mot
+         * de passe de chaque machine. Les gestes de flotte (rotation, reprise du
+         * compte de service) sont reserves au role 3, qui voit tout : borner ici
+         * ne retrecit aucune portee qu'ils annoncent.
+         */
+        $requete = DB::table('machines')->selectRaw(
+            'id, name, ip, port, user, online_status, environment, criticality, '
             . 'platform_key_deployed, platform_key_deployed_at, ssh_password_required, '
             . 'service_account_deployed, service_account_deployed_at, '
             // ── LES DEUX COLONNES QUE LE LEGACY NE REGARDE PAS ────────────
@@ -64,9 +73,11 @@ class ClePlateforme
             // meme valeur. Motif deja employe par `Supervision.php:272` pour
             // `tls_psk_value` : on s'y aligne plutot que d'en inventer un second.
             . "(password IS NOT NULL AND password <> '') AS a_mot_de_passe, "
-            . "(root_password IS NOT NULL AND root_password <> '') AS a_mot_de_passe_root "
-            . 'FROM machines ORDER BY name'
+            . "(root_password IS NOT NULL AND root_password <> '') AS a_mot_de_passe_root"
         );
+        PerimetreMachines::borne($requete, 'id', $roleId, $idCompte);
+
+        return $requete->orderBy('name')->get()->all();
     }
 
     /**

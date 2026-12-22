@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: son etape 5 ecrit `users.sudo = 1` (E-130, chaine avec K4) ; elle s'inscrit quand l'exploitant tranche la colonne `sudo` du CSV (scripts/rejouer-lot.sh, commentaire de SUITES_LARAVEL).
  * go-adm-import-csv.mjs - Sous-lot D6c de `adm/` : l'import par fichier CSV.
  *
  * `legacy/adm/includes/import_csv.php` (189 l.), inclus par `admin_page.php` et

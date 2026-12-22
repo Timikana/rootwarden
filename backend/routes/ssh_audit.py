@@ -48,10 +48,42 @@ def _auteur():
     return str(uid) if uid else 'admin'
 
 
+def _texte(valeur) -> str:
+    """Une valeur JSON lue comme texte ; tout le reste vaut '' (audit n°2, L1-30 :
+    `.strip()` sur un nombre ou une liste levait, donc un 500)."""
+    return valeur if isinstance(valeur, str) else ''
+
+
+def _nom_machine(machine_id):
+    """Le nom d'une machine LU EN BASE (audit n°2, L1-28 : il venait du client)."""
+    try:
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT name FROM machines WHERE id = %s", (int(machine_id),))
+            ligne = cur.fetchone()
+        finally:
+            conn.close()
+        if ligne and ligne.get('name'):
+            return str(ligne['name'])
+    except Exception as e:
+        logger.debug("nom de machine #%s illisible : %s", machine_id, e)
+    return f'machine #{machine_id}'
+
+
 def _log_audit_action(machine_id, action, details, user_id='0'):
-    """Insere une ligne dans user_logs pour tracer l'action d'audit."""
-    if not machine_id:
-        return
+    """Insere une ligne dans user_logs pour tracer l'action d'audit.
+
+    Audit n°2, L1-11 : `machine_id` absent ou nul faisait SORTIR la fonction.
+    Une politique GLOBALE (ignorer `PermitRootLogin` sur tout le parc) et
+    l'audit de tout le parc (`scan_all`) n'etaient donc jamais journalises —
+    les deux gestes les plus larges du module. Ils le sont, avec la cible
+    « tout le parc ».
+    """
+    try:
+        cible = f'machine #{int(machine_id)}' if machine_id else 'tout le parc'
+    except (TypeError, ValueError):
+        cible = 'machine ?'
     try:
         uid = int(user_id) if user_id and user_id.isdigit() else 0
         # ⚠ Cette insertion visait une colonne `details` qui N'EXISTE PAS dans
@@ -61,7 +93,7 @@ def _log_audit_action(machine_id, action, details, user_id='0'):
         # 156 lignes `[graylog]`). Le detail rejoint donc `action`, seule colonne
         # qui existe, et l'ecriture est CHAINEE.
         from audit_chain import journalise
-        journalise(uid, f'ssh_audit_{action} - ' + f'{details} sur machine #{int(machine_id)}')
+        journalise(uid, f'ssh_audit_{action} - ' + f'{details} sur {cible}')
     except Exception as e:
         logger.debug("ssh_audit action log insert failed: %s", e)
 
@@ -122,7 +154,9 @@ def _save_audit_result(machine_id, result, config_raw, ssh_version, audited_by):
         import traceback
         logger.error("Echec sauvegarde resultat ssh_audit (machine=%s) : %s\n%s",
                      machine_id, e, traceback.format_exc())
-        return False, str(e)
+        # Audit n°2, L1-30 : le texte de l'exception (requete, schema) partait
+        # dans la reponse. Il reste dans le journal.
+        return False, "ecriture en base impossible (detail dans le journal du backend)"
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -158,11 +192,17 @@ def ssh_audit_scan():
                 from notify import notify_subscribed
                 grade = result.get('grade', '?')
                 score = result.get('score', 0)
-                machine_name = data.get('machine_name', f'machine #{mid}')
+                # Audit n°2, L1-28 : le nom venait du CLIENT (`machine_name`
+                # du corps) et le compte des echecs d'une cle `fail` qui
+                # n'existe pas (toujours 0). Le nom est lu en base, et les
+                # echecs sont la somme des constats par severite.
+                machine_name = _nom_machine(mid)
+                echecs = sum(result.get('counts', {}).get(k, 0)
+                             for k in ('critical', 'high', 'medium', 'low'))
                 notify_subscribed(
                     event_type='ssh_audit',
                     title=f"Audit SSH : {machine_name} - {grade} ({score}/100)",
-                    message=f"Grade {grade}, score {score}/100, {result.get('counts', {}).get('fail', 0)} echec(s)",
+                    message=f"Grade {grade}, score {score}/100, {echecs} echec(s)",
                     link='/ssh-audit/',
                     machine_id=mid,
                 )
@@ -219,7 +259,7 @@ def _run_scan_all_background(machines, audited_by, task_id):
                 results += 1
         except Exception as e:
             logger.error("[ssh-audit/scan-all] machine #%s: %s", mid, e)
-            errors.append({'machine_id': mid, 'error': str(e)})
+            errors.append({'machine_id': mid, 'error': f'echec de l audit ({type(e).__name__})'})
         finally:
             update_task(task_id, progress=int(idx * 100 / max(1, total)),
                         detail=f"{idx}/{total} - {machine.get('name') or mid} "
@@ -336,7 +376,13 @@ def ssh_audit_results():
     if not machine_id:
         return jsonify({'success': False, 'message': 'machine_id requis'}), 400
 
-    limit = min(int(request.args.get('limit', 20)), 100)
+    # Audit n°2, L1-28 : `int(limit)` sans `try` ni borne basse (500 sur
+    # `limit=abc`, LIMIT negatif transmis a MySQL).
+    try:
+        limit = int(request.args.get('limit', 20))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'limit doit etre un entier'}), 400
+    limit = max(1, min(limit, 100))
 
     try:
         conn = get_db_connection()
@@ -432,8 +478,8 @@ def ssh_audit_fix():
     Backup + modification + sshd -t + reload + re-scan automatique.
     """
     data = request.get_json(silent=True) or {}
-    directive = data.get('directive', '').strip()
-    value = data.get('value', '').strip()
+    directive = _texte(data.get('directive')).strip()
+    value = _texte(data.get('value')).strip()
 
     if not directive or not value:
         return jsonify({'success': False, 'message': 'directive et value requis'}), 400
@@ -600,9 +646,9 @@ def ssh_audit_policies_get():
 def ssh_audit_policies_set():
     """Definit une policy (audit/ignore) pour une directive."""
     data = request.get_json(silent=True) or {}
-    directive = data.get('directive', '').strip()
-    policy = data.get('policy', '').strip()
-    reason = data.get('reason', '').strip()
+    directive = _texte(data.get('directive')).strip()
+    policy = _texte(data.get('policy')).strip()
+    reason = _texte(data.get('reason')).strip()
     machine_id = data.get('machine_id')  # None = policy globale
 
     if not directive or policy not in ('audit', 'ignore'):
@@ -643,7 +689,7 @@ def ssh_audit_policies_set():
 def ssh_audit_save_config():
     """Remplace sshd_config avec un nouveau contenu (backup + validation)."""
     data = request.get_json(silent=True) or {}
-    config = data.get('config', '').strip()
+    config = _texte(data.get('config')).strip()
     if not config:
         return jsonify({'success': False, 'message': 'config requis'}), 400
 
@@ -677,13 +723,14 @@ def ssh_audit_save_config():
 def ssh_audit_toggle():
     """Active ou desactive une directive dans sshd_config."""
     data = request.get_json(silent=True) or {}
-    directive = data.get('directive', '').strip()
+    directive = _texte(data.get('directive')).strip()
     enable = data.get('enable')
 
-    if not directive or enable is None:
-        return jsonify({'success': False, 'message': 'directive et enable (bool) requis'}), 400
-
-    enable = bool(enable)
+    # Audit n°2, L1-16 : `bool(enable)` faisait de la chaine "false" un VRAI,
+    # et reactivait la directive qu'on demandait de desactiver. Seul un
+    # booleen JSON est accepte.
+    if not directive or not isinstance(enable, bool):
+        return jsonify({'success': False, 'message': 'directive et enable (booleen) requis'}), 400
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -737,7 +784,7 @@ def ssh_audit_backups():
 def ssh_audit_restore():
     """Restaure un backup sshd_config."""
     data = request.get_json(silent=True) or {}
-    backup_name = data.get('backup_name', '').strip()
+    backup_name = _texte(data.get('backup_name')).strip()
     if not backup_name:
         return jsonify({'success': False, 'message': 'backup_name requis'}), 400
 
@@ -841,8 +888,8 @@ def list_ssh_schedules():
 def create_ssh_schedule():
     """Cree une planification de scan SSH Audit."""
     data = request.get_json(silent=True) or {}
-    name = (data.get('name') or 'Scan SSH periodique').strip()[:100]
-    cron_expr = (data.get('cron_expression') or '').strip()
+    name = (_texte(data.get('name')) or 'Scan SSH periodique').strip()[:100]
+    cron_expr = _texte(data.get('cron_expression')).strip()
     if not cron_expr:
         return jsonify({'success': False, 'message': 'Expression cron requise'}), 400
 
@@ -912,8 +959,8 @@ def create_ssh_schedule():
     # refusee : un corps sans `target_type` recevrait un message parlant de
     # `'all'` qu'il n'a jamais envoye. **Une portee ne se devine plus.**
     PORTEES = ('tag', 'environment', 'machines')
-    target_type = (data.get('target_type') or '').strip()
-    target_value = (data.get('target_value') or '').strip() or None
+    target_type = _texte(data.get('target_type')).strip()
+    target_value = _texte(data.get('target_value')).strip() or None
 
     if not target_type:
         return jsonify({
@@ -1018,8 +1065,12 @@ def toggle_ssh_schedule(schedule_id):
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("UPDATE ssh_audit_schedules SET enabled = NOT enabled WHERE id = %s", (schedule_id,))
+        # Audit n°2, L1-28 : « mise a jour » pour un identifiant inexistant.
+        modifiees = cur.rowcount
         conn.commit()
         conn.close()
+        if not modifiees:
+            return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
         return jsonify({'success': True, 'message': 'Planification mise a jour'})
     except Exception as e:
         logger.error("[ssh-audit/schedules toggle] %s", e)

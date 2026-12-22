@@ -56,6 +56,8 @@ return [
     'scellement_impossible_tip' => "Rows written without chaining: they can no longer be attached. The chain of sealed rows stays intact.",
     'chaine_intacte' => 'Chain intact: :scellees sealed rows, :orphelines unsealed, head = :tete',
     'chaine_rompue' => 'Inconsistency at row #:ligne (:type): expected :attendu, found :trouve. Nothing was written.',
+    'verif_purge' => 'Rows up to #:ligne were purged by retention: verification starts from the purge anchor.',
+    'ancre_alteree' => 'The purge anchor no longer verifies (up to row #:ligne, :type): expected :attendu, found :trouve. The purged part no longer links to the chain. Nothing was written.',
 
     'sceller_titre' => ':nombre rows would be attached to the chain. The operation is irreversible.',
     'sceller_consigne' => 'To confirm, type the number :nombre',
@@ -68,4 +70,6 @@ return [
 
     'annuler' => 'Cancel',
     'confirmer' => 'Seal',
+
+    'sans_cle' => 'No HMAC key is configured (AUDIT_HMAC_KEY or SECRET_KEY): new entries are written unsealed and the integrity check proves nothing. Configure a key.',
 ];

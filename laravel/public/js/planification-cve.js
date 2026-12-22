@@ -33,7 +33,7 @@
     }
 
     const el = (id) => document.getElementById(id);
-    const t = (cle, nombre) => String(L[cle] || '').replace('{nombre}', String(nombre ?? ''));
+    const t = (cle, nombre) => String(L[cle] || '').replace('{nombre}', () => String(nombre ?? ''));
 
     function cellule(texte, classe) {
         const td = document.createElement('td');
@@ -72,18 +72,26 @@
     }
 
     // ── Rendu de la liste : UN seul generateur de lignes ─────────────────────
+    // Audit n°2 (L6-22) : le numero du chargement COURANT. Deux gestes
+    // rapproches relancent deux lectures ; la plus ancienne, revenue en
+    // dernier, ne remplace pas la plus recente.
+    let dernierChargement = 0;
+
     async function charge() {
+        const numero = ++dernierChargement;
         let d;
         try {
             const rep = await fetch(L.url_planifs, { credentials: 'same-origin' });
             if (!rep.ok) throw new Error(String(rep.status));
             d = await rep.json();
         } catch {
+            if (numero !== dernierChargement) return;
             // ON LE DIT A L'ECRAN : le chargeur du legacy n'ecrit que dans la
             // console, si bien qu'une panne laisse la liste vide sans un mot.
             message(L.err_reseau || '', 'rw-annonce rw-annonce--echec');
             return;
         }
+        if (numero !== dernierChargement) return;
         rend(d.planifications || []);
     }
 
@@ -222,15 +230,29 @@
         }
     }
 
+    /*
+     * Audit n°2 (L6-19) : UN geste d'ecriture a la fois. Un double clic sur
+     * « Ajouter » creait DEUX planifications — deux scans CVE reels a chaque
+     * echeance ; un double clic sur « confirmer » envoyait deux DELETE, dont
+     * le second, en 404, recouvrait la reussite du premier.
+     */
+    let ecritureEnVol = false;
+
     async function supprime(id) {
-        const r = await envoie('DELETE', L.url_planifs + '/' + id);
+        if (ecritureEnVol) return;
+        ecritureEnVol = true;
+        let r;
+        try { r = await envoie('DELETE', L.url_planifs + '/' + id); } finally { ecritureEnVol = false; }
         message(r.ok ? (L.supprimee || '') : (r.d.message || L.err_reseau || ''),
                 r.ok ? 'rw-annonce rw-annonce--ok' : 'rw-annonce rw-annonce--echec');
         await charge();
     }
 
     async function bascule_(id, actif) {
-        const r = await envoie('PUT', L.url_planifs + '/' + id, { enabled: actif });
+        if (ecritureEnVol) return;
+        ecritureEnVol = true;
+        let r;
+        try { r = await envoie('PUT', L.url_planifs + '/' + id, { enabled: actif }); } finally { ecritureEnVol = false; }
         message(r.ok ? (L.modifiee || '') : (r.d.message || L.err_reseau || ''),
                 r.ok ? 'rw-annonce rw-annonce--ok' : 'rw-annonce rw-annonce--echec');
         await charge();
@@ -267,7 +289,10 @@
     }
 
     async function ajoute() {
-        const r = await envoie('POST', L.url_planifs, saisie());
+        if (ecritureEnVol) return false;
+        ecritureEnVol = true;
+        let r;
+        try { r = await envoie('POST', L.url_planifs, saisie()); } finally { ecritureEnVol = false; }
         if (r.ok) {
             el('sched-name').value = '';
             message(L.creee || '', 'rw-annonce rw-annonce--ok');
@@ -287,12 +312,13 @@
         const expr = el('sched-cron').value.trim();
         const zone = el('cron-preview');
         if (!zone) return;
-        if (expr === '') { zone.textContent = ''; return; }
-
         // Un jeton de sequence, pas seulement un debounce : le debounce limite les
         // departs, il n'annule pas la requete en vol, et une reponse tardive
-        // ecraserait une plus recente.
+        // ecraserait une plus recente. Il avance AVANT le cas vide (audit n°2,
+        // L6-22) : sinon l'apercu d'une expression effacee revenait apres coup.
         const mien = ++sequence;
+        if (expr === '') { zone.textContent = ''; return; }
+
         const r = await envoie('GET', L.url_apercu + '?expr=' + encodeURIComponent(expr));
         if (mien !== sequence) return;
 

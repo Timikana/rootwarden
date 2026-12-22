@@ -125,6 +125,7 @@ return [
     'err_cle_forme' => 'An SSH public key reads "algorithm body [comment]".',
     'err_cle_algo' => 'That key algorithm is not accepted.',
     'err_cle_base64' => 'The key body is not valid base64.',
+    'err_cle_contenu' => 'The key body does not match the declared algorithm.',
     'err_cle_lignes' => 'A public key fits on a single line.',
     'err_reseau' => 'The portal did not answer (status :statut). Nothing was changed.',
 

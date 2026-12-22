@@ -16,6 +16,10 @@ import requests
 
 import cve_enrich
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_scan_cve` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_scan_cve')
+
 
 class _Reponse:
     def __init__(self, status, corps=None):

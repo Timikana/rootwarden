@@ -281,6 +281,16 @@
                                                     @endforeach
                                                 </ul>
                                             @endif
+                                            {{-- Audit n°2, L4-05 : ELARGIR la portee exige le second
+                                                 facteur ; la restreindre non. Champ facultatif cote
+                                                 navigateur, le serveur tranche. --}}
+                                            <label class="rw-champ">
+                                                <span>{{ __('profil.cles_code_label') }}</span>
+                                                <input class="rw-saisie" type="text" name="code_2fa"
+                                                       autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}"
+                                                       maxlength="6" data-rw="profil-cle-portee-code">
+                                            </label>
+                                            <p class="rw-aide">{{ __('profil.cles_code_aide_portee') }}</p>
                                             <div class="rw-actions">
                                                 <button type="submit" class="rw-bouton rw-bouton--minuscule"
                                                         data-rw="profil-cle-portee-enregistrer">{{ __('profil.cles_enregistrer_portee') }}</button>
@@ -345,6 +355,16 @@
                     <p class="rw-aide">{{ __('profil.cles_portee_aide') }}</p>
                 @endif
             </div>
+            {{-- Audit n°2, L4-05 : une cle posee est un acces SSH durable, une
+                 session volee ne doit pas pouvoir en ajouter. Pas `required` :
+                 une marque fraiche dispense du code, le serveur tranche. --}}
+            <label class="rw-champ">
+                <span>{{ __('profil.cles_code_label') }}</span>
+                <input class="rw-saisie" type="text" name="code_2fa"
+                       autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}"
+                       maxlength="6" data-rw="profil-cle-code">
+            </label>
+            <p class="rw-aide">{{ __('profil.cles_code_aide') }}</p>
             <div class="rw-actions">
                 <button type="submit" class="rw-bouton"
                         data-rw="profil-cle-enregistrer">{{ __('profil.cles_ajouter') }}</button>

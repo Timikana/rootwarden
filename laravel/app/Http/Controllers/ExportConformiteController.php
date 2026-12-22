@@ -51,6 +51,9 @@ class ExportConformiteController extends Controller
             'Content-Type'        => 'text/csv; charset=utf-8',
             'Content-Disposition' => 'attachment; filename="' . $nom . '"',
             'Pragma'              => 'no-cache',
+            // Audit n°2, L5-13 : sans `no-store`, Symfony pose `no-cache,
+            // private`, qui laisse le navigateur garder une copie du fichier.
+            'Cache-Control'       => 'no-store, private',
         ]);
     }
 
@@ -116,7 +119,7 @@ class ExportConformiteController extends Controller
                 ? (int) ((time() - strtotime((string) $c->ssh_key_updated_at)) / 86400)
                 : '';
             $ligne([$c->name, $c->role_name, $c->active ? $oui : $non,
-                    ! empty($c->totp_secret) ? $oui : $non, $c->ssh_key ? $oui : $non,
+                    ! empty($c->deux_facteurs) ? $oui : $non, $c->ssh_key ? $oui : $non,
                     $ageCle, $c->password_updated_at ?? '']);
         }
 

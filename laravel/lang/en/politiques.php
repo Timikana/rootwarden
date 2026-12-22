@@ -41,7 +41,7 @@ return [
     'aide_all_nopasswd'       => 'Every command as root. Reserve it for service accounts.',
     'aide_apt_only'           => 'Allows apt to install and upgrade software. Equivalent to root access: a crafted package can open a root shell.',
     'aide_restart_services'   => 'Restart, reload and check the status of any systemd service.',
-    'aide_read_logs'          => 'Log reading: tail and cat under /var/log, journalctl without a pager.',
+    'aide_read_logs'          => 'Log reading, closed list: cat and tail on the syslog, messages, auth.log, kern.log, daemon.log and dpkg.log files of /var/log only, tail also with -n 200 or -f; journalctl --no-pager, alone or with -n 200, -b or -k. No other file, no other option.',
     'aide_systemctl_specific' => 'Restart, reload and check the status of only the services named below.',
     'aide_custom'             => 'Hand-written rules. Their scope is not analysed: they can grant root with nothing flagging it.',
 

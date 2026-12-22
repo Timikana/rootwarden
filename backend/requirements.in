@@ -13,20 +13,15 @@
 # matche pas celui ecrit dans requirements.txt.
 
 flask>=3.1,<4
-flask-cors>=6,<7
 werkzeug>=3.1,<4
 mysql-connector-python>=9,<10
 paramiko>=5,<6
 pycryptodome>=3.23,<4
 cryptography>=50,<51
-marshmallow>=4,<5
 hypercorn>=0.18,<0.20
-paramiko-expect>=0.3,<0.4
 pynacl>=1.6,<2
 requests>=2.33,<3
 croniter>=6,<7
-quart>=0.20,<0.21
-quart-cors>=0.8,<0.9
 # Ni pytest ni pytest-cov ici : outils de test, dans requirements-dev.txt.
 # Ni graypy : le transfert GELF (A09-NEW-03) est OPTIONNEL, absent de
 # requirements.txt, donc de l'image ; le citer ici faisait diverger les deux

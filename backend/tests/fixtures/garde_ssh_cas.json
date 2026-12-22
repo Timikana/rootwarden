@@ -1,0 +1,1826 @@
+[
+ {
+  "groupe": "historique",
+  "nom": "ACCEPT explicite avant DROP",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A INPUT -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "LE CAS QUI DECIDE - DROP place AVANT l'ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "pourquoi": "iptables evalue dans l'ordre : l'ACCEPT n'est jamais atteint"
+ },
+ {
+  "groupe": "historique",
+  "nom": "politique DROP et rien d autre",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "politique ACCEPT et rien d autre",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "un AUTRE port est ouvert, pas le notre",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "une PLAGE qui couvre le port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 2200:2300 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "multiport qui couvre le port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 80,443,2222 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "negation : ! --dport 22 ne couvre PAS 22",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp ! --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "REJECT global avant l'ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j REJECT",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "une cible NON terminale ne decide pas",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j LOG",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "un commentaire est ignore",
+  "lignes": [
+   "# rien",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-CLOSED - texte vide",
+  "texte": "",
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-CLOSED - port invalide",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 0,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-CLOSED - port hors bornes",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 70000,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-CLOSED - regles sans politique INPUT",
+  "lignes": [
+   "*filter",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 80 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "pourquoi": "sans ligne :INPUT, iptables-restore garde la politique EN PLACE, que le texte ne dit pas (etait false)"
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-OPEN 1/5 - -i lo ACCEPT seul",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-OPEN 2/5 - ESTABLISHED seul",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "pourquoi": "laisse vivre la session en cours et tue toutes les suivantes"
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-OPEN 3/5 - source restreinte sans port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -s 198.51.100.5 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-OPEN 4/5 - UDP 22, pas TCP",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p udp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "FAIL-OPEN 5/5 - -I insere en TETE : l'ordre du fichier ment",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-I INPUT -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "saut vers une chaine personnalisee non definie",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j MACHAINE",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "AVEU - -i eth0 : indecidable, PAS une accusation",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i eth0 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "AVEU - source restreinte sur le bon port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -s 198.51.100.5 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "ACCUSATION VRAIE - ESTABLISHED sur le bon port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp -m state --state ESTABLISHED --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "LE CAS REEL - ACCEPT qualifie puis DROP de cloture",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i eth0 -p tcp --dport 22 -j ACCEPT",
+   "-A INPUT -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "BORNE - un peut-etre PUIS une preuve : la preuve l'emporte",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i eth0 -p tcp --dport 22 -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "BORNE - un DROP certain AVANT le peut-etre",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j DROP",
+   "-A INPUT -i eth0 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "ACCUSATION VRAIE - aucun peut-etre, DROP de cloture",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 80 -j ACCEPT",
+   "-A INPUT -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "PARC - fail2ban ordinaire : la chaine RETURN, l'ACCEPT suit",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":f2b-sshd - [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 22 -j f2b-sshd",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A INPUT -j DROP",
+   "-A f2b-sshd -s 203.0.113.7/32 -j REJECT --reject-with icmp-port-unreachable",
+   "-A f2b-sshd -j RETURN",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - elle bloque tout le monde : accusation VRAIE",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":mur - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j mur",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A mur -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - non definie dans le fichier",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j inconnue",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - elle ne concerne pas notre port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":web - [0:0]",
+   "-A INPUT -p tcp --dport 80 -j web",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A web -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - imbriquee de trois niveaux : on ne pretend pas suivre",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":a - [0:0]",
+   ":b - [0:0]",
+   ":c - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j a",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A a -j b",
+   "-A b -j c",
+   "-A c -j RETURN",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - elle ACCEPTE sans condition : elle OUVRE",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":OK - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j OK",
+   "-A INPUT -j DROP",
+   "-A OK -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - declaree mais VIDE : le trafic traverse",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":OK - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j OK",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A INPUT -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "CHAINE - imbrication A->B->ACCEPT : suivie et conclue",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":A - [0:0]",
+   ":B - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j A",
+   "-A INPUT -j DROP",
+   "-A A -j B",
+   "-A B -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "historique",
+  "nom": "BOUCLE - A->B->A : la garde de profondeur ferme",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":A - [0:0]",
+   ":B - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j A",
+   "-A A -j B",
+   "-A B -j A",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "BOUCLE - une chaine qui s'appelle ELLE-MEME",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":A - [0:0]",
+   "-A INPUT -p tcp --dport 22 -j A",
+   "-A A -j A",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "historique",
+  "nom": "REEL - pare-feu durci complet, et il est SUR",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "port-nomme",
+  "nom": "un ACCEPT sur ssh ouvre 22",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport ssh -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "port-nomme",
+  "nom": "un DROP sur ssh coupe 22",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport ssh -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "pourquoi": "le JS le declarait OUVERT : Number('ssh') vaut NaN"
+ },
+ {
+  "groupe": "port-nomme",
+  "nom": "ssh ne couvre pas 2222",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport ssh -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": false
+ },
+ {
+  "groupe": "port-nomme",
+  "nom": "un nom inconnu rend le verdict indecidable",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport monservice -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "audit : *nat :INPUT ACCEPT apres *filter n ecrase PAS la politique DROP",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "COMMIT",
+   "*nat",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "temoin de l audit : le meme jeu sans *nat",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "audit : un ACCEPT de *mangle INPUT n est pas une regle de filtrage",
+  "lignes": [
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "audit : *raw PREROUTING DROP coupe avant *filter",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "*raw : politique PREROUTING DROP",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*raw",
+   ":PREROUTING DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "*raw : NOTRACK sur le port SSH change l etat vu par *filter",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -p tcp --dport 22 -j CT --notrack",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "TEMOIN *raw : NOTRACK sur DNS/UDP ne touche pas SSH",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -p udp --dport 53 -j CT --notrack",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "TEMOIN *raw : DROP sur un autre port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -p tcp --dport 80 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "TEMOIN *mangle : DROP INVALID ordinaire",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A PREROUTING -m conntrack --ctstate INVALID -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "TEMOIN *mangle : NEW sans SYN rejete (anti-scan ordinaire)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A PREROUTING -p tcp ! --syn -m conntrack --ctstate NEW -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "*mangle : un DROP par source peut frapper notre chemin",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A PREROUTING -s 203.0.113.0/24 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "*mangle : un DROP en sortie sur le port source SSH",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A OUTPUT -p tcp --sport 22 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "*nat : REDIRECT du port SSH ailleurs",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*nat",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A PREROUTING -p tcp --dport 22 -j REDIRECT --to-ports 2222",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "TEMOIN *nat : hote Docker ordinaire",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*nat",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   ":DOCKER - [0:0]",
+   "-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER",
+   "-A OUTPUT ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER",
+   "-A POSTROUTING -s 192.0.2.128/25 ! -o docker0 -j MASQUERADE",
+   "-A DOCKER -i docker0 -j RETURN",
+   "-A DOCKER ! -i docker0 -p tcp -m tcp --dport 8080 -j DNAT --to-destination 192.0.2.130:80",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "deux sections *filter : la seconde remplace la premiere",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "aucune section *filter : le filtrage en place reste inconnu",
+  "lignes": [
+   "*nat",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "aucun en-tete de table : iptables-restore refuse ce texte",
+  "lignes": [
+   ":INPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "COMMIT manquant",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "table inconnue",
+  "lignes": [
+   "*inconnue",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "ligne etrangere (la sentinelle de lecture IPv6)",
+  "texte": "No IPv6 rules",
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "compteurs iptables-save -c : la regle est lue",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "[0:0] -A INPUT -j DROP",
+   "[12:3456] -A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "pourquoi": "les lignes prefixees de compteurs etaient IGNOREES : la politique ACCEPT decidait seule"
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "TEMOIN compteurs : ouvert",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "[12:3456] -A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-01 tables",
+  "nom": "commande autre que -A (-D, -N, -P...) : non lue",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-D INPUT 1",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-03 ctstate",
+  "nom": "audit : --ctstate ESTABLISHED sur le port n ouvre pas une connexion NEUVE",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-03 ctstate",
+  "nom": "TEMOIN : pare-feu moderne (conntrack) complet",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -m conntrack --ctstate NEW -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-03 ctstate",
+  "nom": "NEW seul : la poignee de main passe, la suite est jetee",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m conntrack --ctstate NEW -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-03 ctstate",
+  "nom": "TEMOIN : DROP INVALID avant l ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -m conntrack --ctstate INVALID -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-03 ctstate",
+  "nom": "! --ctstate : negation non comprise sur un DROP",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "pourquoi": "la negation est lue : NEW n est pas ESTABLISHED, le DROP frappe"
+ },
+ {
+  "groupe": "cible dans un commentaire",
+  "nom": "audit : \"-j ACCEPT\" dans un --comment n est pas la cible",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m comment --comment \"x -j ACCEPT\" -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "cible dans un commentaire",
+  "nom": "TEMOIN : \"-j DROP\" dans un commentaire d ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m comment --comment \"ssh -j DROP\" -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "cible dans un commentaire",
+  "nom": "guillemet echappe dans le commentaire",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m comment --comment \"a \\\" -j ACCEPT\" -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "cible dans un commentaire",
+  "nom": "guillemet non ferme : illisible",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m comment --comment \"x -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "cible dans un commentaire",
+  "nom": "deux -j sur une regle : illisible",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j DROP -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "audit : -d restreint l ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -d 192.0.2.99/32 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "--destination (forme longue)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT --destination 192.0.2.99 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "audit : -m iprange",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m iprange --src-range 198.51.100.1-198.51.100.9 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "audit : -m set --match-set",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m set --match-set admins src -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "audit : --sport 1 ne correspond a aucun client",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --sport 1 --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "--in-interface (forme longue)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT --in-interface eth0 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "--source (forme longue)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT --source 198.51.100.0/24 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "! -s : negation de source",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT ! -s 203.0.113.7 -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "--protocol udp (forme longue)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT --protocol udp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "TEMOIN : --protocol tcp (forme longue)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT --protocol tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "TEMOIN : -m multiport --destination-ports",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp -m multiport --destination-ports 80,22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "multiport --dports sans notre port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "-m limit sur l ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m limit --limit 5/min -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "option inconnue sur l ACCEPT",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 --option-inconnue x -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "--syn seul : le SYN passe, la suite de la connexion est jetee",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --syn --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "! --dport 80 sur un DROP COUVRE 22",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp ! --dport 80 -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "pourquoi": "la negation excluait le port quel qu il soit : le DROP etait ignore"
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "RETURN dans INPUT : la politique decide aussitot",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j RETURN",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "TEMOIN : un DROP UDP ne touche pas SSH",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p udp -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "anti-force-brute -m recent sur le port : peut couper RootWarden",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -m state --state NEW -m recent --set --name SSH --rsource",
+   "-A INPUT -p tcp --dport 22 -m state --state NEW -m recent --update --seconds 60 --hitcount 4 --name SSH --rsource -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "-g (goto) : non suivi",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":OK - [0:0]",
+   "-A INPUT -p tcp --dport 22 -g OK",
+   "-A OK -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "TEMOIN : ACCEPT sans aucune condition",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "DROP restreint par destination : peut frapper",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -d 192.0.2.10 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "TEMOIN : connlimit sur un autre port",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 80 -m connlimit --connlimit-above 50 -j REJECT",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "module inconnu sur un DROP : son effet est illisible",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 80 -m quota --quota 1000 -j DROP",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "fail2ban par ipset : bannissement par ensemble non lu",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 22 -m set --match-set f2b-sshd src -j REJECT --reject-with icmp-port-unreachable",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L6-04 restrictions",
+  "nom": "chaine personnalisee atteinte sous condition de source",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":OK - [0:0]",
+   "-A INPUT -s 198.51.100.7 -p tcp --dport 22 -j OK",
+   "-A INPUT -j DROP",
+   "-A OK -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "pourquoi": "etait true : la condition du saut etait ignoree"
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "audit : :OUTPUT DROP sans regle coupe la reponse",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "TEMOIN : OUTPUT DROP + ESTABLISHED",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "TEMOIN : OUTPUT DROP + sport 22 vers les ports clients",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -p tcp --sport 22 --dport 1024:65535 -m state --state ESTABLISHED -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "OUTPUT : DROP du port source SSH",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -p tcp --sport 22 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "TEMOIN : filtrage sortant ordinaire (SMTP)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -p tcp --dport 25 -j REJECT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "OUTPUT DROP + loopback seul",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -o lo -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "OUTPUT DROP + reponse limitee a une destination",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -d 198.51.100.0/24 -p tcp --sport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "L2-01 sortie",
+  "nom": "politique OUTPUT non declaree",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "temoins reels",
+  "nom": "TEMOIN : hote Docker complet (filter + nat)",
+  "lignes": [
+   "# Generated by iptables-save v1.8.9 (nf_tables)",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":DOCKER - [0:0]",
+   ":DOCKER-ISOLATION-STAGE-1 - [0:0]",
+   ":DOCKER-ISOLATION-STAGE-2 - [0:0]",
+   ":DOCKER-USER - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A FORWARD -j DOCKER-USER",
+   "-A FORWARD -j DOCKER-ISOLATION-STAGE-1",
+   "-A FORWARD -o docker0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A FORWARD -o docker0 -j DOCKER",
+   "-A FORWARD -i docker0 ! -o docker0 -j ACCEPT",
+   "-A FORWARD -i docker0 -o docker0 -j ACCEPT",
+   "-A DOCKER -d 192.0.2.130/32 ! -i docker0 -o docker0 -p tcp -m tcp --dport 80 -j ACCEPT",
+   "-A DOCKER-ISOLATION-STAGE-1 -i docker0 ! -o docker0 -j DOCKER-ISOLATION-STAGE-2",
+   "-A DOCKER-ISOLATION-STAGE-1 -j RETURN",
+   "-A DOCKER-ISOLATION-STAGE-2 -o docker0 -j DROP",
+   "-A DOCKER-ISOLATION-STAGE-2 -j RETURN",
+   "-A DOCKER-USER -j RETURN",
+   "COMMIT",
+   "*nat",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   ":DOCKER - [0:0]",
+   "-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER",
+   "-A OUTPUT ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER",
+   "-A POSTROUTING -s 192.0.2.128/25 ! -o docker0 -j MASQUERADE",
+   "-A DOCKER -i docker0 -j RETURN",
+   "-A DOCKER ! -i docker0 -p tcp -m tcp --dport 8080 -j DNAT --to-destination 192.0.2.130:80",
+   "COMMIT",
+   "# Completed"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "temoins reels",
+  "nom": "TEMOIN : jeu commente, fail2ban et journalisation",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":f2b-sshd - [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 2222 -j f2b-sshd",
+   "-A INPUT -i lo -m comment --comment \"boucle locale\" -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate INVALID -j DROP",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -m comment --comment \"suite des sessions\" -j ACCEPT",
+   "-A INPUT -p icmp -m icmp --icmp-type 8 -m limit --limit 1/sec -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m comment --comment \"SSH, port de la machine\" -j ACCEPT",
+   "-A INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT",
+   "-A INPUT -m limit --limit 5/min -j LOG --log-prefix \"iptables refuse: \" --log-level 4",
+   "-A INPUT -j REJECT --reject-with icmp-port-unreachable",
+   "-A f2b-sshd -s 203.0.113.9/32 -j REJECT --reject-with icmp-port-unreachable",
+   "-A f2b-sshd -j RETURN",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": true
+ },
+ {
+  "groupe": "temoins reels",
+  "nom": "meme jeu commente, juge sur le port 22",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m comment --comment \"SSH, port de la machine\" -j ACCEPT",
+   "-A INPUT -j REJECT --reject-with icmp-port-unreachable",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "temoins reels",
+  "nom": "TEMOIN IPv6 : ip6tables-save ordinaire",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -s fe80::/10 -p udp -m udp --dport 546 -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ }
+]

@@ -73,4 +73,5 @@ return [
     'creee'                   => 'Schedule added.',
     'supprimee'               => 'Schedule deleted.',
     'modifiee'                => 'Schedule updated.',
+    'err_valeur_invalide' => 'Invalid value: a string or a number is expected.',
 ];

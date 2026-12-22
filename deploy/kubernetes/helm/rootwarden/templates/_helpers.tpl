@@ -18,12 +18,31 @@ app.kubernetes.io/component: {{ .composant }}
 {{- printf "%s:%s" $img.repository $tag -}}
 {{- end -}}
 
-{{/* Sans capacites, sans elevation : comme docker-compose.prod.yml. */}}
+{{/*
+Profil « restricted » des Pod Security Standards (audit n°2, L7-05) : non-root,
+sans elevation, sans AUCUNE capacite, seccomp du moteur. Le seul ajout que le
+profil admet est NET_BIND_SERVICE ; tout autre ajout fait ECHOUER le rendu.
+*/}}
 {{- define "rw.securite" -}}
+{{- range .ajout }}
+{{- if ne . "NET_BIND_SERVICE" }}{{ fail (printf "capacite %s interdite par le profil restricted" .) }}{{ end }}
+{{- end -}}
 allowPrivilegeEscalation: false
+runAsNonRoot: true
+{{- with .utilisateur }}
+runAsUser: {{ . }}
+runAsGroup: {{ . }}
+{{- end }}
+{{- if .lectureSeule }}
+readOnlyRootFilesystem: true
+{{- end }}
+seccompProfile:
+  type: RuntimeDefault
 capabilities:
   drop: ["ALL"]
-  add: {{ toJson .ajout }}
+  {{- with .ajout }}
+  add: {{ toJson . }}
+  {{- end }}
 {{- end -}}
 
 {{/*
@@ -36,7 +55,7 @@ mais les secrets qu'ils ne lisent pas y sont ECRASES A VIDE (`env` prime sur
 */}}
 {{- define "rw.secrets.racine-mysql" -}}MYSQL_ROOT_PASSWORD{{- end -}}
 {{- define "rw.secrets.banc" -}}TEST_SERVER_ROOT_PASSWORD TEST_SERVER_USER_PASSWORD INIT_SUPERADMIN_PASSWORD{{- end -}}
-{{- define "rw.secrets.backend-seul" -}}OLD_SECRET_KEY ENCRYPTION_KEY OPENCVE_PASSWORD OPENCVE_TOKEN NVD_API_KEY TICKETING_TOKEN TICKETING_APP_TOKEN CHATOPS_SLACK_SIGNING_SECRET CHATOPS_TOKEN WEBHOOK_SECRET DOCKER_REGISTRY_TOKENS{{- end -}}
+{{- define "rw.secrets.backend-seul" -}}ENCRYPTION_KEY OPENCVE_PASSWORD OPENCVE_TOKEN NVD_API_KEY TICKETING_TOKEN TICKETING_APP_TOKEN CHATOPS_SLACK_SIGNING_SECRET CHATOPS_TOKEN WEBHOOK_SECRET DOCKER_REGISTRY_TOKENS{{- end -}}
 {{- define "rw.secrets.portail-seul" -}}APP_KEY{{- end -}}
 
 {{/* Entrees `env` qui ecrasent a vide les noms donnes (liste separee par des espaces). */}}
@@ -52,9 +71,27 @@ parle a l'API Kubernetes : le jeton du compte de service n'a rien a faire dans
 le pod, ou une execution de code le recuperait. Le profil seccomp par defaut
 du moteur est celui que Docker applique deja aux memes images sous Compose.
 */}}
+{{/*
+Au niveau du pod : `runAsNonRoot` et, si un utilisateur est donne, l'utilisateur,
+son groupe et `fsGroup` — c'est fsGroup qui rend les volumes inscriptibles par
+cet utilisateur, a la place des `chown` faits en root. `OnRootMismatch` : les
+droits ne sont refaits que si la racine du volume ne correspond pas, donc les
+fichiers que l'application a crees (la cle privee de la plateforme, en 0600)
+gardent leur mode.
+*/}}
 {{- define "rw.pod-securite" -}}
 automountServiceAccountToken: false
 securityContext:
+  runAsNonRoot: true
+  {{- with .utilisateur }}
+  runAsUser: {{ . }}
+  runAsGroup: {{ . }}
+  fsGroup: {{ . }}
+  fsGroupChangePolicy: OnRootMismatch
+  {{- end }}
+  {{- with .sysctls }}
+  sysctls: {{ toJson . }}
+  {{- end }}
   seccompProfile:
     type: RuntimeDefault
 {{- end -}}

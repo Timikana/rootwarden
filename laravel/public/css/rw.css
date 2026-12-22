@@ -7,6 +7,8 @@
  */
 
 :root {
+    /* Le theme applique, LU par socle.js (bascule) : jamais une couleur. */
+    --rw-theme: clair;
     --rw-fond: #f3f6f7;
     --rw-surface: #ffffff;
     --rw-surface-2: #f6f9fa;
@@ -39,6 +41,7 @@
 
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
+        --rw-theme: sombre;
         --rw-fond: #0c1518;
         --rw-surface: #121d21;
         --rw-surface-2: #172429;
@@ -1319,6 +1322,14 @@ a.rw-bouton { display: inline-block; }
  * une fois, et le `title` la porte entree par entree.
  */
 .rw-resultat--externe { padding-right: 24px; }
+
+/* Politiques sudo / SFTP : un geste qui laisse la machine dans un etat
+   INTERMEDIAIRE, ou dont l'etat precedent est illisible, n'est pas un echec
+   ordinaire. Cadre plein et fond teinte, y compris au survol. */
+.rw-resultat--etat-intermediaire,
+.rw-resultat--etat-intermediaire:hover { border: 2px solid var(--rw-danger); border-radius: 8px; background: var(--rw-danger-fond); }
+.rw-resultat--etat-illisible,
+.rw-resultat--etat-illisible:hover { border: 2px solid var(--rw-avertissement); border-radius: 8px; background: var(--rw-avert-fond); }
 
 .rw-resultat__marqueur {
     position: absolute;
@@ -3071,6 +3082,7 @@ a.rw-alerte:focus-visible { outline: 2px solid var(--rw-accent); outline-offset:
  * bloc `@media` par script. Deux listes ecrites a la main divergent.
  */
 :root[data-theme="dark"] {
+        --rw-theme: sombre;
         --rw-fond: #0c1518;
         --rw-surface: #121d21;
         --rw-surface-2: #172429;
@@ -3355,6 +3367,18 @@ h1, h2, h3, h4, strong, b { font-weight: 600; }
  * d'actions ou une autre carte collees au bloc suivant). Le premier enfant
  * n'est pas concerne : son ecart est celui de son conteneur. */
 * + :is(.rw-carte, .rw-encart, .rw-tableau-cadre) { margin-top: 16px; }
+
+/*
+ * CLASSES POSEES PAR LES SCRIPTS (audit n°2, L6-25). Quatre classes etaient
+ * posees par le JS sans AUCUNE regle : un echec de deploiement du .bashrc
+ * s'affichait dans le ton d'un succes, une cle retiree ou une notification
+ * lue ne changeaient pas d'aspect. Le banc `ecrans-coherents.mjs` verifie
+ * desormais que toute classe `rw-*` posee par un script a sa regle ici.
+ */
+.rw-aide--alerte { color: var(--rw-danger); font-weight: 500; }
+.rw-ligne--retiree td { color: var(--rw-texte-discret); text-decoration: line-through; }
+.rw-notif--non-lue { border-left: 3px solid var(--rw-accent); font-weight: 600; }
+.rw-texte--attenue { color: var(--rw-texte-discret); }
 
 /*
  * MOUVEMENT REDUIT. Deux transitions DEPLACENT quelque chose : le chevron d'un

@@ -31,9 +31,8 @@
     }
 
     function garnis(modele, valeurs) {
-        return Object.keys(valeurs).reduce(
-            (t, c) => t.split(':' + c).join(String(valeurs[c])), String(modele)
-        );
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return window.RW.remplit(modele, valeurs);
     }
 
     /**
@@ -83,6 +82,24 @@
         }
     }
 
+    /*
+     * Audit n°2 (L6-23, C8) : UNE REPONSE SANS VERDICT N'EST PAS UN REFUS.
+     * Requete perdue, delai depasse apres execution, page de connexion, 502 :
+     * `perms.err_reseau` disait « Rien n'a ete modifie », un etat certain que
+     * personne n'a verifie. Le changement a pu avoir lieu. Seul un corps qui
+     * porte `success` booleen est un verdict.
+     * DEPENDANCE lot B (cle `perms.err_incertain`, parametre `:statut`) : tant
+     * qu'elle manque, le repli est l'ancienne phrase.
+     *
+     * Rend `true` (et le dit) si la reponse n'a pas de verdict.
+     */
+    function sansVerdict(r) {
+        if (r.corps && typeof r.corps.success === 'boolean') return false;
+        dis(garnis(L.err_incertain || L.err_reseau, { statut: r.statut }), 'attention');
+
+        return true;
+    }
+
     function demandeStepUp(action, rejouer) {
         enAttente = { action, rejouer };
         const champ = panneau.querySelector('[data-rw="perms-stepup-code"]');
@@ -101,7 +118,7 @@
         const r = await appelle('/profil/step-up',
             { action: enAttente.action, code: champ.value.trim() });
         bouton.disabled = false;
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
@@ -140,8 +157,8 @@
                 await bascule(caseCible);
             });
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (sansVerdict(r)) { return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         caseCible.checked = r.corps.actif;
         recompte(id);
@@ -160,10 +177,39 @@
      * suite sur une croyance fausse. Sur un ecran de privilege c'est le defaut
      * le plus couteux.
      */
-    async function changePreset(liste) {
+    /** Le texte d'une option de la liste, pour une question lisible. */
+    function texteOption(liste, valeur) {
+        const o = [...liste.options].find((x) => x.value === valeur);
+
+        return o ? (o.textContent || '').trim() : valeur;
+    }
+
+    /**
+     * Audit n°2 (L6-20, C4) : LE PREREGLAGE NE PART PAS AU SEUL `change`. Une
+     * fleche au clavier sur une liste fermee emet `change` dans certains
+     * navigateurs : elle octroyait `all_nopasswd` (equivalent root) en un
+     * geste, sans un mot. La question nomme le compte, la machine, l'etat
+     * confirme et l'etat demande ; refusee, la liste revient a son etat
+     * confirme et rien ne part.
+     */
+    function confirmePreset(liste, avant, voulu) {
+        const carte = liste.closest('details');
+        const resume = carte ? carte.querySelector('summary') : null;
+        const premier = resume && resume.childNodes && resume.childNodes[0];
+        const compte = premier ? String(premier.textContent || '').trim() : '';
+        const etiquette = liste.id ? document.querySelector(`label[for="${liste.id}"]`) : null;
+        const machine = etiquette ? (etiquette.textContent || '').trim() : '';
+        const qui = [compte, machine].filter((x) => x !== '').join(' — ');
+
+        return window.confirm(`${qui}\n${texteOption(liste, avant)} → ${texteOption(liste, voulu)}`);
+    }
+
+    async function changePreset(liste, dejaConfirme) {
         const voulu = liste.value;
         const avant = liste.dataset.actuel || '';
         liste.value = avant;
+        if (voulu === avant) return;
+        if (! dejaConfirme && ! confirmePreset(liste, avant, voulu)) return;
         liste.disabled = true;
 
         const corps = { machine_id: liste.dataset.machineId, value: voulu ? 1 : 0 };
@@ -177,11 +223,11 @@
 
             return demandeStepUp(r.corps.action, async () => {
                 liste.value = voulu;
-                await changePreset(liste);
+                await changePreset(liste, true);
             });
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (sansVerdict(r)) { return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         const ecrit = typeof r.corps.preset === 'string' ? r.corps.preset : '';
         liste.value = ecrit;
@@ -206,8 +252,22 @@
             { machine_id: caseCible.dataset.cleMachine, value: voulu ? 1 : 0 });
         caseCible.disabled = false;
 
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        /*
+         * Audit n°2 (L4-04) : POSER une cle sur une machine de plus exige un
+         * step-up ; le retrait ferme et n'en demande pas. Meme forme que
+         * `bascule` : la case garde son etat confirme, le refus ouvre la
+         * saisie du code, et la pose repart une fois le code valide.
+         */
+        if (r.corps && r.corps.step_up_required === true) {
+            dis(r.corps.message, 'attention');
+
+            return demandeStepUp(r.corps.action, async () => {
+                caseCible.checked = voulu;
+                await basculeCle(caseCible);
+            });
+        }
+        if (sansVerdict(r)) { return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         caseCible.checked = r.corps.actif;
         const bloc = caseCible.closest('details');
@@ -248,8 +308,8 @@
 
             return demandeStepUp(r.corps.action, () => ajouteCle(bouton));
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (sansVerdict(r)) { return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
     }
 
@@ -259,8 +319,8 @@
         bouton.disabled = true;
         const r = await appelle(`/permissions/${bouton.dataset.userId}/cles/${bouton.dataset.cleId}/retirer`, {});
         bouton.disabled = false;
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (sansVerdict(r)) { return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
     }
 

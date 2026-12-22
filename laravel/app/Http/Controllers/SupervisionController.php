@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\JournalAudit;
 use App\Services\Supervision;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -134,6 +135,12 @@ class SupervisionController extends Controller
 
     private const COLONNES_LIBRES = ['extra_config', 'description', 'notes'];
 
+    /**
+     * Audit n°2, L5-11 : un port est un entier de 1 a 65535. `99999` etait
+     * enregistre tel quel, et l'agent refusait ensuite de demarrer.
+     */
+    private const COLONNES_PORT = ['listen_port', 'centreon_port'];
+
     private const MOTIF_SERVEURS =
         '/^[A-Za-z0-9.:\[\]\/_{}-]+(?:\s*[,;]\s*[A-Za-z0-9.:\[\]\/_{}-]+)*$/D';
 
@@ -173,8 +180,18 @@ class SupervisionController extends Controller
         ],
     ];
 
-    public function __construct(private Supervision $supervision)
+    public function __construct(private Supervision $supervision, private JournalAudit $journal)
     {
+    }
+
+    /**
+     * Audit n°2, L5-04 : chaque ecriture de cette page change ce que l'agent de
+     * supervision recevra au prochain deploiement — sur une ou toutes les
+     * machines. Elle se signe. Les SECRETS ne sont jamais recopies.
+     */
+    private function journalise(Request $requete, string $action): void
+    {
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0), $action);
     }
 
     public function __invoke(Request $requete): View
@@ -207,6 +224,8 @@ class SupervisionController extends Controller
              */
             'champs' => self::CHAMPS_PAR_PLATEFORME,
             'choix' => self::CHOIX_PAR_COLONNE,
+            // Migration 073 : le reglage n'est propose que si la colonne existe.
+            'tlsCentreon' => $this->supervision->tlsCentreonConfigurable(),
             'champsProfil' => self::CHAMPS_PROFIL,
             /*
              * LE PROFIL EN COURS DE MODIFICATION VIENT DE L'ADRESSE, pas du DOM.
@@ -309,6 +328,24 @@ class SupervisionController extends Controller
                 ]));
         }
 
+        /*
+         * LA VERIFICATION DU CERTIFICAT CENTREON (audit n°2, L2-22, migration
+         * 073). Un choix ferme, 0 ou 1, ecrit seulement s'il est soumis et si la
+         * colonne existe : avant la migration, le formulaire ne le propose pas
+         * et rien n'est ecrit. Absent de la requete = inchange.
+         */
+        if ($plateforme === 'centreon' && $requete->has('centreon_tls_insecure')
+            && $this->supervision->tlsCentreonConfigurable()) {
+            $tls = $requete->input('centreon_tls_insecure');
+            if (! is_scalar($tls) || ! in_array((string) $tls, ['0', '1'], true)) {
+                return redirect()->route('supervision')
+                    ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
+                        'champs' => __('superv.champ_centreon_tls'),
+                    ]));
+            }
+            $valeurs['centreon_tls_insecure'] = (int) $tls;
+        }
+
         // `listen_port` et `centreon_port` sont des entiers en base : une chaine
         // vide y deviendrait 0, un port qui n'existe pas.
         foreach (['listen_port', 'centreon_port'] as $entier) {
@@ -317,13 +354,26 @@ class SupervisionController extends Controller
             }
         }
 
-        $this->supervision->enregistreConfiguration(
-            $plateforme,
-            $valeurs,
-            // Un PSK vide veut dire « ne change rien », jamais « efface ».
-            $plateforme === 'zabbix' ? Saisie::texte($requete->input('tls_psk_value', '')) : null,
-            (int) $requete->session()->get('utilisateur_id', 0),
-        );
+        try {
+            $this->supervision->enregistreConfiguration(
+                $plateforme,
+                $valeurs,
+                // Un PSK vide veut dire « ne change rien », jamais « efface ».
+                $plateforme === 'zabbix' ? Saisie::texte($requete->input('tls_psk_value', '')) : null,
+                (int) $requete->session()->get('utilisateur_id', 0),
+            );
+        } catch (\App\Support\CleSecreteInvalide $e) {
+            // Audit n°2, L5-03 : le PSK n'est pas chiffre sous une cle
+            // previsible, et RIEN n'est enregistre (le chiffrement precede
+            // l'ecriture).
+            \Illuminate\Support\Facades\Log::critical('supervision: ' . $e->getMessage());
+
+            return redirect()->route('supervision')
+                ->with('superv_erreur', __('superv.err_cle_secrete'));
+        }
+        $psk = $plateforme === 'zabbix' && Saisie::texte($requete->input('tls_psk_value', '')) !== '';
+        $this->journalise($requete, 'Supervision: configuration ' . $plateforme . ' enregistree ('
+            . implode(', ', array_keys($valeurs)) . ($psk ? ', PSK remplace' : '') . ')');
 
         return redirect()->route('supervision')
             ->with('superv_message', __('superv.enregistrement_fait', [
@@ -350,6 +400,14 @@ class SupervisionController extends Controller
                 continue;
             }
             $texte = (string) $valeur;
+            if (in_array($colonne, self::COLONNES_PORT, true)) {
+                if (filter_var($texte, FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => 1, 'max_range' => 65535]]) === false) {
+                    $invalides[] = $colonne;
+                }
+
+                continue;
+            }
             $longueurMax = $colonne === 'tls_psk_identity' ? 128 : 255;
             if (preg_match('/[\x00-\x1f\x7f]/', $texte) === 1 || mb_strlen($texte) > $longueurMax) {
                 $invalides[] = $colonne;
@@ -430,7 +488,10 @@ class SupervisionController extends Controller
             return redirect()->route('supervision')
                 ->with('superv_profil_erreur', __('superv.enregistrement_valeurs_invalides', [
                     'champs' => implode(', ', array_map(
-                        fn (string $c) => __('superv.' . self::CHAMPS_PROFIL[$c]), $invalides)),
+                        // Audit n°2, L5-07 : les libelles sont `champ_profil_*` ;
+                        // `superv.profil_port` n'existe dans aucune langue, et
+                        // l'ecran affichait la cle brute.
+                        fn (string $c) => __('superv.champ_' . self::CHAMPS_PROFIL[$c]), $invalides)),
                 ]));
         }
 
@@ -451,6 +512,9 @@ class SupervisionController extends Controller
             return redirect()->route('supervision')
                 ->with('superv_profil_erreur', __('superv.profil_introuvable'));
         }
+
+        $this->journalise($requete, sprintf("Supervision: profil %s '%s' %s",
+            $plateforme, $nom, $id > 0 ? "#{$id} modifie" : 'cree'));
 
         return redirect()->route('supervision')
             ->with('superv_profil_message', $id > 0
@@ -486,6 +550,9 @@ class SupervisionController extends Controller
             return redirect()->route('supervision')
                 ->with('superv_profil_erreur', __('superv.profil_introuvable'));
         }
+
+        $this->journalise($requete, sprintf("Supervision: profil %s '%s' #%d supprime (%d machine(s) assignee(s))",
+            $plateforme, $nom, $id, $machines));
 
         return redirect()->route('supervision')
             ->with('superv_profil_message', __('superv.profil_supprime', [
@@ -625,6 +692,22 @@ class SupervisionController extends Controller
                 }
             }
 
+            /*
+             * Audit n°2, L5-06 : LA MEME FORME QUE LA CONFIGURATION GLOBALE.
+             * `Server` et `ServerActive` sont des listes d'hotes ; une valeur
+             * hors motif (`a b $(id) ;;`) etait recopiee dans le fichier de
+             * l'agent. Et une longueur bornee : la colonne et l'agent ont leurs
+             * limites, 5000 caracteres passaient.
+             */
+            $longueurMax = $nom === 'TLSPSKIdentity' ? 128 : 255;
+            if (mb_strlen($valeur) > $longueurMax
+                || (in_array($nom, ['Server', 'ServerActive'], true) && $valeur !== ''
+                    && preg_match(self::MOTIF_SERVEURS, $valeur) !== 1)) {
+                $refuses[] = $nom;
+
+                continue;
+            }
+
             if ($champ['nature'] === 'port' && $valeur !== '') {
                 $entier = filter_var($valeur, FILTER_VALIDATE_INT,
                     ['options' => ['min_range' => 1, 'max_range' => 65535]]);
@@ -639,16 +722,20 @@ class SupervisionController extends Controller
             $valeurs[$nom] = $valeur;
         }
 
-        $this->supervision->enregistreOverrides($idMachine, $valeurs);
-
         // UN REFUS SE DIT, il ne se devine pas — meme lecon que le correctif
         // backend de v1.37.41, ou un rejet silencieux passait pour un succes.
+        // Et audit n°2, L5-06 : un refus PARTIEL n'ecrit RIEN. Enregistrer le
+        // reste laissait croire a un enregistrement, a un champ pres.
         if ($refuses !== []) {
             return redirect()->route('supervision', ['reglages' => $idMachine])
                 ->with('superv_reglages_erreur', __('superv.reglages_refuses', [
                     'champs' => implode(', ', $refuses),
                 ]));
         }
+
+        $this->supervision->enregistreOverrides($idMachine, $valeurs);
+        $this->journalise($requete, sprintf("Supervision: reglages de '%s' (#%d) enregistres (%s)",
+            $machine->name, $idMachine, $valeurs === [] ? 'aucun' : implode(', ', array_keys($valeurs))));
 
         return redirect()->route('supervision', ['reglages' => $idMachine])
             ->with('superv_reglages_message', __('superv.reglages_enregistres', [

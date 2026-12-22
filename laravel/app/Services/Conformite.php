@@ -300,6 +300,26 @@ class Conformite
         $agents   = $this->agentsSupervision();
         $posture  = $this->posture($serveurs, $auditSsh);
 
+        /*
+         * ══ AUDIT N°2, L5-18 : LES SECRETS NE SORTENT PLUS DU SERVICE ═══════
+         *
+         * L'empreinte (D-2, decision d'exploitant en attente) exige encore
+         * `email` et `totp_secret` dans son antecedent : elle est calculee ICI,
+         * sur les lignes completes, a l'octet pres comme avant. Ensuite les
+         * comptes rendus aux vues et a l'export ne portent plus ni l'adresse ni
+         * le secret TOTP chiffre — seulement `deux_facteurs`, le booleen que
+         * les trois rendus affichaient deja. Une vue ne peut plus afficher par
+         * megarde ce qu'elle ne recoit pas.
+         */
+        $empreinte = $this->empreinte($serveurs, $comptes, $remStats, $date);
+        $comptes = array_map(static function (object $c): object {
+            $affichable = clone $c;
+            $affichable->deux_facteurs = ! empty($c->totp_secret);
+            unset($affichable->totp_secret, $affichable->email);
+
+            return $affichable;
+        }, $comptes);
+
         $comptesActifs = array_values(array_filter($comptes, static fn ($c) => (bool) $c->active));
 
         $scoreSshMoyen = $auditSsh === [] ? null : (int) (
@@ -323,7 +343,7 @@ class Conformite
             'nbEnLigne'       => count(array_filter($serveurs, static fn ($s) =>
                                     strtolower((string) ($s->online_status ?? '')) === 'online')),
             'nbComptesActifs' => count($comptesActifs),
-            'nbAvec2fa'       => count(array_filter($comptesActifs, static fn ($c) => ! empty($c->totp_secret))),
+            'nbAvec2fa'       => count(array_filter($comptesActifs, static fn ($c) => $c->deux_facteurs)),
             'nbCles90j'       => count(array_filter($comptesActifs, static fn ($c) =>
                                     $c->ssh_key && $c->ssh_key_updated_at
                                     && strtotime((string) $c->ssh_key_updated_at) < strtotime('-90 days'))),
@@ -332,7 +352,7 @@ class Conformite
                                     static fn ($a) => $a->machine_id, $agents))),
             'postureMoyenne'  => $postureMoyenne,
             'noteMoyenne'     => $this->note($postureMoyenne),
-            'empreinte'       => $this->empreinte($serveurs, $comptes, $remStats, $date),
+            'empreinte'       => $empreinte,
         ];
     }
 

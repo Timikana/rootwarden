@@ -43,11 +43,16 @@ Chacune vient d'une mesure, pas d'une supposition :
      valide. **Premiere version de ce test : elle accusait cette regle a tort.**
      Le journal CI ne rapporte que TROIS erreurs ; c'est lui qui a servi de
      verite terrain contre mon propre instrument.
-  3. `$VAR`  ->  identifiant, **mais JAMAIS a l'interieur d'une f-string** :
-     c'est precisement la que semgrep ne substitue pas non plus, et donc la que
-     le motif doit etre valide TEL QUEL. Substituer partout masquait le defaut
-     de `rw-shell-fstring-execute-as-root` — **le harnais rendait alors un faux
-     PASS sur le defaut qu'il existe pour trouver.**
+  3. `$VAR`  ->  identifiant, hors f-string. DANS une f-string, seule une
+     interpolation qui est une metavariable ENTIERE (`{$VAR}`) est substituee.
+
+⚠ CORRECTION DE L'AUDIT N°2 (L8-08). Ce fichier affirmait que semgrep ne
+substitue JAMAIS de metavariable dans une f-string, et tenait
+`execute_as_root($CLIENT, f"...{$VAR}...", ...)` pour un motif mort. La CI
+(job `sast-custom-temoin`) MESURE le contraire a chaque execution : la regle
+`rw-shell-fstring-execute-as-root` MORD sur `f"id -u {nom}"` et semgrep ne
+rapporte aucune erreur de regle. Le test ne l'a jamais vu : sans pyyaml, il
+sautait aussi en CI. Le juge est le moteur, pas ce harnais.
 """
 import ast
 import json
@@ -67,11 +72,12 @@ def _valide_python(motif: str):
     s = re.sub(r'\.\.\.\s*,\s*', '', s)
     s = re.sub(r',\s*\.\.\.', '', s)
     s = re.sub(r'\(\s*\.\.\.\s*\)', '()', s)
-    # metavariables HORS f-string uniquement (substitution 3 du docstring)
+    # metavariables hors f-string ; dans une f-string, `{$VAR}` entier
+    # seulement (substitution 3 du docstring)
     morceaux, i = [], 0
     for f in re.finditer(r'f["\'](?:[^"\'\\]|\\.)*["\']', s):
         morceaux.append(re.sub(r'\$[A-Z_][A-Z0-9_]*', '_MV', s[i:f.start()]))
-        morceaux.append(f.group(0))
+        morceaux.append(re.sub(r'\{\$[A-Z_][A-Z0-9_]*\}', '{_MV}', f.group(0)))
         i = f.end()
     morceaux.append(re.sub(r'\$[A-Z_][A-Z0-9_]*', '_MV', s[i:]))
     try:
@@ -125,7 +131,6 @@ def test_le_harnais_rejette_bien_un_motif_FAUTIF():
     sont la MEME sortie. Les trois temoins sont les trois motifs reellement
     trouves morts le 2026-09-03."""
     for fautif in (
-        'execute_as_root($CLIENT, f"...{$VAR}...", ...)',
         'execute_as_root($CLIENT, f"...{base64...}...", ...)',
         '@bp.route(...)\n@require_api_key\n...\ndef $F(...):\n  ...',
     ):
@@ -140,6 +145,8 @@ def test_le_harnais_accepte_un_motif_semgrep_IDIOMATIQUE():
     for bon in (
         'execute_as_root($CLIENT, $CMD, ...)',
         'subprocess.run(..., shell=True, ...)',
+        # accepte par semgrep : mesure du job CI `sast-custom-temoin`
+        'execute_as_root($CLIENT, f"...{$VAR}...", ...)',
         '@bp.route(...)\ndef $F(...):\n  ...',
     ):
         ok, err = _valide_python(bon)

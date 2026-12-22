@@ -38,6 +38,10 @@ import pytest
 
 import routes.graylog as gl
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_graylog` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_graylog')
+
 MACHINE = {
     'id': 2, 'name': 'Test-Server-Debian', 'ip': '10.10.10.10', 'port': 22,
     'ssh_user': 'u', 'ssh_password': 'p', 'root_password': 'r',

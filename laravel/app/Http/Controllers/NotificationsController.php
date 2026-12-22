@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\JournalAudit;
 use App\Services\Notifications;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,8 +33,10 @@ use Illuminate\View\View;
  */
 class NotificationsController extends Controller
 {
-    public function __construct(private readonly Notifications $notifications)
-    {
+    public function __construct(
+        private readonly Notifications $notifications,
+        private readonly JournalAudit $journal,
+    ) {
     }
 
     private function qui(Request $requete): array
@@ -156,6 +159,10 @@ class NotificationsController extends Controller
                 'success' => false, 'message' => __('notif.err_type'),
             ], 422);
         }
+        // Audit n°2, L5-04 : couper l'alerte d'un AUTRE compte peut taire une
+        // alerte de securite qui lui etait destinee — le geste se signe.
+        $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
+            sprintf('Notifications: %s %s pour le compte #%d', $type, $actif ? 'activee' : 'desactivee', (int) $cible));
 
         return response()->json([
             'success' => true,

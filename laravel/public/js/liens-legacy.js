@@ -72,9 +72,18 @@
         var interne = t.remplacements[normalise(chemin)];
         if (interne) { return { url: interne, externe: false }; }
 
-        var origine = '/' + String(chemin || '').replace(/^\/+/, '');
+        /*
+         * Audit n°2 (L6-27) : sans base connue, on ne fabrique pas de lien
+         * (fail-closed, comme sans table). Et le re-enracinement ote aussi les
+         * `\` de tete et les tabulations ou fins de ligne : le navigateur lit
+         * `\` comme `/` et efface `\t` `\n` `\r` d'une URL, si bien que
+         * `/\evil` ou `/\t/evil` redevenaient `//evil` — un autre hote.
+         */
+        var base = String(t.base_legacy || '');
+        if (base === '') { return null; }
+        var origine = '/' + String(chemin || '').replace(/[\t\n\r]/g, '').replace(/^[\/\\]+/, '');
 
-        return { url: String(t.base_legacy || '') + origine, externe: true };
+        return { url: base + origine, externe: true };
     }
 
     window.RwLiens = { normalise: normalise, resout: resout, table: table };

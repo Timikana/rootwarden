@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-sec-v1.23.mjs - Regression post-audit securite v1.23.0.
  * Login + 2FA, puis parcourt toutes les pages touchees par les correctifs en
  * capturant : status HTTP, erreurs PHP (Fatal/Warning/Notice) dans le body,

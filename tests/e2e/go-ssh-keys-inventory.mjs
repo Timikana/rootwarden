@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-ssh-keys-inventory.mjs - Smoke test inventaire SSH keys (v1.18.x).
  *
  * 1. Login superadmin

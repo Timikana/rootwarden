@@ -41,14 +41,13 @@ use App\Support\DepotJetonsMemorisation;
  *     second facteur » devient **produisible par le portage**. Ce ne serait plus
  *     une compatibilite heritee, ce serait une creation.
  *
- * ══ CE QU'AUCUN TEST HERMETIQUE NE VERIFIERA, ET QUI SE LIT ═══════════════
+ * ══ LES ATTRIBUTS DU COOKIE ══════════════════════════════════════════════
  *
- * Les attributs du cookie — `Secure`, `HttpOnly`, `SameSite=Strict` — sont poses
- * par l'appelant, pas ici. Le legacy les pose a `login.php:206-211`, et **la
- * parite se verifie par LECTURE** : aucun test Feature ne voit un attribut de
- * cookie, et un test de navigateur exige le banc. *C'est ecrit la plutot que
- * dans un compte rendu, parce qu'une reserve qui vit dans un message ne protege
- * personne.*
+ * Les attributs du cookie — `Secure`, `HttpOnly`, `SameSite=Strict`, la duree —
+ * sont poses par l'appelant (`SecondFacteurController::cookieMemorisation`),
+ * pas ici. Le legacy les pose a `login.php:206-211`. Ils sont verifies par
+ * `MemorisationEmiseTest::test_le_cookie_porte_ses_attributs_de_securite`,
+ * sur la reponse elle-meme.
  */
 class JetonMemorisation
 {

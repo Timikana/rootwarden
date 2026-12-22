@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\Log;
+
 /**
  * Chiffrement et dechiffrement des secrets TOTP stockes en base.
  *
@@ -15,7 +17,9 @@ namespace App\Support;
  *   totp:aes:base64(iv[16] + chiffre)     — CBC non authentifie, LECTURE SEULE
  *   (sans prefixe)                        — clair, historique
  *
- * La cle vient de SECRET_KEY, partagee avec le backend Python. Elle est lue
+ * La cle vient de SECRET_KEY, partagee avec le backend Python. Apres une
+ * rotation, OLD_SECRET_KEY (l'ancienne) sert a la RELECTURE seulement ; on ne
+ * chiffre jamais qu'avec SECRET_KEY. Les deux sont lues
  * dans config/rootwarden.php et non par un env() direct : hors de config/,
  * un env() rend null des le premier config:cache.
  */
@@ -41,7 +45,8 @@ class TotpCrypto
      * quand `SECRET_KEY` manquait — un secret 2FA lisible par tout acces en
      * lecture a la base. On ne reintroduit pas ce repli.
      *
-     * @throws \RuntimeException  si la cle manque ou si le chiffrement echoue
+     * @throws CleSecreteInvalide  si la cle manque ou n'est pas 64 caracteres hexadecimaux
+     * @throws \RuntimeException    si le chiffrement echoue
      */
     public static function chiffre(string $secret): string
     {
@@ -49,26 +54,19 @@ class TotpCrypto
             return '';
         }
 
-        $cleHex = (string) config('rootwarden.secret_key', '');
-        if ($cleHex === '') {
-            throw new \RuntimeException(
-                'SECRET_KEY indisponible : chiffrement TOTP impossible.'
-            );
-        }
+        // Audit n°2, L4-02 : une cle non hexadecimale (ou courte) chiffrait
+        // sous une cle NULLE. L'ecriture la refuse ; une cle valide derive
+        // exactement comme avant (32 octets, meme HKDF).
+        $brut = CleSecrete::pourEcriture((string) config('rootwarden.secret_key', ''));
 
         if (function_exists('sodium_crypto_secretbox')) {
             $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-            $cle   = hash_hkdf(
-                'sha256',
-                self::cleBrute($cleHex, SODIUM_CRYPTO_SECRETBOX_KEYBYTES),
-                32,
-                self::HKDF_INFO,
-            );
+            $cle   = hash_hkdf('sha256', $brut, 32, self::HKDF_INFO);
 
             return 'totp:sodium:' . base64_encode($nonce . sodium_crypto_secretbox($secret, $nonce, $cle));
         }
 
-        $cle     = hash_hkdf('sha256', self::cleBrute($cleHex, 32), 32, self::HKDF_INFO);
+        $cle     = hash_hkdf('sha256', $brut, 32, self::HKDF_INFO);
         $iv      = random_bytes(12);
         $tag     = '';
         $chiffre = openssl_encrypt($secret, 'AES-256-GCM', $cle, OPENSSL_RAW_DATA, $iv, $tag, '', 16);
@@ -97,10 +95,100 @@ class TotpCrypto
         }
 
         $cle = (string) config('rootwarden.secret_key', '');
-        if ($cle === '') {
-            return '';
+        if ($cle !== '') {
+            $clair = self::dechiffreAvec($valeur, $cle);
+            if ($clair !== '') {
+                return $clair;
+            }
         }
 
+        /*
+         * ROTATION DE SECRET_KEY (audit n°2, constat du lot exploitation).
+         * La procedure pose SECRET_KEY = nouvelle et OLD_SECRET_KEY = ancienne ;
+         * le backend relit deja sous l'ancienne, le portail ne le faisait pas :
+         * tous les secrets TOTP devenaient illisibles, donc tous les comptes a
+         * double facteur bloques. L'ancienne cle est interpretee comme la
+         * nouvelle (64 hexadecimaux -> 32 octets). Elle ne sert qu'ici, jamais
+         * a chiffrer : `chiffre()` ne lit que SECRET_KEY.
+         */
+        $ancienne = (string) config('rootwarden.old_secret_key', '');
+        if ($ancienne !== '' && $ancienne !== $cle) {
+            $clair = self::dechiffreAvec($valeur, $ancienne);
+            if ($clair !== '') {
+                Log::warning('Secret TOTP relu avec OLD_SECRET_KEY : rechiffrer les secrets du portail '
+                    . '(php artisan rootwarden:rechiffrer-totp --appliquer) avant de retirer OLD_SECRET_KEY');
+
+                return $clair;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Rend la valeur RECHIFFREE sous SECRET_KEY, ou null si elle l'est deja.
+     *
+     * Ce qui termine une rotation cote portail : sans lui, OLD_SECRET_KEY
+     * devait rester configuree pour toujours (`scripts/migrate_crypto.php`,
+     * que l'ancien message citait, ne lit pas `users.totp_secret`).
+     *
+     * A rechiffrer : ce que seule OLD_SECRET_KEY ouvre, le format `totp:aes:`
+     * (CBC sans MAC) et le clair historique sans prefixe. Un secret deja en
+     * `totp:sodium:` ou `totp:gcm:` sous la cle courante rend null.
+     *
+     * Le clair doit ressembler a un secret TOTP (base32) : un CBC sans MAC peut
+     * « s'ouvrir » sous une mauvaise cle et rendre du bruit, qu'on ne doit pas
+     * rechiffrer comme s'il etait le secret. Le nouveau blob est relu avant
+     * d'etre rendu.
+     *
+     * @throws \UnexpectedValueException  si aucune cle n'ouvre la valeur (elle n'est alors PAS touchee)
+     * @throws CleSecreteInvalide          si SECRET_KEY ne permet pas d'ecrire
+     */
+    public static function rechiffre(?string $valeur): ?string
+    {
+        if ($valeur === null || $valeur === '') {
+            return null;
+        }
+
+        $cle = (string) config('rootwarden.secret_key', '');
+        $ancienne = (string) config('rootwarden.old_secret_key', '');
+        $clair = '';
+
+        if (! str_starts_with($valeur, 'totp:')) {
+            $clair = $valeur;
+        } else {
+            $sousCourante = $cle !== '' ? self::dechiffreAvec($valeur, $cle) : '';
+            if (self::ressembleAUnSecret($sousCourante)) {
+                if (str_starts_with($valeur, 'totp:sodium:') || str_starts_with($valeur, 'totp:gcm:')) {
+                    return null;
+                }
+                $clair = $sousCourante;
+            } elseif ($ancienne !== '' && $ancienne !== $cle) {
+                $clair = self::dechiffreAvec($valeur, $ancienne);
+            }
+        }
+
+        if (! self::ressembleAUnSecret($clair)) {
+            throw new \UnexpectedValueException('Secret TOTP illisible sous SECRET_KEY comme sous OLD_SECRET_KEY');
+        }
+
+        $nouveau = self::chiffre($clair);
+        if (self::dechiffreAvec($nouveau, $cle) !== $clair) {
+            throw new \UnexpectedValueException('Rechiffrement TOTP non relu a l\'identique');
+        }
+
+        return $nouveau;
+    }
+
+    /** Un secret TOTP est du base32 (RFC 4648), avec un eventuel bourrage. */
+    private static function ressembleAUnSecret(string $clair): bool
+    {
+        return $clair !== '' && preg_match('/^[A-Z2-7]+=*$/i', $clair) === 1;
+    }
+
+    /** Dechiffre un blob prefixe avec UNE cle ; vide si la cle ne l'ouvre pas. */
+    private static function dechiffreAvec(string $valeur, string $cle): string
+    {
         if (str_starts_with($valeur, 'totp:sodium:')) {
             return self::dechiffreSodium(substr($valeur, strlen('totp:sodium:')), $cle);
         }
@@ -115,16 +203,13 @@ class TotpCrypto
         return '';
     }
 
-    /** Cle brute de n octets, derivee de SECRET_KEY hexadecimale. */
+    /**
+     * Cle brute de n octets, pour la RELECTURE. Tolerante a une cle mal formee
+     * (retrocompatibilite, voir `CleSecrete::pourLecture`), qui le signale.
+     */
     private static function cleBrute(string $cleHex, int $octets): string
     {
-        $brut = @hex2bin($cleHex);
-        if ($brut === false) {
-            $brut = '';
-        }
-        $brut = substr($brut, 0, $octets);
-
-        return strlen($brut) < $octets ? str_pad($brut, $octets, "\0") : $brut;
+        return CleSecrete::pourLecture($cleHex, $octets);
     }
 
     private static function dechiffreSodium(string $b64, string $cleHex): string

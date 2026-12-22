@@ -294,9 +294,13 @@ def run_group_action(group_id):
     Le suivi se fait dans le centre de taches (/tasks/)."""
     data = request.get_json(silent=True) or {}
     action = data.get('action')
-    if action not in _BULK_ACTIONS:
+    if not isinstance(action, str) or action not in _BULK_ACTIONS:
         return jsonify({'success': False, 'message': 'Action inconnue'}), 400
-    min_cvss = max(0.0, min(10.0, float(data.get('min_cvss', Config.CVE_MIN_CVSS))))
+    # Audit n°2, L2-23 : `float()` hors de tout `try` -> 500 HTML.
+    try:
+        min_cvss = max(0.0, min(10.0, float(data.get('min_cvss', Config.CVE_MIN_CVSS))))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'min_cvss doit etre un nombre'}), 400
 
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
@@ -305,8 +309,19 @@ def run_group_action(group_id):
         if not g:
             return jsonify({'success': False, 'message': 'Groupe introuvable'}), 404
         ids = _member_ids(cur, g)
+        # Audit n°2, L2-32 : les actions de masse partaient aussi sur les
+        # machines ARCHIVEES (aucun filtre `lifecycle_status`), alors que tous
+        # les autres gestes de parc les excluent. Les membres affiches restent
+        # ceux du groupe ; seule l'action les ecarte.
+        if ids:
+            ph = ','.join(['%s'] * len(ids))
+            cur.execute(
+                f"SELECT id FROM machines WHERE id IN ({ph}) "
+                f"AND (lifecycle_status IS NULL OR lifecycle_status <> 'archived') "
+                f"ORDER BY id", ids)
+            ids = [r['id'] for r in cur.fetchall()]
     if not ids:
-        return jsonify({'success': False, 'message': 'Groupe vide'}), 400
+        return jsonify({'success': False, 'message': 'Groupe vide (hors machines archivees)'}), 400
 
     user_id, _ = get_current_user()
     t = threading.Thread(target=_run_bulk, args=(action, ids, min_cvss, user_id),

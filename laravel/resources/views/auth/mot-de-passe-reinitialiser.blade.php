@@ -40,7 +40,7 @@
                     <label class="rw-etiquette" for="mot_de_passe">{{ __('reinit.champ_mot_de_passe') }}</label>
                     <input class="rw-saisie" id="mot_de_passe" name="mot_de_passe" type="password"
                            autocomplete="new-password" autofocus required
-                           minlength="{{ \App\Services\Comptes::LONGUEUR_MINIMALE }}"
+                           minlength="{{ \App\Services\Comptes::longueurMinimale() }}"
                            data-rw="reinit-mot-de-passe">
                     {{-- ⚠ LES DEUX JETONS DE CETTE CLE, PAS UN SEUL.
                          `mdp_politique` porte `:longueur` ET `:historique` ; mon
@@ -50,7 +50,7 @@
                          des memes constantes que celles de `profil`, pas d'un
                          second jeu de nombres. --}}
                     <p class="rw-aide">{{ __('profil.mdp_politique', [
-                        'longueur' => \App\Services\Comptes::LONGUEUR_MINIMALE,
+                        'longueur' => \App\Services\Comptes::longueurMinimale(),
                         'historique' => (int) config('rootwarden.mot_de_passe.taille_historique', 5),
                     ]) }}</p>
                 </div>
@@ -58,7 +58,7 @@
                     <label class="rw-etiquette" for="confirmation">{{ __('reinit.champ_confirmation') }}</label>
                     <input class="rw-saisie" id="confirmation" name="confirmation" type="password"
                            autocomplete="new-password" required
-                           minlength="{{ \App\Services\Comptes::LONGUEUR_MINIMALE }}"
+                           minlength="{{ \App\Services\Comptes::longueurMinimale() }}"
                            data-rw="reinit-confirmation">
                 </div>
                 <div class="rw-actions">

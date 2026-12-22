@@ -86,6 +86,19 @@ class StepUpSessionEtQuotaTest extends TestCase
         $this->assertTrue($this->stepUp()->valide(self::ID, self::ACTION));
     }
 
+    /** Audit n°2, M71 : multiplier la duree de la marque laissait la suite verte. */
+    public function test_la_marque_expire_apres_sa_duree(): void
+    {
+        $this->assertSame(StepUp::OK, $this->stepUp()->verifie(self::ID, self::ACTION, $this->bonCode()));
+
+        $this->travel(890)->seconds();
+        $this->assertTrue($this->stepUp()->valide(self::ID, self::ACTION), 'temoin : la marque vit encore');
+
+        $this->travel(20)->seconds();
+        $this->assertFalse($this->stepUp()->valide(self::ID, self::ACTION),
+            'la marque survit a ses quinze minutes');
+    }
+
     public function test_la_marque_n_ouvre_rien_dans_une_AUTRE_session_du_compte(): void
     {
         $this->assertSame(StepUp::OK, $this->stepUp()->verifie(self::ID, self::ACTION, $this->bonCode()));

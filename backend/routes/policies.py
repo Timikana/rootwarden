@@ -66,6 +66,69 @@ def _get_username_from_server_user_id(server_user_id: int, machine_id=None) -> s
     return row['username'] if row else ''
 
 
+def _reussi(result) -> bool:
+    """Le geste distant a-t-il abouti ? VRAI seulement si `success` vaut True.
+
+    Audit n°2, L2-07. `sudo_remove` et `sftp_remove` enregistraient « applied »
+    et desactivaient la politique quel que soit le resultat : la base disait
+    « sudo retire » pendant que le sudoers restait en place. Le verdict est lu
+    ici, une seule fois, et seule la valeur booleenne `True` fait une reussite :
+    une cle absente, `None`, une chaine ou un dict malforme sont des ECHECS.
+    """
+    return isinstance(result, dict) and result.get('success') is True
+
+
+# ══ CONTRAT DES GESTIONNAIRES sudo / SFTP ═══════════════════════════════════
+# `deploy_policy`, `remove_policy`, `rollback_policy` rendent
+# `{success: bool, target_path, previous_content, new_content,
+#   validation_output, error?}` ; SFTP ajoute `restaure: bool` sur echec
+# (False = la machine est restee dans un etat INTERMEDIAIRE). Ils levent
+# `ValueError` sur des parametres invalides (aucun geste distant) et
+# `RuntimeError` quand l'etat precedent est illisible. Le texte d'une
+# exception ne part jamais au client, sauf celui d'une `ValueError`, ecrit par
+# le gestionnaire pour decrire le parametre refuse.
+_ERREUR_MAX = 500
+_MSG_ETAT_ILLISIBLE = ("Etat de la machine illisible (elevation refusee ?) : "
+                       "aucun changement n'a ete applique.")
+
+
+def _geste(etiquette, fonction, *args):
+    """Appelle un gestionnaire. Rend `(resultat, None)` ou `(None, (corps, statut))`.
+
+    Seules les exceptions DU GESTIONNAIRE sont traduites ici ; celles de la
+    session SSH restent a l'appelant.
+    """
+    try:
+        return fonction(*args), None
+    except ValueError as e:
+        return None, ({'success': False, 'message': str(e)}, 400)
+    except RuntimeError as e:
+        logger.error("[%s] etat illisible : %s", etiquette, e)
+        return None, ({'success': False, 'message': _MSG_ETAT_ILLISIBLE,
+                       'etat_illisible': True}, 502)
+
+
+def _corps_d_echec(result, defaut: str) -> dict:
+    """Ce que le client apprend d'un geste en echec : la cause, et l'etat laisse.
+
+    `error` est la cause rendue par le gestionnaire (bornee). `restaure: False`
+    n'est PAS un echec ordinaire : la machine n'est ni dans l'etat demande ni
+    dans l'etat d'avant, et le message le dit a part.
+    """
+    result = result if isinstance(result, dict) else {}
+    erreur = result.get('error')
+    cause = erreur[:_ERREUR_MAX] if isinstance(erreur, str) and erreur else ''
+    corps = {'success': False}
+    if result.get('restaure') is False:
+        corps['etat_intermediaire'] = True
+        corps['message'] = ("Etat intermediaire : la machine n'a PAS ete remise dans son "
+                            "etat anterieur. Verification manuelle requise."
+                            + (f" Cause : {cause}" if cause else ''))
+    else:
+        corps['message'] = cause or result.get('message') or defaut
+    return corps
+
+
 def _actor_id() -> int:
     """User_id du caller : l'identite RESOLUE par `get_current_user`.
 
@@ -230,15 +293,19 @@ def sudo_deploy():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            result = sudo_manager.deploy_policy(client, root_pass, policy)
+            result, refus = _geste('policy/sudo/deploy', sudo_manager.deploy_policy,
+                                   client, root_pass, policy)
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
         logger.error("[policy/sudo/deploy] %s", e)
         return jsonify({'success': False, 'message': 'Erreur SSH'}), 500
+    if refus:
+        return jsonify(refus[0]), refus[1]
 
-    status = 'applied' if result.get('success') else 'failed'
-    if result.get('success'):
+    reussi = _reussi(result)
+    status = 'applied' if reussi else 'failed'
+    if reussi:
         _mark_supersede_previous(mid, server_user_id, 'sudo')
         _upsert_policy_row(
             'server_user_sudo_policies', mid, server_user_id, _actor_id(),
@@ -270,8 +337,10 @@ def sudo_deploy():
         f"sudo_deploy machine_id={mid} server_user_id={server_user_id} preset={policy['preset']} status={status}",
         f"target={result.get('target_path', '?')} nopasswd={policy['nopasswd']} runas={policy['runas']}")
 
-    response = {**result, 'deployment_id': deployment_id}
-    return jsonify(response), (200 if result.get('success') else 400)
+    response = {**result, 'success': reussi, 'deployment_id': deployment_id}
+    if not reussi:
+        response.update(_corps_d_echec(result, "Deploiement sudo non constate."))
+    return jsonify(response), (200 if reussi else 400)
 
 
 @bp.route('/policy/sudo/audit', methods=['POST'])
@@ -295,7 +364,11 @@ def sudo_audit():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            exists, content = sudo_manager.audit_policy(client, root_pass, username)
+            lu, refus = _geste('policy/sudo/audit', sudo_manager.audit_policy,
+                               client, root_pass, username)
+        if refus:
+            return jsonify(refus[0]), refus[1]
+        exists, content = lu
         return jsonify({'success': True, 'exists': exists, 'content': content,
                         'target_path': sudo_manager._target_path(username)})
     except Exception as e:
@@ -324,26 +397,40 @@ def sudo_remove():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            result = sudo_manager.remove_policy(client, root_pass, username)
+            result, refus = _geste('policy/sudo/remove', sudo_manager.remove_policy,
+                                   client, root_pass, username)
     except Exception as e:
         logger.error("[policy/sudo/remove] %s", e)
         return jsonify({'success': False, 'message': 'Erreur SSH'}), 500
+    if refus:
+        return jsonify(refus[0]), refus[1]
 
-    _mark_supersede_previous(mid, server_user_id, 'sudo')
+    # ══ LA REVOCATION SUIT LE VERDICT — audit n°2, L2-07 ════════════════════
+    # Sur echec : la ligne est `failed`, la politique RESTE active en base (le
+    # sudoers est toujours en place sur la machine), et la reponse est une
+    # erreur. Seule une reussite constatee supersede et desactive.
+    reussi = _reussi(result)
+    if reussi:
+        _mark_supersede_previous(mid, server_user_id, 'sudo')
     deployment_id = _record_deployment(
         mid, server_user_id, 'sudo',
         {'username': username, 'preset': 'removed'},
-        result, _actor_id(), 'applied'
+        result, _actor_id(), 'applied' if reussi else 'failed'
     )
-    # Disable la policy en BDD
-    _upsert_policy_row(
-        'server_user_sudo_policies', mid, server_user_id, _actor_id(),
-        enabled=False, last_deployed_path=result.get('target_path', '')
-    )
+    if reussi:
+        _upsert_policy_row(
+            'server_user_sudo_policies', mid, server_user_id, _actor_id(),
+            enabled=False, last_deployed_path=result.get('target_path', '')
+        )
     _audit_log(_actor_id(),
-        f"sudo_remove machine_id={mid} server_user_id={server_user_id} username={username}",
+        f"sudo_remove machine_id={mid} server_user_id={server_user_id} username={username} "
+        f"status={'applied' if reussi else 'failed'}",
         f"target={result.get('target_path', '?')}")
-    return jsonify({**result, 'deployment_id': deployment_id})
+    if not reussi:
+        return jsonify({**result, 'deployment_id': deployment_id,
+                        **_corps_d_echec(
+                            result, "Retrait non constate : la politique sudo reste active.")}), 502
+    return jsonify({**result, 'success': True, 'deployment_id': deployment_id})
 
 
 # ── Routes SFTP ─────────────────────────────────────────────────────────────
@@ -380,15 +467,19 @@ def sftp_deploy():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            result = sftp_manager.deploy_policy(client, root_pass, policy)
+            result, refus = _geste('policy/sftp/deploy', sftp_manager.deploy_policy,
+                                   client, root_pass, policy)
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
         logger.error("[policy/sftp/deploy] %s", e)
         return jsonify({'success': False, 'message': 'Erreur SSH'}), 500
+    if refus:
+        return jsonify(refus[0]), refus[1]
 
-    status = 'applied' if result.get('success') else 'failed'
-    if result.get('success'):
+    reussi = _reussi(result)
+    status = 'applied' if reussi else 'failed'
+    if reussi:
         _mark_supersede_previous(mid, server_user_id, 'sftp')
         _upsert_policy_row(
             'server_user_sftp_policies', mid, server_user_id, _actor_id(),
@@ -421,7 +512,10 @@ def sftp_deploy():
         f"sftp_deploy machine_id={mid} server_user_id={server_user_id} sftp_only={policy['sftp_only']} status={status}",
         f"target={result.get('target_path', '?')} chroot={policy.get('chroot_dir') or '-'}")
 
-    return jsonify({**result, 'deployment_id': deployment_id}), (200 if result.get('success') else 400)
+    reponse = {**result, 'success': reussi, 'deployment_id': deployment_id}
+    if not reussi:
+        reponse.update(_corps_d_echec(result, "Deploiement SFTP non constate."))
+    return jsonify(reponse), (200 if reussi else 400)
 
 
 @bp.route('/policy/sftp/audit', methods=['POST'])
@@ -445,7 +539,11 @@ def sftp_audit():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            exists, content = sftp_manager.audit_policy(client, root_pass, username)
+            lu, refus = _geste('policy/sftp/audit', sftp_manager.audit_policy,
+                               client, root_pass, username)
+        if refus:
+            return jsonify(refus[0]), refus[1]
+        exists, content = lu
         return jsonify({'success': True, 'exists': exists, 'content': content,
                         'target_path': sftp_manager._target_path(username)})
     except Exception as e:
@@ -474,25 +572,37 @@ def sftp_remove():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            result = sftp_manager.remove_policy(client, root_pass, username)
+            result, refus = _geste('policy/sftp/remove', sftp_manager.remove_policy,
+                                   client, root_pass, username)
     except Exception as e:
         logger.error("[policy/sftp/remove] %s", e)
         return jsonify({'success': False, 'message': 'Erreur SSH'}), 500
+    if refus:
+        return jsonify(refus[0]), refus[1]
 
-    _mark_supersede_previous(mid, server_user_id, 'sftp')
+    # Meme regle que `sudo_remove` (audit n°2, L2-07).
+    reussi = _reussi(result)
+    if reussi:
+        _mark_supersede_previous(mid, server_user_id, 'sftp')
     deployment_id = _record_deployment(
         mid, server_user_id, 'sftp',
         {'username': username, 'action': 'removed'},
-        result, _actor_id(), 'applied'
+        result, _actor_id(), 'applied' if reussi else 'failed'
     )
-    _upsert_policy_row(
-        'server_user_sftp_policies', mid, server_user_id, _actor_id(),
-        enabled=False, last_deployed_path=result.get('target_path', '')
-    )
+    if reussi:
+        _upsert_policy_row(
+            'server_user_sftp_policies', mid, server_user_id, _actor_id(),
+            enabled=False, last_deployed_path=result.get('target_path', '')
+        )
     _audit_log(_actor_id(),
-        f"sftp_remove machine_id={mid} server_user_id={server_user_id} username={username}",
+        f"sftp_remove machine_id={mid} server_user_id={server_user_id} username={username} "
+        f"status={'applied' if reussi else 'failed'}",
         f"target={result.get('target_path', '?')}")
-    return jsonify({**result, 'deployment_id': deployment_id})
+    if not reussi:
+        return jsonify({**result, 'deployment_id': deployment_id,
+                        **_corps_d_echec(
+                            result, "Retrait non constate : la politique SFTP reste active.")}), 502
+    return jsonify({**result, 'success': True, 'deployment_id': deployment_id})
 
 
 # ── Rollback + Historique ──────────────────────────────────────────────────
@@ -543,6 +653,12 @@ def rollback():
     deployment_id = data.get('deployment_id')
     if not deployment_id:
         return jsonify({'success': False, 'message': 'deployment_id requis'}), 400
+    # Audit n°2, L2-23 : un identifiant non numerique est une faute de la
+    # requete (400), pas une « Erreur BDD » 500.
+    try:
+        deployment_id = int(deployment_id)
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'deployment_id invalide'}), 400
     reason = (data.get('reason') or '').strip()[:500]
 
     # Lookup le deployment cible
@@ -574,12 +690,16 @@ def rollback():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            result = manager.rollback_policy(client, root_pass, username, previous)
+            result, refus = _geste('policy/rollback', manager.rollback_policy,
+                                   client, root_pass, username, previous)
     except Exception as e:
         logger.error("[policy/rollback] %s", e)
         return jsonify({'success': False, 'message': 'Erreur SSH'}), 500
+    if refus:
+        return jsonify(refus[0]), refus[1]
+    reussi = _reussi(result)
     # Mark original deployment as rolled_back
-    if result.get('success'):
+    if reussi:
         try:
             conn = get_db_connection()
             cur = conn.cursor()
@@ -593,23 +713,31 @@ def rollback():
         except Exception:
             pass
 
-    # Record le rollback comme nouvelle entree applied
-    _mark_supersede_previous(mid, dep['server_user_id'], policy_type)
+    # Record le rollback comme nouvelle entree. Les deploiements en vigueur ne
+    # sont supersedes QUE si la restauration a abouti (audit n°2, L2-07) : un
+    # retour arriere rate laisse la machine dans l'etat precedent, et la base
+    # doit continuer de le dire.
+    if reussi:
+        _mark_supersede_previous(mid, dep['server_user_id'], policy_type)
     new_deployment_id = _record_deployment(
         mid, dep['server_user_id'], policy_type,
         {'rollback_of': int(deployment_id), 'reason': reason},
-        result, _actor_id(), 'applied' if result.get('success') else 'failed'
+        result, _actor_id(), 'applied' if reussi else 'failed'
     )
 
     _audit_log(_actor_id(),
         f"rollback type={policy_type} machine_id={mid} server_user_id={dep['server_user_id']} from_deployment={deployment_id}",
-        f"reason={reason or '-'} success={result.get('success')}")
+        f"reason={reason or '-'} success={reussi}")
 
-    return jsonify({
+    reponse = {
         **result,
+        'success': reussi,
         'rolled_back_deployment_id': int(deployment_id),
         'new_deployment_id': new_deployment_id,
-    }), (200 if result.get('success') else 400)
+    }
+    if not reussi:
+        reponse.update(_corps_d_echec(result, "Retour arriere non constate."))
+    return jsonify(reponse), (200 if reussi else 400)
 
 
 @bp.route('/policy/list', methods=['GET'])

@@ -57,8 +57,13 @@ class Langue
             // meme. L'avant-dernier argument de `cookie()` est le drapeau `raw`
             // (encodage d'URL), pas le chiffrement — les confondre conduit a
             // ecrire un commentaire qui dit l'inverse du code.
+            //
+            // `Secure` suit la politique du cookie de SESSION (audit n°2, L4-07) :
+            // derriere une terminaison TLS sans proxy de confiance, `secure()`
+            // est faux et le cookie partait en clair.
+            $securise = (bool) config('session.secure', false) || $requete->secure();
             $reponse->headers->setCookie(
-                cookie('langue', $demandee, self::DUREE_COOKIE, '/', null, $requete->secure(), true, false, 'lax')
+                cookie('langue', $demandee, self::DUREE_COOKIE, '/', null, $securise, true, false, 'lax')
             );
         }
 

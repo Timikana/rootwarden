@@ -29,11 +29,15 @@ from config import Config
 # ─────────────────────────────────────────────────────────────────────────────
 # Migrations de base de donnees - executees au demarrage
 # ─────────────────────────────────────────────────────────────────────────────
+# Audit n°2, L3-13 : le resultat n'est plus ignore (CRITICAL si echec) et
+# MIGRATIONS_STRICT=true fait echouer le demarrage, voir db_migrate.
 try:
-    from db_migrate import run_migrations
-    run_migrations(strict=False)
+    from db_migrate import run_migrations_au_demarrage
+    run_migrations_au_demarrage()
 except Exception as _migrate_err:
-    logging.getLogger(__name__).warning(
+    if os.getenv('MIGRATIONS_STRICT', 'false').strip().lower() in ('1', 'true', 'yes'):
+        raise
+    logging.getLogger(__name__).critical(
         "Impossible d'executer les migrations au demarrage : %s", _migrate_err
     )
 
@@ -132,6 +136,25 @@ else:
     print("[INFO] WAZUH_ENABLED=false - blueprint Wazuh non enregistre", flush=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Erreur non traitee (audit n°2, L3-25 (i))
+# ─────────────────────────────────────────────────────────────────────────────
+# Sans gestionnaire global, une exception imprevue rendait la page HTML de
+# Werkzeug (le portail attend du JSON) et sa trace n'etait reliee a aucune
+# route dans le journal. Les erreurs HTTP voulues (abort(404), 405...) passent
+# telles quelles ; le message rendu est generique, la cause va au journal.
+from werkzeug.exceptions import HTTPException  # noqa: E402
+
+
+@app.errorhandler(Exception)
+def erreur_non_traitee(e):
+    if isinstance(e, HTTPException):
+        return e
+    logging.getLogger('rootwarden').exception(
+        "Erreur non traitee sur %s %s", request.method, request.path)
+    return {'success': False, 'message': 'Erreur interne du serveur'}, 500
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # CORS manuel (compatible Hypercorn ASGI)
 # ─────────────────────────────────────────────────────────────────────────────
 allowed_origin = os.getenv("URL_HTTPS", "https://srv-docker:8443")
@@ -145,6 +168,7 @@ def handle_preflight(path=''):
     """Repond aux requetes CORS preflight (OPTIONS)."""
     origin = request.headers.get('Origin', '')
     resp = Response('OK', status=200, content_type='text/plain')
+    resp.vary.add('Origin')   # audit n°2, L3-25 (b), voir add_cors_headers
     if origin in allowed_origins:
         resp.headers['Access-Control-Allow-Origin'] = origin
         resp.headers['Access-Control-Allow-Headers'] = 'X-API-KEY, Content-Type'
@@ -155,8 +179,14 @@ def handle_preflight(path=''):
 
 @app.after_request
 def add_cors_headers(response):
-    """Ajoute les headers CORS sur toutes les reponses."""
+    """Ajoute les headers CORS sur toutes les reponses.
+
+    Audit n°2, L3-25 (b) : la reponse DEPEND de l'en-tete Origin (l'en-tete
+    Allow-Origin n'est pose que pour une origine admise). Sans `Vary: Origin`,
+    un cache intermediaire pouvait servir a une origine la reponse calculee pour
+    une autre."""
     origin = request.headers.get('Origin', '')
+    response.vary.add('Origin')
     if origin in allowed_origins:
         response.headers['Access-Control-Allow-Origin'] = origin
         response.headers['Access-Control-Allow-Headers'] = 'X-API-KEY, Content-Type'
@@ -215,8 +245,13 @@ if _graylog_host:
             "GELF handler init echoue : %s", _gelf_err
         )
 
+# Audit n°2, L8-12 : CR/LF neutralises dans TOUT message, quel que soit le
+# journal emetteur (le filtre est aussi pose sur le journal `rootwarden`).
+from routes.helpers import FiltreRetoursLigne
+
 for _h in _handlers:
     attach_scrub(_h)
+    _h.addFilter(FiltreRetoursLigne())
 
 logging.basicConfig(level=_log_level, format=_log_format, handlers=_handlers)
 install_scrub_on_root()  # auto-scrub sur les futurs handlers (modules tiers)

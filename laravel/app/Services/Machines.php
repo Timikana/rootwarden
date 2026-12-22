@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -25,9 +26,13 @@ class Machines
     {
         try {
             return DB::table('machines')->select('id', 'name')->orderBy('name')->get()->all();
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             // Une liste de reference est un confort : son indisponibilite ne
-            // doit pas empecher la consultation de la page.
+            // doit pas empecher la consultation de la page. Mais elle se
+            // JOURNALISE, comme les autres lectures de ce service : une base
+            // muette rendait un parc vide sans laisser de trace (L5-17).
+            Log::error('[Machines::liste] parc illisible : ' . $e->getMessage());
+
             return [];
         }
     }
@@ -63,10 +68,7 @@ class Machines
                   ->orWhere('m.lifecycle_status', '!=', 'archived');
             });
 
-            if ($roleId < 2) {
-                $requete->join('user_machine_access as uma', 'm.id', '=', 'uma.machine_id')
-                        ->where('uma.user_id', $userId);
-            }
+            PerimetreMachines::borne($requete, 'm.id', $roleId, $userId);
 
             return $requete->orderBy('m.name')->get()->all();
         } catch (\Throwable $e) {
@@ -114,7 +116,7 @@ class Machines
         try {
             $parc = DB::table('machines as m')->where($actives)->count();
 
-            if ($roleId >= 2) {
+            if (PerimetreMachines::voitToutLeParc($roleId)) {
                 // Pas de jointure : le perimetre EST le parc. Le dire ainsi
                 // evite un compte redondant et rend `borne` faux, ce qui permet
                 // a l'ecran de ne pas afficher une reserve sans objet.
@@ -186,12 +188,7 @@ class Machines
     {
         $requete = DB::table('machines as m')->where($this->predicatActives());
 
-        if ($roleId < 2) {
-            $requete->join('user_machine_access as uma', 'm.id', '=', 'uma.machine_id')
-                    ->where('uma.user_id', $userId);
-        }
-
-        return $requete;
+        return PerimetreMachines::borne($requete, 'm.id', $roleId, $userId);
     }
 
     /**
@@ -240,7 +237,7 @@ class Machines
 
             return [
                 'lisible'    => true,
-                'borne'      => $roleId < 2,
+                'borne'      => ! PerimetreMachines::voitToutLeParc($roleId),
                 'machines'   => $base()->count(),
                 // LA CASSE EST CELLE DE LA DONNEE, pas celle du legacy : on
                 // compare a ce que la colonne contient reellement.
@@ -485,11 +482,20 @@ class Machines
         }
     }
 
-    public function etiquettes(): array
+    public function etiquettes(int $roleId, int $userId): array
     {
         try {
-            return DB::table('machine_tags')->distinct()->orderBy('tag')->pluck('tag')->all();
-        } catch (\Throwable) {
+            // BORNEES AU PERIMETRE (L5-01) : un role 1 lisait le vocabulaire
+            // d'etiquettes du parc entier, machines non attribuees comprises.
+            // Meme regle que `ParcSsh` : le vocabulaire derive des machines
+            // visibles, et d'elles seules.
+            $requete = DB::table('machine_tags')->distinct()->orderBy('tag');
+            PerimetreMachines::borne($requete, 'machine_id', $roleId, $userId);
+
+            return $requete->pluck('tag')->all();
+        } catch (\Throwable $e) {
+            Log::error('[Machines::etiquettes] etiquettes illisibles : ' . $e->getMessage());
+
             return [];
         }
     }

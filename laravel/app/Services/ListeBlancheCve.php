@@ -126,6 +126,23 @@ class ListeBlancheCve
     {
         $refus = [];
 
+        /*
+         * UNE VALEUR QUI N'EST PAS UN SCALAIRE EST REFUSEE AVANT TOUT (audit
+         * n°2, L5-08). `(string)` sur un tableau leve « Array to string
+         * conversion », que le cadre change en 500 : un champ envoye en
+         * `cve_id[]=x` rendait une erreur serveur au lieu d'un refus.
+         */
+        foreach (['cve_id' => 'cve_malforme', 'reason' => 'motif_requis',
+                  'machine_id' => 'machine_inconnue', 'expires_at' => 'date_malformee',
+                  'sans_expiration' => 'expiration_contradictoire'] as $champ => $refusType) {
+            if (isset($d[$champ]) && ! is_scalar($d[$champ])) {
+                $refus[$champ] = $refusType;
+            }
+        }
+        if ($refus !== []) {
+            return $refus;
+        }
+
         $cve = strtoupper(trim((string) ($d['cve_id'] ?? '')));
         if ($cve === '') {
             $refus['cve_id'] = 'cve_requis';

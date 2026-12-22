@@ -59,8 +59,8 @@
         }
         case_.disabled = false;
 
-        if (! r.ok || ! r.corps || ! r.corps.success) {
-            dis((r.corps && r.corps.message) || L.err_reseau.replace(':statut', r.statut), 'echec');
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
+            dis((r.corps && r.corps.message) || L.err_reseau.replace(':statut', () => r.statut), 'echec');
 
             return;
         }

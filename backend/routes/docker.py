@@ -19,6 +19,7 @@ import json
 from routes.helpers import (
     require_api_key, require_role, require_machine_access, threaded_route,
     get_db_connection, server_decrypt_password, get_current_user, logger,
+    _ERREURS_DE_CONNEXION,
 )
 from ssh_utils import ssh_session, validate_machine_id
 
@@ -138,6 +139,15 @@ def docker_scan():
     return jsonify({'success': True, **res})
 
 
+def _message_d_echec(e):
+    """Ce que le flux de `scan_all` montre d'un echec par machine."""
+    import docker_monitor
+    if isinstance(e, docker_monitor.ScanDockerEchoue) \
+            or type(e).__name__ in _ERREURS_DE_CONNEXION:
+        return str(e)[:200]
+    return 'Erreur interne lors du scan Docker'
+
+
 @bp.route('/docker/scan_all', methods=['POST'])
 @require_api_key
 @require_role(2)
@@ -158,8 +168,13 @@ def docker_scan_all():
                 yield json.dumps({'type': 'done', 'name': m['name'], **res}) + '\n'
             except Exception as e:
                 logger.warning("docker scan_all %s: %s", m['name'], e)
+                # Audit n°2, L2-30 : `str(e)` de N'IMPORTE QUELLE exception
+                # (base, chemin) partait a l'ecran. Seuls sont dits, comme sur
+                # `/docker/scan`, l'echec du scan lui-meme (`ScanDockerEchoue`,
+                # message forme par docker_monitor) et une cause de connexion.
                 yield json.dumps({'type': 'error', 'machine_id': m['id'],
-                                  'name': m['name'], 'message': str(e)[:200]}) + '\n'
+                                  'name': m['name'],
+                                  'message': _message_d_echec(e)}) + '\n'
     return Response(stream(), mimetype='text/plain')
 
 
@@ -184,6 +199,11 @@ def docker_results():
         # A01/IDOR : sans machine_id, require_machine_access ne filtre rien.
         # Un operateur (role < 2) ne doit voir QUE ses machines accessibles ;
         # un admin (role >= 2) voit toute la flotte.
+        #
+        # Audit n°2, L2-38 : branche INATTEIGNABLE tant que `@require_role(2)`
+        # (FRT-4) garde la route — sa mutation est un mutant equivalent. Elle
+        # est CONSERVEE comme defense en profondeur : si la route s'ouvre un
+        # jour au role 1, le filtrage par machine est deja la.
         uid, role = get_current_user()
         if (role or 0) < 2:
             q += ("AND d.machine_id IN (SELECT machine_id FROM user_machine_access "

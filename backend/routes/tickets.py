@@ -5,6 +5,13 @@ Securite (OWASP) :
   - A01 : @require_role(2) + @require_permission('can_admin_portal').
   - A03 : requetes parametrees ; entrees bornees.
   - A10 (SSRF) : la creation distante passe par ticketing._post (guard SSRF).
+
+Donnees personnelles (audit n°2, L2-35) :
+  `summary` et `description` sont du TEXTE LIBRE. Quand un fournisseur de
+  ticketing est active (`ticketing.is_enabled()`), ils sont transmis TELS QUELS
+  a ce service externe : ils sortent du perimetre de RootWarden. Rien ici ne
+  filtre leur contenu ; ne pas y saisir de donnees personnelles ni de secrets.
+  L'ecran de creation doit le dire a l'operateur.
 """
 import logging
 
@@ -17,6 +24,8 @@ from routes.helpers import (
 import ticketing
 
 bp = Blueprint('tickets', __name__)
+
+_REF_MAX = 64   # tickets.ref VARCHAR(64), migration 060
 
 
 def create_or_get_ticket(source, ref, machine_id, summary, description, user_id):
@@ -95,8 +104,20 @@ def create_ticket_route():
     """Cree un ticket. Body : {source, ref, machine_id, summary, description}.
     Pour un CVE : source='cve', ref=cve_id, summary auto si absent."""
     data = request.get_json(silent=True) or {}
+    # Audit n°2, L2-23 : `ref` n'etait pas borne (VARCHAR(64) : 500 en mode
+    # strict) et une valeur non textuelle levait sur `[:24]` / `.strip()`.
+    # `ref` trop long est REFUSE plutot que tronque : deux references
+    # tronquees au meme prefixe se confondraient dans la deduplication.
+    non_textuels = [c for c in ('source', 'ref', 'summary', 'description')
+                    if data.get(c) is not None and not isinstance(data.get(c), str)]
+    if non_textuels:
+        return jsonify({'success': False,
+                        'message': 'Valeur invalide : ' + ', '.join(non_textuels)}), 400
     source = (data.get('source') or 'manual')[:24]
     ref = (data.get('ref') or None)
+    if ref is not None and len(ref) > _REF_MAX:
+        return jsonify({'success': False,
+                        'message': f'ref trop longue ({_REF_MAX} caracteres au plus)'}), 400
     machine_id = data.get('machine_id')
     try:
         machine_id = int(machine_id) if machine_id not in (None, '') else None

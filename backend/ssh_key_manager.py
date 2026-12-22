@@ -17,6 +17,7 @@ Usage dans server.py :
 """
 
 import os
+import secrets
 import time
 from datetime import datetime
 import logging
@@ -54,7 +55,65 @@ ARCHIVE_DIR = PLATFORM_SSH_DIR / 'archive'
 #
 # Un secret archive sans date de destruction est un secret permanent qui a
 # seulement change de nom.
-ARCHIVE_RETENTION_DAYS = int(os.getenv('PLATFORM_KEY_ARCHIVE_DAYS', '30'))
+RETENTION_PAR_DEFAUT = 30
+
+
+def _lire_retention(brut) -> int:
+    """`PLATFORM_KEY_ARCHIVE_DAYS` lu sans surprise (audit n°2, L1-23).
+
+    - absent             -> 30 ;
+    - entier positif     -> sa valeur ;
+    - `0`                -> purge DESACTIVEE, comme le documente
+                            `srv-docker.env.example` — mais dit a chaque purge ;
+    - negatif ou illisible -> 30, avec un avertissement. Un negatif signifiait
+      « ne jamais purger » sans le dire, et une valeur illisible faisait echouer
+      l'import du module au demarrage.
+    """
+    if brut is None or str(brut).strip() == '':
+        return RETENTION_PAR_DEFAUT
+    try:
+        jours = int(str(brut).strip())
+    except ValueError:
+        _log.warning("PLATFORM_KEY_ARCHIVE_DAYS=%r illisible : %d jours retenus",
+                     brut, RETENTION_PAR_DEFAUT)
+        return RETENTION_PAR_DEFAUT
+    if jours < 0:
+        _log.warning("PLATFORM_KEY_ARCHIVE_DAYS=%d negatif : %d jours retenus",
+                     jours, RETENTION_PAR_DEFAUT)
+        return RETENTION_PAR_DEFAUT
+    return jours
+
+
+ARCHIVE_RETENTION_DAYS = _lire_retention(os.getenv('PLATFORM_KEY_ARCHIVE_DAYS'))
+
+
+def _ecrire_atomique(cible: Path, contenu: bytes, mode: int):
+    """Ecrit `contenu` dans `cible`, cree DIRECTEMENT avec `mode` (audit n°2, L1-23).
+
+    La cle privee etait ecrite par `write_bytes` PUIS passee en 0600 : entre les
+    deux, elle existait avec les droits de l'umask (0644 par defaut). Le fichier
+    est desormais cree par `os.open(..., mode)` dans un nom temporaire du meme
+    repertoire (O_EXCL : jamais un fichier ou un lien existant), puis renomme :
+    a aucun instant la cible n'existe avec d'autres droits, ni a moitie ecrite.
+    """
+    tmp = cible.with_name(f'.{cible.name}.{os.getpid()}.{secrets.token_hex(4)}')
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), mode)
+    try:
+        os.fchmod(fd, mode)              # l'umask ne peut qu'enlever ; on fixe exactement
+        with os.fdopen(fd, 'wb') as f:
+            fd = None
+            f.write(contenu)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(str(tmp), str(cible))
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(str(tmp))
+        except OSError:
+            pass
+        raise
 
 
 def _archive_platform_key():
@@ -64,7 +123,7 @@ def _archive_platform_key():
     """
     if not PRIVATE_KEY_PATH.exists() and not PUBLIC_KEY_PATH.exists():
         return None
-    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    ARCHIVE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(str(ARCHIVE_DIR), 0o700)
     horodatage = datetime.now().strftime('%Y%m%dT%H%M%S')
     prefixe = ARCHIVE_DIR / f'rootwarden_ed25519.{horodatage}'
@@ -88,7 +147,11 @@ def purge_platform_key_archives():
 
     Rend le nombre de fichiers detruits.
     """
-    if not ARCHIVE_DIR.exists() or ARCHIVE_RETENTION_DAYS <= 0:
+    if not ARCHIVE_DIR.exists():
+        return 0
+    if ARCHIVE_RETENTION_DAYS == 0:
+        _log.warning("Purge archive DESACTIVEE (PLATFORM_KEY_ARCHIVE_DAYS=0) : "
+                     "les cles plateforme archivees sont conservees sans limite")
         return 0
     limite = time.time() - ARCHIVE_RETENTION_DAYS * 86400
     detruits = 0
@@ -112,7 +175,16 @@ def generate_platform_key():
     Affiche la pubkey dans les logs pour copie facile.
     """
     PLATFORM_SSH_DIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(str(PLATFORM_SSH_DIR), 0o755)
+    # 0700 (audit n°2, L1-23 ; etait 0755) : seul le processus du backend lit ce
+    # volume — aucun autre conteneur ne le monte, et le chart Helm le pose deja
+    # en 0700. Sous Kubernetes, un volume qui n'appartient pas au processus
+    # refuse le chmod : ce n'est pas une raison d'empecher le demarrage (les
+    # fichiers de cle, eux, sont crees en 0600 quoi qu'il arrive).
+    try:
+        os.chmod(str(PLATFORM_SSH_DIR), 0o700)
+    except OSError as e:
+        _log.warning("Droits 0700 impossibles sur %s (%s) : verifier le proprietaire du volume.",
+                     PLATFORM_SSH_DIR, type(e).__name__)
     # S'assurer que le dossier appartient au process courant
     _uid = os.getuid()
     _gid = os.getgid()
@@ -137,8 +209,7 @@ def generate_platform_key():
         format=serialization.PrivateFormat.OpenSSH,
         encryption_algorithm=serialization.NoEncryption()
     )
-    PRIVATE_KEY_PATH.write_bytes(pem)
-    os.chmod(str(PRIVATE_KEY_PATH), 0o600)
+    _ecrire_atomique(PRIVATE_KEY_PATH, pem, 0o600)
     try:
         os.chown(str(PRIVATE_KEY_PATH), _uid, _gid)
     except OSError:
@@ -150,8 +221,7 @@ def generate_platform_key():
         format=serialization.PublicFormat.OpenSSH
     ).decode()
     pubkey_str = f"{pub} rootwarden-platform"
-    PUBLIC_KEY_PATH.write_text(pubkey_str + '\n')
-    os.chmod(str(PUBLIC_KEY_PATH), 0o644)
+    _ecrire_atomique(PUBLIC_KEY_PATH, (pubkey_str + '\n').encode(), 0o644)
     try:
         os.chown(str(PUBLIC_KEY_PATH), _uid, _gid)
     except OSError:

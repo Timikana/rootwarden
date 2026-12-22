@@ -157,13 +157,17 @@
     async function cherche(terme) {
         const q = (terme || '').trim();
 
+        // Audit n°2 (L6-14) : le numero avance AVANT le seuil, comme dans
+        // recherche-menu.js. Sinon une reponse pour « ab » arrivee apres le
+        // retour du champ a « a » s'affichait par-dessus la consigne.
+        const numero = ++dernierChargement;
+
         if (q.length < 2) {
             zone.replaceChildren();
             dit(libelles.hint_min);
             return;
         }
 
-        const numero = ++dernierChargement;
         dit(libelles.searching);
 
         const res = await appelle('/search?q=' + encodeURIComponent(q));
@@ -171,7 +175,7 @@
         // Une reponse depassee n'ecrit pas : la frappe a continue.
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             zone.replaceChildren();
             dit(libelles.err, 'echec');
             return;

@@ -49,8 +49,22 @@ Trois pieges, chacun rendrait la chaine invalide sans lever d'erreur :
 2. **`ts` doit etre exactement `UNIX_TIMESTAMP(created_at)`**. On n'ecrit donc
    pas `NOW()` en esperant qu'il coincide : on pose `created_at` DEPUIS le `ts`
    qu'on vient de hacher, ce qui rend la coincidence structurelle.
-3. **La cle suit la meme cascade que PHP** : `AUDIT_HMAC_KEY`, puis `SECRET_KEY`,
-   puis le meme defaut litteral.
+3. **La cle suit la meme cascade que PHP** : `AUDIT_HMAC_KEY`, puis `SECRET_KEY`.
+
+SANS CLE, ON TRACE SANS SCELLER (audit n°2, L3-15)
+--------------------------------------------------
+Les deux cotes retombaient sur la constante PUBLIQUE `rootwarden-audit-default`
+quand aucune cle n'etait configuree : une signature que n'importe qui
+recalcule. La ligne est desormais ecrite HORS CHAINE (empreintes nulles) et
+l'absence de cle est journalisee en ERREUR. La trace du geste n'est pas perdue,
+et la chaine ne pretend pas a une integrite qu'elle n'a pas.
+
+LA PURGE ANCRE LA CHAINE (audit n°2, L8-04)
+-------------------------------------------
+`purge_ancree()` supprime les lignes anciennes APRES avoir ecrit une ancre
+signee dans `user_logs_anchors` (migration 072) : la tete de chaine a
+l'endroit de la coupe. `JournalAudit::parcourt()` repart de la derniere ancre
+au lieu de declarer la chaine rompue apres chaque purge.
 """
 
 import hashlib
@@ -71,20 +85,29 @@ GENESE = 'GENESIS'
 ACTION_MAX = 255
 
 _cle_cache = None
+_alerte_cle_emise = False
 
 
-def _cle() -> bytes:
+def _cle():
     """Cle HMAC, meme cascade que `JournalAudit::cle()` cote PHP.
 
-    Le defaut litteral n'est pas un secret : c'est ce qui permet a une instance
-    sans cle dediee de produire une chaine que le portail sait relire. Il est
-    identique des deux cotes, et c'est la seule raison de sa presence.
+    Rend `None` quand ni `AUDIT_HMAC_KEY` ni `SECRET_KEY` n'est posee. Il n'y a
+    plus de defaut litteral : il etait PUBLIC, donc ne prouvait rien (L3-15).
     """
     global _cle_cache
     if _cle_cache is None:
-        brute = os.getenv('AUDIT_HMAC_KEY') or os.getenv('SECRET_KEY') or 'rootwarden-audit-default'
+        brute = os.getenv('AUDIT_HMAC_KEY') or os.getenv('SECRET_KEY') or ''
         _cle_cache = brute.encode('utf-8')
-    return _cle_cache
+    return _cle_cache or None
+
+
+def _signale_absence_de_cle():
+    """Alerte BRUYANTE, une fois par processus en ERROR, puis en WARNING."""
+    global _alerte_cle_emise
+    niveau = logging.WARNING if _alerte_cle_emise else logging.ERROR
+    _alerte_cle_emise = True
+    logger.log(niveau, "audit_chain: aucune cle HMAC (AUDIT_HMAC_KEY, SECRET_KEY) : "
+                       "ligne ecrite SANS scellement")
 
 
 def empreinte(precedent: str, utilisateur: int, action: str, ts: int) -> str:
@@ -92,9 +115,28 @@ def empreinte(precedent: str, utilisateur: int, action: str, ts: int) -> str:
 
     Toute divergence ici produit une chaine que le portail declare rompue, donc
     un faux positif d'alteration — c'est-a-dire le contraire de ce qu'on veut.
+
+    :raises RuntimeError: sans cle configuree — on ne signe plus avec une
+        constante publique.
     """
+    cle = _cle()
+    if cle is None:
+        raise RuntimeError("audit_chain: aucune cle HMAC configuree")
     message = '|'.join([precedent, str(utilisateur), action, str(ts)])
-    return hmac.new(_cle(), message.encode('utf-8'), hashlib.sha256).hexdigest()
+    return hmac.new(cle, message.encode('utf-8'), hashlib.sha256).hexdigest()
+
+
+def signature_ancre(jusqua: int, tete: str) -> str:
+    """Signature d'une ancre de purge : HMAC de `PURGE|jusqua|tete`.
+
+    Trois champs, la ou une ligne en a quatre : une signature de ligne ne peut
+    pas servir d'ancre. Meme formule que `JournalAudit::signatureAncre`.
+    """
+    cle = _cle()
+    if cle is None:
+        raise RuntimeError("audit_chain: aucune cle HMAC configuree")
+    message = '|'.join(['PURGE', str(int(jusqua)), tete])
+    return hmac.new(cle, message.encode('utf-8'), hashlib.sha256).hexdigest()
 
 
 def journalise(user_id: int, action: str, conn=None) -> bool:
@@ -126,6 +168,19 @@ def journalise(user_id: int, action: str, conn=None) -> bool:
             conn = get_db_connection()
 
         cur = conn.cursor()
+
+        if _cle() is None:
+            # Pas de cle : la ligne est ecrite HORS CHAINE plutot que signee
+            # par une constante publique. La trace n'est pas perdue.
+            _signale_absence_de_cle()
+            cur.execute(
+                "INSERT INTO user_logs (user_id, action, created_at) "
+                "VALUES (%s, %s, FROM_UNIXTIME(%s))",
+                (int(user_id), action, ts)
+            )
+            if not externe:
+                conn.commit()
+            return True
 
         # La tete SAUTE les lignes nues : c'est la semantique deja inscrite en
         # base, et la reproduire est ce qui rend la chaine verifiable par le
@@ -165,3 +220,63 @@ def journalise(user_id: int, action: str, conn=None) -> bool:
                 conn.close()
             except Exception:
                 pass
+
+
+def purge_ancree(cur, avant) -> int:
+    """Purge les lignes de `user_logs` anterieures a `avant`, en ANCRANT la chaine.
+
+    Rend le nombre de lignes supprimees. Ne valide pas : l'appelant tient la
+    transaction (l'ancre et la suppression partent ensemble ou pas du tout).
+
+    1. `jusqua` = le plus grand identifiant a purger (`created_at < avant`).
+       La suppression porte ensuite sur `id <= jusqua` : une coupe nette dans
+       l'ordre de la chaine, sans trou au milieu.
+    2. `tete` = le `self_hash` de la derniere ligne SCELLEE supprimee — c'est le
+       `prev_hash` attendu du premier maillon restant. S'il n'y en a pas, la
+       tete de l'ancre precedente, ou `GENESE`.
+    3. L'ancre est signee AVANT la suppression : sans cle, on ne purge pas
+       (une coupe non ancree romprait la chaine pour toujours).
+
+    Le verrou `FOR UPDATE` sur la tete serialise avec `journalise()`.
+    """
+    if _cle() is None:
+        logger.error("audit_chain: purge de user_logs REFUSEE, aucune cle HMAC pour ancrer la chaine")
+        return 0
+
+    cur.execute("SELECT MAX(id) FROM user_logs WHERE created_at < %s", (avant,))
+    ligne = cur.fetchone()
+    jusqua = ligne[0] if ligne else None
+    if not jusqua:
+        return 0
+    jusqua = int(jusqua)
+
+    cur.execute(
+        "SELECT self_hash FROM user_logs WHERE self_hash IS NOT NULL ORDER BY id DESC LIMIT 1 FOR UPDATE"
+    )
+    cur.fetchone()
+
+    cur.execute(
+        "SELECT self_hash FROM user_logs WHERE self_hash IS NOT NULL AND id <= %s "
+        "ORDER BY id DESC LIMIT 1",
+        (jusqua,)
+    )
+    ligne = cur.fetchone()
+    tete = ligne[0] if ligne and ligne[0] else None
+    if tete is None:
+        cur.execute(
+            "SELECT head_hash FROM user_logs_anchors ORDER BY purged_through_id DESC, id DESC LIMIT 1"
+        )
+        ligne = cur.fetchone()
+        tete = ligne[0] if ligne and ligne[0] else GENESE
+
+    cur.execute("SELECT COUNT(*) FROM user_logs WHERE id <= %s", (jusqua,))
+    ligne = cur.fetchone()
+    nombre = int(ligne[0]) if ligne and ligne[0] else 0
+
+    cur.execute(
+        "INSERT INTO user_logs_anchors (purged_through_id, head_hash, purged_rows, anchor_hash) "
+        "VALUES (%s, %s, %s, %s)",
+        (jusqua, tete, nombre, signature_ancre(jusqua, tete))
+    )
+    cur.execute("DELETE FROM user_logs WHERE id <= %s", (jusqua,))
+    return int(cur.rowcount or 0)

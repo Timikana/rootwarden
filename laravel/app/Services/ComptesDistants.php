@@ -61,6 +61,69 @@ class ComptesDistants
      */
     public const STATUT_INITIAL = 'pending_review';
 
+    /*
+     * ══ LA REGLE DE NOM DU BACKEND, ET SEULEMENT ELLE (audit n°2, L1-02) ══
+     *
+     * Miroir de `backend/identite_distante.py` (`motif_nom_invalide`,
+     * `nom_utilisable_dans_sudoers`). Le backend REFUSE deja ces noms ; le
+     * portail ne les PROPOSE plus. Un compte nomme `ALL` rendait
+     * `ALL ALL=(root) NOPASSWD:ALL` : tous les comptes de la machine root sans
+     * mot de passe. Un mot en majuscules est un ALIAS pour sudoers.
+     *
+     * Les codes sont ceux du backend (`comptes-distants.js` les traduit). Toute
+     * evolution se fait des DEUX cotes : `ComptesDistantsNomsTest` rejoue les
+     * memes cas que `backend/tests/test_audit2_sudoers.py`.
+     */
+    public const MOTIF_NOM_VIDE = 'vide';
+
+    public const MOTIF_NOM_TROP_LONG = 'trop_long';
+
+    public const MOTIF_NOM_COMPOSANT_DE_CHEMIN = 'composant_de_chemin';
+
+    public const MOTIF_NOM_CARACTERES_INTERDITS = 'caracteres_interdits';
+
+    public const MOTIF_NOM_RESERVE = 'nom_reserve';
+
+    /** Le code du motif de refus d'un nom de compte distant, ou `null` s'il est valide. */
+    public static function motifNomInvalide(mixed $nom): ?string
+    {
+        if (! is_string($nom) || $nom === '') {
+            return self::MOTIF_NOM_VIDE;
+        }
+        if (strlen($nom) > 32) {
+            return self::MOTIF_NOM_TROP_LONG;
+        }
+        if (trim($nom, '.') === '') {
+            return self::MOTIF_NOM_COMPOSANT_DE_CHEMIN;
+        }
+        if (preg_match('/\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\z/', $nom) !== 1) {
+            return self::MOTIF_NOM_CARACTERES_INTERDITS;
+        }
+        if (preg_match('/\A[A-Z][A-Z0-9_]*\z/', $nom) === 1) {
+            return self::MOTIF_NOM_RESERVE;
+        }
+
+        return null;
+    }
+
+    /** Vrai si le backend accepte d'interpoler ce nom dans une commande. */
+    public static function nomDeCompteValide(mixed $nom): bool
+    {
+        return self::motifNomInvalide($nom) === null;
+    }
+
+    /**
+     * Le domaine des fichiers `sudoers.d` et `sshd_config.d` : la regle
+     * generale, sans POINT (sudo ignore un fichier dont le nom en porte un) ni
+     * CHIFFRE en tete.
+     */
+    public static function nomPourSudoers(mixed $nom): bool
+    {
+        return self::nomDeCompteValide($nom)
+            && ! str_contains($nom, '.')
+            && ! ctype_digit($nom[0]);
+    }
+
     /** `managed_by` derive du statut, exactement comme le backend le derive. */
     private const GESTIONNAIRE = [
         'managed' => 'rootwarden',

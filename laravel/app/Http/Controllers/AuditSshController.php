@@ -83,8 +83,8 @@ class AuditSshController extends Controller
      *
      *   1. `all` PREMIER de cette liste -> l'option SELECTIONNEE par defaut
      *   2. `planif_portee_all`, le libelle de cette option -> devient mort
-     *   3. `audit-ssh.js:458`  `planifPortee ? … : 'all'`  <- repli
-     *   4. `audit-ssh.js:517`  idem, sur le chemin de SOUMISSION
+     *   3. `audit-ssh.js` `majValeur()`  `planifPortee ? … : 'all'`  <- repli
+     *   4. `audit-ssh.js` clic sur `planifValider`  idem, sur le chemin de SOUMISSION
      *
      * ⚠ 5. LA VUE N'A RIEN A CORRIGER, et c'est ce qui la sauve : elle construit
      * ses `<option>` DEPUIS cette constante (`audit-ssh.blade.php:194`). *Sur

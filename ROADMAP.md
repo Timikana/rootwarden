@@ -283,7 +283,10 @@ oubliait cinq.
   `require_machine_access` seul — à durcir en `require_role(2)` si le rôle 1 doit être
   lecteur seul (décision de gouvernance) ;
 - centre de tâches : **reprise** et instrumentation des déploiements interactifs à venir ;
-- GeoIP (`fail2ban_manager`) en HTTP (ip-api gratuit est en HTTP seul) ;
+- ~~GeoIP (`fail2ban_manager`) en HTTP (ip-api gratuit est en HTTP seul)~~ **corrigé** (audit n°2) :
+  service `ipwho.is` en HTTPS, sans redirection, cache borné, toujours **éteint par défaut**
+  (`GEOIP_ENABLED=false`). L'activer envoie des adresses IP (donnée personnelle de tiers) à un
+  service extérieur : base légale et registre des traitements à régler avant ;
 - **3 suites E2E laissent fuir le mot de passe de la base** dans leur sortie ;
 - `/tasks/list?status=` rend un 500 ; injection de formule CSV ; `go-page-backups` ne
   nettoie pas ce qu'il crée ; `npm audit` non traité.

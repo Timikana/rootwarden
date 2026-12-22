@@ -42,6 +42,12 @@
         </div>
     </div>
 
+    @if ($sansCle)
+        {{-- Audit n°2, L3-15 : sans cle, plus aucune ligne n'est scellee, et
+             la verification ne prouve rien. Le dire en tete de page. --}}
+        <p class="rw-annonce rw-annonce--attention" data-rw="audit-sans-cle" role="alert">{{ __('audit.sans_cle') }}</p>
+    @endif
+
     {{-- Region d'annonce persistante : une bulle fugace ne dit plus, quand on
          relit les valeurs, si elles datent d'avant ou d'apres. --}}
     <p class="rw-annonce" data-rw="audit-resultat" role="status" aria-live="polite"></p>
@@ -137,7 +143,7 @@
     {{-- Les libelles que le script rend sont poses ICI, en donnees : une chaine
          ecrite en dur dans le JS echappe a la parite FR/EN — c'est exactement le
          defaut E-107 du legacy, dont les six verdicts sont en francais fixe. --}}
-    @php($libelles = ['verif_en_cours' => __('audit.verif_en_cours'), 'chaine_intacte' => __('audit.chaine_intacte'), 'chaine_rompue' => __('audit.chaine_rompue'), 'sceller_titre' => __('audit.sceller_titre'), 'sceller_rien' => __('audit.sceller_rien'), 'sceller_consigne' => __('audit.sceller_consigne'), 'sceller_en_cours' => __('audit.sceller_en_cours'), 'sceller_fait' => __('audit.sceller_fait'), 'sceller_refus' => __('audit.sceller_refus'), 'err_reseau' => __('audit.err_reseau')])
+    @php($libelles = ['verif_en_cours' => __('audit.verif_en_cours'), 'chaine_intacte' => __('audit.chaine_intacte'), 'chaine_rompue' => __('audit.chaine_rompue'), 'sceller_titre' => __('audit.sceller_titre'), 'sceller_rien' => __('audit.sceller_rien'), 'sceller_consigne' => __('audit.sceller_consigne'), 'sceller_en_cours' => __('audit.sceller_en_cours'), 'sceller_fait' => __('audit.sceller_fait'), 'sceller_refus' => __('audit.sceller_refus'), 'err_reseau' => __('audit.err_reseau'), 'sans_cle' => __('audit.sans_cle'), 'verif_purge' => __('audit.verif_purge'), 'ancre_alteree' => __('audit.ancre_alteree')])
     {{-- @json sur UNE SEULE ligne : multiligne, il casse le PHP compile. --}}
     <script id="audit-libelles" type="application/json">@json($libelles)</script>
     <script src="/js/journal-audit.js?v={{ @filemtime(public_path('js/journal-audit.js')) ?: '0' }}"></script>

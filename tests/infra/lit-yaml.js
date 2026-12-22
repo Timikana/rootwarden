@@ -10,4 +10,7 @@ try { yaml = require('js-yaml'); } catch (e) {
     process.exit(2);
   }
 }
-process.stdout.write(JSON.stringify(yaml.load(fs.readFileSync(process.argv[2], 'utf8'))));
+// `--tous` : fichier a PLUSIEURS documents (rendu de `helm template`) -> tableau.
+const tous = process.argv[2] === '--tous';
+const texte = fs.readFileSync(process.argv[tous ? 3 : 2], 'utf8');
+process.stdout.write(JSON.stringify(tous ? yaml.loadAll(texte).filter(d => d) : yaml.load(texte)));

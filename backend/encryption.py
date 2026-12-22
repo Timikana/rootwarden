@@ -6,26 +6,26 @@ Rôle :
     Fournit la classe ``Encryption`` qui implémente un double mécanisme de chiffrement
     compatible avec le code PHP du frontend (openssl_encrypt / openssl_decrypt).
 
-Algorithmes supportés :
-    1. libsodium / PyNaCl (préfixe "sodium:") - recommandé, AEAD (nonce inclus).
-       Utilise ``nacl.secret.SecretBox`` (XSalsa20-Poly1305).
-    2. AES-256-CBC (préfixe "aes:") - fallback si PyNaCl absent.
-       Format : base64(IV[16] + ciphertext), padding PKCS7.
+Formats :
+    1. libsodium / PyNaCl (préfixe "sodium:") - écriture par défaut, AEAD.
+    2. AES-256-GCM (préfixe "gcm:") - écriture de secours, AEAD.
+    3. AES-256-CBC (préfixe "aes:" ou valeur sans préfixe) - LECTURE SEULE,
+       format hérité sans MAC, accepté uniquement sur ce chemin nommé
+       (``decrypt_cbc_herite``) et converti par ``rechiffre``.
 
-Compatibilité PHP :
-    Le déchiffrement AES est conçu pour être interopérable avec ``openssl_decrypt``
-    (AES-256-CBC, clé hexadécimale → binaire via ``pack('H*', ...)``).
-    Plusieurs stratégies de dépadding et de décodage sont essayées successivement
-    pour absorber les différences de comportement entre PHP et Python.
+Rotation de SECRET_KEY (audit n°2, L3-01) :
+    SECRET_KEY = nouvelle clé, OLD_SECRET_KEY = ancienne clé. Les trois formats
+    essaient la clé principale puis l'ancienne ; l'ancienne se lit EXACTEMENT
+    comme la principale (hexadécimal décodé). ``rechiffrer_secrets.py`` réécrit
+    ensuite les valeurs sous la nouvelle clé, après quoi OLD_SECRET_KEY se retire.
 
 Sécurité :
     - Ne jamais logguer le mot de passe en clair ni la clé.
-    - Passer le mot de passe uniquement via stdin ou mémoire - jamais en argument de commande.
-    - L'ancienne clé (OLD_SECRET_KEY) est uniquement utilisée pour le déchiffrement
-      (migration transparente) ; le re-chiffrement utilise toujours SECRET_KEY.
+    - L'ancienne clé (OLD_SECRET_KEY) ne sert qu'au déchiffrement ; tout
+      chiffrement utilise SECRET_KEY.
 
 Dépendances :
-    cryptography (hazmat AES-CBC), PyNaCl (optionnel), PyCryptodome (fallback),
+    cryptography (AES-GCM, AES-CBC hérité, HKDF), PyNaCl (optionnel),
     config.Config (clés de chiffrement).
 """
 
@@ -40,30 +40,88 @@ from config import Config
 
 _log = logging.getLogger(__name__)
 
+_HEX = frozenset('0123456789abcdefABCDEF')
+# Une seule alerte par processus quand l'ancienne cle sert encore.
+_ANCIENNE_CLE_SIGNALEE = []
+_CLE_NON_CONFORME_SIGNALEE = []
+
+
+class CleNonConforme(ValueError):
+    """SECRET_KEY interdit l'ECRITURE : pas exactement 64 caracteres hexadecimaux."""
+
+
+def refus_ecriture_cle(key):
+    """Raison de refuser un CHIFFREMENT sous `key`, ou None si elle convient.
+
+    Audit n°2, L3-02, alignement avec le portail : une cle qui n'est pas
+    EXACTEMENT 64 caracteres hexadecimaux (32 octets) est lue differemment des
+    deux cotes (le portail la decode par `hex2bin`). Le portail refuse d'ecrire
+    sous une telle cle ; le backend aussi. La LECTURE reste toleree (toutes les
+    interpretations sont essayees) et signalee, pour ne couper l'acces a aucun
+    secret deja ecrit : la sortie est une rotation (OLD_SECRET_KEY + nouvelle
+    cle conforme + rechiffrer_secrets.py).
+    """
+    if isinstance(key, str) and len(key) == 64 and all(c in _HEX for c in key):
+        return None
+    return ("SECRET_KEY n'est pas une chaine de 64 caracteres hexadecimaux : chiffrement "
+            "refuse (le portail la lit autrement). Generez-en une (openssl rand -hex 32) "
+            "et faites une rotation (OLD_SECRET_KEY = l'actuelle, puis rechiffrer_secrets.py).")
+
+
+def interpretations_de_cle(key):
+    """Les lectures possibles d'une cle de configuration, la bonne d'abord.
+
+    Une cle hexadecimale de 32 ou 64 caracteres est DECODEE (16 ou 32 octets) :
+    c'est ainsi que la cle principale a toujours ete lue, et ainsi que PHP la lit
+    (`hex2bin`). Toute autre chaine est prise en octets UTF-8, tronquee a 32.
+
+    Audit n°2, L3-01 : l'ancienne cle (`OLD_SECRET_KEY`) passait par une branche
+    a part qui ne decodait JAMAIS l'hexadecimal. Or l'ancienne cle est, par
+    definition, l'ancienne cle PRINCIPALE : ses blobs ont ete chiffres sous sa
+    forme decodee. Apres une rotation conforme a la procedure, plus rien ne se
+    dechiffrait. Pour ne pas casser un parc qui aurait ecrit des blobs sous
+    l'ancienne lecture (UTF-8 tronque d'une chaine hexadecimale), les DEUX
+    lectures sont rendues pour une cle hexadecimale : la decodee d'abord.
+    """
+    if not key:
+        raise ValueError("La clé ne peut pas être vide")
+    brut = key.encode('utf-8')[:32] if isinstance(key, str) else bytes(key)[:32]
+    if isinstance(key, str) and len(key) in (32, 64) and all(c in _HEX for c in key):
+        decodee = bytes.fromhex(key)
+        return [decodee] if decodee == brut else [decodee, brut]
+    return [brut]
+
+
 class Encryption:
     """
     Gestionnaire de chiffrement/déchiffrement à double couche pour RootWarden.
 
-    Supporte libsodium (PyNaCl, recommandé) et AES-256-CBC (fallback).
-    Gère la coexistence de deux clés (principale + ancienne) pour permettre
-    une migration transparente des mots de passe sans interruption de service.
+    Écriture : libsodium (``sodium:``), à défaut AES-256-GCM (``gcm:``) — deux
+    formats authentifiés (AEAD).
+
+    Lecture :
+        - ``gcm:``    : AES-GCM, clé principale puis ancienne clé ;
+        - ``sodium:`` : SecretBox, clé principale puis ancienne clé. Un échec
+          REFUSE : il ne retombe plus sur l'AES-CBC (audit n°2, L3-27) ;
+        - ``aes:`` ou valeur sans préfixe : AES-CBC HÉRITÉ, sans MAC. C'est le
+          seul chemin qui accepte du CBC, et il est nommé : ``decrypt_cbc_herite``.
+          ``rechiffre`` convertit ces valeurs en format authentifié.
 
     Attributs d'instance :
         is_sodium_available (bool) : True si PyNaCl est installé et importable.
-        secret_key (bytes)         : Clé principale de 32 octets (dérivée de Config.SECRET_KEY).
-        old_secret_key (str)       : Ancienne clé brute (Config.OLD_SECRET_KEY), peut être vide.
-        old_key_bytes (bytes|None) : Ancienne clé de 32 octets, None si non configurée.
+        secret_key (bytes)         : clé principale dérivée HKDF (32 octets).
+        secret_key_raw (bytes)     : clé principale brute (lecture héritée).
+        old_secret_key (str)       : ancienne clé (Config.OLD_SECRET_KEY), peut être vide.
+        old_key_bytes (bytes|None) : ancienne clé brute, None si non configurée.
+        old_key_derived (bytes|None) : ancienne clé dérivée HKDF.
     """
 
     def __init__(self):
         """
         Initialise le gestionnaire de chiffrement.
 
-        Vérifie la disponibilité de PyNaCl, prépare la clé principale et,
-        si définie, l'ancienne clé pour les opérations de déchiffrement legacy.
-
         Raises:
-            ValueError: Si SECRET_KEY est vide ou invalide.
+            ValueError: Si SECRET_KEY est vide.
         """
         self.is_sodium_available = self._check_sodium_available()
 
@@ -71,65 +129,62 @@ class Encryption:
         self.secret_key_raw = self._prepare_key(Config.SECRET_KEY)
         # HKDF derivation - separe les usages (passwords vs TOTP)
         self.secret_key = self._derive_key(self.secret_key_raw, b'rootwarden-aes')
-        self.old_secret_key = Config.OLD_SECRET_KEY
+        self.old_secret_key = getattr(Config, 'OLD_SECRET_KEY', '') or ''
+        # Ecriture refusee (lecture toleree) pour une cle non conforme : voir
+        # `refus_ecriture_cle`. Signale une fois par processus.
+        self.refus_ecriture = refus_ecriture_cle(Config.SECRET_KEY)
+        if self.refus_ecriture and not _CLE_NON_CONFORME_SIGNALEE:
+            _CLE_NON_CONFORME_SIGNALEE.append(True)
+            _log.warning("%s Lecture des secrets existants toleree.", self.refus_ecriture)
 
+        # (cle, est_ancienne) dans l'ordre d'essai : principale derivee, principale
+        # brute (blobs anterieurs au HKDF), puis CHAQUE lecture de l'ancienne cle,
+        # derivee puis brute.
+        self._cles = [(self.secret_key, False), (self.secret_key_raw, False)]
         if self.old_secret_key:
-            self.old_key_bytes = self._prepare_key(self.old_secret_key, is_old_key=True)
-            # Cle ancienne derivee HKDF (meme label que la cle principale) pour
-            # dechiffrer les blobs GCM ecrits AVANT une rotation OLD_SECRET_KEY.
+            anciennes = interpretations_de_cle(self.old_secret_key)
+            self.old_key_bytes = anciennes[0]
             self.old_key_derived = self._derive_key(self.old_key_bytes, b'rootwarden-aes')
+            for brute in anciennes:
+                self._cles.append((self._derive_key(brute, b'rootwarden-aes'), True))
+                self._cles.append((brute, True))
         else:
             self.old_key_bytes = None
             self.old_key_derived = None
+        vues, uniques = set(), []
+        for cle, ancienne in self._cles:
+            if cle not in vues:
+                vues.add(cle)
+                uniques.append((cle, ancienne))
+        self._cles = uniques
 
     def _check_sodium_available(self):
         """
         Vérifie si PyNaCl (implémentation Python de libsodium) est disponible.
 
-        Tente d'importer ``nacl.secret`` et ``nacl.utils``. En cas d'échec,
-        émet un avertissement et retourne False pour basculer sur AES.
-
         Returns:
             bool: True si PyNaCl est utilisable, False sinon.
         """
         try:
-            import nacl.secret
-            import nacl.utils
+            import nacl.secret  # noqa: F401
+            import nacl.utils   # noqa: F401
             return True
         except ImportError:
             _log.warning("PyNaCl n'est pas disponible, utilisation de AES uniquement.")
             return False
-    
+
     def _prepare_key(self, key, is_old_key=False):
         """
-        Convertit une clé brute ou hexadécimale en 32 octets utilisables par AES-256.
+        Convertit une clé (hexadécimale ou brute) en octets, comme `interpretations_de_cle`.
 
-        Pour la clé principale (is_old_key=False), si la chaîne est hexadécimale
-        de 32 ou 64 caractères, elle est décodée via ``bytes.fromhex()``.
-        Pour l'ancienne clé ou toute autre forme, la chaîne est encodée UTF-8
-        et tronquée à 32 octets.
-
-        Args:
-            key (str)         : Clé en texte clair (hex ou brut).
-            is_old_key (bool) : True pour utiliser le chemin "ancienne clé" (pas de détection hex).
-
-        Returns:
-            bytes: Clé de 32 octets prête pour AES-256.
+        `is_old_key` est conservé pour la compatibilité des appelants : il ne
+        change PLUS la lecture (audit n°2, L3-01). L'ancienne clé se lit comme
+        la principale.
 
         Raises:
             ValueError: Si la clé est vide.
         """
-        if not key:
-            raise ValueError("La clé ne peut pas être vide")
-        
-        if not is_old_key and len(key) in (32, 64) and all(c in '0123456789abcdefABCDEF' for c in key):
-            # Clé hexadécimale (nouvelle clé)
-            return bytes.fromhex(key)
-        else:
-            # Clé brute (ancienne clé)
-            if isinstance(key, str):
-                key = key.encode('utf-8')
-            return key[:32]  # Tronquer à 32 octets (256 bits)
+        return interpretations_de_cle(key)[0]
 
     def _derive_key(self, key_material: bytes, info: bytes) -> bytes:
         """Derive une cle via HKDF-SHA256 pour separer les usages."""
@@ -141,18 +196,7 @@ class Encryption:
         ).derive(key_material)
 
     def pad(self, data):
-        """
-        Applique le padding PKCS7 sur les données fournies.
-
-        Le padding complète les données jusqu'à un multiple de 16 octets.
-        Chaque octet de padding a pour valeur le nombre d'octets ajoutés.
-
-        Args:
-            data (bytes): Données à padder.
-
-        Returns:
-            bytes: Données paddées (longueur multiple de 16).
-        """
+        """Applique le padding PKCS7 (blocs de 16 octets)."""
         block_size = 16
         padding_length = block_size - (len(data) % block_size)
         padding = bytes([padding_length] * padding_length)
@@ -171,294 +215,178 @@ class Encryption:
 
     def encrypt_password(self, password, use_sodium=True):
         """
-        Chiffre un mot de passe en utilisant la méthode préférée (Sodium si disponible, sinon AES).
-        
-        Args:
-            password (str): Le mot de passe à chiffrer
-            use_sodium (bool): Si True, utilise Sodium si disponible, sinon AES
-            
+        Chiffre un mot de passe : libsodium si disponible, sinon AES-256-GCM.
+
         Returns:
-            str: Le mot de passe chiffré encodé en base64, préfixé par le type de méthode utilisée
+            str: ``sodium:<b64>`` ou ``gcm:<b64>`` ; "" pour une entrée vide.
+
+        Raises:
+            CleNonConforme: SECRET_KEY n'est pas 64 caracteres hexadecimaux
+                            (voir `refus_ecriture_cle`) ; rien n'est ecrit.
         """
         if not password:
             return ""
-        
-        # Vérifier si Sodium peut être utilisé
+        if self.refus_ecriture:
+            raise CleNonConforme(self.refus_ecriture)
+
         if use_sodium and self.is_sodium_available:
             try:
                 import nacl.secret
                 import nacl.utils
-                from base64 import b64encode
-                
-                # Créer une boîte de chiffrement avec la clé
+
                 box = nacl.secret.SecretBox(self.secret_key)
-                
-                # Générer un nonce aléatoire
+                # Nonce ALEATOIRE a chaque chiffrement (jamais fixe ni compteur).
                 nonce = nacl.utils.random(nacl.secret.SecretBox.NONCE_SIZE)
-                
-                # Chiffrer avec libsodium
                 encrypted = box.encrypt(password.encode('utf-8'), nonce)
-                
-                # Retourner le résultat préfixé et encodé en base64
                 return f"sodium:{b64encode(encrypted).decode('ascii')}"
             except Exception as e:
                 _log.warning("Erreur lors du chiffrement avec Sodium: %s", e)
-                # Continuer avec AES comme méthode de secours
-        
-        # Methode de secours : AES-256-GCM (AEAD)
-        # Patch A02-01 : on n'ecrit PLUS d'AES-CBC. CBC sans MAC = malleable
-        # (bit-flipping detectable via padding oracle ou DBA compromis). GCM
-        # est AEAD, l'integrite est verifiee a chaque dechiffrement.
-        # Le lecteur sait toujours lire l'ancien format "aes:" (CBC) pour la
-        # retrocompatibilite des donnees existantes -> migration progressive.
-        try:
-            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-            from base64 import b64encode
-            import os
+                # Continuer avec AES-GCM comme méthode de secours
 
+        # Patch A02-01 : on n'ecrit PLUS d'AES-CBC (sans MAC, malleable).
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        try:
             nonce = os.urandom(12)  # 96 bits recommandes pour GCM
-            aesgcm = AESGCM(self.secret_key)
-            ct = aesgcm.encrypt(nonce, password.encode('utf-8'), associated_data=None)
-            # Format : gcm:<base64(nonce[12] + ciphertext+tag)>
+            ct = AESGCM(self.secret_key).encrypt(nonce, password.encode('utf-8'), associated_data=None)
             return f"gcm:{b64encode(nonce + ct).decode('ascii')}"
         except Exception as e:
             _log.error("Erreur lors du chiffrement AES-GCM: %s", e)
             raise
 
-    def decrypt_password(self, encrypted_password: str) -> str:
-        """
-        Point d'entrée principal du déchiffrement - détecte automatiquement le format.
+    # ── Dechiffrement ───────────────────────────────────────────────────────
 
-        Stratégie :
-            1. Préfixe "sodium:" → déchiffrement libsodium (SecretBox.decrypt).
-            2. Préfixe "aes:"    → retire le préfixe puis suit le chemin AES.
-            3. Appelle ``decrypt_php_compatible`` (AES-CBC, clé principale puis ancienne).
-            4. Fallback vers ``decrypt_simple`` (PyCrypto / cryptography, stratégies multiples).
-
-        Args:
-            encrypted_password (str): Texte chiffré préfixé ("sodium:…" ou "aes:…") ou
-                                      base64 brut (chiffré PHP sans préfixe).
-
-        Returns:
-            str: Mot de passe déchiffré.
-
-        Raises:
-            ValueError: Si aucune méthode ne parvient à déchiffrer.
-        """
-        if not encrypted_password:
-            return ""
-        
-        # Detecter la methode de chiffrement utilisee
-        # Nouveau format AES-GCM (AEAD, integrite verifiee) - patch A02-01
-        if encrypted_password.startswith("gcm:"):
+    def _dechiffre_gcm(self, b64: str):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        blob = b64decode(b64)
+        if len(blob) < 13:
+            raise ValueError("Ciphertext GCM trop court")
+        nonce, ct = blob[:12], blob[12:]
+        for cle, ancienne in self._cles:
+            if len(cle) not in (16, 24, 32):
+                continue
             try:
-                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-                from base64 import b64decode
-                blob = b64decode(encrypted_password[4:])
-                if len(blob) < 13:
-                    raise ValueError("Ciphertext GCM trop court")
-                nonce, ct = blob[:12], blob[12:]
-                # Essai cle principale puis ancienne (rotation OLD_SECRET_KEY).
-                # Patch A02 : on inclut desormais old_key_derived/old_key_bytes,
-                # sinon un blob GCM chiffre avant rotation devenait indechiffrable
-                # et retombait sur le fallback legacy "best-effort".
-                gcm_keys = [self.secret_key, self.secret_key_raw]
-                if self.old_key_derived:
-                    gcm_keys.append(self.old_key_derived)
-                if self.old_key_bytes:
-                    gcm_keys.append(self.old_key_bytes)
-                for key in gcm_keys:
-                    try:
-                        pt = AESGCM(key).decrypt(nonce, ct, associated_data=None)
-                        return pt.decode('utf-8')
-                    except Exception:
-                        continue
-                raise ValueError("Echec dechiffrement GCM (tag invalide)")
-            except Exception as e:
-                _log.debug("GCM decrypt failed: %s", e)
-                raise
+                return AESGCM(cle).decrypt(nonce, ct, associated_data=None).decode('utf-8'), ancienne
+            except Exception:
+                continue
+        raise ValueError("Echec dechiffrement GCM (tag invalide)")
 
-        if encrypted_password.startswith("sodium:") and self.is_sodium_available:
-            # Déchiffrement avec Sodium - essaie cle HKDF puis cle brute (fallback legacy)
-            import nacl.secret
-            from base64 import b64decode
-
-            encoded_data = encrypted_password[7:]
-            encrypted_data = b64decode(encoded_data)
-
-            for label, key in [("HKDF", self.secret_key), ("raw", self.secret_key_raw)]:
-                try:
-                    box = nacl.secret.SecretBox(key)
-                    decrypted = box.decrypt(encrypted_data)
-                    return decrypted.decode('utf-8')
-                except Exception:
-                    continue
-            _log.debug("Echec dechiffrement Sodium (HKDF + raw)")
-        elif encrypted_password.startswith("aes:"):
-            # Déchiffrement AES avec préfixe explicite
-            encrypted_password = encrypted_password[4:]  # Enlever 'aes:'
-        
-        # Méthode principale optimisée pour la compatibilité PHP
-        try:
-            result = self.decrypt_php_compatible(encrypted_password)
-            if result:
-                return result
-        except Exception as e:
-            _log.debug("Échec méthode PHP compatible: %s", e)
-
-        # Méthode de secours
-        methods = [
-            (self.decrypt_simple, "méthode simplifiée"),
-        ]
-
-        for method, name in methods:
+    def _dechiffre_sodium(self, b64: str):
+        if not self.is_sodium_available:
+            raise ValueError("PyNaCl absent : format sodium illisible")
+        import nacl.secret
+        donnees = b64decode(b64)
+        for cle, ancienne in self._cles:
+            if len(cle) != nacl.secret.SecretBox.KEY_SIZE:
+                continue
             try:
-                result = method(encrypted_password)
-                if result:
-                    return result
-            except Exception as e:
-                _log.debug("Échec avec %s: %s", name, e)
-        
-        # Si toutes les méthodes échouent, lever une exception
-        raise ValueError("Échec du déchiffrement: Aucune méthode n'a fonctionné")
+                return nacl.secret.SecretBox(cle).decrypt(donnees).decode('utf-8'), ancienne
+            except Exception:
+                continue
+        # Audit n°2, L3-27 : PAS de repli vers l'AES-CBC. Un blob `sodium:` qui
+        # ne s'ouvre sous aucune cle est altere ou chiffre ailleurs : le passer au
+        # CBC sans MAC, c'etait accepter un texte modifie.
+        raise ValueError("Echec dechiffrement Sodium (toutes cles essayees)")
 
-    def decrypt_php_compatible(self, encrypted_password: str) -> str:
-        """
-        Déchiffre un mot de passe chiffré par ``openssl_encrypt`` PHP (AES-256-CBC).
-
-        Format attendu : base64(IV[16 octets] + ciphertext).
-        Tente successivement la clé principale (SECRET_KEY) puis l'ancienne clé (OLD_SECRET_KEY).
-        Pour chaque clé, plusieurs stratégies de dépadding sont essayées :
-          - PKCS7 standard (dernier octet = longueur du padding)
-          - Troncature au premier octet nul (null terminator PHP)
-          - Décodage brut UTF-8 avec suppression des nuls de fin
-
-        Args:
-            encrypted_password (str): Données base64 sans préfixe (IV+ciphertext).
-
-        Returns:
-            str: Mot de passe déchiffré.
-
-        Raises:
-            ValueError: Si les données sont invalides ou si le déchiffrement échoue
-                        pour toutes les clés essayées.
-        """
-        if not encrypted_password:
-            return ""
-        
-        # Décoder le base64 pour obtenir les données
+    def _dechiffre_cbc(self, b64: str):
+        """AES-256-CBC HERITE, sans MAC. PKCS7 et UTF-8 stricts. Rend (clair, ancienne)."""
         try:
-            decoded_data = b64decode(encrypted_password)
+            decoded_data = b64decode(b64)
         except Exception:
             raise ValueError("Données base64 invalides")
-            
-        if len(decoded_data) < 16:
-            raise ValueError("Données trop courtes pour contenir un IV")
-            
-        # Extraire l'IV et les données chiffrées
-        iv = decoded_data[:16]
-        encrypted_data = decoded_data[16:]
-        
-        # Liste des clés à essayer : HKDF derivee, brute (legacy), ancienne cle
-        keys_to_try = [
-            (self.secret_key, "SECRET_KEY_HKDF"),
-            (self.secret_key_raw, "SECRET_KEY_RAW"),
-        ]
-        if self.old_secret_key:
-            keys_to_try.append((self.old_key_bytes, "OLD_SECRET_KEY"))
-
-        # Patch A02-02 (OWASP A02) : un seul chemin de dechiffrement strict
-        # par cle (PKCS7 valide), JAMAIS errors='ignore', JAMAIS fallback
-        # null-byte truncation. Sinon : padding oracle exploitable + retour
-        # silencieux de plaintext arbitraire en cas d'alteration ciphertext.
-        # Si toutes les cles echouent -> ValueError -> caller doit notifier.
-        for key, key_name in keys_to_try:
-            try:
-                cipher = Cipher(
-                    algorithms.AES(key),
-                    modes.CBC(iv),
-                    backend=default_backend()
-                )
-                decryptor = cipher.decryptor()
-                raw_data = decryptor.update(encrypted_data) + decryptor.finalize()
-                # PKCS7 strict (leve si invalide)
-                unpadded = self.unpad(raw_data)
-                # Decodage UTF-8 strict (leve si non-UTF8)
-                return unpadded.decode('utf-8')
-            except Exception as e:
-                _log.debug("Echec dechiffrement CBC avec %s: %s", key_name, e)
+        if len(decoded_data) < 32 or len(decoded_data) % 16:
+            raise ValueError("Données CBC de longueur invalide")
+        iv, encrypted_data = decoded_data[:16], decoded_data[16:]
+        # Patch A02-02 : un seul chemin strict par cle (PKCS7 valide), jamais
+        # errors='ignore', jamais de troncature au premier octet nul.
+        for cle, ancienne in self._cles:
+            if len(cle) not in (16, 24, 32):
                 continue
-
-        # Toutes les cles ont echoue -> ne PAS retourner de garbage
+            try:
+                decryptor = Cipher(algorithms.AES(cle), modes.CBC(iv),
+                                   backend=default_backend()).decryptor()
+                raw_data = decryptor.update(encrypted_data) + decryptor.finalize()
+                return self.unpad(raw_data).decode('utf-8'), ancienne
+            except Exception as e:
+                _log.debug("Echec dechiffrement CBC : %s", e)
+                continue
         raise ValueError("Echec de dechiffrement (toutes les cles essayees)")
 
+    def dechiffre_avec_cle(self, encrypted_password: str):
+        """Dechiffre et dit si l'ANCIENNE cle a servi : rend (clair, ancienne).
+
+        Leve ValueError si aucune cle ne convient. Seul point d'aiguillage par
+        prefixe : `decrypt_password` et `rechiffre` en dependent.
+        """
+        if not encrypted_password:
+            return "", False
+        if encrypted_password.startswith("gcm:"):
+            return self._dechiffre_gcm(encrypted_password[4:])
+        if encrypted_password.startswith("sodium:"):
+            return self._dechiffre_sodium(encrypted_password[7:])
+        if encrypted_password.startswith("aes:"):
+            return self._dechiffre_cbc(encrypted_password[4:])
+        # Valeur SANS prefixe : AES-CBC herite ecrit par l'ancien PHP. Nomme
+        # comme tel, et converti par `rechiffre`.
+        return self._dechiffre_cbc(encrypted_password)
+
+    def decrypt_password(self, encrypted_password: str) -> str:
+        """
+        Point d'entrée principal du déchiffrement - détecte le format par préfixe.
+
+        Raises:
+            ValueError: Si aucune clé ne déchiffre la valeur (jamais de texte
+                        partiel, jamais la valeur chiffrée rendue telle quelle).
+        """
+        if not encrypted_password:
+            return ""
+        clair, ancienne = self.dechiffre_avec_cle(encrypted_password)
+        if ancienne and not _ANCIENNE_CLE_SIGNALEE:
+            _ANCIENNE_CLE_SIGNALEE.append(True)
+            _log.warning("Secret dechiffre avec OLD_SECRET_KEY : rechiffrer le parc "
+                         "(python rechiffrer_secrets.py --appliquer) puis retirer OLD_SECRET_KEY")
+        return clair
+
+    def decrypt_cbc_herite(self, encrypted_password: str) -> str:
+        """Le SEUL chemin AES-CBC sans MAC : formats `aes:` et sans prefixe, herites."""
+        if encrypted_password.startswith("aes:"):
+            encrypted_password = encrypted_password[4:]
+        return self._dechiffre_cbc(encrypted_password)[0]
+
+    def decrypt_php_compatible(self, encrypted_password: str) -> str:
+        """AES-256-CBC herite, compatible ``openssl_decrypt`` (IV[16] + chiffre, base64).
+
+        Alias conserve de `decrypt_cbc_herite`. Leve ValueError si toutes les
+        cles (principale et ancienne, chacune sous ses lectures) echouent.
+        """
+        if not encrypted_password:
+            return ""
+        return self.decrypt_cbc_herite(encrypted_password)
+
     def decrypt_simple(self, encrypted_password: str) -> str:
+        """Ancien doublon de `decrypt_php_compatible` (audit n°2, L3-25 d).
+
+        Il essayait les memes cles avec le meme algorithme : il n'apportait aucune
+        chance de plus, seulement un second chemin a maintenir. Il delegue.
         """
-        Fallback de déchiffrement AES-256-CBC, compatible PHP openssl_decrypt.
+        return self.decrypt_php_compatible(encrypted_password)
 
-        Utilisé uniquement si ``decrypt_php_compatible`` échoue.
-        Essaie d'abord PyCrypto/PyCryptodome (comportement le plus proche de PHP),
-        puis la bibliothèque ``cryptography`` comme second recours.
-        Pour chaque bibliothèque, tente trois stratégies de dépadding :
-          1. PKCS7 basique (dernier octet).
-          2. Décodage brut avec suppression des nuls.
-          3. Troncature au premier octet nul.
+    def rechiffre(self, encrypted_password: str):
+        """Rend la valeur RECHIFFREE sous la cle principale, ou None si elle l'est deja.
 
-        Args:
-            encrypted_password (str): Données base64 (IV[16] + ciphertext), sans préfixe.
-
-        Returns:
-            str: Mot de passe déchiffré, ou chaîne vide si toutes les méthodes échouent.
+        A rechiffrer : tout ce qui a ete ouvert par l'ancienne cle, et tout format
+        herite sans MAC (`aes:` ou sans prefixe). Leve ValueError si la valeur
+        ne se dechiffre pas : elle n'est alors PAS touchee par l'appelant.
         """
-        # Gérer le cas où le mot de passe est vide
-        if not encrypted_password or len(encrypted_password) < 10:
-            return ""
-        
-        # Forcer une chaîne ASCII en cas d'entrée Unicode/UTF-8
-        if isinstance(encrypted_password, bytes):
-            encrypted_password = encrypted_password.decode('ascii')
-        
-        # Décoder le base64
-        try:
-            decoded_data = b64decode(encrypted_password)
-        except Exception:
-            _log.debug("Erreur de décodage base64")
-            return ""
-        
-        if len(decoded_data) < 32:  # Au moins 16 octets pour l'IV et 16 pour les données
-            _log.debug("Données décodées trop courtes")
-            return ""
-        
-        # Extraire l'IV (les 16 premiers octets) et les données chiffrées
-        iv = decoded_data[:16]
-        encrypted_data = decoded_data[16:]
-        
-        # Patch A02-02 : strict PKCS7 + strict UTF-8, plus de errors='ignore',
-        # plus de null-byte truncation. Si toutes les cles echouent on leve
-        # ValueError au lieu de retourner "" ou du garbage.
-        keys_to_try = [
-            (self.secret_key, "SECRET_KEY_HKDF"),
-            (self.secret_key_raw, "SECRET_KEY_RAW"),
-        ]
-        if self.old_secret_key:
-            keys_to_try.append((self.old_key_bytes, "OLD_SECRET_KEY"))
-
-        for key, key_name in keys_to_try:
-            try:
-                cipher = Cipher(
-                    algorithms.AES(key),
-                    modes.CBC(iv),
-                    backend=default_backend()
-                )
-                decryptor = cipher.decryptor()
-                decrypted = decryptor.update(encrypted_data) + decryptor.finalize()
-                unpadded = self.unpad(decrypted)  # PKCS7 strict
-                return unpadded.decode('utf-8')   # UTF-8 strict
-            except Exception as e:
-                _log.debug("decrypt_simple : echec %s : %s", key_name, e)
-                continue
-
-        raise ValueError("Echec dechiffrement (decrypt_simple, toutes cles)")
+        if not encrypted_password:
+            return None
+        clair, ancienne = self.dechiffre_avec_cle(encrypted_password)
+        herite = not encrypted_password.startswith(("gcm:", "sodium:"))
+        if not (ancienne or herite):
+            return None
+        nouveau = self.encrypt_password(clair)
+        if self.decrypt_password(nouveau) != clair:   # relu avant d'etre rendu
+            raise ValueError("Rechiffrement non relu a l'identique")
+        return nouveau
 
     def test_decryption(self, encrypted_password):
         """

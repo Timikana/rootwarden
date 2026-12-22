@@ -12,6 +12,10 @@ from ssh_utils import execute_as_root
 _log = logging.getLogger(__name__)
 
 # E-182 : le premier caractere ne peut etre ni `-` ni `.`.
+# Audit n°2, L2-37 : c'est le SEUL predicat du nom. La route l'importe (elle
+# avait sa propre copie, qui admettait un `-` en tete), et chaque `systemctl`
+# porte en plus un `--` avant le nom : une option ne peut plus y entrer, meme
+# si ce motif s'elargissait un jour.
 # `-.mount` est le nom de l'unite du systeme de fichiers RACINE dans systemd, et
 # `-.slice` la tranche racine. Tous deux franchissaient cette classe ET
 # `_check_protected`. L'effet n'est PAS etabli et ne doit pas l'etre : le geste a
@@ -72,6 +76,25 @@ UNITES_SENSIBLES = frozenset({
     'auditd', 'wazuh-agent', 'ossec', 'falcon-sensor', 'mdatp', 'osqueryd',
     'elastic-agent', 'elastic-endpoint', 'sysmon', 'aide', 'apparmor',
 })
+
+# ══ RESEAU ET JOURNAL : PAS PAR UN ROLE 1 — audit n°2, L2-03 ════════════════
+#
+# Un `stop networking` (ou `NetworkManager`, `systemd-networkd`) coupe la
+# machine ET RootWarden, sans retour possible depuis le portail : le geste qui
+# reparerait passe par le meme reseau. `systemd-resolved` casse la resolution de
+# noms, `rsyslog`/`syslog-ng` aveuglent la journalisation distante. Ces unites
+# restaient pilotables par un ROLE 1 porteur de `can_manage_services`.
+#
+# Elles ne sont pas rangees dans `UNITES_SENSIBLES` (refus pour TOUS) : un
+# administrateur a un usage legitime du redemarrage d'un resolveur ou d'un
+# journal. La regle est donc fonction du ROLE : refus en dessous du role 2.
+# Un appel qui ne dit pas son role (`role=None`) est traite comme un role 1 —
+# le defaut tombe du cote du refus.
+UNITES_RESEAU_ET_JOURNAL = frozenset({
+    'networking', 'networkmanager', 'systemd-networkd', 'systemd-resolved',
+    'dhcpcd', 'rsyslog', 'syslog-ng',
+})
+ROLE_PILOTE_RESEAU = 2
 
 SERVICE_CATEGORIES = {
     'web':        ['nginx', 'apache2', 'httpd', 'caddy', 'lighttpd', 'traefik', 'haproxy'],
@@ -141,7 +164,7 @@ def _parse_service_list(output: str) -> list[dict]:
 
 # ── Liste des services ─────────────────────────────────────────────────────
 
-def list_services(client, root_password: str) -> list[dict]:
+def list_services(client, root_password: str, role=None) -> list[dict]:
     """
     Liste tous les services systemd avec leur statut et categorie.
     Combine list-units (etat runtime) et list-unit-files (enabled/disabled).
@@ -172,7 +195,7 @@ def list_services(client, root_password: str) -> list[dict]:
     for svc in services:
         base = svc['name'].replace('.service', '')
         svc['category'] = _categorize(base)
-        svc['protected'] = motif_refus_unite(svc['name']) is not None
+        svc['protected'] = motif_refus_unite(svc['name'], role) is not None
         svc['unit_file_state'] = enabled_map.get(svc['name'], 'unknown')
 
     return services
@@ -203,7 +226,7 @@ def get_service_status(client, root_password: str, service: str) -> dict:
     #   proprietes systemd demandees. Aucune donnee de requete n'y entre.
     # nosemgrep: rw-shell-fstring-execute-as-root
     out, _, _ = execute_as_root(
-        client, f'systemctl show {service} --property={props}',
+        client, f'systemctl show --property={props} -- {service}',
         root_password, timeout=10)
 
     result = {'service': service}
@@ -240,7 +263,7 @@ def _radical_unite(service: str) -> str:
     return base
 
 
-def motif_refus_unite(service: str):
+def motif_refus_unite(service: str, role=None):
     """Pourquoi cette unite ne se pilote pas d'ici, ou None si elle se pilote.
 
     Le SEUL predicat : les routes (refus avant toute session SSH), les fonctions
@@ -256,83 +279,91 @@ def motif_refus_unite(service: str):
         return f"Unite .{suffixe} : non pilotable depuis la gestion des services"
     if base.lower() in UNITES_SENSIBLES:
         return f"Unite sensible, action interdite : {base}"
+    if base.lower() in UNITES_RESEAU_ET_JOURNAL:
+        try:
+            niveau = int(role) if role is not None else 0
+        except (TypeError, ValueError):
+            niveau = 0
+        if niveau < ROLE_PILOTE_RESEAU:
+            return (f"Unite reseau ou journal, pilotage reserve aux administrateurs "
+                    f"(role 2) : {base}")
     return None
 
 
-def _check_protected(service: str):
+def _check_protected(service: str, role=None):
     """Leve une ValueError si l'unite ne se pilote pas d'ici. Voir `motif_refus_unite`."""
-    motif = motif_refus_unite(service)
+    motif = motif_refus_unite(service, role)
     if motif:
         raise ValueError(motif)
 
 
-def start_service(client, root_password: str, service: str) -> tuple[str, str, int]:
+def start_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Demarre un service systemd."""
     service = _validate_service_name(service)
-    _check_protected(service)
+    _check_protected(service, role)
     #   `service` valide a la ligne 187 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
     #   la validation est bien PRESENTE, deux lignes avant l'appel.
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
-        client, f'systemctl start {service}',
+        client, f'systemctl start -- {service}',
         root_password, timeout=30)
 
 
-def stop_service(client, root_password: str, service: str) -> tuple[str, str, int]:
+def stop_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Arrete un service systemd."""
     service = _validate_service_name(service)
-    _check_protected(service)
+    _check_protected(service, role)
     #   `service` valide a la ligne 196 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
     #   la validation est bien PRESENTE, deux lignes avant l'appel.
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
-        client, f'systemctl stop {service}',
+        client, f'systemctl stop -- {service}',
         root_password, timeout=30)
 
 
-def restart_service(client, root_password: str, service: str) -> tuple[str, str, int]:
+def restart_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Redemarre un service systemd."""
     service = _validate_service_name(service)
-    _check_protected(service)
+    _check_protected(service, role)
     #   `service` valide a la ligne 205 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
     #   la validation est bien PRESENTE, deux lignes avant l'appel.
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
-        client, f'systemctl restart {service}',
+        client, f'systemctl restart -- {service}',
         root_password, timeout=30)
 
 
-def enable_service(client, root_password: str, service: str) -> tuple[str, str, int]:
+def enable_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Active un service au demarrage."""
     service = _validate_service_name(service)
-    _check_protected(service)
+    _check_protected(service, role)
     #   `service` valide a la ligne 214 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
     #   la validation est bien PRESENTE, deux lignes avant l'appel.
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
-        client, f'systemctl enable {service}',
+        client, f'systemctl enable -- {service}',
         root_password, timeout=15)
 
 
-def disable_service(client, root_password: str, service: str) -> tuple[str, str, int]:
+def disable_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Desactive un service au demarrage."""
     service = _validate_service_name(service)
-    _check_protected(service)
+    _check_protected(service, role)
     #   `service` valide a la ligne 223 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
     #   la validation est bien PRESENTE, deux lignes avant l'appel.
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
-        client, f'systemctl disable {service}',
+        client, f'systemctl disable -- {service}',
         root_password, timeout=15)
 
 
@@ -351,6 +382,6 @@ def get_service_logs(client, root_password: str, service: str, lines: int = 50) 
     #   un ENTIER de [10, 500] — c'est le TYPE qui neutralise, pas un rejet.
     # nosemgrep: rw-shell-fstring-execute-as-root
     out, _, _ = execute_as_root(
-        client, f'journalctl -u {service} -n {lines} --no-pager',
+        client, f'journalctl --unit={service} -n {lines} --no-pager',
         root_password, timeout=15)
     return out

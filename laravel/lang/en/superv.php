@@ -40,6 +40,10 @@ return [
     'champ_config_supplementaire' => 'Extra lines',
     'champ_centreon_hote' => 'Centreon host',
     'champ_centreon_port' => 'Centreon port',
+    'champ_centreon_tls' => 'Centreon server certificate',
+    'centreon_tls_verifie' => 'Verified (recommended)',
+    'centreon_tls_non_verifie' => 'Not verified',
+    'centreon_tls_alerte' => 'The certificate is not verified: a server impersonating Centreon would receive the agent data. Setting kept from earlier configurations; it applies at the next deployment.',
     'champ_prometheus_ecoute' => 'Listen address',
     'champ_prometheus_collecteurs' => 'Collectors',
     'champ_telegraf_url' => 'Output URL',
@@ -203,7 +207,7 @@ return [
     'reglages_vide_efface' => 'Clearing a field deletes the setting: the server takes the value from its profile or the global configuration.',
     'reglages_hors_liste' => 'This server also carries settings this screen does not manage: :champs. They remain in effect.',
     'reglages_enregistres' => 'Settings for :nom saved.',
-    'reglages_refuses' => 'Invalid values, not saved: :champs. The other settings were saved.',
+    'reglages_refuses' => 'Invalid values: :champs. Nothing was saved: correct these fields and save again.',
     'reglages_machine_inconnue' => 'Unknown or archived server: nothing was saved.',
     'override_hostname' => 'Declared host name',
     'override_hostname_aide' => 'The name the agent presents to the monitoring server.',
@@ -307,4 +311,6 @@ return [
     'depl_verif_divergente' => 'Warning: detected version :trouvee, requested version :attendue.',
     'depl_verif_absente' => 'Warning: no agent is detected on :nom.',
     'depl_verif_impossible' => 'The check did not complete: what is actually installed is unknown.',
+
+    'err_cle_secrete' => 'The server encryption key (SECRET_KEY) is missing or malformed: the configuration was not saved. It must be 64 hexadecimal characters.',
 ];

@@ -152,6 +152,29 @@
                                             </td>
                                         </tr>
                                     @endif
+                                    {{-- LE CERTIFICAT DU SERVEUR CENTREON (migration 073).
+                                         Rendu seulement si la colonne existe. Sans
+                                         configuration, le choix montre est celui que la
+                                         base posera : verifie. --}}
+                                    @if ($plateforme === 'centreon' && ($tlsCentreon ?? false))
+                                        @php($tlsInsecure = (string) ($config->centreon_tls_insecure ?? '0') === '1')
+                                        <tr data-rw="superv-config-tls-centreon">
+                                            <th scope="row">
+                                                <label for="cfg-centreon-tls">{{ __('superv.champ_centreon_tls') }}</label>
+                                            </th>
+                                            <td>
+                                                <select class="rw-saisie rw-saisie--compacte" id="cfg-centreon-tls"
+                                                        name="centreon_tls_insecure"
+                                                        data-rw="superv-config-champ-centreon_tls_insecure">
+                                                    <option value="0" @selected(! $tlsInsecure)>{{ __('superv.centreon_tls_verifie') }}</option>
+                                                    <option value="1" @selected($tlsInsecure)>{{ __('superv.centreon_tls_non_verifie') }}</option>
+                                                </select>
+                                                @if ($tlsInsecure)
+                                                    <span class="rw-aide rw-cellule-note" data-rw="superv-config-tls-centreon-alerte">{{ __('superv.centreon_tls_alerte') }}</span>
+                                                @endif
+                                            </td>
+                                        </tr>
+                                    @endif
                                     @if ($plateforme === 'telegraf')
                                         <tr data-rw="superv-config-jeton">
                                             <th scope="row">{{ __('superv.champ_telegraf_jeton') }}</th>
@@ -1132,6 +1155,6 @@
     </section>
 
     <script id="superv-libelles" type="application/json">@json($libelles)</script>
-    <script src="{{ asset('js/menu-ligne.js') }}" defer></script>
-    <script src="{{ asset('js/supervision.js') }}" defer></script>
+    <script src="/js/menu-ligne.js?v={{ @filemtime(public_path('js/menu-ligne.js')) ?: '0' }}" defer></script>
+    <script src="/js/supervision.js?v={{ @filemtime(public_path('js/supervision.js')) ?: '0' }}" defer></script>
 @endsection

@@ -261,6 +261,10 @@ def test_restauration_abandonnee_si_la_sauvegarde_de_securite_echoue(db_backup_r
     dump = db_backup_reel.BACKUP_DIR / 'rootwarden_backup_20261124_020000.sql.gz'
     with gzip.open(dump, 'wt', encoding='utf-8') as f:
         f.write("DROP TABLE IF EXISTS `t`;\nCREATE TABLE `t` (`id` int);\n")
+    # Audit n°2, L3-14 : un dump sans empreinte n'est plus restaure ; ce test
+    # porte sur la sauvegarde de securite, le dump a donc son empreinte.
+    (db_backup_reel.BACKUP_DIR / (dump.name + '.sha256')).write_text(
+        f"{db_backup_reel._sha256_file(dump)}  {dump.name}\n")
 
     def sauvegarde_impossible():
         raise OSError('disque plein')

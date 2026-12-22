@@ -18,9 +18,11 @@ use Symfony\Component\HttpFoundation\Response;
  * `role_id` est pose en session UNE fois, au second facteur
  * (`SecondFacteurController::ouvreLaSession`), puis lu par `ExigeRole`,
  * `ExigePermission` (le role 3 y passe tout) et `Machines`. Rien ne le relisait.
- * Suspendre un compte, le retrograder ou lui retirer son second facteur
- * laissait donc la session ouverte avec ses droits d'AVANT : un superadmin
- * suspendu restait superadmin jusqu'a l'expiration de sa session.
+ * Suspendre un compte ou le retrograder laissait donc la session ouverte avec
+ * ses droits d'AVANT : un superadmin suspendu restait superadmin jusqu'a
+ * l'expiration de sa session. (Le retrait du second facteur n'est pas relu
+ * ici : `Comptes::reinitialiseTotp` ferme les sessions et les jetons du compte
+ * par `purgeLesAcces`.)
  *
  * `session.revoquee` ne le rattrape pas : il ne teste que l'EXISTENCE de la
  * ligne `active_sessions`, pas l'etat du compte.

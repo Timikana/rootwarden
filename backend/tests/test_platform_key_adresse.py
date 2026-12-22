@@ -17,6 +17,10 @@ import pytest
 
 import routes.ssh as routes_ssh
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_platform_key` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_platform_key')
+
 _spec = importlib.util.spec_from_file_location(
     'ssh_utils_reel_garde_hote', Path(__file__).resolve().parents[1] / 'ssh_utils.py')
 _ssh_utils = importlib.util.module_from_spec(_spec)

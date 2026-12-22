@@ -118,4 +118,5 @@ return [
     'sans_config'      => 'sans configuration',
     'footer_generated' => "Rapport généré le",
     'empreinte'        => 'Empreinte SHA-256 du rapport',
+    'err_pdf_invalide' => "Le rendu PDF n'a pas produit un document valide.",
 ];

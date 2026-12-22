@@ -46,6 +46,13 @@
 # L'execution PARALLELE des suites reste impossible, et ce n'est pas une question
 # de memoire : c'est le garde anti-rejeu du point 5. Deux suites concurrentes
 # utilisant le meme compte se saboteraient en silence.
+#
+# `set -u` SEUL, et c'est voulu (audit n°2, L8-14 : decision ecrite). Ce
+# lanceur MESURE des echecs : `( ... node suite.mjs ) > journal ; code=$?`, des
+# `grep -c` qui rendent 1 sur zero ligne. `set -e` l'arreterait au premier
+# FAIL d'une suite au lieu de le compter ; `pipefail` changerait le sens de
+# ses tubes de comptage. Les gestes qui ne doivent pas echouer en silence sont
+# gardes un par un (prealables ci-dessous, qui sortent en 1).
 set -u
 
 # ══ LE RUNNER S'EXECUTE DEPUIS UNE COPIE, ET C'EST UNE PROPRIETE ════════════
@@ -1385,6 +1392,50 @@ elif sudo -n docker info >/dev/null 2>&1; then
   PATH="$RELAIS:$PATH"
 else
   echo "docker inaccessible, meme par sudo -n. Rien ne peut tourner." >&2
+  exit 1
+fi
+
+# ── Prealable 1 bis : CE N'EST PAS LA PRODUCTION ────────────────────────────
+# Audit n°2, L7-23. La suite de ce script demarre le profil `preprod` (un
+# serveur SSH de test, root par cle), remet `failed_attempts` et `locked_until`
+# a zero pour TOUS les comptes et vide `login_attempts` — sur la base de
+# `rootwarden_db`, quelle qu'elle soit. Rien ne verifiait que cette base etait
+# celle d'un banc : seuls les identifiants de banc et le type de portail
+# etaient controles.
+#
+# Le portail SERVI declare donc lui-meme ce qu'il est, dans l'environnement de
+# son conteneur (lecture seule : `docker inspect`) :
+#   - RW_COMPTES_DE_BANC=1 EXIGE — sans lui les comptes `rw-test-*` ne se
+#     connectent pas (ConnexionController) et aucune suite ne peut passer : un
+#     banc l'a forcement ;
+#   - APP_ENV=production REFUSE, qu'il vienne du conteneur ou de laravel/.env
+#     (monte depuis cette racine). APP_ENV vit d'ordinaire dans .env : son
+#     absence de l'environnement du conteneur n'est pas un refus.
+# Ferme par defaut : conteneur absent ou environnement illisible = refus.
+_env_portail=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' rootwarden_laravel 2>/dev/null) || _env_portail=''
+_banc=$(printf '%s\n' "$_env_portail" | sed -n 's/^RW_COMPTES_DE_BANC=//p' | tail -1)
+_app_env=$(printf '%s\n' "$_env_portail" | sed -n 's/^APP_ENV=//p' | tail -1)
+# Une variable absente du conteneur est lue dans laravel/.env, comme Laravel le
+# ferait (l'environnement du conteneur l'emporte sur .env).
+_dotenv() { [ -f "$RACINE/laravel/.env" ] && sed -n "s/^$1=//p" "$RACINE/laravel/.env" | tail -1 | tr -d '"'"'"' '; }
+[ -n "$_app_env" ] || _app_env=$(_dotenv APP_ENV || true)
+[ -n "$_banc" ] || _banc=$(_dotenv RW_COMPTES_DE_BANC || true)
+if [ -z "$_env_portail" ]; then
+  echo "⛔ rootwarden_laravel absent ou illisible (docker inspect) : impossible d'etablir" >&2
+  echo "   que cette pile est un banc. Rien n'est joue, rien n'est remis a zero." >&2
+  exit 1
+fi
+# Meme lecture que l'application : `(bool) env(...)` est vrai pour toute chaine
+# non vide, sauf celles qu'env() convertit en faux, vide ou null.
+case "$_banc" in
+  ''|0|false|FALSE|False|'(false)'|empty|'(empty)'|null|'(null)') _banc_ok=0 ;;
+  *) _banc_ok=1 ;;
+esac
+if [ "$_app_env" = production ] || [ "$_banc_ok" != 1 ]; then
+  echo "⛔ CETTE PILE N'EST PAS UN BANC D'ESSAI : APP_ENV=${_app_env:-<non lu>}," >&2
+  echo "   RW_COMPTES_DE_BANC=${_banc:-<absent>}. Ce script remettrait a zero les compteurs" >&2
+  echo "   de connexion de TOUS les comptes et demarrerait le profil preprod." >&2
+  echo "   Rien n'est joue. (Un banc porte RW_COMPTES_DE_BANC=1 et jamais APP_ENV=production.)" >&2
   exit 1
 fi
 

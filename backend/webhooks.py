@@ -14,13 +14,22 @@ Configuration via variables d'environnement :
   WEBHOOK_EVENTS   : liste d'événements séparés par virgule
                      (cve_critical, cve_high, cve_medium, deploy_complete, server_offline,
                       server_reboot, update_complete, weekly_key_scan)
+  WEBHOOK_SECRET   : secret HMAC-SHA256 des envois 'generic' (en-tete
+                     X-RootWarden-Signature: sha256=<hmac du corps>)
+
+Anti-rejeu (audit n°2, L3-12) : le corps 'generic' porte `timestamp` (secondes
+Unix) et `nonce` (aleatoire), tous deux SOUS la signature ; le recepteur refuse
+un message trop vieux ou un nonce deja vu. `timestamp` est aussi repete dans
+l'en-tete X-RootWarden-Timestamp pour un tri rapide.
 """
 
 import os
 import json
 import hmac
+import time
 import hashlib
 import logging
+import secrets
 import requests
 
 _log = logging.getLogger(__name__)
@@ -76,19 +85,25 @@ def send_webhook(title: str, message: str, event: str = '', severity: str = 'inf
         # Patch A10-SSRF-N2 (OWASP A10) : valide la cible avant l'envoi.
         # Avant : un admin pouvait pointer WEBHOOK_URL vers 169.254.169.254 ou
         # un service interne et exfiltrer la reponse via le log resp.text[:200].
+        # Audit n°2, L3-12 : la garde echouait OUVERTE (`except: pass`) - une
+        # garde qui ne peut pas juger REFUSE desormais l'envoi.
         try:
             from cve_scanner import _url_is_safe_external
-            if not _url_is_safe_external(WEBHOOK_URL):
-                _log.warning("Webhook URL refusee (SSRF guard) : %s", WEBHOOK_URL)
-                return False
-        except Exception:
-            pass  # si l'import echoue, on garde le comportement legacy
+            sure = bool(_url_is_safe_external(WEBHOOK_URL))
+        except Exception as e:
+            _log.error("Webhook non envoye : garde SSRF indisponible (%s)", e)
+            return False
+        if not sure:
+            _log.warning("Webhook URL refusee (SSRF guard) : %s", WEBHOOK_URL)
+            return False
 
         # Patch A08 : signer le corps pour les webhooks 'generic' afin que le
         # recepteur puisse verifier l'authenticite/integrite du message
         # (HMAC-SHA256 sur le body brut). Slack/Teams/Discord ont leur propre
         # mecanisme (URL secrete), on ne touche pas a leur payload.
         headers = {'Content-Type': 'application/json'}
+        if WEBHOOK_TYPE == 'generic':
+            headers['X-RootWarden-Timestamp'] = str(payload['timestamp'])
         body = json.dumps(payload).encode('utf-8')
         if WEBHOOK_TYPE == 'generic' and WEBHOOK_SECRET:
             sig = hmac.new(WEBHOOK_SECRET.encode('utf-8'), body, hashlib.sha256).hexdigest()
@@ -149,12 +164,16 @@ def _build_discord(title, message, color, fields):
 
 
 def _build_generic(title, message, severity, fields):
+    # `timestamp` et `nonce` sont dans le CORPS, donc couverts par la signature :
+    # un message capture ne peut pas etre rejoue sans etre reconnu (L3-12).
     return {
         "title": title,
         "message": message,
         "severity": severity,
         "fields": fields or {},
         "source": "rootwarden",
+        "timestamp": int(time.time()),
+        "nonce": secrets.token_hex(16),
     }
 
 

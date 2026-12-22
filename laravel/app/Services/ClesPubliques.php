@@ -59,6 +59,17 @@ final class ClesPubliques
         if (preg_match('#^[A-Za-z0-9+/]+={0,2}$#', $morceaux[1]) !== 1) {
             return 'comptes.err_cle_base64';
         }
+        // Le corps est un blob SSH : une chaine longueur (4 octets, big-endian)
+        // puis le nom de l'algorithme. Ce nom doit etre celui annonce en tete :
+        // `ssh-ed25519 <corps d'une cle RSA>` n'est pas une cle ed25519.
+        $blob = base64_decode($morceaux[1], true);
+        if ($blob === false || strlen($blob) < 4) {
+            return 'comptes.err_cle_base64';
+        }
+        $entete = pack('N', strlen($morceaux[0])) . $morceaux[0];
+        if (! str_starts_with($blob, $entete)) {
+            return 'comptes.err_cle_contenu';
+        }
 
         return null;
     }

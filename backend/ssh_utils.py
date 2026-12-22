@@ -37,9 +37,14 @@ Dépendances :
 """
 
 import contextlib
+import hashlib
+import ipaddress
 import logging
 import re
+import secrets
 import shlex
+import socket
+import threading
 import time
 import paramiko
 import mysql.connector
@@ -169,20 +174,77 @@ def unpad(data: bytes) -> bytes:
 # ===================================================
 # Gestion SSH (connexion, root)
 # ===================================================
+# Reseaux jamais joignables en SSH par le backend (A10-SSRF-N4) : 0.0.0.0/8
+# (« ce reseau »), boucle locale, lien local, multidiffusion.
+_RESEAU_ZERO = ipaddress.ip_network('0.0.0.0/8')
+
+
+def _adresse_interdite(ip) -> bool:
+    """Le verdict sur une ADRESSE, jamais sur une chaine (audit n°2, L1-13 / L8-17)."""
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped                      # ::ffff:127.0.0.1 -> 127.0.0.1
+    if ip.version == 4 and ip in _RESEAU_ZERO:
+        return True
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast
+
+
 def _is_safe_ssh_host(host: str) -> bool:
     """Blocklist SSH host (A10-SSRF-N4). True si autorise.
 
-    Refuse explicitement loopback (127/8), link-local (169.254/16), 0/8,
-    IPv6 loopback/link-local. Les IPs privees RFC1918 et FQDN sont OK
-    (cas legitime : LAN d'entreprise).
+    Refuse la boucle locale (127/8, ::1), le lien local (169.254/16, fe80::/10),
+    0/8, l'adresse non specifiee et la multidiffusion. Les IPs privees RFC1918 et
+    les FQDN sont OK (cas legitime : LAN d'entreprise).
+
+    ══ LE VERDICT PORTE SUR L'ADRESSE, PAS SUR LA CHAINE (audit n°2, L1-13 / L8-17) ══
+
+    La version precedente comparait des PREFIXES de chaine. Toutes ces formes
+    designent 127.0.0.1 et passaient : `::ffff:127.0.0.1`, `2130706433`,
+    `0177.0.0.1`, `0x7f000001`, `127.1`, `localhost.`, `[::1]`. Le resolveur du
+    systeme (getaddrinfo) les accepte pourtant toutes, sans reseau.
+
+    Desormais : crochets et point final retires, puis l'adresse litterale est
+    lue par `ipaddress` ; sinon le RESOLVEUR dit a quoi le nom renvoie, et CHAQUE
+    adresse rendue est jugee. Un nom que le resolveur ne connait pas est admis :
+    la connexion echouera de toute facon (MachineInjoignable), et refuser ici
+    ferait passer une panne DNS pour une decision de securite.
+
+    ⚠ Limite connue : entre ce verdict et `connect`, un nom peut etre resolu
+    AUTREMENT (rebinding DNS). Les machines du parc sont enregistrees par
+    adresse ou par nom interne ; la defense complete serait de se connecter a
+    l'adresse jugee, ce qui changerait la cle de la memoire TOFU.
     """
-    if not host:
+    if not host or not isinstance(host, str):
         return False
     s = host.strip()
-    if (s.startswith('127.') or s.startswith('169.254.') or s.startswith('0.')
-            or s == '::1' or s.lower().startswith('fe80:')
-            or s.lower() in ('localhost', '0:0:0:0:0:0:0:0', '::')):
+    if s.startswith('[') and s.endswith(']'):
+        s = s[1:-1]
+    s = s.rstrip('.')
+    if not s:
         return False
+    bas = s.lower()
+    if bas == 'localhost' or bas.endswith('.localhost'):
+        return False
+    try:
+        return not _adresse_interdite(ipaddress.ip_address(s.split('%', 1)[0]))
+    except ValueError:
+        pass
+    # Formes IPv4 historiques (`127.1`, `2130706433`, `0x7f000001`, `0177.0.0.1`) :
+    # `inet_aton` les lit comme le fera la connexion, sans dependre du resolveur.
+    if re.fullmatch(r'[0-9a-fA-FxX.]+', s):
+        try:
+            return not _adresse_interdite(ipaddress.IPv4Address(socket.inet_aton(s)))
+        except OSError:
+            pass
+    try:
+        infos = socket.getaddrinfo(s, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError, ValueError):
+        return True
+    for info in infos:
+        try:
+            if _adresse_interdite(ipaddress.ip_address(info[4][0].split('%', 1)[0])):
+                return False
+        except ValueError:
+            return False
     return True
 
 
@@ -450,86 +512,85 @@ def connect_ssh(host: str, username: str, password: str, port: int = 22,
         _ferme_client(client)
         raise
 
+# Ce que `su` affiche quand il attend le mot de passe (Debian FR/EN, BusyBox).
+_INVITES_MOT_DE_PASSE = ('password', 'mot de passe', 'passwort', 'contrase')
+
+
+def _lire_canal_jusqua(channel, predicat, delai: float) -> str:
+    """Lit le shell interactif jusqu'a ce que `predicat(texte)` soit vrai, ou le delai.
+
+    Rend tout ce qui a ete lu. Decodage `replace` : `recv` coupe a une frontiere
+    d'octets arbitraire, un caractere multi-octets scinde ne doit pas lever ; les
+    predicats portent sur des marqueurs ASCII, qu'un octet remplace ne peut ni
+    creer ni detruire.
+    """
+    texte = ''
+    limite = time.time() + delai
+    while time.time() < limite:
+        if channel.recv_ready():
+            texte += channel.recv(4096).decode('utf-8', errors='replace')
+            if predicat(texte):
+                break
+            continue
+        time.sleep(0.2)
+    return texte
+
+
 def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
                            logger=None) -> paramiko.Channel:
     """
     Usage INTERNE uniquement (bootstrap sudo).
     Ouvre un shell interactif et passe en root via su -.
     Préférer execute_as_root() pour toutes les autres opérations.
+
+    ══ AUDIT n°2, L1-09 : LE MOT DE PASSE N'EST ENVOYE QU'A L'INVITE DE `su` ══
+
+    Le mot de passe root partait « a l'aveugle » une seconde apres `su -`. Si
+    `su` manquait, etait lent ou echouait, la ligne arrivait au shell
+    INTERACTIF du compte : executee comme une commande, et ecrite dans son
+    historique. Le verdict etait `'#' in output` — une banniere ou un MOTD
+    contenant `#` suffisait.
+
+    Desormais :
+      1. la sortie d'accueil est videe, puis `su -` est envoye ;
+      2. le mot de passe n'est envoye QUE si une invite de mot de passe apparait
+         dans la sortie qui SUIT `su -` — sinon : echec, rien n'est envoye ;
+      3. le verdict est l'UID : `echo __RW_ROOT_<jeton>_$(id -u)` ; l'echo du
+         terminal porte `$(id -u)` litteral, seule l'execution reelle produit
+         `__RW_ROOT_<jeton>_0`, et le jeton est tire a chaque appel.
     """
     _log = logger or logging.getLogger(__name__)
     try:
         channel = client.invoke_shell()
-        time.sleep(1)
-        if channel.recv_ready():
-            channel.recv(1024)
+        # 1. Vider l'accueil (banniere, MOTD) : il ne doit pas compter comme invite.
+        _lire_canal_jusqua(channel, lambda t: False, 1.0)
         channel.send("su -\n")
-        time.sleep(1)
+
+        # 2. Attendre l'invite AVANT d'envoyer le mot de passe.
+        sortie = _lire_canal_jusqua(
+            channel, lambda t: any(k in t.lower() for k in _INVITES_MOT_DE_PASSE), 10.0)
+        if not any(k in sortie.lower() for k in _INVITES_MOT_DE_PASSE):
+            try:
+                channel.close()
+            except Exception:
+                pass
+            raise Exception("Échec su - : aucune invite de mot de passe, mot de passe NON envoyé.")
         channel.send(f"{root_password}\n")
-        time.sleep(2)
-        channel.send("exec bash --norc --noprofile\n")
         time.sleep(1)
-        output = ""
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            if channel.recv_ready():
-                # ══ TRI DE `rw-decode-errors-ignore` — 2026-09-04 ══════════
-                #
-                # Constatation REELLE de severite ERROR, au journal CI depuis le
-                # 2026-05-19 et JAMAIS triee : le job etait rouge pour une autre
-                # raison (trois motifs qui ne compilaient pas) et
-                # `continue-on-error` l'absorbait. **Un rouge tolere n'a pas
-                # seulement masque que trois controles n'existaient pas : il a
-                # masque cette constatation-ci, qui est vraie.**
-                #
-                # ── POURQUOI LA RAISON DE LA REGLE NE S'APPLIQUE PAS ICI ──
-                #
-                # Le message de la regle invoque « un padding oracle sur un
-                # DECHIFFREMENT ». Il n'y a **aucun dechiffrement** a cet
-                # endroit : c'est la sortie d'un pseudo-terminal, lue par
-                # tranches de 1024 octets en attendant un prompt.
-                #
-                # ── ET `errors='ignore'` EST LE BON CHOIX, PAS UNE TOLERANCE ──
-                #
-                # `recv(1024)` coupe a une frontiere d'octets ARBITRAIRE : un
-                # caractere UTF-8 multi-octets peut etre scinde entre deux
-                # tranches. En decodage strict, toute banniere non ASCII coupee
-                # a la mauvaise place ferait LEVER cette fonction. Le strict
-                # serait donc moins sur, pas plus.
-                #
-                # Et l'octet perdu ne peut pas changer le verdict : le predicat
-                # est `'#' in output`, et `#` (0x23) est ASCII — il ne peut etre
-                # ni un octet de tete ni un octet de continuation d'une sequence
-                # multi-octets. **Ignorer des octets malformes ne peut donc ni
-                # CREER ni DETRUIRE un `#`.**
-                #
-                # ── CE QUI REFUTERAIT CE TRI, ET IL FAUT LE RELIRE ALORS ──
-                #
-                #   1. si le predicat cessait d'etre ASCII — un prompt localise,
-                #      un marqueur accentue : des octets perdus pourraient alors
-                #      changer le verdict ;
-                #   2. si `output` cessait d'etre confine. Il n'est aujourd'hui
-                #      NI journalise NI retourne, et l'exception porte un
-                #      message STATIQUE. Le rendre, le journaliser ou
-                #      l'interpoler dans une erreur ferait sortir un contenu qui
-                #      vient d'un PTY — lequel echote ce qu'on lui envoie, et
-                #      la ligne au-dessus lui envoie le mot de passe root.
-                #      **Ce serait un defaut d'une autre famille que celui que
-                #      la regle signale.**
-                #
-                # Qualifie par LECTURE (semgrep indisponible sur l'hote et dans
-                # les trois conteneurs). L'amelioration juste — un decodeur
-                # INCREMENTAL, qui garde les octets partiels au lieu de les
-                # jeter — est de la robustesse, pas de la securite : elle ne
-                # change aucun verdict de ce bloc.
-                #
-                # nosemgrep: rw-decode-errors-ignore
-                output += channel.recv(1024).decode('utf-8', errors='ignore')
-                if '#' in output:
-                    break
-            time.sleep(0.3)
-        if '#' not in output:
-            raise Exception("Échec su - : prompt root non détecté.")
+        channel.send("exec bash --norc --noprofile\n")
+
+        # 3. Verdict sur l'UID reel, pas sur un caractere du terminal.
+        jeton = secrets.token_hex(8)
+        channel.send(f"echo __RW_ROOT_{jeton}_$(id -u)\n")
+        motif = re.compile(r'__RW_ROOT_' + jeton + r'_(\d+)')
+        sortie = _lire_canal_jusqua(channel, lambda t: motif.search(t) is not None, 8.0)
+        m = motif.search(sortie)
+        if not m or m.group(1) != '0':
+            try:
+                channel.close()
+            except Exception:
+                pass
+            raise Exception("Échec su - : le shell obtenu n'est pas root (UID non nul ou illisible).")
         _log.info("Shell root (bootstrap) ouvert.")
         return channel
     except Exception as e:
@@ -600,11 +661,103 @@ def _ecrire_script_distant(client, script: str, prefixe: str = 'rw_'):
 
 
 def _supprimer_script_distant(client, chemin: str):
-    """Retire le script temporaire (best effort : il est 0600 et au compte SSH)."""
+    """Retire le script temporaire, et ATTEND que le retrait ait abouti.
+
+    Audit n°2, L1-26 : le `rm -f` etait lance sans attendre sa fin. Le canal
+    pouvait etre ferme avant l'execution, et le script — qui peut porter une
+    charge `chpasswd` — survivre dans `/tmp`. L'attente est bornee (5 s) ; un
+    echec est journalise, jamais leve (on est dans un `finally`).
+    """
     try:
-        client.exec_command(f"rm -f {chemin}", timeout=5)
-    except Exception:
-        pass
+        _i, sortie, _e = client.exec_command(f"rm -f {chemin}", timeout=5)
+        code = _attendre_fin_canal(sortie.channel, 5.0)
+        if code != 0:
+            logging.getLogger(__name__).warning(
+                "script temporaire %s : retrait non confirme (code %s)", chemin, code)
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "script temporaire %s : retrait non confirme (%s)", chemin, e)
+
+
+# ══ LE SCRIPT EXECUTE EN ROOT N'EST PLUS CELUI DU COMPTE (audit n°2, L1-04) ══
+#
+# Le script temporaire est ecrit PAR LE COMPTE SSH (sans privilege) : il lui
+# appartient, et `0700` le lui laisse inscriptible. Entre l'ecriture et
+# `sudo sh <chemin>`, un processus de ce compte pouvait en remplacer le contenu
+# et faire executer son code EN ROOT, sans connaitre aucun mot de passe.
+# `umask 077` et `set -C` protegent des AUTRES comptes, pas du proprietaire.
+#
+# Desormais root ne lit le fichier qu'UNE fois : il le copie dans un fichier a
+# lui (`mktemp`, 0600 root), verifie que l'EMPREINTE SHA-256 de la copie est
+# celle du script que le backend a ecrit, puis execute LA COPIE. Un contenu
+# remplace — ou un lien pose a la place — donne une autre empreinte : refus,
+# code 125, rien n'est execute. L'empreinte part en argument : elle n'est pas
+# un secret (le script porte un jeton aleatoire de 128 bits quand il en faut).
+#
+# La premiere ligne de la sortie d'erreur est un MARQUEUR D'ELEVATION (L1-18) :
+# s'il est present, sudo a bien lance la commande, et un code non nul est
+# celui de la COMMANDE — jamais une raison de la rejouer par `su`.
+MARQUEUR_ELEVATION = '__RW_ELEVE__'
+
+
+def _empreinte_script(script: str) -> str:
+    return hashlib.sha256(script.encode('utf-8')).hexdigest()
+
+
+def _commande_execution_verifiee(chemin: str, empreinte: str, marqueur: bool = True) -> str:
+    """Le script shell (execute PAR ROOT) qui copie, verifie, puis execute `chemin`.
+
+    `marqueur=False` pour les chemins en PTY (flux, `su`) : stderr y est fusionne
+    dans la sortie montree, et le marqueur n'y sert a rien."""
+    if not re.fullmatch(r'[0-9a-f]{64}', empreinte or ''):
+        raise ValueError("empreinte de script invalide")
+    q = shlex.quote(chemin)
+    return (
+        (f"echo {MARQUEUR_ELEVATION} >&2; " if marqueur else "")
+        + "t=$(mktemp) || exit 125; "
+        + f"cat -- {q} > \"$t\" 2>/dev/null || {{ rm -f \"$t\"; exit 125; }}; "
+        + f"if [ \"$(sha256sum < \"$t\" | cut -d' ' -f1)\" != {empreinte} ]; then "
+        + "rm -f \"$t\"; echo 'rootwarden : script temporaire altere, execution refusee' >&2; exit 125; fi; "
+        + "sh \"$t\"; rc=$?; rm -f \"$t\"; exit $rc"
+    )
+
+
+def _retire_marqueur_elevation(err: str):
+    """Rend (stderr sans le marqueur, marqueur_vu)."""
+    lignes = (err or '').splitlines(keepends=True)
+    vu = False
+    reste = []
+    for ligne in lignes:
+        if not vu and ligne.strip() == MARQUEUR_ELEVATION:
+            vu = True
+            continue
+        reste.append(ligne)
+    return ''.join(reste), vu
+
+
+def _lire_les_deux_flux(stdout, stderr):
+    """Lit stdout ET stderr EN MEME TEMPS ; rend (sortie, erreur) en octets.
+
+    Audit n°2, L1-17 : stdout etait lu jusqu'au bout AVANT stderr. Une commande
+    qui ecrit beaucoup sur stderr remplit la fenetre SSH de ce flux, se bloque
+    sur son ecriture, et ne ferme jamais stdout : blocage mutuel jusqu'au delai.
+    stderr est desormais vide en parallele, par un fil dedie.
+    """
+    recu = {}
+
+    def _vide_stderr():
+        try:
+            recu['err'] = stderr.read()
+        except Exception as e:  # remonte apres la lecture de stdout
+            recu['exc'] = e
+
+    fil = threading.Thread(target=_vide_stderr, daemon=True)
+    fil.start()
+    out = stdout.read()
+    fil.join()
+    if 'exc' in recu:
+        raise recu['exc']
+    return out, recu.get('err', b'')
 
 
 def _bloc_stdin(command: str) -> str:
@@ -664,8 +817,14 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
     """
     _log = logger or logging.getLogger(__name__)
 
-    _MARKER_BEGIN = 'RW_BEGIN_d4e5f6'
-    _MARKER_END   = 'RW_END_d4e5f6'
+    # ══ UN MARQUEUR PAR EXECUTION (audit n°2, L1-03) ══════════════════════
+    # Il etait STATIQUE (`RW_END_d4e5f6`) : une ligne `RW_END_d4e5f6_0` dans la
+    # sortie de la commande — le contenu d'un fichier lu, le nom d'un compte —
+    # clôturait la lecture, et la fonction rendait 0 pour une commande en echec.
+    # Le jeton est tire a chaque appel : la sortie ne peut pas le predire.
+    jeton = _jeton_marqueur()
+    _MARKER_BEGIN = f'RW_BEGIN_{jeton}'
+    _MARKER_END   = f'RW_END_{jeton}'
     tmp_name = None
 
     try:
@@ -685,7 +844,8 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
             return "", w_err, w_rc
 
         # ── Etape 2 : executer le script en root via su (PTY pour le mdp) ────
-        su_cmd = f"su root -c {shlex.quote('sh ' + tmp_name)}"
+        # Root execute une COPIE verifiee du script, jamais le fichier du compte (L1-04).
+        su_cmd = f"su root -c {shlex.quote(_commande_execution_verifiee(tmp_name, _empreinte_script(script), marqueur=False))}"
         stdin, stdout, stderr = client.exec_command(su_cmd, get_pty=True, timeout=timeout)
 
         # Attendre le prompt de mot de passe (max 5 s)
@@ -819,6 +979,11 @@ _SUDO_UNAVAILABLE = (
 )
 
 
+def _jeton_marqueur() -> str:
+    """Le jeton des marqueurs de `_su_exec` : 128 bits, tire a chaque appel (L1-03)."""
+    return secrets.token_hex(16)
+
+
 def _execute_compte_de_service(client, command: str, shell: str, timeout: int):
     """`sudo <shell> -s` du compte de service, la commande sur l'ENTREE standard.
 
@@ -829,8 +994,9 @@ def _execute_compte_de_service(client, command: str, shell: str, timeout: int):
     stdin.write(_bloc_stdin(command))
     stdin.flush()
     _fermer_ecriture(stdin)
-    out = stdout.read().decode('utf-8', errors='replace')
-    err = stderr.read().decode('utf-8', errors='replace')
+    out_b, err_b = _lire_les_deux_flux(stdout, stderr)
+    out = out_b.decode('utf-8', errors='replace')
+    err = err_b.decode('utf-8', errors='replace')
     code = stdout.channel.recv_exit_status()
     return out, err, code
 
@@ -881,22 +1047,35 @@ def execute_as_root(client: paramiko.SSHClient, command: str, root_password: str
     # commande lit /dev/null : la ligne non consommee n'atteint personne.
     chemin = None
     try:
-        chemin, w_rc, w_err = _ecrire_script_distant(client, "exec </dev/null\n" + command + "\n")
+        script = "exec </dev/null\n" + command + "\n"
+        chemin, w_rc, w_err = _ecrire_script_distant(client, script)
         if w_rc != 0:
             _log.error("execute_as_root: echec ecriture script temp: %s", w_err)
             return "", w_err, w_rc
 
-        stdin, stdout, stderr = client.exec_command(f"sudo -S -p '' sh {chemin}", timeout=timeout)
+        # Root execute une COPIE verifiee du script (L1-04), et signale par un
+        # marqueur sur stderr que l'elevation a abouti (L1-18).
+        verifiee = _commande_execution_verifiee(chemin, _empreinte_script(script))
+        stdin, stdout, stderr = client.exec_command(
+            f"sudo -S -p '' sh -c {shlex.quote(verifiee)}", timeout=timeout)
         stdin.write(root_password + '\n')
         stdin.flush()
         _fermer_ecriture(stdin)
 
-        out  = stdout.read().decode('utf-8', errors='replace')
-        err  = stderr.read().decode('utf-8', errors='replace')
+        out_b, err_b = _lire_les_deux_flux(stdout, stderr)
+        out  = out_b.decode('utf-8', errors='replace')
+        err, eleve = _retire_marqueur_elevation(err_b.decode('utf-8', errors='replace'))
         code = stdout.channel.recv_exit_status()
 
         # sudo non disponible → fallback su -c
-        if code != 0 and any(msg in err for msg in _SUDO_UNAVAILABLE):
+        #
+        # Audit n°2, L1-18 : ce verdict etait tire du TEXTE de stderr, qui
+        # contient aussi le stderr de la COMMANDE. Une commande qui ecrivait
+        # « incorrect password attempt » (ou en echec pour une autre raison,
+        # avec un tel texte) etait REJOUEE par `su` : double execution. Le repli
+        # n'a plus lieu si le marqueur d'elevation est present — la commande a
+        # tourne, son code est le sien.
+        if code != 0 and not eleve and any(msg in err for msg in _SUDO_UNAVAILABLE):
             _log.info("sudo indisponible ('%s'), fallback su -c", err.strip()[:80])
             return _su_exec(client, command, root_password, logger=logger, timeout=timeout,
                             sensible=sensible)
@@ -1094,17 +1273,19 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
                 mode = 'su'
                 entete = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
 
-    chemin, w_rc, w_err = _ecrire_script_distant(client, entete + _SANS_PAGER + command + "\n",
-                                                 prefixe='rw_stream_')
+    script = entete + _SANS_PAGER + command + "\n"
+    chemin, w_rc, w_err = _ecrire_script_distant(client, script, prefixe='rw_stream_')
     if w_rc != 0:
         _log.error("execute_as_root_stream: echec ecriture script temp: %s", w_err)
         yield f"ERROR: ecriture du script temporaire impossible : {w_err.strip()[:200]}\n"
         return None
+    # Root execute une COPIE verifiee du script, jamais le fichier du compte (L1-04).
+    verifiee = shlex.quote(_commande_execution_verifiee(chemin, _empreinte_script(script), marqueur=False))
     root_cmd = {
-        'service_account': f"sudo sh {chemin}",
-        'sudo-nopasswd':   f"sudo -n sh {chemin}",
-        'sudo':            f"sudo -S -p '' sh {chemin}",
-        'su':              f"su root -c {shlex.quote('sh ' + chemin)}",
+        'service_account': f"sudo sh -c {verifiee}",
+        'sudo-nopasswd':   f"sudo -n sh -c {verifiee}",
+        'sudo':            f"sudo -S -p '' sh -c {verifiee}",
+        'su':              f"su root -c {verifiee}",
     }[mode]
     _log.info("execute_as_root_stream: %s (mode=%s)", apercu, mode)
 
@@ -1264,6 +1445,8 @@ def load_data_from_db(logger=None) -> tuple[list, list]:
     Raises:
         Exception: Tout échec de connexion ou de requête MySQL est propagé après log.
     """
+    db = None
+    cursor = None
     try:
         db = mysql.connector.connect(**db_config)
         cursor = db.cursor(dictionary=True)
@@ -1304,9 +1487,6 @@ def load_data_from_db(logger=None) -> tuple[list, list]:
                 'machines': portees.get(k['id'], set()),
             })
 
-        cursor.close()
-        db.close()
-
         # Regrouper par user_id - on stocke aussi le preset sudo par machine (desired state)
         users_dict = {}
         for record in user_machines:
@@ -1332,13 +1512,12 @@ def load_data_from_db(logger=None) -> tuple[list, list]:
 
         users = list(users_dict.values())
 
-        # Logs pour débogage
-        if logger:
-            logger.debug(f"Machines chargées : {machines}")
-            logger.debug(f"Utilisateurs chargés : {users}")
-        else:
-            logging.debug(f"Machines chargées : {machines}")
-            logging.debug(f"Utilisateurs chargés : {users}")
+        # Audit n°2, L1-25 : ces deux lignes journalisaient en DEBUG les machines
+        # ENTIERES (mots de passe chiffres compris) et les comptes avec leurs
+        # cles. Un niveau DEBUG active pour un diagnostic les recopiait dans
+        # deployment.log, que `/logs` diffuse. Seuls les COMPTES restent.
+        (logger or logging).debug("Chargement MySQL : %d machine(s), %d compte(s)",
+                                  len(machines), len(users))
 
         return machines, users
 
@@ -1348,6 +1527,14 @@ def load_data_from_db(logger=None) -> tuple[list, list]:
         else:
             logging.error(f"Erreur lors du chargement MySQL : {e}")
         raise
+    finally:
+        # Ferme meme sur exception (L1-25 : curseur et connexion fuyaient).
+        for objet in (cursor, db):
+            if objet is not None:
+                try:
+                    objet.close()
+                except Exception:
+                    pass
 def ensure_sudo_installed(client: paramiko.SSHClient, root_password: str,
                            logger=None):
     """

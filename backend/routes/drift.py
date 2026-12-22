@@ -5,9 +5,13 @@ Compare l'etat DESIRE (gere par RootWarden) a l'etat REEL connu des serveurs,
 a partir des donnees deja presentes en base (aucun nouvel appel SSH -> rapide).
 
 Categories evaluees par machine :
-  - sudo     : nb de politiques sudo desirees (user_machine_access.sudo_preset
-               != 'none') vs nb de politiques reellement deployees et actives
-               (server_user_sudo_policies.enabled = 1).
+  - sudo     : ENSEMBLE des comptes a qui un sudo est destine
+               (users.name dont user_machine_access.sudo_preset != 'none') vs
+               ENSEMBLE des comptes dont la politique est deployee et active
+               (server_user_inventory.username des
+               server_user_sudo_policies.enabled = 1). Audit n°2, L2-27 : la
+               comparaison portait sur des NOMBRES, si bien que deux comptes
+               differents en meme nombre donnaient « ok ».
   - sshd     : grade du dernier audit SSH (ssh_audit_results). C/D/F -> derive.
   - fail2ban : protection brute-force installee et active (fail2ban_status).
 
@@ -43,20 +47,30 @@ def _compute_machine_drift(cur, machine_id):
     out = []
 
     # ── sudo : desired (user_machine_access) vs actual (server_user_sudo_policies)
+    # Des ENSEMBLES de comptes, pas des nombres (L2-27). Le compte distant porte
+    # le nom du compte du portail (`configure_servers` deploie `users.name`).
     cur.execute(
-        "SELECT COUNT(*) AS n FROM user_machine_access "
-        "WHERE machine_id = %s AND sudo_preset <> 'none'", (machine_id,))
-    desired = int((cur.fetchone() or {}).get('n', 0))
+        "SELECT u.name AS compte FROM user_machine_access uma "
+        "JOIN users u ON u.id = uma.user_id "
+        "WHERE uma.machine_id = %s AND uma.sudo_preset <> 'none'", (machine_id,))
+    desired = {r['compte'] for r in cur.fetchall()}
     cur.execute(
-        "SELECT COUNT(*) AS n FROM server_user_sudo_policies "
-        "WHERE machine_id = %s AND enabled = 1", (machine_id,))
-    actual = int((cur.fetchone() or {}).get('n', 0))
+        "SELECT sui.username AS compte FROM server_user_sudo_policies p "
+        "JOIN server_user_inventory sui ON sui.id = p.server_user_id "
+        "WHERE p.machine_id = %s AND p.enabled = 1", (machine_id,))
+    actual = {r['compte'] for r in cur.fetchall()}
     if desired == actual:
         out.append({'category': 'sudo', 'status': 'ok',
-                    'detail': f"{actual} politique(s) sudo deployee(s)"})
+                    'detail': f"{len(actual)} politique(s) sudo deployee(s)"})
     else:
+        manquants, en_trop = sorted(desired - actual), sorted(actual - desired)
+        parties = []
+        if manquants:
+            parties.append(f"non deployee(s) : {', '.join(manquants)}")
+        if en_trop:
+            parties.append(f"non desiree(s) : {', '.join(en_trop)}")
         out.append({'category': 'sudo', 'status': 'drift',
-                    'detail': f"{desired} politique(s) desiree(s), {actual} deployee(s) - redeploiement requis"})
+                    'detail': f"{' ; '.join(parties)} - redeploiement requis"})
 
     # ── sshd : grade du dernier audit
     cur.execute(
@@ -146,7 +160,10 @@ def drift_scan():
 @threaded_route
 def drift_scan_all():
     """Scanne toutes les machines non archivees."""
-    scanned, total_drift = 0, 0
+    # Audit n°2, L2-27 : `machines_with_drift` additionnait les CATEGORIES en
+    # derive (une machine a trois categories comptait pour trois). Il compte
+    # desormais des machines ; le total des categories reste rendu a part.
+    scanned, machines_en_derive, categories_en_derive = 0, 0, 0
     try:
         with get_db_connection() as conn:
             cur = conn.cursor(dictionary=True)
@@ -158,13 +175,16 @@ def drift_scan_all():
             try:
                 _, dc = scan_machine(mid)
                 scanned += 1
-                total_drift += dc
+                categories_en_derive += dc
+                machines_en_derive += 1 if dc else 0
             except Exception as e:
                 logger.warning("drift scan_all : machine %s ignoree (%s)", mid, e)
     except Exception as e:
         logger.error("drift_scan_all: %s", e)
         return jsonify({'success': False, 'message': 'Erreur lors du scan global'}), 500
-    return jsonify({'success': True, 'scanned': scanned, 'machines_with_drift': total_drift})
+    return jsonify({'success': True, 'scanned': scanned,
+                    'machines_with_drift': machines_en_derive,
+                    'categories_in_drift': categories_en_derive})
 
 
 @bp.route('/drift/results', methods=['GET'])

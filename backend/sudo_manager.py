@@ -11,10 +11,11 @@ Sequence de deploiement type :
     3. Valider avec visudo -cf <tmpfile>  (CRITIQUE : refuser si invalide)
     4. Si OK, sauvegarder l'ancien contenu (pour rollback), puis :
         mv tmpfile /etc/sudoers.d/rootwarden-<user> && chmod 0440 && chown root:root
-    5. Si KO, supprimer le tmpfile et lever ValueError avec la sortie visudo
+    5. Si KO, supprimer le tmpfile et rendre success=False avec la sortie visudo
 
 Securite :
-- Username sanitize via _validate_username() : pattern [a-z_][a-z0-9_-]{0,31}
+- Username sanitize via _validate_username() : la regle commune du backend
+  (`identite_distante.nom_utilisable_dans_sudoers`) — ni `ALL`, ni alias, ni point
 - Visudo -cf systematique : un fichier sudoers casse peut bricker l'admin du
   serveur (cf. OWASP A04 Insecure Design - chaine "deploy puis casse").
 - Chemins cibles : exclusivement sous /etc/sudoers.d/rootwarden-*. Pas de
@@ -28,23 +29,19 @@ from ssh_utils import execute_as_root
 
 _log = logging.getLogger(__name__)
 
-# Username Linux : conforme a `useradd` standard - cf. NAME_REGEX de adduser(8)
-# E-198 : la CASSE seulement. Ce validateur recevait des noms DECOUVERTS —
-# `policies.py` les resout dans `server_user_inventory` — et refusait les
-# majuscules, donc `Timikana`, `Debian-exim` et `Debian-snmp`, trois comptes
-# reels du parc. Un compte reel ne pouvait pas recevoir de politique a cause
-# d'une majuscule.
+# Username : LA regle du backend (`identite_distante`, audit n°2, L1-29), dans
+# son domaine sudoers.
 #
-# CE QUI N'EST PAS ELARGI, ET POURQUOI : le POINT. Le validateur des noms
-# decouverts (`configure_servers._valid_username`) l'accepte, mais `sudo`
-# ignore les fichiers de `/etc/sudoers.d` dont le nom en contient un — une
-# politique deployee pour `a.b` serait ecrite et JAMAIS APPLIQUEE. Je n'ai pas
-# pu le MESURER (`visudo -cf` valide le contenu, pas l'inclusion), donc le
-# point reste refuse : c'est la direction sure, et la question est remontee.
+# E-198 : les majuscules sont admises — ce validateur recoit des noms
+# DECOUVERTS (`Timikana`, `Debian-exim`). Le POINT reste refuse : `sudo` ignore
+# les fichiers de `/etc/sudoers.d` dont le nom en contient un, une politique
+# pour `a.b` serait ecrite et JAMAIS APPLIQUEE.
 #
-# Les deux domaines ne different donc pas d'UNE chose mais de DEUX, et une
-# seule est un defaut. « Avant d'unifier, nommer le domaine de chacune. »
-_USERNAME_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$')
+# Audit n°2, L1-02 : l'ancienne expression (`^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$`)
+# acceptait `ALL`, et `render_policy` produisait `ALL ALL=(root) NOPASSWD:ALL` —
+# TOUS les comptes locaux root sans mot de passe. `ALL` et les noms d'alias
+# (MAJUSCULES) sont desormais refuses par la regle commune.
+from identite_distante import nom_utilisable_dans_sudoers  # noqa: E402
 
 # Chemin cible figé pour eviter path traversal via username
 SUDOERS_D_DIR = '/etc/sudoers.d'
@@ -52,9 +49,9 @@ FILE_PREFIX = 'rootwarden-'
 
 
 def _validate_username(username: str) -> str:
-    """Valide un nom d'utilisateur Linux. Bloque path traversal et chars sudoers."""
+    """Valide un nom d'utilisateur Linux. Bloque path traversal, chars sudoers, `ALL` et les alias."""
     username = (username or '').strip()
-    if not _USERNAME_RE.fullmatch(username):
+    if not nom_utilisable_dans_sudoers(username):
         raise ValueError(f"Nom d'utilisateur invalide : {username!r}")
     return username
 
@@ -124,17 +121,55 @@ def render_preset_apt_only(username: str, runas: str = 'root', nopasswd: bool = 
     )
 
 
+# ══ LES JOURNAUX LISIBLES : UNE LISTE FERMEE (audit n°2, L1-01) ══════════════
+#
+# Ce prereglage accordait `/usr/bin/cat /var/log/*` et `/usr/bin/tail /var/log/*`.
+# Dans sudoers(5), le `*` d'un ARGUMENT accepte aussi les espaces et `..` :
+#     sudo cat /var/log/../../etc/shadow
+#     sudo cat /var/log/x /root/.ssh/id_ed25519
+# etaient autorises. Un compte « lecture des journaux » lisait tout le disque en
+# root — le prereglage PROPOSE PAR DEFAUT par le portail.
+#
+# LA FORME RETENUE, ET POURQUOI : une liste FERMEE de commandes ENTIEREMENT
+# ecrites, sans aucun joker. C'est la seule forme portable sur tout le parc :
+#   - les expressions regulieres de sudoers (`^...$`) exigent sudo >= 1.9.10 —
+#     presentes sur Debian 12 (1.9.13) et 13, absentes de Debian 11 (1.9.5) ;
+#     un fichier qui les porte serait REFUSE par `visudo` sur une machine plus
+#     ancienne, ou pire, lu autrement ;
+#   - `sudoedit` est un geste d'ECRITURE ;
+#   - un joker, meme reduit (`/var/log/syslog*`), garde la faille de l'espace.
+# Une commande sans joker ne correspond qu'a ELLE-MEME : aucun argument ajoute,
+# aucun second fichier, aucune remontee.
+#
+# `journalctl` n'est accorde qu'avec des options FIGEES : l'ancien
+# `journalctl --no-pager *` laissait passer `--vacuum-time=1s` (destruction des
+# journaux en root), `--rotate`, `--setup-keys`, `--file=`.
+JOURNAUX_LISIBLES = (
+    '/var/log/syslog',
+    '/var/log/messages',
+    '/var/log/auth.log',
+    '/var/log/kern.log',
+    '/var/log/daemon.log',
+    '/var/log/dpkg.log',
+)
+_LECTURES_JOURNAL = ('/usr/bin/cat {f}', '/usr/bin/tail {f}', '/usr/bin/tail -n 200 {f}',
+                     '/usr/bin/tail -f {f}')
+_JOURNALCTL = ('/bin/journalctl --no-pager', '/bin/journalctl --no-pager -n 200',
+               '/bin/journalctl --no-pager -b', '/bin/journalctl --no-pager -k')
+
+
 def render_preset_read_logs(username: str, runas: str = 'root', nopasswd: bool = True) -> str:
-    """Lecture seule des logs. Durci : retrait de `less` (permettait `!sh` =
-    shell root) ; `cat`/`tail` ne peuvent pas spawn de shell ; `journalctl` force
-    `--no-pager` (sinon ouvre un pager -> evasion shell). Le matching sudoers est
-    par prefixe : `journalctl --no-pager *` impose le flag, et sudo execute la
-    commande directement (pas via un shell) donc pas d'injection de metacaracteres."""
-    return (
-        f"{username} ALL={_runas_spec(runas)} {_tag(nopasswd)}"
-        "/usr/bin/tail /var/log/*, /usr/bin/cat /var/log/*, "
-        "/bin/journalctl --no-pager, /bin/journalctl --no-pager *"
-    )
+    """Lecture seule des journaux : une liste FERMEE de commandes sans joker.
+
+    `cat` et `tail` sur les seuls fichiers de `JOURNAUX_LISIBLES`, avec des
+    options figees ; `journalctl` force `--no-pager` (sinon ouvre un pager ->
+    evasion shell) et n'accepte aucune autre option que celles listees. Aucune
+    entree ne porte de `*` : une ligne sudoers sans joker ne correspond qu'a la
+    commande exacte, donc ni `..`, ni second fichier, ni option ajoutee
+    (audit n°2, L1-01). `less` reste retire (`!sh`)."""
+    commandes = [modele.format(f=f) for f in JOURNAUX_LISIBLES for modele in _LECTURES_JOURNAL]
+    commandes.extend(_JOURNALCTL)
+    return f"{username} ALL={_runas_spec(runas)} {_tag(nopasswd)}" + ', '.join(commandes)
 
 
 def render_preset_systemctl_specific(username: str, services: list[str],
@@ -291,33 +326,54 @@ def render_policy(policy: dict) -> str:
 
 def audit_policy(client, root_password: str, username: str) -> tuple[bool, str]:
     """Lit le fichier sudoers.d/rootwarden-<user> distant.
-    Retourne (exists, content). Content est '' si exists=False."""
+    Retourne (exists, content). Content est '' si exists=False.
+
+    Audit n°2, L1-27 : le verdict etait `'__NOT_FOUND__' in out` — une
+    SOUS-CHAINE, et un echec d'elevation (aucune sortie) rendait
+    `exists=True` avec un contenu vide, que `deploy_policy` enregistrait ensuite
+    comme « etat precedent ». Desormais le marqueur est une LIGNE ENTIERE, et
+    une lecture qui n'a pas abouti (code non nul) LEVE : on ne fabrique pas un
+    etat qu'on n'a pas lu.
+    """
     path = _target_path(username)
-    cmd = f"test -f {path} && cat {path} || echo __NOT_FOUND__"
-    out, _, _ = execute_as_root(client, cmd, root_password, timeout=15)
-    if '__NOT_FOUND__' in out:
+    cmd = f"if test -f {path}; then cat {path}; else echo __NOT_FOUND__; fi"
+    out, err, code = execute_as_root(client, cmd, root_password, timeout=15)
+    if code != 0:
+        raise RuntimeError(f"lecture de {path} impossible (code {code}) : {(err or '').strip()[:200]}")
+    if (out or '').strip() == '__NOT_FOUND__':
         return False, ''
-    return True, out.strip()
+    return True, (out or '').strip()
 
 
 def _make_tmpfile(client, root_password: str) -> str:
-    """Cree un fichier temporaire sur le remote avec un nom aleatoire."""
+    """Cree un fichier temporaire sur le remote avec un nom aleatoire.
+
+    Leve `RuntimeError` si la creation echoue (audit n°2, L1-06 : le code etait
+    ignore, et la suite ecrivait dans un chemin qui n'avait pas ete cree 0600).
+    """
     rand = secrets.token_hex(8)
     tmpfile = f"/tmp/rootwarden-sudo-{rand}.tmp"
     #   `tmpfile` est construit DEUX LIGNES au-dessus, de `secrets.token_hex(8)`
     #   et de rien d'autre. Aucune donnee exterieure n'entre dans ce nom.
     # nosemgrep: rw-shell-fstring-execute-as-root
-    execute_as_root(client, f"install -m 0600 -o root -g root /dev/null {tmpfile}",
-                    root_password, timeout=10)
+    _, err, code = execute_as_root(client, f"install -m 0600 -o root -g root /dev/null {tmpfile}",
+                                   root_password, timeout=10)
+    if code != 0:
+        raise RuntimeError(f"creation du fichier temporaire impossible (code {code}) : "
+                           f"{(err or '').strip()[:200]}")
     return tmpfile
 
 
 def _write_to_remote(client, root_password: str, content: str, target: str) -> None:
     """Ecrit content dans target via 'cat > target <<EOF'. Utilise un marker
-    aleatoire pour eviter toute collision avec le contenu."""
+    aleatoire pour eviter toute collision avec le contenu.
+
+    Leve `RuntimeError` si l'ecriture echoue (audit n°2, L1-06)."""
     marker = f"RW_HEREDOC_{secrets.token_hex(6)}"
     cmd = f"cat > {target} <<'{marker}'\n{content}\n{marker}\n"
-    execute_as_root(client, cmd, root_password, timeout=15)
+    _, err, code = execute_as_root(client, cmd, root_password, timeout=15)
+    if code != 0:
+        raise RuntimeError(f"ecriture de {target} impossible (code {code}) : {(err or '').strip()[:200]}")
 
 
 def validate_sudoers(client, root_password: str, path: str) -> tuple[bool, str]:
@@ -342,17 +398,27 @@ def validate_sudoers(client, root_password: str, path: str) -> tuple[bool, str]:
 def deploy_policy(client, root_password: str, policy: dict) -> dict:
     """Deploye une politique sudoers sur le serveur distant.
 
-    Retourne un dict :
+    ══ LE CONTRAT DE RETOUR (audit n°2, L1-06) ════════════════════════════
+    Rend TOUJOURS un dict, dont la cle `success` est un booleen qui ne vaut
+    `True` que si CHAQUE geste distant a rendu le code 0 — tmpfile cree,
+    contenu ecrit, `visudo -cf` accepte, `mv && chown && chmod` aboutis :
+
         {
             'success': True/False,
             'target_path': '/etc/sudoers.d/rootwarden-<user>',
             'previous_content': '...' or None si fichier inexistant,
             'new_content': '...',
             'validation_output': '...',
+            'error': '...',              # present seulement si success=False
         }
 
-    Pour usage cote route : ce dict alimente la table policy_deployments
-    afin de permettre un rollback ulterieur.
+    Leve `ValueError` (nom, preset, runas invalides : AUCUN geste emis) et
+    `RuntimeError` si l'etat precedent n'a pas pu etre LU (rien n'est ecrit) ;
+    les erreurs de transport SSH remontent telles quelles. L'appelant
+    n'enregistre « applied » que sur `success is True`.
+
+    Le `mv` etait lance sans lire son code : un systeme de fichiers en lecture
+    seule rendait `success: True` alors que rien n'etait installe.
     """
     username = _validate_username(policy['username'])
     target = _target_path(username)
@@ -360,35 +426,38 @@ def deploy_policy(client, root_password: str, policy: dict) -> dict:
 
     # 1. Snapshot du contenu existant avant modification (pour rollback)
     existed, previous_content = audit_policy(client, root_password, username)
+    base = {
+        'target_path': target,
+        'previous_content': previous_content if existed else None,
+        'new_content': new_content,
+    }
 
     # 2. Ecrire dans un tmpfile + visudo -cf
-    tmpfile = _make_tmpfile(client, root_password)
     try:
-        _write_to_remote(client, root_password, new_content, tmpfile)
+        tmpfile = _make_tmpfile(client, root_password)
+    except RuntimeError as e:
+        return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
+    try:
+        try:
+            _write_to_remote(client, root_password, new_content, tmpfile)
+        except RuntimeError as e:
+            return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
         ok, validation_output = validate_sudoers(client, root_password, tmpfile)
         if not ok:
-            return {
-                'success': False,
-                'target_path': target,
-                'previous_content': previous_content if existed else None,
-                'new_content': new_content,
-                'validation_output': validation_output,
-                'error': 'visudo -cf : politique invalide, deploy annule',
-            }
+            return {**base, 'success': False, 'validation_output': validation_output,
+                    'error': 'visudo -cf : politique invalide, deploy annule'}
 
-        # 3. Move + chmod + chown atomique
+        # 3. Move + chmod + chown atomique — et son code est LU.
         cmd = (
             f"mv {tmpfile} {target} && chown root:root {target} && chmod 0440 {target}"
         )
-        execute_as_root(client, cmd, root_password, timeout=15)
+        _, err, code = execute_as_root(client, cmd, root_password, timeout=15)
+        if code != 0:
+            return {**base, 'success': False, 'validation_output': validation_output,
+                    'error': f"installation de {target} echouee (code {code}) : "
+                             f"{(err or '').strip()[:200]}"}
 
-        return {
-            'success': True,
-            'target_path': target,
-            'previous_content': previous_content if existed else None,
-            'new_content': new_content,
-            'validation_output': validation_output,
-        }
+        return {**base, 'success': True, 'validation_output': validation_output}
     finally:
         # Cleanup tmpfile en cas d'echec (sinon le mv l'a deja consomme)
         #   `tmpfile` vient de `_make_tmpfile` : `/tmp/rootwarden-sudo-{rand}.tmp`
@@ -402,32 +471,42 @@ def deploy_policy(client, root_password: str, policy: dict) -> dict:
 
 def remove_policy(client, root_password: str, username: str) -> dict:
     """Supprime le fichier sudoers.d/rootwarden-<user> distant.
-    Idempotent : retourne success=True meme si le fichier n'existait pas."""
+
+    Idempotent : success=True meme si le fichier n'existait pas — mais
+    seulement si son ABSENCE est constatee apres coup (audit n°2, L1-06 : le
+    code du `rm` etait ignore, et la revocation etait annoncee faite).
+    Meme contrat que `deploy_policy` : dict, `success` booleen, `error` sur echec.
+    """
     username = _validate_username(username)
     target = _target_path(username)
     existed, previous_content = audit_policy(client, root_password, username)
     #   `target` vient de `_target_path(username)`, soit
-    #   `/etc/sudoers.d/` + `rootwarden-` + un nom PASSE PAR `_validate_username`.
-    #   Ce validateur ANCRE aux deux bouts — `^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$` — et
-    #   `.strip()` AVANT, ce qui ferme le piege du `$` python (il accepte un `\n`
-    #   final). Epreuve : `;`, `\n` interne, `\r`, `\t`, `../`, `$(…)`, backtick
-    #   et la chaine vide sont TOUS refuses par une exception ; `alice\n` est
-    #   normalise en `alice`. Les deux constantes du prefixe sont litterales
-    #   (`SUDOERS_D_DIR`, `FILE_PREFIX`). C'est le REJET qui neutralise.
+    #   `/etc/sudoers.d/` + `rootwarden-` + un nom PASSE PAR `_validate_username`,
+    #   qui ANCRE aux deux bouts (`identite_distante.nom_utilisable_dans_sudoers`)
+    #   apres `.strip()`. Epreuve : `;`, `\n` interne, `\r`, `\t`, `../`, `$(…)`,
+    #   backtick et la chaine vide sont TOUS refuses par une exception. Les deux
+    #   constantes du prefixe sont litterales. C'est le REJET qui neutralise.
     # nosemgrep: rw-shell-fstring-execute-as-root
-    execute_as_root(client, f"rm -f {target}", root_password, timeout=10)
-    return {
-        'success': True,
+    _, err, code = execute_as_root(client, f"rm -f {target} && test ! -e {target}",
+                                   root_password, timeout=10)
+    resultat = {
+        'success': code == 0,
         'target_path': target,
         'previous_content': previous_content if existed else None,
         'new_content': '',
     }
+    if code != 0:
+        resultat['error'] = (f"retrait de {target} non constate (code {code}) : "
+                             f"{(err or '').strip()[:200]}")
+    return resultat
 
 
 def rollback_policy(client, root_password: str, username: str,
                      previous_content: str) -> dict:
     """Restaure le contenu precedent (issu de policy_deployments.previous_file_content).
-    Si previous_content est vide ou None, equivalent a remove_policy()."""
+    Si previous_content est vide ou None, equivalent a remove_policy().
+
+    Meme contrat que `deploy_policy` (audit n°2, L1-06)."""
     username = _validate_username(username)
     target = _target_path(username)
 
@@ -435,9 +514,15 @@ def rollback_policy(client, root_password: str, username: str,
         return remove_policy(client, root_password, username)
 
     # Meme sequence que deploy_policy mais avec previous_content
-    tmpfile = _make_tmpfile(client, root_password)
     try:
-        _write_to_remote(client, root_password, previous_content, tmpfile)
+        tmpfile = _make_tmpfile(client, root_password)
+    except RuntimeError as e:
+        return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
+    try:
+        try:
+            _write_to_remote(client, root_password, previous_content, tmpfile)
+        except RuntimeError as e:
+            return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
         ok, validation_output = validate_sudoers(client, root_password, tmpfile)
         if not ok:
             return {
@@ -449,7 +534,14 @@ def rollback_policy(client, root_password: str, username: str,
         cmd = (
             f"mv {tmpfile} {target} && chown root:root {target} && chmod 0440 {target}"
         )
-        execute_as_root(client, cmd, root_password, timeout=15)
+        _, err, code = execute_as_root(client, cmd, root_password, timeout=15)
+        if code != 0:
+            return {
+                'success': False,
+                'target_path': target,
+                'validation_output': validation_output,
+                'error': f"restauration de {target} echouee (code {code}) : {(err or '').strip()[:200]}",
+            }
         return {
             'success': True,
             'target_path': target,

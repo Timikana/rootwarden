@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: produit des captures a REGARDER et n'asserte rien : un lot ne saurait pas lire son verdict (REGISTRE-HORS-LOT.md).
  * go-captures-fail2ban.mjs - La page fail2ban (sous-lot F1), EN IMAGES, aux
  * trois largeurs de la convention : 1920, 1400 et 390.
  *

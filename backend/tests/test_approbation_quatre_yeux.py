@@ -100,6 +100,10 @@ class _Curseur:
         self.requetes.append((' '.join(sql.split()), params))
         self._derniere = ' '.join(sql.split()).lower()
         self._params = params or ()
+        # Audit n°2, L2-04 : la consommation lit `rowcount`. Une ligne
+        # `approved` posee par le test est consommee : UNE ligne modifiee.
+        self.rowcount = 1 if self._derniere.startswith(
+            "update approval_requests set status='executed'") else 0
 
     def fetchone(self):
         if 'count(*) as n' in self._derniere:
@@ -429,6 +433,10 @@ class TestAucunApprobateurEligible:
         base = sqlite3.connect(':memory:')
         base.execute('CREATE TABLE users (id INT, active INT, role_id INT)')
         base.execute('CREATE TABLE permissions (user_id INT, can_admin_portal INT)')
+        # Audit n°2, L2-19 : le comptage lit aussi les octrois TEMPORAIRES.
+        base.execute('CREATE TABLE temporary_permissions '
+                     '(user_id INT, permission TEXT, expires_at TEXT)')
+        base.create_function('NOW', 0, lambda: datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
         # Le demandeur, superadministrateur — et un SECOND, sans qui la regle des
         # quatre yeux ne peut pas etre satisfaite.
         base.executemany('INSERT INTO users VALUES (?,?,?)',
@@ -630,6 +638,7 @@ def _demande_en_attente(echeance):
             'expires_at': echeance}
 
 
+@pytest.mark.accorde('can_admin_portal')
 class TestUneApprobationPerime:
 
     def test_une_approbation_PERIMEE_ne_se_consomme_pas(self, approbation_active,
@@ -699,6 +708,7 @@ def _gate_en_panne(*args, **kwargs):
     raise RuntimeError('base injoignable')
 
 
+@pytest.mark.accorde('can_update_linux', 'can_manage_remote_users')
 class TestLesRoutesEchouentFermees:
     """La propriete se mesure par l'EFFET : aucune session SSH ne part."""
 

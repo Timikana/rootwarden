@@ -18,7 +18,7 @@ Sequence de deploiement :
     5. Le rollback restaure l'ancien contenu et reload sshd.
 
 Securite :
-- Username sanitize via _validate_username() (regex Linux standard)
+- Username sanitize via _validate_username() (regle commune `identite_distante`)
 - Path traversal bloque par regex sur chroot_dir / working_dir
 - sshd -t global avant reload : eviter de bricker SSH du serveur cible
 - Chmod 0644 + chown root:root sur sshd_config.d/ (standard sshd)
@@ -31,22 +31,11 @@ from ssh_utils import execute_as_root
 
 _log = logging.getLogger(__name__)
 
-# E-198 : la CASSE seulement. Ce validateur recevait des noms DECOUVERTS —
-# `policies.py` les resout dans `server_user_inventory` — et refusait les
-# majuscules, donc `Timikana`, `Debian-exim` et `Debian-snmp`, trois comptes
-# reels du parc. Un compte reel ne pouvait pas recevoir de politique a cause
-# d'une majuscule.
-#
-# CE QUI N'EST PAS ELARGI, ET POURQUOI : le POINT. Le validateur des noms
-# decouverts (`configure_servers._valid_username`) l'accepte, mais `sudo`
-# ignore les fichiers de `/etc/sudoers.d` dont le nom en contient un — une
-# politique deployee pour `a.b` serait ecrite et JAMAIS APPLIQUEE. Je n'ai pas
-# pu le MESURER (`visudo -cf` valide le contenu, pas l'inclusion), donc le
-# point reste refuse : c'est la direction sure, et la question est remontee.
-#
-# Les deux domaines ne different donc pas d'UNE chose mais de DEUX, et une
-# seule est un defaut. « Avant d'unifier, nommer le domaine de chacune. »
-_USERNAME_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$')
+# E-198 : les majuscules sont admises (noms DECOUVERTS : `Timikana`,
+# `Debian-exim`). Audit n°2, L1-29 : la regle est desormais celle de
+# `identite_distante`, dans le meme domaine que `sudo_manager` (ni point, ni
+# chiffre en tete, ni `ALL`, ni nom d'alias en majuscules — L1-02).
+from identite_distante import nom_utilisable_dans_sudoers  # noqa: E402
 _PATH_RE = re.compile(r'^/[A-Za-z0-9._/-]{1,510}$')
 
 SSHD_CONFIG_D_DIR = '/etc/ssh/sshd_config.d'
@@ -56,7 +45,7 @@ FILE_SUFFIX = '.conf'
 
 def _validate_username(username: str) -> str:
     username = (username or '').strip()
-    if not _USERNAME_RE.fullmatch(username):
+    if not nom_utilisable_dans_sudoers(username):
         raise ValueError(f"Nom d'utilisateur invalide : {username!r}")
     return username
 
@@ -209,16 +198,23 @@ def render_policy(policy: dict) -> str:
 # ── Operations SSH : audit / deploy / rollback / remove ─────────────────────
 
 def audit_policy(client, root_password: str, username: str) -> tuple[bool, str]:
-    """Lit le fichier sshd_config.d/rootwarden-<user>.conf distant."""
+    """Lit le fichier sshd_config.d/rootwarden-<user>.conf distant.
+
+    Audit n°2, L1-27 : marqueur juge sur une LIGNE ENTIERE, et une lecture qui
+    n'aboutit pas (code non nul, elevation refusee) LEVE au lieu de rendre
+    « le fichier existe, il est vide »."""
     path = _target_path(username)
-    cmd = f"test -f {path} && cat {path} || echo __NOT_FOUND__"
-    out, _, _ = execute_as_root(client, cmd, root_password, timeout=15)
-    if '__NOT_FOUND__' in out:
+    cmd = f"if test -f {path}; then cat {path}; else echo __NOT_FOUND__; fi"
+    out, err, code = execute_as_root(client, cmd, root_password, timeout=15)
+    if code != 0:
+        raise RuntimeError(f"lecture de {path} impossible (code {code}) : {(err or '').strip()[:200]}")
+    if (out or '').strip() == '__NOT_FOUND__':
         return False, ''
-    return True, out.strip()
+    return True, (out or '').strip()
 
 
 def _make_tmpfile(client, root_password: str) -> str:
+    """Cree le fichier temporaire ; leve `RuntimeError` si la creation echoue (L1-06)."""
     rand = secrets.token_hex(8)
     tmpfile = f"/tmp/rootwarden-sftp-{rand}.tmp"
     #   `tmpfile` sort de `_make_tmpfile` (:179) :
@@ -226,15 +222,21 @@ def _make_tmpfile(client, root_password: str) -> str:
     #   des chiffres hexadecimaux : aucun metacaractere n'y est EXPRIMABLE.
     #   C'est l'ALPHABET qui neutralise.
     # nosemgrep: rw-shell-fstring-execute-as-root
-    execute_as_root(client, f"install -m 0644 -o root -g root /dev/null {tmpfile}",
-                    root_password, timeout=10)
+    _, err, code = execute_as_root(client, f"install -m 0644 -o root -g root /dev/null {tmpfile}",
+                                   root_password, timeout=10)
+    if code != 0:
+        raise RuntimeError(f"creation du fichier temporaire impossible (code {code}) : "
+                           f"{(err or '').strip()[:200]}")
     return tmpfile
 
 
 def _write_to_remote(client, root_password: str, content: str, target: str) -> None:
+    """Ecrit `content` dans `target` ; leve `RuntimeError` si l'ecriture echoue (L1-06)."""
     marker = f"RW_HEREDOC_{secrets.token_hex(6)}"
     cmd = f"cat > {target} <<'{marker}'\n{content}\n{marker}\n"
-    execute_as_root(client, cmd, root_password, timeout=15)
+    _, err, code = execute_as_root(client, cmd, root_password, timeout=15)
+    if code != 0:
+        raise RuntimeError(f"ecriture de {target} impossible (code {code}) : {(err or '').strip()[:200]}")
 
 
 def validate_sshd_config(client, root_password: str) -> tuple[bool, str]:
@@ -248,104 +250,120 @@ def validate_sshd_config(client, root_password: str) -> tuple[bool, str]:
     return True, (out + err).strip() or 'OK'
 
 
+# Le rechargement de sshd : son code est LU (audit n°2, L1-06). Sans `2>/dev/null`
+# ni `|| true` : un echec doit pouvoir s'exprimer. Ecrit en LITTERAL a chaque
+# site, pour que le recensement des commandes root le classe.
+
+
+def _restaure(client, root_password, existed, target, backup_in_place) -> bool:
+    """Remet l'etat d'avant le geste : la sauvegarde si le fichier existait, l'absence sinon.
+
+    Rend True si la remise en etat a rendu le code 0."""
+    if existed:
+        #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
+        #   `target` = `_target_path(username)` : prefixe et suffixe litteraux, nom
+        #   passe par `_validate_username` (regle commune, ancree). C'est le REJET
+        #   qui neutralise.
+        # nosemgrep: rw-shell-fstring-execute-as-root
+        _, _, code = execute_as_root(client, f"mv -f {backup_in_place} {target}",
+                                     root_password, timeout=10)
+    else:
+        #   `target` — meme provenance qu'au site precedent.
+        # nosemgrep: rw-shell-fstring-execute-as-root
+        _, _, code = execute_as_root(client, f"rm -f {target}", root_password, timeout=10)
+    return code == 0
+
+
 def deploy_policy(client, root_password: str, policy: dict) -> dict:
     """Deploye une politique SFTP/SSH sur le serveur distant.
 
     Strategie defense en profondeur : on ecrit le fichier final, on teste sshd -t
     globalement, et SI KO on restaure l'ancien contenu (ou supprime) avant
-    de leve l'erreur. Tres important : un sshd_config casse peut couper l'acces
+    de rendre l'echec. Tres important : un sshd_config casse peut couper l'acces
     SSH au reboot.
+
+    ══ CONTRAT DE RETOUR (audit n°2, L1-06) — le meme que `sudo_manager` ══
+    Toujours un dict ; `success` est un booleen qui ne vaut True que si chaque
+    geste distant (sauvegarde, installation, `sshd -t`, rechargement) a rendu
+    le code 0. Sur echec : `error` (texte), et `restaure` (booleen) dit si
+    l'etat d'avant a ete remis. Leve `ValueError` (parametres refuses, aucun
+    geste) et `RuntimeError` si l'etat precedent n'a pas pu etre LU.
     """
     username = _validate_username(policy['username'])
     target = _target_path(username)
     new_content = render_policy(policy)
 
     existed, previous_content = audit_policy(client, root_password, username)
+    base = {
+        'target_path': target,
+        'previous_content': previous_content if existed else None,
+        'new_content': new_content,
+    }
 
     # 1. Ecrire dans tmpfile pour pouvoir restaurer si sshd -t echoue
-    tmpfile = _make_tmpfile(client, root_password)
+    try:
+        tmpfile = _make_tmpfile(client, root_password)
+    except RuntimeError as e:
+        return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
     backup_in_place = f"{target}.rwbak"
 
     try:
-        _write_to_remote(client, root_password, new_content, tmpfile)
+        try:
+            _write_to_remote(client, root_password, new_content, tmpfile)
+        except RuntimeError as e:
+            return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
 
         # 2. Backup l'ancien fichier si existe, puis mv le tmpfile en place
         if existed:
             #   `backup_in_place` = `f"{target}.rwbak"` : il DERIVE de `target` et herite
             #   donc de son rejet, plus un suffixe litteral. Il n'y a pas de seconde
             #   entree a valider — c'est la MEME valeur, allongee.
-            #   `target` = `_target_path(username)` (:74) :
+            #   `target` = `_target_path(username)` :
             #   `/etc/ssh/sshd_config.d/` + `rootwarden-` + un nom valide + `.conf`. Les
-            #   trois constantes sont litterales (:52 :53 :54), une affectation chacune.
-            #   `_validate_username` fait `.strip()` PUIS `_USERNAME_RE.fullmatch` sur
-            #   `^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$` — borne a 32, la limite de `useradd`
-            #   (mesure : 32 accepte, 33 refuse).
-            #   EPREUVE du 2026-09-09 : `; id` · `&& id` · `$(id)` · backtick · `\n`
-            #   interne · `../../etc/passwd` · `1sftp` · `sftp user` · '' TOUS refuses ;
-            #   `sftpuser\n` et ` sftpuser ` NORMALISES. C'est le REJET qui neutralise.
+            #   trois constantes sont litterales, une affectation chacune.
+            #   `_validate_username` fait `.strip()` PUIS la regle commune ancree
+            #   (`identite_distante`). C'est le REJET qui neutralise.
             # nosemgrep: rw-shell-fstring-execute-as-root
-            execute_as_root(client, f"cp -a {target} {backup_in_place}",
-                            root_password, timeout=10)
+            _, err, code = execute_as_root(client, f"cp -a {target} {backup_in_place}",
+                                           root_password, timeout=10)
+            if code != 0:
+                # Sans sauvegarde, aucun retour arriere possible : on ne touche a rien.
+                return {**base, 'success': False, 'validation_output': '',
+                        'error': f"sauvegarde de {target} impossible (code {code}) : "
+                                 f"{(err or '').strip()[:200]} - rien n'a ete modifie"}
         #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
         #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile` (:179).
+        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile`.
         # nosemgrep: rw-shell-fstring-execute-as-root
-        execute_as_root(
+        _, err, code = execute_as_root(
             client,
             f"mv {tmpfile} {target} && chown root:root {target} && chmod 0644 {target}",
             root_password, timeout=15
         )
+        if code != 0:
+            restaure = _restaure(client, root_password, existed, target, backup_in_place)
+            return {**base, 'success': False, 'validation_output': '', 'restaure': restaure,
+                    'error': f"installation de {target} echouee (code {code}) : {(err or '').strip()[:200]}"}
 
         # 3. sshd -t global
         ok, validation_output = validate_sshd_config(client, root_password)
         if not ok:
             # Rollback : restaurer le backup ou supprimer si rien n'existait
-            if existed:
-                #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
-                #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-                #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"mv {backup_in_place} {target}",
-                                root_password, timeout=10)
-            else:
-                #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-                #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"rm -f {target}", root_password, timeout=10)
-            return {
-                'success': False,
-                'target_path': target,
-                'previous_content': previous_content if existed else None,
-                'new_content': new_content,
-                'validation_output': validation_output,
-                'error': 'sshd -t : politique invalide, deploy annule et restaure',
-            }
+            restaure = _restaure(client, root_password, existed, target, backup_in_place)
+            return {**base, 'success': False, 'validation_output': validation_output,
+                    'restaure': restaure,
+                    'error': 'sshd -t : politique invalide, deploy annule et restaure'
+                             if restaure else
+                             'sshd -t : politique invalide, deploy annule - RESTAURATION ECHOUEE'}
 
         # 4. Reload sshd. Si reload echoue, restaurer.
-        out, _, code = execute_as_root(
-            client, "systemctl reload ssh 2>&1 || systemctl reload sshd 2>&1",
-            root_password, timeout=20)
+        out, _, code = execute_as_root(client, "systemctl reload ssh 2>&1 || systemctl reload sshd 2>&1",
+                                  root_password, timeout=20)
         if code != 0:
-            if existed:
-                #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
-                #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-                #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"mv {backup_in_place} {target}",
-                                root_password, timeout=10)
-            else:
-                #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-                #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"rm -f {target}", root_password, timeout=10)
-            return {
-                'success': False,
-                'target_path': target,
-                'previous_content': previous_content if existed else None,
-                'new_content': new_content,
-                'validation_output': validation_output,
-                'error': f"systemctl reload ssh echoue : {out}",
-            }
+            restaure = _restaure(client, root_password, existed, target, backup_in_place)
+            return {**base, 'success': False, 'validation_output': validation_output,
+                    'restaure': restaure,
+                    'error': f"systemctl reload ssh echoue : {out}"}
 
         # 5. Tout est OK, supprimer le backup
         #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
@@ -353,21 +371,22 @@ def deploy_policy(client, root_password: str, policy: dict) -> dict:
         execute_as_root(client, f"rm -f {backup_in_place}",
                         root_password, timeout=5)
 
-        return {
-            'success': True,
-            'target_path': target,
-            'previous_content': previous_content if existed else None,
-            'new_content': new_content,
-            'validation_output': validation_output,
-        }
+        return {**base, 'success': True, 'validation_output': validation_output}
     finally:
-        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile` (:179).
+        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile`.
         # nosemgrep: rw-shell-fstring-execute-as-root
         execute_as_root(client, f"rm -f {tmpfile}", root_password, timeout=5)
 
 
 def remove_policy(client, root_password: str, username: str) -> dict:
-    """Supprime le bloc Match User et reload sshd. Idempotent."""
+    """Supprime le bloc Match User et reload sshd. Idempotent.
+
+    Audit n°2, L1-06 : la sauvegarde `cp -a` et le `rm` etaient enchaines par
+    `&&` dans une commande dont le code n'etait pas lu — un `cp` en echec
+    laissait le fichier EN PLACE, et la route repondait « retire ». Le
+    rechargement de sshd etait ignore lui aussi. Meme contrat que
+    `deploy_policy`.
+    """
     username = _validate_username(username)
     target = _target_path(username)
     existed, previous_content = audit_policy(client, root_password, username)
@@ -380,49 +399,47 @@ def remove_policy(client, root_password: str, username: str) -> dict:
             'new_content': '',
         }
 
+    base = {'target_path': target, 'previous_content': previous_content, 'new_content': ''}
     backup_in_place = f"{target}.rwbak"
     #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
     #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
     #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
     # nosemgrep: rw-shell-fstring-execute-as-root
-    execute_as_root(client, f"cp -a {target} {backup_in_place} && rm -f {target}",
-                    root_password, timeout=10)
+    _, err, code = execute_as_root(client, f"cp -a {target} {backup_in_place} && rm -f {target}",
+                                   root_password, timeout=10)
+    if code != 0:
+        restaure = _restaure(client, root_password, True, target, backup_in_place)
+        return {**base, 'success': False, 'restaure': restaure,
+                'error': f"retrait de {target} impossible (code {code}) : {(err or '').strip()[:200]}"}
 
     ok, validation_output = validate_sshd_config(client, root_password)
     if not ok:
-        #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
-        #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-        #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-        # nosemgrep: rw-shell-fstring-execute-as-root
-        execute_as_root(client, f"mv {backup_in_place} {target}",
-                        root_password, timeout=10)
-        return {
-            'success': False,
-            'target_path': target,
-            'previous_content': previous_content,
-            'new_content': '',
-            'validation_output': validation_output,
-            'error': 'sshd -t : suppression refusee, fichier restaure',
-        }
+        restaure = _restaure(client, root_password, True, target, backup_in_place)
+        return {**base, 'success': False, 'restaure': restaure,
+                'validation_output': validation_output,
+                'error': 'sshd -t : suppression refusee, fichier restaure'}
 
-    execute_as_root(client, "systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null",
-                    root_password, timeout=20)
+    out, _, code = execute_as_root(client, "systemctl reload ssh 2>&1 || systemctl reload sshd 2>&1",
+                                  root_password, timeout=20)
+    if code != 0:
+        # Le fichier est retire mais sshd tourne encore avec l'ancienne regle :
+        # on remet le fichier, pour que le disque dise ce que sshd applique.
+        restaure = _restaure(client, root_password, True, target, backup_in_place)
+        return {**base, 'success': False, 'restaure': restaure,
+                'validation_output': validation_output,
+                'error': f"systemctl reload ssh echoue : {out} - politique toujours active"}
     #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
     # nosemgrep: rw-shell-fstring-execute-as-root
     execute_as_root(client, f"rm -f {backup_in_place}", root_password, timeout=5)
 
-    return {
-        'success': True,
-        'target_path': target,
-        'previous_content': previous_content,
-        'new_content': '',
-        'validation_output': validation_output,
-    }
+    return {**base, 'success': True, 'validation_output': validation_output}
 
 
 def rollback_policy(client, root_password: str, username: str,
                      previous_content: str) -> dict:
-    """Restaure le contenu precedent. Si previous_content est vide -> remove."""
+    """Restaure le contenu precedent. Si previous_content est vide -> remove.
+
+    Meme contrat que `deploy_policy` (audit n°2, L1-06)."""
     username = _validate_username(username)
 
     if not previous_content or not previous_content.strip():
@@ -431,52 +448,58 @@ def rollback_policy(client, root_password: str, username: str,
     # Construire un dict policy depuis le contenu serait fragile. On ecrit
     # directement le contenu brut, en s'assurant que sshd -t passe.
     target = _target_path(username)
-    tmpfile = _make_tmpfile(client, root_password)
+    try:
+        tmpfile = _make_tmpfile(client, root_password)
+    except RuntimeError as e:
+        return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
     backup_in_place = f"{target}.rwbak"
 
     try:
-        _write_to_remote(client, root_password, previous_content, tmpfile)
-        existed, _ = audit_policy(client, root_password, username)
+        try:
+            _write_to_remote(client, root_password, previous_content, tmpfile)
+            existed, _ = audit_policy(client, root_password, username)
+        except RuntimeError as e:
+            return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
         if existed:
             #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
-            #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-            #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
+            #   `target` — meme provenance qu'au premier site annote.
             # nosemgrep: rw-shell-fstring-execute-as-root
-            execute_as_root(client, f"cp -a {target} {backup_in_place}",
-                            root_password, timeout=10)
-        #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-        #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile` (:179).
+            _, err, code = execute_as_root(client, f"cp -a {target} {backup_in_place}",
+                                           root_password, timeout=10)
+            if code != 0:
+                return {'success': False, 'target_path': target, 'validation_output': '',
+                        'error': f"sauvegarde de {target} impossible (code {code}) - rien n'a ete modifie"}
+        #   `target` — meme provenance qu'au premier site annote.
+        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile`.
         # nosemgrep: rw-shell-fstring-execute-as-root
-        execute_as_root(
+        _, err, code = execute_as_root(
             client,
             f"mv {tmpfile} {target} && chown root:root {target} && chmod 0644 {target}",
             root_password, timeout=15
         )
+        if code != 0:
+            restaure = _restaure(client, root_password, existed, target, backup_in_place)
+            return {'success': False, 'target_path': target, 'validation_output': '',
+                    'restaure': restaure,
+                    'error': f"installation de {target} echouee (code {code}) : {(err or '').strip()[:200]}"}
 
         ok, validation_output = validate_sshd_config(client, root_password)
         if not ok:
-            if existed:
-                #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
-                #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-                #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"mv {backup_in_place} {target}",
-                                root_password, timeout=10)
-            else:
-                #   `target` — meme provenance qu'au premier site annote ; ce qui est propre a
-                #   CE site est que l'appel porte bien la valeur validee et non un nom brut.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"rm -f {target}", root_password, timeout=10)
+            restaure = _restaure(client, root_password, existed, target, backup_in_place)
             return {
                 'success': False,
                 'target_path': target,
                 'validation_output': validation_output,
+                'restaure': restaure,
                 'error': 'sshd -t : contenu precedent invalide, rollback annule',
             }
 
-        execute_as_root(client, "systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null",
-                        root_password, timeout=20)
+        out, _, code = execute_as_root(client, "systemctl reload ssh 2>&1 || systemctl reload sshd 2>&1",
+                                  root_password, timeout=20)
+        if code != 0:
+            restaure = _restaure(client, root_password, existed, target, backup_in_place)
+            return {'success': False, 'target_path': target, 'validation_output': validation_output,
+                    'restaure': restaure, 'error': f"systemctl reload ssh echoue : {out}"}
         #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
         # nosemgrep: rw-shell-fstring-execute-as-root
         execute_as_root(client, f"rm -f {backup_in_place}", root_password, timeout=5)
@@ -488,6 +511,6 @@ def rollback_policy(client, root_password: str, username: str,
             'validation_output': validation_output,
         }
     finally:
-        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile` (:179).
+        #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile`.
         # nosemgrep: rw-shell-fstring-execute-as-root
         execute_as_root(client, f"rm -f {tmpfile}", root_password, timeout=5)

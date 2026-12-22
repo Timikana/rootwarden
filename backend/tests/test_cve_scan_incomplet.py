@@ -158,9 +158,19 @@ def test_opencve_en_erreur_leve_au_lieu_de_rendre_zero_cve(cs):
             client.get_cves_for_package('curl', 'debian')
 
 
-def test_opencve_404_reste_un_paquet_sans_cve(cs):
+def test_opencve_404_en_page_1_de_la_recherche_n_est_plus_zero_cve(cs):
+    """Audit n°2, L3-19 : le 404 vendor/product bascule en recherche ; un 404
+    de la recherche en PAGE 1 est l'API absente (une recherche sans resultat
+    rend 200 et une liste vide), pas « paquet sans CVE »."""
     client = cs.OpenCVEClient()
     with patch.object(cs, '_safe_get', return_value=_Rep(404)):
+        with pytest.raises(cs.SourceCveIndisponible):
+            client.get_cves_for_package('zlib', 'debian')
+
+
+def test_opencve_recherche_vide_reste_un_paquet_sans_cve(cs):
+    client = cs.OpenCVEClient()
+    with patch.object(cs, '_safe_get', side_effect=[_Rep(404), _Rep(200, {'results': []})]):
         assert client.get_cves_for_package('zlib', 'debian') == []
 
 

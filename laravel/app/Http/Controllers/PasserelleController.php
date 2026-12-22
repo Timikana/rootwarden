@@ -67,9 +67,16 @@ class PasserelleController extends Controller
          * identifiant de messagerie en porte (`29:…` chez Teams) et qu'ils
          * n'ont aucun sens special dans un CHEMIN relaye derriere `$base`.
          * Le modificateur `D` empeche `$` d'accepter un saut de ligne final.
+         *
+         * Audit n°2, L4-01 : refuser `..` et `//` ne suffisait pas. `/./` passait,
+         * le motif ANCRE du step-up ne le reconnaissait pas, et libcurl retirait
+         * le segment avant l'envoi : `/policy/./sudo/deploy` partait en
+         * `/policy/sudo/deploy` sans re-authentification. Le chemin doit donc
+         * etre CANONIQUE (aucun segment vide, `.` ou `..`) : ce qui est decide
+         * ci-dessous est alors exactement ce qui est emis.
          */
         if (preg_match('#^/[A-Za-z0-9/_.:@\-]+$#D', $chemin) !== 1
-            || str_contains($chemin, '..') || str_contains($chemin, '//')) {
+            || str_contains($chemin, '..') || ! RoutesBackend::estCanonique($chemin)) {
             return $this->refus(400, 'passerelle.chemin_invalide');
         }
 
@@ -195,7 +202,7 @@ class PasserelleController extends Controller
                     flush();
                 }, $inactiviteMax, fn (): bool => connection_aborted() === 1);
             }, $reponse->status(), [
-                'Content-Type'      => $reponse->header('Content-Type') ?: 'text/plain',
+                'Content-Type'      => self::typeRelaye($reponse->header('Content-Type'), 'text/plain'),
                 'Cache-Control'     => 'no-cache',
                 // Demande explicite aux relais de ne pas accumuler.
                 'X-Accel-Buffering' => 'no',
@@ -207,8 +214,33 @@ class PasserelleController extends Controller
         return response(
             $reponse->body(),
             $reponse->status(),
-            ['Content-Type' => $reponse->header('Content-Type') ?: 'application/json'],
+            ['Content-Type' => self::typeRelaye($reponse->header('Content-Type'), 'application/json')],
         );
+    }
+
+    /**
+     * Les types de contenu que la passerelle accepte de RELAYER tels quels.
+     *
+     * Audit n°2, L5-14 : le `Content-Type` du backend etait recopie sans
+     * condition. Le backend n'emet aujourd'hui que ces trois types (releve des
+     * `mimetype=` / `content_type=` de `backend/routes/`), mais un `text/html`
+     * ou un `image/svg+xml` emis un jour — par une route, une page d'erreur
+     * d'un composant tiers — serait servi SOUS L'ORIGINE DU PORTAIL, avec ses
+     * cookies et sa politique : un script stocke deviendrait executable. Liste
+     * FERMEE : un type absent est rendu en texte brut, jamais interprete.
+     */
+    private const TYPES_RELAYES = ['application/json', 'text/plain', 'text/event-stream'];
+
+    /** Le type a servir : celui du backend s'il est dans la liste, sinon du texte brut. */
+    private static function typeRelaye(?string $type, string $defaut): string
+    {
+        $type = trim((string) $type);
+        if ($type === '') {
+            return $defaut;
+        }
+        $media = strtolower(trim(explode(';', $type)[0]));
+
+        return in_array($media, self::TYPES_RELAYES, true) ? $type : 'text/plain; charset=UTF-8';
     }
 
     private function refus(int $statut, string $cle): Response

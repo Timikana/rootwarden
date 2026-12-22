@@ -144,7 +144,7 @@
         titre.textContent = L.confirm_titre;
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
-        aide.textContent = String(L.confirm_aide).replace(':name', f.name);
+        aide.textContent = String(L.confirm_aide).replace(':name', () => f.name);
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');
@@ -214,9 +214,17 @@
 
     async function charge() {
         const r = await appelle('/maintenance/windows');
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             annonce(r.reseau ? L.err_reseau : L.err_load, 'echec');
-            rend([]);
+            // Audit n°2 (L6-23) : un echec de lecture n'est pas une liste VIDE.
+            // `rend([])` ecrivait « aucune fenetre » : un etat certain, faux.
+            corps.textContent = '';
+            const tr = document.createElement('tr');
+            const td = cellule(L.err_load);
+            td.colSpan = 6;
+            td.className = 'rw-vide';
+            tr.appendChild(td);
+            corps.appendChild(tr);
 
             return;
         }
@@ -254,15 +262,15 @@
             libelle = L.etat_restreint;
         } else if (machines > 0) {
             etat = 'machines';
-            libelle = pluriel(L.etat_machines, machines).replace(':n', String(machines));
+            libelle = pluriel(L.etat_machines, machines).replace(':n', () => String(machines));
         }
 
         pastille.setAttribute('data-rw-etat', etat);
         pastille.className = 'rw-pastille ' + (etat === 'libre' ? 'rw-pastille--ok' : 'rw-pastille--attente');
         pastille.textContent = libelle;
         pastille.title = (L.etat_detail || '')
-            .replace(':n', String(fenetres.filter((f) => f.enabled).length))
-            .replace(':g', String(globales));
+            .replace(':n', () => String(fenetres.filter((f) => f.enabled).length))
+            .replace(':g', () => String(globales));
     }
 
     /**
@@ -300,8 +308,8 @@
         // ferait douter d'un ecart qui n'existe pas.
         const differe = Math.abs(enMinutesHM(local) - enMinutesHM(heure)) > 1;
         cible.textContent = L.horloge_serveur
-            .replace(':heure', heure)
-            .replace(':decalage', decalage || '');
+            .replace(':heure', () => heure)
+            .replace(':decalage', () => decalage || '');
         cible.hidden = ! differe;
     }
 
@@ -336,7 +344,7 @@
             }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.saved, 'ok');
             ferme();
             charge();
@@ -347,13 +355,16 @@
     }
 
     async function bascule(f, bouton) {
+        // Audit n°2 (L6-20) : activer ou couper une fenetre change ce que le
+        // parc AUTORISE ; la question nomme la fenetre et le geste.
+        if (! window.confirm(`${f.name || ''}\n${(bouton.textContent || '').trim()}`)) return;
         bouton.disabled = true;
         const r = await appelle('/maintenance/windows/' + encodeURIComponent(f.id), {
             method: 'PUT',
             body: JSON.stringify({ enabled: ! f.enabled }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) { charge(); return; }
+        if (r.ok && r.corps && r.corps.success === true) { charge(); return; }
         annonce(r.reseau ? L.err_reseau : L.err_save, 'echec');
     }
 
@@ -363,7 +374,7 @@
             { method: 'DELETE' });
         bouton.disabled = false;
         ligne.remove();
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.deleted, 'ok');
             charge();
 

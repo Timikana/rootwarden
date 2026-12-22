@@ -19,6 +19,11 @@ from pathlib import Path
 
 import routes.supervision as sup
 from tests.conftest import MockCursor
+import pytest
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_supervision` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_supervision')
 
 MACHINE = {'id': 2, 'name': 'srv-dev', 'ip': '10.0.0.2'}
 TOKEN = 'jeton-influx-EN-CLAIR-123'
@@ -40,7 +45,13 @@ def test_la_route_n_ecrit_plus_le_token_en_clair(client, admin_headers, mock_db,
     assert r.status_code == 200, r.get_data(as_text=True)
     parametres = [str(p) for _q, ps in ecrites if ps for p in ps]
     assert not any(TOKEN in p for p in parametres), 'le token part EN CLAIR vers la base'
-    assert 'encrypted_password' in parametres, 'le token n est pas passe par encrypt_password'
+    # Le VRAI chiffrement (encryption n'est plus simule) : une valeur ecrite se
+    # dechiffre en le token, donc il est passe par le chiffrement, pas par un
+    # simple encodage.
+    from encryption import Encryption
+    enc = Encryption()
+    assert any(p != TOKEN and sup._dechiffre_token_telegraf(p, enc) == TOKEN for p in parametres), \
+        'le token n est pas passe par le chiffrement'
 
 
 def test_le_masque_garde_le_token_existant(client, admin_headers, mock_db, monkeypatch):
@@ -57,13 +68,16 @@ def test_le_masque_garde_le_token_existant(client, admin_headers, mock_db, monke
 
 
 def test_l_agent_recoit_le_token_dechiffre():
-    cfg = {'telegraf_output_url': 'https://influx.example', 'telegraf_output_token': 'gcm:AAAA'}
+    from encryption import Encryption
+    chiffre = sup._chiffre_token_telegraf(TOKEN, Encryption())
+    assert chiffre and chiffre != TOKEN
+    cfg = {'telegraf_output_url': 'https://influx.example', 'telegraf_output_token': chiffre}
 
     contenu = sup._build_agent_config_content('telegraf', cfg, MACHINE)
 
-    assert 'token = "decrypted_password"' in contenu, \
+    assert f'token = "{TOKEN}"' in contenu, \
         'l agent recevrait le CHIFFRE et echouerait a s authentifier'
-    assert 'gcm:AAAA' not in contenu
+    assert chiffre not in contenu
 
 
 def test_un_ancien_token_en_clair_reste_utilisable():

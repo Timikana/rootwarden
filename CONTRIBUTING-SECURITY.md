@@ -1,6 +1,6 @@
 # Conventions sécurité — RootWarden
 
-Ce document liste les règles à respecter pour **éviter les régressions** détectées lors des audits OWASP Top 10 (2026-05-19, puis audit des features v1.27→v1.37 le 2026-06-14, cf [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) « Audit 5 »). Les findings correspondants sont entre parenthèses (ex `A01-01`). Les règles `.semgrep/rules-rootwarden.yml` tournent en CI en **job advisory non bloquant** (à passer bloquant après tri des faux positifs).
+Ce document liste les règles à respecter pour **éviter les régressions** détectées lors des audits OWASP Top 10 (2026-05-19, puis audit des features v1.27→v1.37 le 2026-06-14, cf [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) « Audit 5 »). Les findings correspondants sont entre parenthèses (ex `A01-01`). Les règles `.semgrep/rules-rootwarden.yml` tournent en CI comme **cliquet bloquant** (voir §8).
 
 ## 1. Authentification & accès (A01, A04, A07)
 
@@ -33,10 +33,10 @@ Ce document liste les règles à respecter pour **éviter les régressions** dé
 
 ## 4. Intégrité (A08)
 
-- **Audit log** : tout INSERT dans `user_logs` doit passer par `audit_log()` ou `audit_log_raw()` qui calcule le HMAC-SHA256 (A08-02). Aucun INSERT direct.
-- **Hash chain** : **jamais réécrire** une ligne déjà scellée (`self_hash IS NOT NULL`). `audit_seal.php` ne touche QUE les orphelins (A08-01).
-- **HMAC key** : `AUDIT_HMAC_KEY` env var, distincte de `SECRET_KEY`. Idéalement stockée hors BDD (Docker secret, vault).
-- **Dépendances** : `requirements.txt` en `==` (pas `>=`). Idéalement `pip-compile --generate-hashes` (A06-01).
+- **Audit log** : tout INSERT dans `user_logs` passe par `JournalAudit::ajoute()` côté portail (`laravel/app/Services/JournalAudit.php`) ou `audit_chain.journalise()` côté backend (`backend/audit_chain.py`), qui calculent le HMAC-SHA256 (A08-02). Aucun INSERT direct. (`audit_log()` et `audit_seal.php` étaient ceux du legacy, retiré.)
+- **Hash chain** : **jamais réécrire** une ligne déjà scellée (`self_hash IS NOT NULL`). Le scellement (`JournalAudit::scelle()`, route `POST /journal-audit/sceller`) ne touche QUE les orphelins (A08-01).
+- **HMAC key** : `AUDIT_HMAC_KEY`, distincte de `SECRET_KEY` ; cascade et séparation sans casser la chaîne : OPERATIONS.md §7, « Clé du journal d'audit ». Idéalement stockée hors BDD (Docker secret, vault).
+- **Dépendances** : `requirements.txt` en `==` (pas `>=`), seulement ce que le code importe (`tests/infra/epreuve-dependances-python.sh`). Hashes : OPERATIONS.md §5 (A06-01).
 
 ## 5. Configuration & Monitoring (A05, A06, A09)
 
@@ -64,7 +64,7 @@ Ce document liste les règles à respecter pour **éviter les régressions** dé
 
 - **Canaux** : développement sur **`beta`**, release = merge **`beta` → `main`** avec validation explicite. `maj.sh` propose le canal beta/release.
 - **Audit, pentest, patch sécu** : commits atomiques + **JAMAIS de merge `beta`→`main` sans validation explicite user**.
-- **CI gates bloquants** : ruff, php -l, bandit (`-c bandit.yml`), semgrep (owasp-top-ten), pip-audit (`--strict`), composer audit, gitleaks (v3, Node24), trivy (fs + image). `auto-tag` crée `vX.Y.Z` depuis la version dérivée par `scripts/version.sh` (jalon `VERSION-JALON` + nombre de commits). Les **règles custom** `.semgrep/rules-rootwarden.yml` tournent en **advisory** (non bloquant) pour l'instant.
+- **CI gates bloquants** : ruff, php -l, bandit (`-c bandit.yml`, celui de `backend/`), semgrep (owasp-top-ten), pip-audit (`--strict`), composer audit, gitleaks (v3, Node24), trivy (fs + image). `auto-tag` crée `vX.Y.Z` depuis la version dérivée par `scripts/version.sh` (jalon `VERSION-JALON` + nombre de commits). Les **règles custom** `.semgrep/rules-rootwarden.yml` sont un **cliquet bloquant** (job `sast-semgrep-custom`) : le nombre de trouvailles ne peut pas croître au-delà de `.semgrep/reference-trouvailles.txt`. Bandit, semgrep et pip-audit sont en version fixe ; `tests/infra/epreuve-ci-portes.sh` refuse un `|| true` ou un `continue-on-error` non déclaré sur une porte, une action non épinglée par SHA, et une exception pip-audit sans échéance.
 
 ## 9. Checklist code-review sécurité
 

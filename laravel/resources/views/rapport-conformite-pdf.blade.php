@@ -124,7 +124,7 @@
         <tr>
             <td>{{ $c->name }}</td><td>{{ $c->role_name }}</td>
             <td>{{ $c->active ? __('conformite.oui') : __('conformite.non') }}</td>
-            <td class="{{ empty($c->totp_secret) ? 'alerte' : 'ok' }}">{{ ! empty($c->totp_secret) ? __('conformite.oui') : __('conformite.non') }}</td>
+            <td class="{{ empty($c->deux_facteurs) ? 'alerte' : 'ok' }}">{{ ! empty($c->deux_facteurs) ? __('conformite.oui') : __('conformite.non') }}</td>
             <td>{{ $c->ssh_key ? __('conformite.oui') : __('conformite.non') }}</td>
             <td class="{{ $ageCle !== null && $ageCle > 90 ? 'alerte' : '' }}">{{ $ageCle !== null ? $ageCle : '—' }}</td>
         </tr>

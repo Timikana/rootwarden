@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: produit des captures a REGARDER et n'asserte rien : un lot ne saurait pas lire son verdict (REGISTRE-HORS-LOT.md).
  * go-captures-graylog.mjs - La page de transfert des journaux, EN IMAGES, aux
  * trois largeurs de la convention : 1920, 1400 et 390.
  *

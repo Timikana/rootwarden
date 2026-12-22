@@ -56,6 +56,10 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_fail2ban` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_fail2ban')
+
 
 # ── Le parc factice ──────────────────────────────────────────────────────────
 #
@@ -149,8 +153,12 @@ def banc(mock_cursor, *, resultat_commande=None, machines=None, commande='ban_ip
     ssh = SessionSshFactice()
     audit = AuditIntercepte()
 
+    # La garde anti-coupure (audit n°2, L2-02) a son propre fichier de tests,
+    # `test_audit2_fail2ban.py`. Ici elle laisse passer : ce banc mesure ce que
+    # la route fait du CODE RETOUR, pas l'adresse visee.
     with patch('routes.fail2ban.ssh_session', ssh), \
          patch('routes.fail2ban._log_ban_action', audit), \
+         patch('routes.fail2ban.motif_refus_ban', return_value=None), \
          patch(f'routes.fail2ban.{commande}', return_value=resultat_commande) as commande_distante:
         yield ssh, audit, commande_distante
 
@@ -305,6 +313,7 @@ class TestBanSurTouteLaFlotte:
 
         with patch('routes.fail2ban.ssh_session', ssh), \
              patch('routes.fail2ban._log_ban_action', audit), \
+             patch('routes.fail2ban.motif_refus_ban', return_value=None), \
              patch('routes.fail2ban.ban_ip', side_effect=lambda *a, **k: next(codes)):
             reponse = client_f2b.post('/fail2ban/ban_all_servers', headers=admin_headers,
                                       json={'jail': 'sshd', 'ip': '203.0.113.7'})
@@ -326,6 +335,7 @@ class TestBanSurTouteLaFlotte:
 
         with patch('routes.fail2ban.ssh_session', ssh), \
              patch('routes.fail2ban._log_ban_action', audit), \
+             patch('routes.fail2ban.motif_refus_ban', return_value=None), \
              patch('routes.fail2ban.ban_ip', return_value=('ok', '', 0)):
             reponse = client_f2b.post('/fail2ban/ban_all_servers', headers=admin_headers,
                                       json={'jail': 'sshd', 'ip': '203.0.113.7'})

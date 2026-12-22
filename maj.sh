@@ -76,7 +76,17 @@ for arg in "$@"; do
         --beta) CHANNEL_ARG="beta" ;;
         --release|--main|--stable) CHANNEL_ARG="release" ;;
         --channel=*) CHANNEL_ARG="${arg#*=}" ;;
-        *) echo -e "${YELLOW}[maj]${NC} Option inconnue : ${arg}" ;;
+        # ⛔ UNE OPTION INCONNUE ARRETE TOUT, AVANT LE MOINDRE GESTE (audit n°2,
+        # L7-01). Elle ne faisait qu'un avertissement : `--chek` (pour `--check`)
+        # construisait, redemarrait et concluait « [maj] OK ». Une faute de
+        # frappe sur l'option de simulation lancait donc le deploiement reel.
+        -h|--help)
+            sed -n '/^# Usage :/,/^#$/p' "$0"
+            exit 0 ;;
+        *)
+            echo -e "${RED}[maj]${NC} Option inconnue : ${arg} — rien n'a ete fait." >&2
+            echo -e "  Options : --beta --release --channel=<beta|release> --no-pull --no-build --check --sans-etiquette" >&2
+            exit 2 ;;
     esac
 done
 
@@ -292,6 +302,36 @@ if [ -n "$SECRETS_DEFAUT" ]; then
     echo -e "    → les remplacer dans ${YELLOW}srv-docker.env${NC} (openssl rand -hex 32), puis relancer ./maj.sh"
 fi
 
+# ── Etape 2c : SECRET_KEY doit etre 64 caracteres hexadecimaux ───────────────
+# (audit n°2, L3-02 / L5-03) Le backend et le portail REFUSENT desormais de
+# chiffrer sous une SECRET_KEY qui n'est pas exactement 64 caracteres
+# hexadecimaux (32 octets) : avant, une telle cle chiffrait sous une cle nulle
+# ou tronquee. La LECTURE reste possible, donc rien ne casse au demarrage —
+# mais apres cette mise a jour, ajouter un serveur ou changer un mot de passe
+# echouerait. Mieux vaut le dire ICI, avant toute construction, que le
+# decouvrir au premier geste. La valeur d'exemple est deja signalee plus haut.
+# Procedure : OPERATIONS.md, rotation de SECRET_KEY (rechiffrer_secrets.py).
+# `MAJ_SECRET_KEY_NON_CONFORME=1` assume l'ecart et laisse passer.
+SECRET_KEY_ACTUELLE=$(grep -m1 '^SECRET_KEY=' "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
+SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE%\"}; SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE#\"}
+SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE%\'}; SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE#\'}
+if [ -n "$SECRET_KEY_ACTUELLE" ] \
+   && ! printf '%s\n' "$SECRETS_DEFAUT" | grep -qx 'SECRET_KEY' \
+   && ! [[ "$SECRET_KEY_ACTUELLE" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo -e "  ${RED}✗${NC} SECRET_KEY n'est pas une chaine de 64 caracteres hexadecimaux (${#SECRET_KEY_ACTUELLE} caracteres)."
+    echo -e "    Apres cette mise a jour, aucun nouveau secret ne pourrait etre chiffre."
+    echo -e "    → faire la rotation decrite dans ${YELLOW}OPERATIONS.md${NC} (nouvelle cle : openssl rand -hex 32,"
+    echo -e "      ancienne dans OLD_SECRET_KEY, puis backend/rechiffrer_secrets.py --appliquer)"
+    if [ "${MAJ_SECRET_KEY_NON_CONFORME:-0}" = 1 ]; then
+        echo -e "  ${YELLOW}!${NC} MAJ_SECRET_KEY_NON_CONFORME=1 : ecart assume, la mise a jour continue."
+    elif [ "$DRY_RUN" -eq 1 ]; then
+        echo -e "${CYAN}  [dry-run]${NC} la mise a jour REELLE s'arreterait ici."
+    else
+        echo -e "${RED}[maj]${NC} Mise a jour arretee avant toute construction (MAJ_SECRET_KEY_NON_CONFORME=1 pour passer outre)." >&2
+        exit 3
+    fi
+fi
+
 # ── Etape 3 : rebuild Docker ─────────────────────────────────────────────────
 if [ "$DO_BUILD" -eq 1 ]; then
     echo -e "${GREEN}[maj 3/5]${NC} docker compose build..."
@@ -335,9 +375,13 @@ if conteneur_en_marche rootwarden_python; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo -e "${CYAN}  [dry-run]${NC} docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py'"
     else
-        run docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py' || {
-            echo -e "${YELLOW}[maj]${NC} Migration en live a echoue - sera retentee au demarrage."
-        }
+        # Un echec ne coupe pas la suite (le redemarrage la retente, via
+        # l'entrypoint), mais il est COMPTE : le resume final ne dit plus « OK »
+        # apres une migration ratee (audit n°2, L7-02).
+        if ! run docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py'; then
+            echo -e "  ${RED}!${NC} Migration en direct ECHOUEE - retentee au redemarrage, a verifier."
+            ECHECS_MAJ+=("migration de la base echouee en direct (voir docker logs rootwarden_python)")
+        fi
     fi
 else
     echo -e "  ${YELLOW}!${NC} Container python pas encore demarre - migrations au prochain start."
@@ -403,8 +447,10 @@ if conteneur_en_marche rootwarden_laravel; then
         [ -n "$N_OPS" ] || echo -e "  ${YELLOW}!${NC} sortie de composer non reconnue : on installe par precaution"
         echo -e "  ${CYAN}>${NC} composer install (${N_OPS:-?} operation(s))"
         if docker exec -w /var/www/html rootwarden_laravel composer install ${COMPOSER_OPTS}; then
-            ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart laravel >/dev/null 2>&1 || \
-                echo -e "  ${YELLOW}!${NC} restart laravel a ECHOUE"
+            if ! ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart laravel >/dev/null 2>&1; then
+                echo -e "  ${RED}!${NC} restart laravel a ECHOUE"
+                ECHECS_MAJ+=("redemarrage de laravel echoue apres composer install")
+            fi
             # VERIFIER apres le geste, pas croire la commande : on redemande.
             APRES=$(docker exec -w /var/www/html rootwarden_laravel \
                         composer install --dry-run ${COMPOSER_OPTS} 2>&1 || true)
@@ -460,8 +506,12 @@ fi
 # ⚠ `php` n'est plus redemarre : il part avec `patchs-en-attente/07`.
 if [ "$DRY_RUN" -eq 0 ]; then
     echo -e "${GREEN}[maj]${NC} Redemarrer le backend Python (workers sans rechargement)..."
-    ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart python >/dev/null 2>&1 || \
-        echo -e "  ${YELLOW}!${NC} Restart python a ECHOUE — le code commite n'est PAS en service."
+    # L'echec est COMPTE (audit n°2, L7-02) : ce script l'ecrivait lui-meme
+    # (« le code commite n'est PAS en service ») puis concluait « [maj] OK ».
+    if ! ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart python >/dev/null 2>&1; then
+        echo -e "  ${RED}!${NC} Restart python a ECHOUE — le code commite n'est PAS en service."
+        ECHECS_MAJ+=("redemarrage du backend python echoue : l'ancien code est en service")
+    fi
 fi
 
 # ── Etape 5c : bootstrap proxy-internal-legacy si env API_KEY orpheline ─────

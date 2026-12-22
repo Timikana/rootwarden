@@ -40,6 +40,10 @@ return [
     'champ_config_supplementaire' => 'Lignes supplémentaires',
     'champ_centreon_hote' => 'Hôte Centreon',
     'champ_centreon_port' => 'Port Centreon',
+    'champ_centreon_tls' => 'Certificat du serveur Centreon',
+    'centreon_tls_verifie' => 'Vérifié (recommandé)',
+    'centreon_tls_non_verifie' => 'Non vérifié',
+    'centreon_tls_alerte' => "Le certificat n'est pas vérifié : un serveur qui se fait passer pour Centreon recevrait les données de l'agent. Réglage repris des configurations antérieures ; il s'applique au prochain déploiement.",
     'champ_prometheus_ecoute' => "Adresse d'écoute",
     'champ_prometheus_collecteurs' => 'Collecteurs',
     'champ_telegraf_url' => 'URL de sortie',
@@ -203,7 +207,7 @@ return [
     'reglages_vide_efface' => "Un champ vidé supprime le réglage : le serveur reprend la valeur de son profil ou de la configuration globale.",
     'reglages_hors_liste' => "Ce serveur porte aussi des réglages que cet écran ne gère pas : :champs. Ils restent actifs.",
     'reglages_enregistres' => 'Réglages de :nom enregistrés.',
-    'reglages_refuses' => "Valeurs invalides, non enregistrées : :champs. Les autres réglages sont enregistrés.",
+    'reglages_refuses' => "Valeurs invalides : :champs. Rien n'a été enregistré : corrigez ces champs puis enregistrez à nouveau.",
     'reglages_machine_inconnue' => "Serveur inconnu ou archivé : rien n'a été enregistré.",
     'override_hostname' => "Nom d'hôte déclaré",
     'override_hostname_aide' => "Nom sous lequel l'agent se présente au serveur de supervision.",
@@ -307,4 +311,6 @@ return [
     'depl_verif_divergente' => 'Attention : version détectée :trouvee, version demandée :attendue.',
     'depl_verif_absente' => "Attention : aucun agent n'est détecté sur :nom.",
     'depl_verif_impossible' => "La vérification n'a pas abouti : ce qui est réellement installé n'est pas connu.",
+
+    'err_cle_secrete' => "La clé de chiffrement du serveur (SECRET_KEY) est absente ou mal formée : la configuration n'a pas été enregistrée. Elle doit compter 64 caractères hexadécimaux.",
 ];

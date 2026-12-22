@@ -4,9 +4,12 @@ mail_utils.py - Envoi de rapports CVE par email au format HTML pour RootWarden.
 
 Rôle :
     Génère un email HTML récapitulant les vulnérabilités CVE détectées sur un serveur
-    et l'envoie via SMTP. Supporte deux modes TLS :
+    et l'envoie via SMTP. Trois modes :
       - STARTTLS (port 587, Config.MAIL_SMTP_TLS=True)
       - SSL direct / SMTPS (port 465, Config.MAIL_SMTP_TLS=False)
+      - en clair (autre port, Config.MAIL_SMTP_TLS=False) : relais sans
+        authentification seulement. Des identifiants configures y sont REFUSES
+        (audit n°2, L3-11), sauf MAIL_SMTP_LOGIN_EN_CLAIR=true.
 
 Dépendances clés :
     - smtplib              : envoi SMTP (bibliothèque standard Python)
@@ -31,7 +34,8 @@ Sujet de l'email :
 #   MAIL_SMTP_PORT    587
 #   MAIL_SMTP_USER    (optionnel)
 #   MAIL_SMTP_PASSWORD (optionnel)
-#   MAIL_SMTP_TLS     true (STARTTLS) / false (SSL direct)
+#   MAIL_SMTP_TLS     true (STARTTLS) / false (SSL direct sur 465, sinon en clair)
+#   MAIL_SMTP_LOGIN_EN_CLAIR  false : jamais d'identifiants sans chiffrement
 
 import smtplib
 import ssl
@@ -303,6 +307,19 @@ def _envoie_smtp(recipients: list[str], msg) -> None:
     la connexion ouverte jusqu'au ramasse-miettes. Leve l'erreur d'envoi.
     """
     port = Config.MAIL_SMTP_PORT
+    chiffre = Config.MAIL_SMTP_TLS or port == 465
+    authentifie = bool(Config.MAIL_SMTP_USER and Config.MAIL_SMTP_PASSWORD)
+    # ══ AUDIT n°2, L3-11 : PAS D'IDENTIFIANTS EN CLAIR ═══════════════════════
+    # MAIL_SMTP_TLS=false sur un autre port que 465 ouvrait une connexion en
+    # clair, et `login()` y envoyait quand meme MAIL_SMTP_USER/PASSWORD : tout
+    # observateur du lien les lisait. Refus AVANT toute connexion.
+    if authentifie and not chiffre:
+        if not getattr(Config, 'MAIL_SMTP_LOGIN_EN_CLAIR', False):
+            raise RuntimeError(
+                "SMTP : identifiants configures sur une connexion EN CLAIR (ni STARTTLS "
+                "ni port 465) - envoi refuse. Activer MAIL_SMTP_TLS, passer en 465, ou "
+                "vider MAIL_SMTP_USER/PASSWORD pour un relais sans authentification.")
+        _log.warning("SMTP : identifiants envoyes EN CLAIR (MAIL_SMTP_LOGIN_EN_CLAIR=true)")
     # Patch A02/A07 : contexte TLS verifiant (chaine + hostname). Sans
     # contexte explicite, smtplib utilise un contexte non verifiant -> un
     # MITM sur le lien SMTP pouvait capturer MAIL_SMTP_USER/PASSWORD.
@@ -324,7 +341,7 @@ def _envoie_smtp(recipients: list[str], msg) -> None:
         elif port != 465:
             smtp.ehlo()
 
-        if Config.MAIL_SMTP_USER and Config.MAIL_SMTP_PASSWORD:
+        if authentifie:
             smtp.login(Config.MAIL_SMTP_USER, Config.MAIL_SMTP_PASSWORD)
 
         smtp.sendmail(Config.MAIL_FROM, recipients, msg.as_string())

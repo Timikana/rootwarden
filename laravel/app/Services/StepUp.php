@@ -137,6 +137,36 @@ class StepUp
          * rien, comme le retrait d'un acces machine.
          */
         'cle_ssh_poser',
+        /*
+         * ══ AUDIT N°2, L4-04 ET L4-05 : LES GESTES QUI PRENNENT UN COMPTE ═════
+         *
+         * Le step-up gardait supprimer, anonymiser, accorder un droit et poser
+         * une cle — mais pas les gestes qui, combines, PRENNENT un compte : une
+         * session d'administrateur derobee reinitialisait le second facteur
+         * d'autrui puis lui generait un mot de passe rendu en clair, sans aucun
+         * code. Chaque geste a SA marque (voir `profil_effacement` : une marque
+         * partagee ouvrirait les autres gestes pendant quinze minutes).
+         *
+         * Seuls les gestes qui OUVRENT sont gardes : retirer le sudo, retirer
+         * une cle d'une machine ou restreindre une portee ferment, et n'en
+         * demandent pas — la regle deja suivie par `retirerCle`.
+         */
+        // Fixer ou generer le mot de passe d'un autre compte.
+        'compte_mot_de_passe',
+        // Envoyer un lien qui permet de choisir le mot de passe d'un compte.
+        'compte_lien_acces',
+        // Changer le role d'un compte.
+        'compte_role',
+        // ACCORDER le sudo global (repli `NOPASSWD ALL`).
+        'compte_sudo_global',
+        // Reinitialiser le second facteur d'un autre compte.
+        'compte_second_facteur',
+        // Accorder un prereglage sudo (autre que `none`) sur une machine.
+        'acces_sudo',
+        // POSER une cle existante d'un compte sur une machine de plus.
+        'cle_ssh_basculer',
+        // Ajouter SA cle SSH, ou en elargir la portee, depuis le profil.
+        'profil_cle_ssh',
     ];
 
     /**

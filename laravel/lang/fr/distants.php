@@ -24,6 +24,7 @@ return [
     'motif_trop_long' => "nom de plus de 32 caractères",
     'motif_composant_de_chemin' => "n'est pas un nom mais un composant de chemin",
     'motif_caracteres_interdits' => "caractères interdits dans un nom de compte",
+    'motif_nom_reserve' => "Nom réservé : les noms entièrement en majuscules (comme ALL) sont des alias sudoers.",
     'motif_inconnu' => "motif non reconnu par cet écran",
     'scan_non_concluant' => "Scan non concluant. Lectures en échec : :sources. L'inventaire affiché n'a pas été modifié.",
     'scan_comptes_lus' => "Les comptes ont bien été lus ; seuls les compteurs de clés sont périmés.",
@@ -65,6 +66,7 @@ return [
     'geste_en_cours' => 'Geste en cours…',
     'geste_fait' => "Action terminée. Relancez un scan pour relire l'état de la machine.",
     'geste_echec' => "Le geste n'a pas abouti.",
+    'geste_incertain' => "Résultat inconnu : la réponse n'est pas parvenue. Le geste a pu avoir lieu ; relancez un scan pour le vérifier.",
     'cles_titre' => 'Clés de :nom',
     'cles_desc' => "Seules les empreintes sont conservées, pas les clés.",
     'col_type' => 'Type',
@@ -93,5 +95,6 @@ return [
     'cle_confirme' => "Retirer définitivement la clé :empreinte de ce compte ? Elle est effacée du fichier authorized_keys de la machine.",
     'cle_retiree' => 'Clé retirée de la machine.',
     'cle_echec' => 'Le retrait a échoué. La clé est toujours en place.',
+    'cle_incertain' => "Résultat inconnu : la réponse n'est pas parvenue. La clé a pu être retirée ; rechargez la liste pour le vérifier.",
     'cle_du_compte' => 'Compte :compte — :cle',
 ];

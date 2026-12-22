@@ -5,6 +5,11 @@ _sanitize_filters est la defense A03 : seules des colonnes/valeurs whitelistees
 entrent dans la resolution dynamique (aucune cle/valeur arbitraire dans le SQL).
 """
 from routes.groups import _sanitize_filters, _FILTER_ENUMS, _BULK_ACTIONS
+import pytest
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_admin_portal` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_admin_portal')
 
 
 class TestSanitizeFilters:

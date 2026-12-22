@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Services\ClesPubliques;
 use App\Services\Comptes;
 use App\Services\JournalAudit;
+use App\Services\StepUp;
+use Tests\Doubles\StepUpFictif;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -211,6 +213,10 @@ class PorteeClesSshTest extends TestCase
         $comptes->method('trouve')->willReturn(['id' => self::COMPTE, 'name' => 'compte', 'role_id' => 1, 'active' => 1]);
         $this->instance(Comptes::class, $comptes);
         $this->instance(JournalAudit::class, $journal ?? $this->createStub(JournalAudit::class));
+        // Audit n°2, L4-05 : ELARGIR la portee depuis le profil exige le second
+        // facteur. Ce fichier mesure la portee, pas la re-authentification
+        // (voir `ProfilCleSshStepUpTest`) : la marque est accordee.
+        $this->instance(StepUp::class, new StepUpFictif(['profil_cle_ssh']));
     }
 
     #[Test]
@@ -309,6 +315,8 @@ class PorteeClesSshTest extends TestCase
     {
         $id = $this->pose([1]);
         $this->harnais();
+        // Audit n°2, L4-04 : poser exige sa marque de re-authentification.
+        $this->instance(StepUp::class, new StepUpFictif(['cle_ssh_basculer']));
 
         $this->connecte(3, ['can_admin_portal'], 5)
             ->postJson('/permissions/' . self::COMPTE . "/cles/{$id}", ['machine_id' => 2, 'value' => 1])

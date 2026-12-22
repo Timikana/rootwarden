@@ -104,8 +104,9 @@ class TestPurgeCveScans:
         cur = _CaptureCursor()
         __import__('retention_cve').scans_a_purger(cur, 20)
         _, params = cur.executed
-        # (plancher scans/machine, fenetre de retention en jours)
-        assert params == (10, 90, 20)
+        # (plancher scans/machine, plancher des scans TERMINES (audit n°2, L3-23),
+        #  fenetre de retention en jours, lot)
+        assert params == (10, 10, 90, 20)
 
     def test_fenetre_couvre_le_diagramme_30j(self, sched, monkeypatch):
         # Spec anti-regression : la retention par defaut DOIT couvrir >= 30 jours,
@@ -114,7 +115,7 @@ class TestPurgeCveScans:
         cur = _CaptureCursor()
         __import__('retention_cve').scans_a_purger(cur, 20)
         _, params = cur.executed
-        assert params[1] >= 30
+        assert params[2] >= 30
 
     def test_supprime_seulement_si_vieux_ET_hors_top_N(self, sched):
         # Une ligne ne doit etre supprimee que si elle est A LA FOIS hors des N
@@ -134,7 +135,7 @@ class TestPurgeCveScans:
         cur = _CaptureCursor()
         __import__('retention_cve').scans_a_purger(cur, 20)
         _, params = cur.executed
-        assert params == (3, 45, 20)
+        assert params == (3, 3, 45, 20)
 
 
 class TestAdvanceSchedule:

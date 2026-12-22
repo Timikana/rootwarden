@@ -61,6 +61,8 @@ return [
     'scellement_impossible_tip' => "Lignes écrites sans chaînage : elles ne peuvent plus y être rattachées. La chaîne des lignes scellées reste intacte.",
     'chaine_intacte' => "Chaîne intacte : :scellees lignes scellées, :orphelines non scellées, tête = :tete",
     'chaine_rompue' => "Incohérence à la ligne #:ligne (:type) : attendu :attendu, trouvé :trouve. Aucune écriture n'a eu lieu.",
+    'verif_purge' => "Les lignes jusqu'à #:ligne ont été purgées par la rétention : la vérification part de l'ancre de purge.",
+    'ancre_alteree' => "L'ancre de purge ne se vérifie plus (jusqu'à la ligne #:ligne, :type) : attendu :attendu, trouvé :trouve. La partie purgée ne se rattache plus à la chaîne. Aucune écriture n'a eu lieu.",
 
     'sceller_titre' => ":nombre lignes seraient rattachées à la chaîne. L'opération est irréversible.",
     'sceller_consigne' => 'Pour confirmer, saisissez le nombre :nombre',
@@ -73,4 +75,6 @@ return [
 
     'annuler' => 'Annuler',
     'confirmer' => 'Sceller',
+
+    'sans_cle' => "Aucune clé HMAC n'est configurée (AUDIT_HMAC_KEY ou SECRET_KEY) : les nouvelles entrées sont écrites sans scellement et la vérification d'intégrité ne prouve rien. Configurez une clé.",
 ];

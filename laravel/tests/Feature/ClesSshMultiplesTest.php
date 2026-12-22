@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Services\ClesPubliques;
 use App\Services\Comptes;
 use App\Services\JournalAudit;
+use App\Services\StepUp;
+use Tests\Doubles\StepUpFictif;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -155,6 +157,9 @@ class ClesSshMultiplesTest extends TestCase
     public function le_profil_ajoute_une_cle_au_compte_DE_LA_SESSION(): void
     {
         $this->harnais();
+        // Audit n°2, L4-05 : ajouter sa cle exige le second facteur ; mesure par
+        // `ProfilCleSshStepUpTest`, accorde ici.
+        $this->instance(StepUp::class, new StepUpFictif(['profil_cle_ssh']));
 
         $this->connecte(1)->post('/profil/cles-ssh', [
             'libelle' => 'automate-srv-db01', 'cle_ssh' => self::CLE_B, 'portee' => 'machines', 'machines' => ['2'],

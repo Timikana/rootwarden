@@ -279,11 +279,30 @@ class ConnexionController extends Controller
             app(\App\Services\JetonMemorisation::class)->revoque($idSortant);
         }
 
-        $requete->session()->flush();
-        $requete->session()->regenerate();
+        /*
+         * `invalidate()` ET NON `flush()` + `regenerate()` — audit n°2, L4-03.
+         *
+         * `regenerate()` sans argument change l'identifiant SANS detruire
+         * l'ancien enregistrement : il gardait en base sa derniere charge,
+         * `utilisateur_id` compris, et seule la ligne `active_sessions` retiree
+         * ci-dessus empechait le rejeu de l'ancien cookie — une garde qui ouvre
+         * quand la base ne repond pas. `invalidate()` vide la session ET detruit
+         * l'ancien enregistrement : le cookie rejoue ne designe plus rien.
+         * Le jeton CSRF change avec.
+         */
+        $requete->session()->invalidate();
+        $requete->session()->regenerateToken();
 
+        /*
+         * `Clear-Site-Data: "cache"` (L4-10, partie portail) : les pages
+         * authentifiees deja en cache du navigateur ne se relisent plus apres la
+         * sortie. Ni `"cookies"` (il effacerait aussi le cookie de la NOUVELLE
+         * session, celle qui porte le jeton de la page de connexion) ni
+         * `"storage"` (il n'y vit que le theme d'affichage).
+         */
         return redirect()->route('connexion')
-            ->withoutCookie(\App\Services\JetonMemorisation::COOKIE);
+            ->withoutCookie(\App\Services\JetonMemorisation::COOKIE)
+            ->header('Clear-Site-Data', '"cache"');
     }
 
     /**
@@ -316,6 +335,14 @@ class ConnexionController extends Controller
         if ($echecs >= self::ECHECS_AVANT_VERROU) {
             DB::table('users')->where('id', $compte->id)
                 ->update(['locked_until' => date('Y-m-d H:i:s', time() + self::VERROU_SECONDES)]);
+            // Audit n°2, L4-11 : le passage a l'etat VERROUILLE avait pour
+            // seule trace la colonne elle-meme, ecrasee au verrou suivant.
+            // Best-effort : la trace ne doit jamais empecher le verrou.
+            try {
+                app(\App\Services\JournalAudit::class)->ajoute((int) $compte->id,
+                    "Compte verrouille apres {$echecs} echecs de mot de passe (" . intdiv(self::VERROU_SECONDES, 60) . ' min)');
+            } catch (\Throwable) {
+            }
         }
     }
 

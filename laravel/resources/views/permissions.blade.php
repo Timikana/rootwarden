@@ -350,6 +350,8 @@
 
     @php($libelles = [
         'err_reseau' => __('perms.err_reseau'),
+        // Réponse sans verdict : l'état n'est pas connu, il n'est pas « inchangé ».
+        'err_incertain' => __('perms.err_incertain'),
         // Le résumé se recompte après chaque geste : un résumé figé au
         // chargement contredirait la grille juste en dessous.
         'resume_droits' => __('perms.resume_droits'),

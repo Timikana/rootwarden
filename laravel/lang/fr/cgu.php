@@ -50,4 +50,5 @@ return [
     's8_p1' => "Pour toute question relative à ces conditions ou pour signaler un incident de sécurité, contactez l'équipe d'administration :",
     'support_title' => 'Soutenir le projet',
     'support_desc' => ":nom est un projet open-source indépendant. Si vous l'utilisez et qu'il vous fait gagner du temps, vous pouvez soutenir son développement.",
+    'support_lien' => 'Offrir un café',
 ];

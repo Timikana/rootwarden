@@ -90,16 +90,28 @@ class Comptes
     /** Longueur minimale — celle de la politique, pas celle de l'administrateur. */
     public const LONGUEUR_MINIMALE = 15;
 
+    /**
+     * La longueur exigee : `rootwarden.mot_de_passe.longueur_minimale`, jamais
+     * en dessous du plancher. Une seule source pour les deux portes (compte
+     * administre ici, profil et reinitialisation via `MotDePasse`).
+     */
+    public static function longueurMinimale(): int
+    {
+        return max(self::LONGUEUR_MINIMALE,
+            (int) config('rootwarden.mot_de_passe.longueur_minimale', self::LONGUEUR_MINIMALE));
+    }
+
     /** Nombre de mots de passe passes qu'on refuse de reutiliser. */
     public const HISTORIQUE = 5;
 
     /**
      * Les algorithmes que `sshd` accepte en tete d'une ligne `authorized_keys`.
      * Liste fermee : une cle est deployee sur des machines, ce n'est pas un
-     * champ libre.
+     * champ libre. Sans `ssh-dss` : DSA est desactive par OpenSSH depuis 7.0 et
+     * retire depuis 9.8, une telle cle ne serait de toute facon plus acceptee.
      */
     public const ALGOS_SSH = [
-        'ssh-rsa', 'ssh-ed25519', 'ssh-dss',
+        'ssh-rsa', 'ssh-ed25519',
         'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
         'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com',
     ];
@@ -111,7 +123,11 @@ class Comptes
                 // Plus `ssh_key` : les cles vivent dans `user_ssh_keys` (migration 067).
                 DB::raw('(SELECT COUNT(*) FROM user_ssh_keys k WHERE k.user_id = users.id) AS nb_cles'),
                 'failed_attempts', 'locked_until',
-                'totp_secret', 'force_password_change', 'password_updated_at',
+                // La PRESENCE d'un second facteur, pas le secret (chiffre) :
+                // la page n'a besoin que de ce booleen (audit n°2, L4-17).
+                // `''` et NULL valent « sans second facteur », comme `empty()`.
+                DB::raw("CASE WHEN totp_secret IS NULL OR totp_secret = '' THEN 0 ELSE 1 END AS a_totp"),
+                'force_password_change', 'password_updated_at',
                 // L'exemption d'expiration : la vue la RESTITUE dans son
                 // selecteur, sinon rouvrir la page reproposerait « suivre la
                 // regle globale » a un compte qu'on vient d'exempter.
@@ -144,7 +160,7 @@ class Comptes
      */
     public function verifieComplexite(string $mdp): ?string
     {
-        if (mb_strlen($mdp) < self::LONGUEUR_MINIMALE) {
+        if (mb_strlen($mdp) < self::longueurMinimale()) {
             return 'comptes.err_mdp_longueur';
         }
         if (! preg_match('/[a-z]/', $mdp)) {
@@ -258,7 +274,7 @@ class Comptes
             $chiffres[random_int(0, strlen($chiffres) - 1)],
             $symboles[random_int(0, strlen($symboles) - 1)],
         ];
-        for ($i = count($car); $i < max($longueur, self::LONGUEUR_MINIMALE); $i++) {
+        for ($i = count($car); $i < max($longueur, self::longueurMinimale()); $i++) {
             $car[] = $tout[random_int(0, strlen($tout) - 1)];
         }
         // Melange a tirage sur : `shuffle()` n'emploie pas un generateur

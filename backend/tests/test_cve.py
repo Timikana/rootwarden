@@ -6,6 +6,12 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
+from tests.conftest import UTILISATEUR_ID
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_scan_cve` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_scan_cve')
+
 
 class TestCveTrends:
     """GET /cve_trends - tendances CVE 30 jours."""
@@ -39,27 +45,24 @@ class TestCveScan:
         assert resp.status_code == 401
 
     def test_cve_scan_rate_limit_60s(self, client, admin_headers, mock_cursor):
-        """Patch A04-INSEC-N2 : 60s min entre 2 scans par utilisateur -> 429."""
+        """Patch A04-INSEC-N2 : 60s min entre 2 scans par utilisateur -> 429.
+
+        Audit n°2, L3-09 : le dernier passage est lu en BASE (`backend_rate_limits`),
+        partage par les quatre workers ; la memoire du processus n'est plus qu'un repli."""
         import time as _t
-        import routes.cve as cve
-        try:
-            cve._user_scan_throttle[1] = _t.time()  # user 1 (admin_headers) vient de scanner
-            resp = client.post('/cve_scan', headers=admin_headers, json={'machine_id': 1})
-            assert resp.status_code == 429
-            assert 'patientez' in (resp.get_json() or {}).get('message', '').lower()
-        finally:
-            cve._user_scan_throttle.pop(1, None)
+        mock_cursor._results = [{'dernier_at': _t.time()}]   # user 1 vient de scanner
+        resp = client.post('/cve_scan', headers=admin_headers, json={'machine_id': 1})
+        assert resp.status_code == 429
+        assert 'patientez' in (resp.get_json() or {}).get('message', '').lower()
 
     def test_cve_scan_throttle_expire(self, client, admin_headers, mock_cursor):
         """Un dernier scan il y a > 60s ne doit PAS declencher le throttle (pas de 429)."""
         import time as _t
-        import routes.cve as cve
-        try:
-            cve._user_scan_throttle[1] = _t.time() - 120  # il y a 2 min
+        from unittest.mock import patch as _patch
+        mock_cursor._results = [{'dernier_at': _t.time() - 120}]   # il y a 2 min
+        with _patch('routes.cve._stream_cve_scan', return_value=iter(())):
             resp = client.post('/cve_scan', headers=admin_headers, json={'machine_id': 1})
-            assert resp.status_code != 429, "un scan vieux de 2 min ne doit pas etre throttle"
-        finally:
-            cve._user_scan_throttle.pop(1, None)
+        assert resp.status_code != 429, "un scan vieux de 2 min ne doit pas etre throttle"
 
 
 class TestCveResults:
@@ -74,8 +77,7 @@ class TestCveResults:
         assert resp.status_code == 400
 
     def test_cve_results_success(self, client, admin_headers, mock_db):
-        import cve_scanner
-        cve_scanner.get_last_scan_results.return_value = None
+        # Le vrai cve_scanner.get_last_scan_results lit la base simulee (vide).
         resp = client.get('/cve_results?machine_id=1', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
@@ -94,8 +96,7 @@ class TestCveHistory:
         assert resp.status_code == 400
 
     def test_cve_history_success(self, client, admin_headers, mock_db):
-        import cve_scanner
-        cve_scanner.get_scan_history.return_value = []
+        # Le vrai cve_scanner.get_scan_history lit la base simulee (vide).
         resp = client.get('/cve_history?machine_id=1', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
@@ -128,11 +129,11 @@ class TestCveTestConnection:
         resp = client.get('/cve_test_connection')
         assert resp.status_code == 401
 
-    def test_cve_test_connection_success(self, client, admin_headers, mock_db):
-        import cve_scanner
+    def test_cve_test_connection_success(self, client, admin_headers, mock_db, monkeypatch):
+        import routes.cve
         mock_client = MagicMock()
         mock_client.test_connection.return_value = (True, 'OK')
-        cve_scanner.get_opencve_client.return_value = mock_client
+        monkeypatch.setattr(routes.cve, 'get_opencve_client', lambda: mock_client)
         resp = client.get('/cve_test_connection', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
@@ -334,6 +335,7 @@ class TestCveReprioritizeNeDetruitPas:
         assert 'update cve_findings' not in mock_cursor._last_query
 
 
+@pytest.mark.accorde('can_scan_cve', a=UTILISATEUR_ID, machines=[1])
 class TestRequireMachineAccessLitToutesLesSources:
     """Le garde d'acces doit controler TOUTE machine presente dans la requete.
 
@@ -343,15 +345,11 @@ class TestRequireMachineAccessLitToutesLesSources:
     portant un corps avec une machine autorisee et une query avec celle d'autrui
     faisait donc autoriser l'une et servir l'autre. Flask parse le corps d'un GET
     des que le `Content-Type` est `application/json`.
-    """
 
-    @staticmethod
-    def _acces(mid):
-        """Machine 1 autorisee, tout le reste refuse."""
-        try:
-            return int(mid) == 1
-        except (TypeError, ValueError):
-            return False
+    Le compte role 1 du banc porte `can_scan_cve` et la SEULE machine 1, en base
+    simulee : c'est le VRAI `check_machine_access` qui decide (il etait remplace
+    par un simulacre ici, si bien que le retirer de la route ne rougissait rien).
+    """
 
     # Audit 2026-11-24, FRT-4 : `/cve_results` exige desormais `can_scan_cve`.
     # Un appel SANS identite (`api_headers`, role 0) serait refuse par la
@@ -362,38 +360,49 @@ class TestRequireMachineAccessLitToutesLesSources:
     def test_refuse_quand_la_query_porte_une_machine_interdite(self, client, user_headers, mock_cursor):
         """LE CONTOURNEMENT : corps autorise, query interdite."""
         mock_cursor._results = []
-        with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/cve_results?machine_id=99', headers=user_headers,
-                              json={'machine_id': 1})
+        resp = client.get('/cve_results?machine_id=99', headers=user_headers,
+                          json={'machine_id': 1})
         assert resp.status_code == 403
         assert resp.get_json()['message'] == 'Acces refuse a cette machine'
 
     def test_refuse_quand_le_corps_porte_une_machine_interdite(self, client, user_headers, mock_cursor):
         """Et la symetrie : query autorisee, corps interdit. Les deux comptent."""
         mock_cursor._results = []
-        with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/cve_results?machine_id=1', headers=user_headers,
-                              json={'machine_id': 99})
+        resp = client.get('/cve_results?machine_id=1', headers=user_headers,
+                          json={'machine_id': 99})
         assert resp.status_code == 403
         assert resp.get_json()['message'] == 'Acces refuse a cette machine'
 
     def test_autorise_une_source_unique_legitime(self, client, user_headers, mock_cursor):
         """Non-regression : un appel normal n'a qu'une source, et il passe."""
         mock_cursor._results = []
-        with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/cve_results?machine_id=1', headers=user_headers)
+        resp = client.get('/cve_results?machine_id=1', headers=user_headers)
         assert resp.status_code != 403
 
-    def test_lit_l_identifiant_du_CHEMIN(self, client, api_headers, mock_cursor):
+    @pytest.mark.parametrize('mid, attendu', [(99, 403), (1, 200)])
+    def test_lit_l_identifiant_du_CHEMIN(self, mock_db, mid, attendu):
         """`/supervision/machines/<mid>/profile` porte son id dans l'URL.
 
         Le decorateur ne regardait ni le chemin ni les `kwargs` : il ne trouvait
         donc aucun identifiant et laissait tout passer.
+
+        Mesure sur une route minimale portant SEULEMENT `require_machine_access`
+        et un parametre de chemin : les routes reelles a chemin exigent le role 2,
+        qui a acces a tout, si bien qu'un refus y viendrait du ROLE (l'ancienne
+        version de ce test, en `api_headers`, etait refusee par `require_role`
+        et ne mesurait donc pas le chemin). Temoin : la machine autorisee passe.
         """
-        mock_cursor._results = []
-        with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/supervision/machines/99/profile', headers=api_headers)
-        assert resp.status_code == 403
+        from flask import Flask
+        from routes.helpers import require_machine_access
+        app_min = Flask('chemin')
+
+        @app_min.route('/x/<int:mid>')
+        @require_machine_access
+        def vue(mid):
+            return 'ok'
+
+        resp = app_min.test_client().get(f'/x/{mid}', headers={'X-User-ID': str(UTILISATEUR_ID)})
+        assert resp.status_code == attendu
 
 
 class TestWhitelistAttributionNonFalsifiable:

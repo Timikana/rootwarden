@@ -15,3 +15,6 @@ workers = 4
 certfile = "ssl/srv-docker.pem"
 keyfile = "ssl/srv-docker-key.pem"
 use_reloader = False  # Désactiver le rechargement automatique en production
+# Audit n°2, L7-12 : pas d'en-tete `server: hypercorn-h11` dans les reponses
+# (il annonce le serveur et sa pile a tout client).
+include_server_header = False

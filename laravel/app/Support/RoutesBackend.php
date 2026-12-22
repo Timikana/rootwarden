@@ -323,16 +323,80 @@ class RoutesBackend
         '#^/policy/rollback$#',
     ];
 
-    /** Le chemin est-il transmissible au backend ? */
+    /*
+     * ══ AUDIT N°2, L4-01 : TOUTE DECISION PORTE SUR LE CHEMIN CANONIQUE ═══════
+     *
+     * `/policy/./sudo/deploy` ne correspondait pas au motif ANCRE du step-up,
+     * passait la liste blanche (qui compare par prefixe, `/policy/` est un espace
+     * de noms), puis le client HTTP — libcurl, qui retire les segments `.` et
+     * `..` avant l'envoi (RFC 3986, 5.2.4) — emettait `/policy/sudo/deploy`. Le
+     * backend recevait donc un geste root SANS re-authentification. Meme
+     * contournement de `ADMIN_SEULEMENT` (`/ssh-audit/./scan-all`) et, sous une
+     * autre forme, d'une barre finale (L5-15 : `/policy/sudo/deploy/` est dans la
+     * liste blanche mais pas dans le motif).
+     *
+     * La parade est PAR CONSTRUCTION, en deux temps :
+     *
+     *   1. `autorisee()` REFUSE tout chemin non canonique — segment vide (`//`,
+     *      barre finale), `.` ou `..`. Le chemin transmis est alors exactement
+     *      celui sur lequel les decisions ont porte : il n'y a plus rien a
+     *      normaliser apres elles.
+     *   2. `reserveeAdmin()` et `actionStepUp()` decident sur la forme
+     *      NORMALISEE (celle que libcurl enverrait). Un appelant qui les
+     *      consulterait sans passer par `autorisee()` obtiendrait donc quand
+     *      meme le verdict du chemin REELLEMENT emis — jamais `null` pour un
+     *      deguisement du chemin garde.
+     */
+
+    /**
+     * Le chemin est-il CANONIQUE : commence par `/`, aucun segment vide, `.` ou
+     * `..` ? Un chemin canonique est envoye tel quel par le client HTTP.
+     */
+    public static function estCanonique(string $chemin): bool
+    {
+        if ($chemin === '' || $chemin[0] !== '/' || $chemin === '/') {
+            return false;
+        }
+        foreach (explode('/', substr($chemin, 1)) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * La forme que le client HTTP emettrait : segments vides et `.` retires,
+     * `..` resolu (sans jamais remonter au-dessus de la racine).
+     */
+    public static function normalise(string $chemin): string
+    {
+        $pile = [];
+        foreach (explode('/', $chemin) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                array_pop($pile);
+                continue;
+            }
+            $pile[] = $segment;
+        }
+
+        return '/' . implode('/', $pile);
+    }
+
+    /** Le chemin est-il transmissible au backend ? Jamais s'il n'est pas canonique. */
     public static function autorisee(string $chemin): bool
     {
-        return self::correspond($chemin, self::LISTE_BLANCHE);
+        return self::estCanonique($chemin) && self::correspond($chemin, self::LISTE_BLANCHE);
     }
 
     /** Le chemin est-il reserve aux roles administrateur et au-dessus ? */
     public static function reserveeAdmin(string $chemin): bool
     {
-        return self::correspond($chemin, self::ADMIN_SEULEMENT);
+        return self::correspond(self::normalise($chemin), self::ADMIN_SEULEMENT);
     }
 
     /**
@@ -426,6 +490,8 @@ class RoutesBackend
      */
     public static function actionStepUp(string $chemin): ?string
     {
+        // L4-01 : le verdict du chemin que le client HTTP EMETTRAIT.
+        $chemin = self::normalise($chemin);
         foreach (self::MOTIFS_STEP_UP as $motif) {
             if (preg_match($motif, $chemin) === 1) {
                 return preg_replace('/[^a-z0-9]+/', '_', trim(strtolower($chemin), '/'));

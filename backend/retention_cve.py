@@ -57,13 +57,21 @@ LOT_PAR_DEFAUT = 20
 
 # Le predicat est celui de la retention depuis v1.37.9 (diagramme « Tendances
 # CVE (30 jours) ») : seule la mecanique change, pas ce qui est garde.
+#
+# Audit n°2, L3-23 : le plancher comptait TOUS les scans, echecs compris. Une
+# serie de N scans en echec (source CVE en panne une nuit sur deux, machine
+# injoignable) evincait le dernier scan REUSSI : la page n'avait plus rien a
+# montrer. Un scan est donc garde s'il est dans les N plus recents de sa
+# machine, OU dans les N plus recents TERMINES (`rn_statut`, classe par statut).
 _SELECTION = """
     SELECT s.id FROM cve_scans s
     LEFT JOIN (
         SELECT id FROM (
-            SELECT id, ROW_NUMBER() OVER (PARTITION BY machine_id ORDER BY scan_date DESC) as rn
+            SELECT id, status,
+                   ROW_NUMBER() OVER (PARTITION BY machine_id ORDER BY scan_date DESC) as rn,
+                   ROW_NUMBER() OVER (PARTITION BY machine_id, status ORDER BY scan_date DESC) as rn_statut
             FROM cve_scans
-        ) ranked WHERE rn <= %s
+        ) ranked WHERE rn <= %s OR (status = 'completed' AND rn_statut <= %s)
     ) keep ON s.id = keep.id
     WHERE keep.id IS NULL
       AND s.scan_date < DATE_SUB(NOW(), INTERVAL %s DAY)
@@ -91,16 +99,38 @@ _SELECTION_DETAIL = """
 """
 
 
+def _entier_env(nom, defaut):
+    """Entier d'environnement ; une valeur illisible garde le defaut, journalise.
+
+    Audit n°2, L3-23 : `int('30j')` levait dans la tache horaire."""
+    brut = os.environ.get(nom, '')
+    if not str(brut).strip():
+        return defaut
+    try:
+        return int(str(brut).strip())
+    except ValueError:
+        _log.error("%s=%r illisible : valeur par defaut %d retenue", nom, brut, defaut)
+        return defaut
+
+
 def parametre_detail():
     """Scans par machine dont le detail est garde ; 0 = retention desactivee."""
-    n = int(os.environ.get('CVE_FINDINGS_RETENTION', '10'))
+    n = _entier_env('CVE_FINDINGS_RETENTION', 10)
     return 0 if n <= 0 else max(2, n)
 
 
 def parametres():
-    """(plancher de scans par machine, fenetre en jours)."""
-    return (int(os.environ.get('CVE_SCAN_RETENTION', '10')),
-            int(os.environ.get('CVE_SCAN_RETENTION_DAYS', '90')))
+    """(plancher de scans par machine, fenetre en jours).
+
+    Audit n°2, L3-23 : un plancher <= 0 ne gardait AUCUN scan, pas meme le dernier
+    de chaque machine. Il vaut desormais au moins 1. Une fenetre <= 0 desactive
+    la purge (inchange)."""
+    plancher = _entier_env('CVE_SCAN_RETENTION', 10)
+    if plancher < 1:
+        _log.warning("CVE_SCAN_RETENTION=%d : plancher porte a 1 (le dernier scan de "
+                     "chaque machine est toujours garde)", plancher)
+        plancher = 1
+    return plancher, _entier_env('CVE_SCAN_RETENTION_DAYS', 90)
 
 
 def _premiere_colonne(ligne):
@@ -110,7 +140,7 @@ def _premiere_colonne(ligne):
 def scans_a_purger(cur, lot):
     """Les identifiants d'au plus `lot` scans a purger, les plus anciens d'abord."""
     plancher, jours = parametres()
-    cur.execute(_SELECTION + " ORDER BY s.id LIMIT %s", (plancher, jours, lot))
+    cur.execute(_SELECTION + " ORDER BY s.id LIMIT %s", (plancher, plancher, jours, lot))
     return [_premiere_colonne(r) for r in cur.fetchall()]
 
 
@@ -121,7 +151,7 @@ def compte(conn):
     cur.execute(
         "SELECT COUNT(*), COALESCE(SUM((SELECT COUNT(*) FROM cve_findings f "
         "WHERE f.scan_id = v.id)), 0) FROM (" + _SELECTION + ") v",
-        (plancher, jours))
+        (plancher, plancher, jours))
     scans, findings = cur.fetchone()
     return int(scans), int(findings)
 

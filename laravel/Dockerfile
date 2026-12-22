@@ -1,15 +1,18 @@
 # =============================================================================
-# Dockerfile - Frontend Laravel (RootWarden v2.0)
+# Dockerfile - Portail Laravel (RootWarden)
 # =============================================================================
 #
-# Sert l'application Laravel EN PARALLELE du frontend legacy (service `php`),
-# sur un port distinct, pendant toute la duree de la migration. Le legacy reste
-# la reference tant que la parite d'un module n'est pas prouvee.
+# Image de BASE du portail : Apache + PHP + extensions. Docker Compose monte le
+# code depuis le disque (`./laravel:/var/www/html`) ; l'image Kubernetes
+# (deploy/kubernetes/images/laravel.Dockerfile) part de celle-ci et y copie le
+# code. Le frontend legacy est eteint (tag legacy-final).
 #
-# Volontairement separe du php/Dockerfile legacy :
 #   - document root sur public/ (front controller Laravel) et non sur la racine
 #   - pas d'open_basedir : Laravel a besoin de vendor/, storage/, bootstrap/
-#   - aucune modification du service legacy, qui doit rester deployable
+#
+# ⚠ Apache demarre en root sous Docker Compose (ports 80/443, chown des
+# repertoires montes depuis l'hote) puis sert en www-data. Sous Kubernetes, le
+# pod entier tourne en www-data (profil restricted, voir le chart).
 # =============================================================================
 FROM php:8.5-apache
 
@@ -29,6 +32,12 @@ RUN set -eux; \
 # Composer (copie depuis l'image officielle, evite un installeur maison).
 COPY --from=composer:2.9 /usr/bin/composer /usr/bin/composer
 
+# PHP de PRODUCTION (audit n°2, L7-17). L'image officielle n'a AUCUN php.ini :
+# display_errors=STDOUT et expose_php=On. On part de php.ini-production, puis
+# `php-production.ini` fixe ce que la production exige (voir le fichier).
+RUN cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+COPY laravel/php-production.ini /usr/local/etc/php/conf.d/zz-rootwarden-production.ini
+
 # Front controller Laravel : Apache doit servir public/ et non la racine.
 # ⚠ `ServerTokens` ET `ServerSignature` SE CORRIGENT A LEUR SOURCE.
 #
@@ -39,7 +48,7 @@ COPY --from=composer:2.9 /usr/bin/composer /usr/bin/composer
 #
 # Mesure au reseau AVANT correction, sur une requete rejetee par Apache :
 #     Server: Apache/2.4.68 (Debian)
-#     <address>Apache/2.4.68 (Debian) Server at 10.10.10.3 Port 80</address>
+#     <address>Apache/2.4.68 (Debian) Server at <adresse IP interne> Port 80</address>
 # -> version divulguee ET adresse IP interne. Le legacy, lui, ne rendait que
 #    `Server: Apache`.
 #
@@ -50,8 +59,13 @@ COPY --from=composer:2.9 /usr/bin/composer /usr/bin/composer
 # `${SERVER_ADMIN}` depuis l'environnement du processus — verifie par
 # contre-epreuve : une variable inconnue leve `AH00111`, celle-ci non.
 ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
+# `status` (mod_status, ExtendedStatus) et `autoindex` sont actifs par defaut
+# dans l'image Debian : le premier publie l'etat du serveur (Require local),
+# le second listerait un repertoire sans index si `-Indexes` sautait. Le portail
+# ne se sert d'aucun des deux (audit n°2, L7-17).
 RUN set -eux; \
     a2enmod rewrite headers ssl; \
+    a2dismod -f status autoindex; \
     sed -ri 's/^ServerTokens .*/ServerTokens Prod/; s/^ServerSignature .*/ServerSignature Off/' \
         /etc/apache2/conf-available/security.conf; \
     sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' \

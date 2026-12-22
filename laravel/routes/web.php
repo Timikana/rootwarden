@@ -1354,5 +1354,12 @@ Route::get('/search/', fn () => redirect()->route('recherche'));
  * L'adresse DIFFERE de celle du legacy (`/chatops/webhook.php`) : activer
  * ChatOps apres la bascule demande de la reporter dans Slack. La page le dit.
  */
+/*
+ * ⚠ LIMITE DE DEBIT — audit n°2, L5-12. Public, et chaque appel occupe un
+ * worker jusqu'a 120 s le temps que le backend reponde : sans borne, une rafale
+ * suffit a epuiser le portail. 60 appels par minute et par adresse : une
+ * commande ChatOps est un geste humain, ce plafond ne gene aucun usage.
+ */
 Route::post('/chatops/webhook', [ChatopsController::class, 'webhook'])
+    ->middleware('throttle:60,1')
     ->name('chatops.webhook');

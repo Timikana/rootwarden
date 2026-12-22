@@ -30,6 +30,9 @@ envSecret: rootwarden-env
 initdbConfigMap: rootwarden-initdb
 
 laravel:
+  # Utilisateur du pod (www-data dans l'image php:apache). Profil restricted :
+  # aucun conteneur ne tourne en root (audit n°2, L7-05).
+  utilisateur: 33
   # UN seul replica par defaut : les sessions sont des fichiers dans le pod
   # (SESSION_DRIVER=file). Plusieurs replicas demandent un pilote de session
   # partage (database, redis) ou l'affinite de session sur l'Ingress.
@@ -40,6 +43,12 @@ laravel:
   tlsSecret: ""
   # Port HTTPS vu par le navigateur, pour la redirection HTTP -> HTTPS.
   httpsPort: 443
+  # Relais dont le portail croit X-Forwarded-For/-Port/-Proto (TRUSTED_PROXIES,
+  # adresses ou CIDR separes par des virgules). Derriere l'Ingress : le reseau
+  # des pods du controleur d'Ingress. Vide = la valeur de srv-docker.env, sinon
+  # aucun relais cru. Sans lui, derriere un Ingress, toutes les requetes portent
+  # l'adresse du relais (compteurs par adresse globaux, journaux faux).
+  trustedProxies: ""
   service:
     type: ClusterIP
   resources:
@@ -47,6 +56,12 @@ laravel:
     requests: { memory: 128Mi, cpu: 100m }
 
 python:
+  # uid/gid de `rootwarden` dans l'image (useradd -r : 999, mesure).
+  utilisateur: 999
+  # Init en ROOT qui donne la racine des volumes a `rootwarden` (profil baseline).
+  # Inutile des que la racine appartient deja a 999 (installation existante) ;
+  # voir templates/python.yaml.
+  initDroitsVolumes: false
   # Le planificateur se protege par un verrou MySQL (GET_LOCK) : plusieurs
   # replicas n'executent pas deux fois les memes taches. Mais les journaux et
   # la paire de cles de plateforme sont sur des volumes ReadWriteOnce : au-dela
@@ -63,6 +78,8 @@ python:
     backups: { size: 5Gi }
 
 db:
+  # uid/gid de `mysql` dans l'image officielle.
+  utilisateur: 999
   persistence:
     storageClass: ""
     size: 10Gi

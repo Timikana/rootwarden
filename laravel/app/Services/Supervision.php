@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Support\SecretExploitation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Le module `supervision/`, sous-lot V1 : la page et ses quatre onglets.
@@ -272,6 +273,31 @@ class Supervision
      */
     private ?array $configurationMemorisee = null;
 
+    private ?bool $tlsCentreon = null;
+
+    /**
+     * La colonne `centreon_tls_insecure` existe-t-elle ? (migration 073)
+     *
+     * Elle porte le choix de verifier ou non le certificat du serveur Centreon
+     * (audit n°2, L2-22) : 1 = non verifie (lignes anterieures a la
+     * migration), 0 = verifie (defaut des configurations nouvelles). Tant que
+     * la migration n'est pas appliquee, le portail ne la lit ni ne l'ecrit, et
+     * l'ecran ne propose pas le reglage : une colonne absente dans un SELECT
+     * rendrait toute la page de supervision illisible.
+     */
+    public function tlsCentreonConfigurable(): bool
+    {
+        if ($this->tlsCentreon === null) {
+            try {
+                $this->tlsCentreon = Schema::hasColumn('supervision_config', 'centreon_tls_insecure');
+            } catch (\Throwable) {
+                $this->tlsCentreon = false;
+            }
+        }
+
+        return $this->tlsCentreon;
+    }
+
     public function configurationParPlateforme(): array
     {
         if ($this->configurationMemorisee !== null) {
@@ -303,6 +329,7 @@ class Supervision
             // LES DEUX SECRETS RESTENT EN BASE : on ne lit que leur PRESENCE.
             ->selectRaw("(tls_psk_value IS NOT NULL AND tls_psk_value <> '') as psk_pose")
             ->selectRaw("(telegraf_output_token IS NOT NULL AND telegraf_output_token <> '') as jeton_pose")
+            ->when($this->tlsCentreonConfigurable(), static fn ($q) => $q->addSelect('centreon_tls_insecure'))
             ->whereIn('id', $derniers)
             ->get();
 

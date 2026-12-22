@@ -150,9 +150,16 @@ def _write_rules_safe(client, root_password: str, rules: str, dest_path: str) ->
         root_password)
 
 
-def _charge_puis_ecrit(client, root_password: str, rules: str,
-                       dest_path: str, restore_cmd: str) -> None:
-    """VALIDE d'abord, INSTALLE ensuite. Leve `RuntimeError` sur tout echec.
+def _nouveau_temporaire(suffixe: str = 'tmp') -> str:
+    """Un chemin de temporaire dans /etc/iptables/ (meme systeme de fichiers)."""
+    return f"/etc/iptables/.rootwarden-ipt-{secrets.token_hex(8)}.{suffixe}"
+
+
+def _prepare_temporaire(client, root_password: str, rules: str,
+                        restore_cmd: str, tmp: str) -> None:
+    """Pas 1 a 3 : creer, ecrire, verifier puis VALIDER `tmp`. Leve `RuntimeError`.
+
+    Le principe : VALIDER d'abord, INSTALLER ensuite.
 
     ══ SEC-017 : L'ORDRE ETAIT ECRIRE PUIS CHARGER, ET L'ECHEC ETAIT MUET ══════
 
@@ -197,153 +204,236 @@ def _charge_puis_ecrit(client, root_password: str, rules: str,
     rendu** : `md5sum` de la cible avant, appliquer un jeu illisible, `md5sum`
     apres — il DOIT etre identique. *Un correctif qui rendrait un echec en ayant
     quand meme ecrit passerait un test qui ne lit que le code de retour.*
+
+    ══ AUDIT N°2 (L3-24) : DECOUPE EN TROIS PAS ══════════════════════════════
+
+    Cette fonction fait les pas 1 a 3 (creer, ecrire, verifier, valider) ;
+    `_charge` fait le pas 4 et `_installe` le pas 5. `apply_iptables_rules` peut ainsi VALIDER les deux familles avant
+    d'en charger une seule, et defaire IPv4 si IPv6 echoue au chargement.
+    Le chemin `tmp` vient de l'appelant, qui le retire dans tous les cas.
     """
     # ------------------------------------------------------------------
-    # POURQUOI LES SIX `nosemgrep` DE CE BLOC SONT LEGITIMES
+    # POURQUOI LES `nosemgrep` DE CE FICHIER SONT LEGITIMES
     #
     # La regle `rw-shell-fstring-execute-as-root` porte sur la VALEUR
     # interpolee, pas sur le pas qui l'utilise. Les commentaires de chaque
-    # etape ci-dessous decrivent la CONCEPTION (pourquoi cet ordre, pourquoi
-    # ce controle) : ils ne justifient PAS l'exemption. La justification est
+    # etape decrivent la CONCEPTION (pourquoi cet ordre, pourquoi ce
+    # controle) : ils ne justifient PAS l'exemption. La justification est
     # ici, une fois, et elle porte sur les valeurs.
     #
-    # Seules TROIS valeurs atteignent un shell dans cette fonction :
-    #   tmp          prefixe litteral + `secrets.token_hex(8)` -> [0-9a-f]{16}
+    # Seules QUATRE valeurs atteignent un shell dans ces fonctions :
+    #   tmp / avant  prefixe litteral + `secrets.token_hex(8)` -> [0-9a-f]{16}
     #                inexprimable autrement : aucun caractere de shell possible
-    #   dest_path    litteral aux deux appelants ('/etc/iptables/rules.v4|v6')
-    #   restore_cmd  litteral aux deux appelants ('ip[6]tables-restore')
+    #   dest_path    litteral a l'appelant ('/etc/iptables/rules.v4|v6')
+    #   restore_cmd  litteral a l'appelant ('ip[6]tables-restore')
+    #   save_cmd     litteral a l'appelant ('iptables-save')
     # `code`, `err` et `out` n'apparaissent que dans des `RuntimeError`.
     #
     # ⚠ CRITERE POUR UN APPEL SUPPLEMENTAIRE — ne pas recopier `nosemgrep`
-    # parce qu'il est deja la six fois. L'exemption ne vaut que si la valeur
+    # parce qu'il est deja la. L'exemption ne vaut que si la valeur
     # interpolee est un litteral, un jeton hexadecimal, ou un entier borne
     # DERIVE de l'entree (jamais une chaine echappee). Sinon : passer par
     # `shlex.quote`, ou par une charge base64 -- et se souvenir que ce dernier
     # gage porte sur le shell, pas sur le PUITS (cf E-463, sink `cron.d`).
-    #
-    # Cette liste doit rester vraie : elle se remesure par AST, en verifiant
-    # que `_charge_puis_ecrit` n'a que deux appelants et que leurs arguments
-    # `dest_path` / `restore_cmd` sont des `ast.Constant`.
     # ------------------------------------------------------------------
-    rand = secrets.token_hex(8)
-    tmp = f"/etc/iptables/.rootwarden-ipt-{rand}.tmp"
+    # 1. Mode et proprietaire poses A LA CREATION : aucune fenetre ou le
+    #    fichier existe avec des droits plus larges.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"install -m 0640 -o root -g root /dev/null {tmp}",
+        root_password, timeout=10)
+    if code != 0:
+        # `err or out` : le transport `su` fusionne parfois stderr dans stdout,
+        # et un refus qui nomme l'etape sans la CAUSE n'instruit pas.
+        raise RuntimeError(
+            f"creation du temporaire impossible (code {code}) : "
+            f"{((err or out) or 'aucune sortie').strip()[:200]}")
+
+    # 2. Ecrire dans le TEMPORAIRE, jamais dans la cible a ce stade.
+    _write_rules_safe(client, root_password, rules, tmp)
+
+    # 2 bis. VERIFIER que l'ecriture a abouti — le pas que le modele omet.
+    #        Une validation de syntaxe sur un fichier vide ne dirait rien :
+    #        un jeu vide est syntaxiquement valide.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"wc -c < {tmp}", root_password, timeout=10)
+    if code != 0 or not out.strip().isdigit() or int(out.strip()) == 0:
+        raise RuntimeError("le temporaire est vide ou illisible apres ecriture")
+
+    # 3. VALIDER. En cas d'echec la cible n'a PAS ete touchee.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"{restore_cmd} --test < {tmp}", root_password, timeout=20)
+    if code != 0:
+        raise RuntimeError(
+            f"jeu de regles refuse par {restore_cmd} --test : {(err or out)[:300]}")
+
+
+def _charge(client, root_password: str, tmp: str, restore_cmd: str, dest_path: str) -> None:
+    """4. CHARGER DEPUIS LE TEMPORAIRE — et c'est l'ordre qui compte.
+
+    ⚠ CORRECTION DE LA SPECIFICATION, ETABLIE PAR LE TEMOIN SUR LA MACHINE 3.
+    Elle listait : `--test`, puis `mv`, puis charger. Son TITRE disait
+    « charger puis ecrire » et ses etapes faisaient l'inverse ; j'ai
+    implemente les etapes, et le temoin a refuse.
+
+    Mesure du 2026-09-08, jeu `-A INPUT -j CETTE_CIBLE_NEXISTE_PAS` :
+
+        iptables-restore --test < tmp   ->  code 0   ACCEPTE
+        iptables-restore     < tmp      ->  code 2   REFUSE
+
+    **`--test` valide l'ANALYSE, pas l'existence des cibles.** Un jeu qui
+    passe `--test` peut donc echouer au chargement reel — et si le `mv` a eu
+    lieu entre les deux, le fichier de DEMARRAGE porte deja le jeu qui ne
+    charge pas. Le seul gage suffisant est le chargement REEL : on charge
+    depuis le temporaire, et on n'installe qu'apres.
+    """
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"{restore_cmd} < {tmp}", root_password, timeout=30)
+    if code != 0:
+        raise RuntimeError(
+            f"{restore_cmd} a refuse le jeu (code {code}) : "
+            f"{((err or out) or 'aucune sortie').strip()[:300]} "
+            f"— {dest_path} est INTACT")
+
+
+def _installe(client, root_password: str, tmp: str, dest_path: str) -> None:
+    """5. INSTALLER, une fois le chargement PROUVE.
+
+    `mv` sur le meme systeme de fichiers : atomique. A ce stade le noyau porte
+    deja ces regles, donc le fichier de demarrage ne peut plus diverger du
+    comportement observe.
+    """
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client,
+        f"mv {tmp} {dest_path} && chown root:root {dest_path} "
+        f"&& chmod 0640 {dest_path}",
+        root_password, timeout=10)
+    if code != 0:
+        raise RuntimeError(
+            f"regles CHARGEES mais installation de {dest_path} impossible "
+            f"(code {code}) : {((err or out) or 'aucune sortie').strip()[:200]} "
+            f"— le noyau et le fichier de demarrage DIVERGENT")
+    _log.info("%s : valide, installe et charge.", dest_path)
+
+
+def _instantane(client, root_password: str, save_cmd: str):
+    """L'etat IPv4 du NOYAU avant tout chargement, pour pouvoir le remettre.
+
+    Rend (chemin, pris) : `pris` est faux si l'instantane n'a pas pu etre pris
+    ou s'il est vide (un noyau sans table chargee n'a rien a restaurer). Pas
+    d'exception : l'instantane est une assurance, son absence est dite dans le
+    message d'echec, pas un motif de refus. Le chemin est rendu dans les deux
+    cas : l'appelant le retire toujours.
+
+    Le fichier, cree en 0600, ne vit que le temps de l'application.
+    """
+    avant = _nouveau_temporaire('avant')
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"install -m 0600 -o root -g root /dev/null {avant} && {save_cmd} > {avant}",
+        root_password, timeout=20)
+    if code != 0:
+        _log.warning("instantane %s impossible (code %s)", save_cmd, code)
+        return avant, False
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(client, f"wc -c < {avant}", root_password, timeout=10)
+    if code != 0 or not out.strip().isdigit() or int(out.strip()) == 0:
+        _log.warning("instantane %s vide ou illisible", save_cmd)
+        return avant, False
+    return avant, True
+
+
+def _supprime(client, root_password: str, chemin: str) -> None:
+    """Retire un temporaire ou un instantane ; ne leve jamais."""
     try:
-        # 1. Mode et proprietaire poses A LA CREATION : aucune fenetre ou le
-        #    fichier existe avec des droits plus larges.
         # nosemgrep: rw-shell-fstring-execute-as-root
-        out, err, code = execute_as_root(
-            client, f"install -m 0640 -o root -g root /dev/null {tmp}",
-            root_password, timeout=10)
-        if code != 0:
-            # `err or out` : le transport `su` fusionne parfois stderr dans stdout,
-            # et un refus qui nomme l'etape sans la CAUSE n'instruit pas.
-            raise RuntimeError(
-                f"creation du temporaire impossible (code {code}) : "
-                f"{((err or out) or 'aucune sortie').strip()[:200]}")
-
-        # 2. Ecrire dans le TEMPORAIRE, jamais dans la cible a ce stade.
-        _write_rules_safe(client, root_password, rules, tmp)
-
-        # 2 bis. VERIFIER que l'ecriture a abouti — le pas que le modele omet.
-        #        Une validation de syntaxe sur un fichier vide ne dirait rien :
-        #        un jeu vide est syntaxiquement valide.
-        # nosemgrep: rw-shell-fstring-execute-as-root
-        out, err, code = execute_as_root(
-            client, f"wc -c < {tmp}", root_password, timeout=10)
-        if code != 0 or not out.strip().isdigit() or int(out.strip()) == 0:
-            raise RuntimeError("le temporaire est vide ou illisible apres ecriture")
-
-        # 3. VALIDER. En cas d'echec la cible n'a PAS ete touchee.
-        # nosemgrep: rw-shell-fstring-execute-as-root
-        out, err, code = execute_as_root(
-            client, f"{restore_cmd} --test < {tmp}", root_password, timeout=20)
-        if code != 0:
-            raise RuntimeError(
-                f"jeu de regles refuse par {restore_cmd} --test : {(err or out)[:300]}")
-
-        # ══ 4. CHARGER DEPUIS LE TEMPORAIRE — et c'est l'ordre qui compte ═══
-        #
-        # ⚠ CORRECTION DE LA SPECIFICATION, ETABLIE PAR LE TEMOIN SUR LA MACHINE 3.
-        # Elle listait : `--test`, puis `mv`, puis charger. Son TITRE disait
-        # « charger puis ecrire » et ses etapes faisaient l'inverse ; j'ai
-        # implemente les etapes, et le temoin a refuse.
-        #
-        # Mesure du 2026-09-08, jeu `-A INPUT -j CETTE_CIBLE_NEXISTE_PAS` :
-        #
-        #     iptables-restore --test < tmp   ->  code 0   ACCEPTE
-        #     iptables-restore     < tmp      ->  code 2   REFUSE
-        #
-        # **`--test` valide l'ANALYSE, pas l'existence des cibles.** Un jeu qui
-        # passe `--test` peut donc echouer au chargement reel — et si le `mv` a
-        # eu lieu entre les deux, le fichier de DEMARRAGE porte deja le jeu qui
-        # ne charge pas. C'etait exactement SEC-017, reintroduit par un correctif
-        # qui suivait une specification contredisant son propre titre.
-        #
-        # Le seul gage suffisant est le chargement REEL. On charge donc depuis le
-        # temporaire, et on n'installe qu'apres.
-        # nosemgrep: rw-shell-fstring-execute-as-root
-        out, err, code = execute_as_root(
-            client, f"{restore_cmd} < {tmp}", root_password, timeout=30)
-        if code != 0:
-            raise RuntimeError(
-                f"{restore_cmd} a refuse le jeu (code {code}) : "
-                f"{((err or out) or 'aucune sortie').strip()[:300]} "
-                f"— {dest_path} est INTACT")
-
-        # ══ 5. INSTALLER, une fois le chargement PROUVE ══════════════════════
-        # `mv` sur le meme systeme de fichiers : atomique. A ce stade le noyau
-        # porte deja ces regles, donc le fichier de demarrage ne peut plus
-        # diverger du comportement observe.
-        # nosemgrep: rw-shell-fstring-execute-as-root
-        out, err, code = execute_as_root(
-            client,
-            f"mv {tmp} {dest_path} && chown root:root {dest_path} "
-            f"&& chmod 0640 {dest_path}",
-            root_password, timeout=10)
-        if code != 0:
-            raise RuntimeError(
-                f"regles CHARGEES mais installation de {dest_path} impossible "
-                f"(code {code}) : {((err or out) or 'aucune sortie').strip()[:200]} "
-                f"— le noyau et le fichier de demarrage DIVERGENT")
-        _log.info("%s : valide, installe et charge.", dest_path)
-    finally:
-        # Le temporaire ne survit jamais, meme sur un chemin d'exception. Apres un
-        # `mv` reussi il n'existe plus : `rm -f` est alors sans effet.
-        # nosemgrep: rw-shell-fstring-execute-as-root
-        execute_as_root(client, f"rm -f {tmp}", root_password, timeout=10)
+        execute_as_root(client, f"rm -f {chemin}", root_password, timeout=10)
+    except Exception as e:  # le nettoyage ne masque pas l'erreur d'origine
+        _log.warning("suppression de %s impossible : %s", chemin, e)
 
 
 def apply_iptables_rules(client, root_password: str,
                          rules_v4: str, rules_v6: str = None) -> None:
     """
-    Applique des règles iptables sur un serveur distant.
+    Applique des regles iptables (et ip6tables) sur un serveur distant.
 
-    Séquence d'opérations :
-      1. Crée les fichiers rules.v4 et rules.v6 si absents (touch + chmod 640).
-      2. Écrit les règles IPv4 via _write_rules_safe (encodage base64).
-      3. Recharge les règles IPv4 en mémoire via ``iptables-restore``.
-      4. Si rules_v6 est fourni, même traitement pour IPv6.
+    Sequence (audit n°2, L3-24 — elle ne laisse plus IPv4 applique seul) :
+      1. Pour CHAQUE famille fournie : temporaire 0640 dans /etc/iptables/,
+         ecriture base64, controle de taille, `ip[6]tables-restore --test`.
+         Un echec ici ne touche RIEN, ni noyau ni fichier.
+      2. Si IPv6 suit : instantane du noyau IPv4 (`iptables-save`).
+      3. Chargement IPv4 depuis son temporaire.
+      4. Chargement IPv6 ; s'il echoue, l'instantane IPv4 est RECHARGE et
+         l'exception le dit (ou dit qu'il n'a pas pu l'etre).
+      5. Installation (`mv`) des fichiers de demarrage, une fois les deux
+         chargements prouves. Les temporaires ne survivent jamais.
 
     Args:
-        client:        Client SSH Paramiko connecté au serveur cible.
-        root_password: Mot de passe root en clair pour l'élévation de privilèges.
-        rules_v4:      Règles IPv4 au format iptables-save (texte brut).
-        rules_v6:      Règles IPv6 au format ip6tables-save (optionnel).
+        client:        Client SSH Paramiko connecte au serveur cible.
+        root_password: Mot de passe root en clair pour l'elevation de privileges.
+        rules_v4:      Regles IPv4 au format iptables-save (texte brut).
+        rules_v6:      Regles IPv6 au format ip6tables-save (optionnel ; vide
+                       ou None : IPv6 n'est pas touche).
 
     Raises:
-        Exception: Re-lève toute exception SSH ou d'exécution après l'avoir loguée.
+        RuntimeError: sur tout echec, avec l'etat dans lequel la machine reste.
     """
+    familles = [(rules_v4, "/etc/iptables/rules.v4", "iptables-restore")]
+    if rules_v6:
+        familles.append((rules_v6, "/etc/iptables/rules.v6", "ip6tables-restore"))
+    a_retirer = []
     try:
-        _log.info("Application des règles iptables.")
+        _log.info("Application des regles iptables (%d famille(s)).", len(familles))
 
-        _charge_puis_ecrit(client, root_password, rules_v4,
-                           "/etc/iptables/rules.v4", "iptables-restore")
+        # 1. Tout VALIDER avant de rien charger.
+        temporaires = []
+        for rules, _dest, restore_cmd in familles:
+            tmp = _nouveau_temporaire()
+            a_retirer.append(tmp)
+            temporaires.append(tmp)
+            _prepare_temporaire(client, root_password, rules, restore_cmd, tmp)
 
-        if rules_v6:
-            _charge_puis_ecrit(client, root_password, rules_v6,
-                               "/etc/iptables/rules.v6", "ip6tables-restore")
+        # 2. L'assurance : de quoi remettre IPv4 si IPv6 echoue.
+        avant, instantane_ok = None, False
+        if len(familles) == 2:
+            avant, instantane_ok = _instantane(client, root_password, "iptables-save")
+            a_retirer.append(avant)
 
-        _log.info("Règles iptables appliquées avec succès.")
+        # 3. IPv4.
+        _charge(client, root_password, temporaires[0], "iptables-restore", familles[0][1])
+
+        # 4. IPv6, et le retour d'IPv4 s'il echoue.
+        if len(familles) == 2:
+            try:
+                _charge(client, root_password, temporaires[1], "ip6tables-restore", familles[1][1])
+            except RuntimeError as e:
+                if not instantane_ok:
+                    raise RuntimeError(
+                        f"{e} — ATTENTION : le jeu IPv4 est CHARGE (et non installe) ; "
+                        f"aucun instantane IPv4 n'a pu etre pris, il n'a pas ete defait") from e
+                # nosemgrep: rw-shell-fstring-execute-as-root
+                out, err, code = execute_as_root(
+                    client, f"iptables-restore < {avant}", root_password, timeout=30)
+                if code != 0:
+                    raise RuntimeError(
+                        f"{e} — ATTENTION : le retour d'IPv4 a echoue (code {code}) : "
+                        f"le noyau porte le NOUVEAU jeu IPv4, le fichier l'ANCIEN") from e
+                raise RuntimeError(f"{e} — IPv4 remis dans son etat precedent") from e
+
+        # 5. Installer, une fois les chargements prouves.
+        for (_rules, dest_path, _restore), tmp in zip(familles, temporaires):
+            _installe(client, root_password, tmp, dest_path)
+
+        _log.info("Regles iptables appliquees avec succes.")
     except Exception as e:
         _log.error("apply_iptables_rules : %s", e)
         raise
+    finally:
+        # Les temporaires ne survivent jamais, meme sur un chemin d'exception.
+        # Apres un `mv` reussi ils n'existent plus : `rm -f` est sans effet.
+        for chemin in a_retirer:
+            _supprime(client, root_password, chemin)

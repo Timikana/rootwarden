@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PerimetreMachines;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -47,10 +48,8 @@ class ParcSsh
                   ->orWhere('machines.lifecycle_status', '!=', 'archived');
             });
 
-        if ($role < 2) {
-            $requete->join('user_machine_access as uma', 'uma.machine_id', '=', 'machines.id')
-                    ->where('uma.user_id', $idCompte);
-        }
+        // Le perimetre vient de la source unique (L5-19).
+        PerimetreMachines::borne($requete, 'machines.id', $role, $idCompte);
 
         return $requete->orderBy('machines.name')->get()->all();
     }

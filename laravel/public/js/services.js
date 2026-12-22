@@ -1,9 +1,11 @@
 /**
  * services.js - Gestion des services systemd, sous-lot S1.
  *
- * S1 ne porte que la PAGE : le choix d'une machine, l'etat des filtres, et
- * l'avertissement quand la machine choisie est en production. **Ce fichier
- * n'emet aucune requete** — les lectures sont S2, les ecritures S3.
+ * S1 portait la PAGE : le choix d'une machine, l'etat des filtres, et
+ * l'avertissement quand la machine choisie est en production. Les lectures
+ * (S2) et les ecritures (S3) ont ete ajoutees depuis : ce fichier EMET des
+ * requetes vers la passerelle (`lit`, `agit`) — l'en-tete disait le contraire
+ * (audit n°2, L6-28).
  *
  * DEUX CORRECTIONS DE PRESENTATION, toutes deux mesurees par S1 sur le legacy.
  *
@@ -319,8 +321,8 @@
     function pilote(geste, nom, question, libelleAction) {
         var o = machineChoisie();
         if (! o) { return; }
-        var texte = (question || '').replace(':service', nom)
-            .replace(':machine', o.dataset.nom || '');
+        var texte = (question || '').replace(':service', function () { return nom; })
+            .replace(':machine', function () { return o.dataset.nom || ''; });
 
         // SANS PANNEAU, ON N'AGIT PAS. Retomber sur un envoi direct
         // transformerait un gabarit incomplet en geste sans confirmation — le
@@ -337,20 +339,41 @@
         if (pOui.focus) { pOui.focus(); }
     }
 
+    /*
+     * Audit n°2 (L6-23) : un geste rend son corps MEME en refus. `lit()` le
+     * reduisait a `null`, et un 403 « service protege » devenait un echec sans
+     * motif. Le verdict reste `success === true`.
+     */
+    function agit(chemin, envoi) {
+        return fetch(PASSERELLE + chemin, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(envoi),
+        }).then(function (r) { return r.json().catch(function () { return null; }); })
+          .then(function (d) { return (d && typeof d === 'object') ? d : null; })
+          .catch(function () { return null; });
+    }
+
+    // Audit n°2 (L6-19) : UN geste de service a la fois.
+    var gesteEnVol = false;
+
     function execute(geste, nom, texte, o) {
+        if (gesteEnVol) { return; }
+        gesteEnVol = true;
         journalise(texte);
-        lit('/services/' + geste, {
+        agit('/services/' + geste, {
             machine_id: parseInt(o.value, 10),
             service: nom,
         }).then(function (d) {
-            if (! d) {
-                journalise((textes.geste_echec || '').replace(':service', nom)
-                    .replace(':message', ''));
+            gesteEnVol = false;
+            if (! d || d.success !== true) {
+                journalise((textes.geste_echec || '').replace(':service', function () { return nom; })
+                    .replace(':message', function () { return d && d.message ? String(d.message) : ''; }));
 
                 return;
             }
-            journalise((textes.geste_fait || '').replace(':service', nom)
-                .replace(':message', d.message || ''));
+            journalise((textes.geste_fait || '').replace(':service', function () { return nom; })
+                .replace(':message', function () { return d.message || ''; }));
             // L'ETAT A CHANGE : on le relit plutot que de le deviner. Deviner
             // afficherait le resultat qu'on ESPERE, pas celui qu'on a obtenu.
             if (charger) { charger.click(); }
@@ -390,8 +413,8 @@
         if (compte) {
             compte.textContent = visibles === 0
                 ? (textes.aucun_resultat || '')
-                : (textes.resultat_compte || '').replace(':visibles', String(visibles))
-                    .replace(':total', String(tous.length));
+                : (textes.resultat_compte || '').replace(':visibles', function () { return String(visibles); })
+                    .replace(':total', function () { return String(tous.length); });
         }
     }
 
@@ -436,7 +459,7 @@
                 // affiche deux fois. Le journal CONSIGNE ce qui s'est passe ;
                 // l'etat EXPLIQUE ce qu'on voit.
                 etat.textContent = textes.aucun_systemd || '';
-                journalise((textes.journal_lu || '').replace(':machine', o.dataset.nom || '')
+                journalise((textes.journal_lu || '').replace(':machine', function () { return o.dataset.nom || ''; })
                     .replace(':nb', '0'));
 
                 return;
@@ -444,8 +467,8 @@
 
             blocTableau.hidden = false;
             etat.textContent = '';
-            journalise((textes.journal_lu || '').replace(':machine', o.dataset.nom || '')
-                .replace(':nb', String(tous.length)));
+            journalise((textes.journal_lu || '').replace(':machine', function () { return o.dataset.nom || ''; })
+                .replace(':nb', function () { return String(tous.length); }));
 
             // LES FILTRES SE REMPLISSENT DEPUIS LES DONNEES RENDUES, jamais
             // depuis une liste ecrite ici : les categories vivent dans

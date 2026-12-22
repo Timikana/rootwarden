@@ -54,6 +54,7 @@ return [
     'acces_nopasswd_derive' => "Seul « sudo complet » dispense du mot de passe ; les autres préréglages le demandent.",
     'err_preset' => 'Ce préréglage sudo n\'est pas proposé.',
     'err_reseau' => 'Le portail n\'a pas répondu (statut :statut). Rien n\'a été modifié.',
+    'err_incertain' => "Réponse sans verdict (statut :statut) : le changement a pu être appliqué. Rechargez la page pour voir l'état réel.",
 
     // Les dix-huit permissions, nommees une a une.
     'p_can_deploy_keys' => 'Déployer les clés SSH',

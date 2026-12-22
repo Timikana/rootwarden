@@ -39,6 +39,7 @@ return [
     'scanning'   => "Calcul en cours…",
     'scanned'    => "Machine recalculée.",
     'scan_done'  => "Calcul terminé",
+    'scan_bilan' => ':scannees machine(s) analysée(s), :machines en dérive (:categories catégorie(s))',
 
     // Etats vides et erreurs
     'empty'       => 'Aucune machine dans le parc',
