@@ -654,9 +654,17 @@
     }
 
     // ── LE DEPLIAGE DES MEMBRES — la seule lecture de la carte ───────────
+    /*
+     * Audit n°2 (L6-22) : chaque depliage porte SON numero de lecture. Replier
+     * puis redeplier relance une lecture ; la premiere, lente, rendait APRES la
+     * seconde et remplacait la liste a jour par la sienne — ou remplissait une
+     * boite repliee.
+     */
+    var numeroLectureMembres = 0;
     function basculeMembres(groupe, boite, bouton) {
         if (! boite.hidden) {
             boite.hidden = true;
+            boite.dataset.lecture = '';
             bouton.textContent = t('act_membres');
             return;
         }
@@ -664,8 +672,12 @@
         boite.hidden = false;
         bouton.textContent = t('act_masquer');
         boite.textContent = t('chargement');
+        numeroLectureMembres += 1;
+        var mienne = String(numeroLectureMembres);
+        boite.dataset.lecture = mienne;
 
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
+            if (boite.dataset.lecture !== mienne) { return; }
             if (! r.ok || ! r.corps || r.corps.success !== true) {
                 boite.textContent = t('membres_err');
                 return;

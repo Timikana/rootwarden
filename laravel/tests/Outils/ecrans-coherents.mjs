@@ -1267,6 +1267,76 @@ scenario('JS-7', 'groupes : une derive illisible apres un panneau arme ne garde 
     verifie('aucune confirmation sur une portee illisible', p.rw('groupes-panneau-confirmer').hidden);
 });
 
+/* ── L6-22 : groupes — chaque lecture de membres retient SON panneau (G3, G7, G6) et SON depliage ── */
+
+scenario('L6-22', 'groupes : la lecture lente d\'une derive ne rouvre pas son panneau sur la suppression d\'un autre groupe', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-derive', 0).click();
+    const lente = p.dernier('/groups/1/members');
+    nieme(p, 'groupes-supprimer', 1).click();
+    p.dernier('/groups/2/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    lente.repond(reponse(200, MEMBRES));
+    await laisse();
+    verifie('le panneau reste celui de la suppression', p.rw('groupes-panneau-titre').textContent === 'supprimer_titre',
+        p.rw('groupes-panneau-titre').textContent);
+    p.rw('groupes-panneau-confirmer').click();
+    await laisse();
+    const parti = p.enAttente('/groups/');
+    verifie('la confirmation supprime g-deux, ne lance pas la derive de g-un',
+        parti.length === 1 && parti[0].methode === 'DELETE' && parti[0].url.includes('/groups/2'),
+        JSON.stringify(parti.map((a) => a.methode + ' ' + a.url)));
+});
+
+scenario('L6-22', 'groupes : la lecture lente du panneau CVE ne desarme pas la derive ouverte ensuite', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-cve', 0).click();
+    const lente = p.dernier('/groups/1/members');
+    nieme(p, 'groupes-derive', 1).click();
+    p.dernier('/groups/2/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    verifie('temoin : la derive de g-deux est armee', ! p.rw('groupes-panneau-confirmer').hidden);
+    lente.repond(reponse(200, MEMBRES));
+    await laisse();
+    verifie('le panneau reste celui de la derive', p.rw('groupes-panneau-titre').textContent === 'der_titre',
+        p.rw('groupes-panneau-titre').textContent);
+    verifie('...toujours armee', ! p.rw('groupes-panneau-confirmer').hidden);
+});
+
+scenario('L6-22', 'groupes : un panneau ferme ne se rouvre pas quand sa lecture rend', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-derive', 0).click();
+    const lente = p.dernier('/groups/1/members');
+    p.rw('groupes-panneau-fermer').click();
+    verifie('temoin : le panneau est ferme', p.rw('groupes-panneau').hidden);
+    lente.repond(reponse(200, MEMBRES));
+    await laisse();
+    verifie('il reste ferme', p.rw('groupes-panneau').hidden);
+    verifie('...et rien n\'est arme', p.rw('groupes-panneau-confirmer').hidden);
+});
+
+scenario('L6-22', 'groupes : un depliage de membres ancien ne remplace pas la liste du depliage courant', async () => {
+    const p = pageGroupes();
+    await laisse();
+    const b = nieme(p, 'groupes-voir-membres', 0);
+    const boite = nieme(p, 'groupes-carte-liste-membres', 0);
+    b.click();
+    const ancienne = p.dernier('/groups/1/members');
+    b.click();
+    b.click();
+    const lectures = p.appels.filter((a) => a.url.includes('/groups/1/members'));
+    verifie('temoin : deux lectures', lectures.length === 2, lectures.length);
+    lectures[1].repond(reponse(200, { success: true, members: [{ id: 6, name: 'm-a-jour' }] }));
+    await laisse();
+    ancienne.repond(reponse(200, { success: true, members: [{ id: 5, name: 'm-perime' }] }));
+    await laisse();
+    verifie('la liste est celle de la lecture courante', boite.textContent.includes('m-a-jour')
+        && ! boite.textContent.includes('m-perime'), boite.textContent);
+});
+
 function pageAuditSsh(planifParMachine) {
     const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
         'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
