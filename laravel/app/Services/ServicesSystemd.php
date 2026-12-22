@@ -52,7 +52,7 @@ class ServicesSystemd
      *
      * `criticality` et `environment` sont retenues pour que l'ecran puisse
      * DISTINGUER la production — ce module pilote des services systemd, et
-     * `srv-zabbix` en fait tourner. Meme raison qu'en `bashrc/` B1.
+     * `srv-prod` en fait tourner. Meme raison qu'en `bashrc/` B1.
      */
     public function machines(): array
     {

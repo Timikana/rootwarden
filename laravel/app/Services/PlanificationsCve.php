@@ -59,7 +59,7 @@ class PlanificationsCve
      *   etage 2  `planification-cve.js`  `let type = 'all'` en repli
      *   etage 3  `cve.py:490`          `data.get('target_type', 'all')`, 0 controle
      *   etage 4  `_run_scheduled_scan` 0 filtre `archived` -> LES 3 machines,
-     *                                  dont `srv-zabbix`, qui est la PRODUCTION
+     *                                  dont `srv-prod`, qui est la PRODUCTION
      *
      * **Il n'y avait meme pas besoin d'ecrire `all` : OMETTRE le champ suffisait
      * a armer un scan SSH sur la production.**

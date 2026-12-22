@@ -874,7 +874,7 @@ def create_ssh_schedule():
     # branches restreintes : une portee `tag` dont le champ est reste VIDE
     # retombait donc dans le `else`, c'est-a-dire SUR TOUT LE PARC. Par une case
     # laissee blanche, et sur une CRON — sessions SSH reelles, repetees, sans
-    # personne devant l'ecran, `srv-zabbix` compris.
+    # personne devant l'ecran, `srv-prod` compris.
     #
     # On refuse ici plutot que de corriger en silence : une planification dont
     # la portee est vide n'a pas de sens, et la remplacer par « tout » serait
@@ -888,7 +888,7 @@ def create_ssh_schedule():
     #
     # `'all'` etait la SEULE portee n'exigeant aucun `target_value`, et le
     # planificateur la traite en prenant tout le parc non archive. Mesure du
-    # 2026-09-04 : les TROIS machines du parc, `srv-zabbix` (id 1) comprise, dont
+    # 2026-09-04 : les TROIS machines du parc, `srv-prod` (id 1) comprise, dont
     # aucune n'est archivee. « Tout le parc » n'est donc pas une abstraction —
     # c'est la production.
     #

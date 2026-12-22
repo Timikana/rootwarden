@@ -228,7 +228,7 @@ class Fail2ban
      * L'installation retient `f.installed IS NULL OR f.installed = 0`. Une
      * machine JAMAIS relevee n'a pas de ligne dans `fail2ban_status` : le
      * `LEFT JOIN` rend `NULL`, et `NULL` passe le `WHERE`. **Ne l'avoir jamais
-     * regardee suffit a la faire installer** — et c'est ainsi que `srv-zabbix`,
+     * regardee suffit a la faire installer** — et c'est ainsi que `srv-prod`,
      * la machine de production, entre dans la portee.
      *
      * Le ban de parc fait l'inverse (`INNER JOIN ... WHERE f.running = 1`) :

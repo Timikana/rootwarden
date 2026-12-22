@@ -14,7 +14,7 @@
 
 {{--
     La production ne se fond pas dans le choix. Ce module pilote des services
-    systemd, et `srv-zabbix` en fait tourner : arreter l'un d'eux interrompt un
+    systemd, et `srv-prod` en fait tourner : arreter l'un d'eux interrompt un
     service en production. Meme traitement qu'en `bashrc/` B1.
 --}}
 @if ($sensibles > 0)

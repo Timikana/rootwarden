@@ -28,7 +28,7 @@ from routes.helpers import require_api_key, require_role, require_permission, re
 # compte de role 1. Un compte role 1 actif SANS `can_update_linux`, mais
 # assigne a une machine, pouvait donc declencher `apt full-upgrade` et
 # `dpkg_repair` dessus en trois clics — et la machine assignee mesuree est
-# `srv-zabbix`, en PRODUCTION.
+# `srv-prod`, en PRODUCTION.
 #
 # Pourquoi une PERMISSION et pas `@require_role(2)` : un role 1 porteur de
 # `can_update_linux` a le DROIT de mettre a jour ses machines (web.php:442

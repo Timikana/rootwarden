@@ -2976,7 +2976,7 @@ def delete_remote_user():
     # machine deployee par compte de service, ce n'est PAS ce compte-la qui
     # ouvre la session.
     #
-    # Mesure du 2026-08-27 sur le parc : `srv-zabbix` porte
+    # Mesure du 2026-08-27 sur le parc : `srv-prod` porte
     # `user = 'user'`, `service_account_deployed = 1`, et AUCUN mot de passe
     # stocke. Sa seule voie d'acces reelle est donc le compte de service — que
     # rien n'empechait de supprimer. Un `userdel` dessus verrouille la machine
@@ -2998,7 +2998,7 @@ def delete_remote_user():
     # garde, pas une mesure. Resultat :
     #   - `userdel -f rootwarden` execute en root sur Test-Server-Debian
     #     (le compte n'existait pas : code 6, aucun degat — par chance) ;
-    #   - un `client.connect()` emis vers `srv-zabbix`, LA PRODUCTION, que la
+    #   - un `client.connect()` emis vers `srv-prod`, LA PRODUCTION, que la
     #     regle du chantier interdit de joindre. L'authentification n'a pas
     #     abouti — par chance encore, pas par precaution.
     #

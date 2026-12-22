@@ -15,7 +15,7 @@
 {{--
     UNE MACHINE DE PRODUCTION NE SE FOND PAS DANS LA LISTE.
 
-    Le legacy affiche `srv-zabbix` avec la meme case a cocher que les machines
+    Le legacy affiche `srv-prod` avec la meme case a cocher que les machines
     d'essai — rien ne la distingue. Et `_list_users` propose `root` : la page
     permet donc de cocher production + `root` et de deployer. Defaut vu A
     L'IMAGE, invisible a toute assertion DOM.
@@ -104,7 +104,7 @@
                                 se dit a part. Le legacy la jette : sa colonne
                                 dit « jamais deploye », ce qui est vrai, mais
                                 perd que quelqu'un a simule un deploiement sur
-                                cette machine — sur `srv-zabbix`, l'information
+                                cette machine — sur `srv-prod`, l'information
                                 merite d'exister.
                             --}}
                             @if ($l['simulation'])

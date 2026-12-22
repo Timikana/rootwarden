@@ -199,7 +199,7 @@ def _run_scheduled_scan(schedule: dict):
         #   'tag' sans valeur            -> tout le parc   (case blanche)
         #   'machines' liste vide        -> tout le parc   (rien de coche)
         # Les trois derniers sont des ACCIDENTS promus en scan recurrent de
-        # tout le parc, `srv-zabbix` compris.
+        # tout le parc, `srv-prod` compris.
         #
         # Et aucune des requetes ne filtrait `lifecycle_status` : le chemin
         # SSH exclut les machines archivees depuis E-280, celui-ci les
@@ -350,7 +350,7 @@ def _run_scheduled_ssh_audit(schedule: dict):
             # ci-dessus exigent toutes `and schedule.get('target_value')`. Une
             # planification « scanner les machines du tag X » dont le champ tag
             # est reste vide devenait donc un scan RECURRENT DE TOUT LE PARC —
-            # `srv-zabbix` compris — par une case laissee blanche.
+            # `srv-prod` compris — par une case laissee blanche.
             #
             # Rendre `all` explicite ne ferme rien a soi seul : ce qui ferme,
             # c'est que le `else` ci-dessous REFUSE au lieu de tout prendre.

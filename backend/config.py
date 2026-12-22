@@ -56,7 +56,7 @@ class Config:
     # Il vivait en TROIS endroits : `ssh_utils` (le seul qui AUTHENTIFIE
     # reellement), `configure_servers._RESERVED_SA_USER`, et `routes/ssh.py`.
     # Trois copies d'une valeur dont depend l'acces a toute machine sans mot de
-    # passe stocke — `srv-zabbix` en est une.
+    # passe stocke — `srv-prod` en est une.
     #
     # IL VIT ICI ET PAS DANS `ssh_utils`, ET C'EST UNE MESURE :
     # `backend/tests/conftest.py:74` remplace `ssh_utils` par un `MagicMock`.

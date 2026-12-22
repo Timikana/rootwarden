@@ -349,7 +349,7 @@
      * `relever_ecrit` complete la reserve SANS la modifier : ce qui est garde
      * doit rester tel quel pour rester comparable d'un sous-lot a l'autre.
      *
-     * ⛔ CE GESTE N'EST PAS EXERCE ICI, et jamais vers `srv-zabbix`.
+     * ⛔ CE GESTE N'EST PAS EXERCE ICI, et jamais vers `srv-prod`.
      */
     var relMessage = document.querySelector('[data-rw="audit-ssh-relever-message"]');
 

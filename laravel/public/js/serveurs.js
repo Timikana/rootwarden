@@ -87,7 +87,7 @@
      *
      * SEUL APPEL RESEAU DE CETTE PAGE, et il ne part QUE sur un clic. Une page
      * qui joint le parc en s'ouvrant, c'est `health_check.php` — qui ECRIT sur
-     * `srv-zabbix` au simple chargement. Ici, rien ne part tant que personne ne
+     * `srv-prod` au simple chargement. Ici, rien ne part tant que personne ne
      * l'a demande, machine par machine.
      *
      * La sonde appartient au backend : elle passe par la passerelle, qui porte
