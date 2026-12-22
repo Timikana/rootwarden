@@ -98,7 +98,12 @@ const LIBELLES = {
     'fail2ban.js': { cat: ['fail2ban'] },
     'graylog.js': { cat: ['graylog'] },
     'groupes.js': { cat: ['groups'] },
-    'journal-audit.js': { cat: ['audit'] },
+    'journal-audit.js': { cat: ['audit'],
+        // ⚠ DEPENDANCES (lot B, verdict enrichi) : `audit.sans_cle` existe sur la
+        // branche du lot B mais pas dans l'ilot de la vue ; `audit.verif_purge`
+        // et `audit.ancre_alteree` sont a creer. Retirer quand elles y seront.
+        hors: { sans_cle: 'DEPENDANCE lot B : ilot de la vue', verif_purge: 'DEPENDANCE lot B : cle a creer',
+            ancre_alteree: 'DEPENDANCE lot B : cle a creer' } },
     'journal-commandes.js': { cat: ['cmdlog'] },
     'liste-blanche-cve.js': { cat: ['liste_blanche'], hors: { langue: 'locale de la session', url_liste: 'route' } },
     'maintenance.js': { cat: ['maint'] },
@@ -2093,6 +2098,33 @@ scenario('L6-23', 'maintenance : un echec de lecture ne s\'affiche pas comme « 
 });
 
 /* ── L6-20 : journal d'audit — « taper le nombre exact » ne se contourne pas ── */
+
+/* ── Lot B : le verdict d'integrite enrichi (cle par defaut, purge ancree, ancre alteree) ── */
+
+for (const [cas, corps, attendu, ton] of [
+    ['cle par defaut : « intacte » ne se dit pas en vert',
+        { integre: true, scellees: 3, orphelines: 0, tete: 'ab12', erreur: null, purgees_jusqua: 0, cle_par_defaut: true },
+        'chaine_intacte sans_cle', 'attention'],
+    ['purge ancree : le point de depart est dit',
+        { integre: true, scellees: 3, orphelines: 0, tete: 'ab12', erreur: null, purgees_jusqua: 120, cle_par_defaut: false },
+        'chaine_intacte verif_purge', 'ok'],
+    ['ancre alteree : sa phrase propre',
+        { integre: false, scellees: 0, orphelines: 0, tete: null, purgees_jusqua: 120, cle_par_defaut: false,
+            erreur: { id: 120, type: 'ANCRE_ALTEREE', attendu: 'aa', trouve: 'bb' } },
+        'ancre_alteree verif_purge', 'echec'],
+    ['temoin : verdict de main (sans les nouveaux champs)',
+        { integre: true, scellees: 3, orphelines: 0, tete: 'ab12', erreur: null }, 'chaine_intacte', 'ok'],
+]) {
+    scenario('LOT-B', `journal d'audit : ${cas}`, async () => {
+        const p = pageJournalAudit();
+        p.rw('audit-verifier').click();
+        p.dernier('/journal-audit/verifier').repond(reponse(200, corps));
+        await laisse();
+        const a = p.rw('audit-resultat');
+        verifie('la phrase', a.textContent === attendu, a.textContent);
+        verifie('le ton', a.className === 'rw-annonce rw-annonce--' + ton, a.className);
+    });
+}
 
 function pageJournalAudit() {
     return page(`

@@ -79,21 +79,50 @@
         }
     }
 
-    /** Le verdict d'integrite, en clair. Lecture seule cote serveur. */
+    /**
+     * Le verdict d'integrite, en clair. Lecture seule cote serveur.
+     *
+     * Audit n°2 (lot B, L3-15 et L8-04) : le verdict porte deux faits de plus,
+     * et les taire ferait lire un journal comme protege alors qu'il ne l'est
+     * pas, ou une chaine courte comme complete.
+     *   - `cle_par_defaut` : aucune cle HMAC configuree. La chaine se relit
+     *     avec la constante PUBLIQUE : « intacte » ne prouve alors rien contre
+     *     qui ecrit en base. Le ton passe de `ok` a `attention`, et la phrase
+     *     `sans_cle` est ajoutee.
+     *   - `purgees_jusqua` : la retention a purge les lignes jusqu'a cet
+     *     identifiant ; la verification part de l'ANCRE de purge. On le dit.
+     *   - `erreur.type === 'ANCRE_ALTEREE'` : c'est l'ancre, pas une ligne, qui
+     *     ne verifie plus. Phrase propre, `ancre_alteree`.
+     * DEPENDANCE (lot B / integration) : `sans_cle` existe au catalogue mais pas
+     * dans l'ilot de la vue ; `verif_purge` et `ancre_alteree` sont a creer.
+     * Absentes, le verdict reste celui d'avant (phrases omises, ton corrige).
+     */
     function rendVerdict(d) {
-        if (d.integre) {
-            dis(garnis(L.chaine_intacte, {
+        const complements = [];
+        const purge = Number(d.purgees_jusqua);
+        if (Number.isInteger(purge) && purge > 0 && L.verif_purge) {
+            complements.push(garnis(L.verif_purge, { ligne: purge }));
+        }
+        const cleParDefaut = d.cle_par_defaut === true;
+        if (cleParDefaut && L.sans_cle) { complements.push(L.sans_cle); }
+        const avec = (phrase) => [phrase].concat(complements).join(' ');
+
+        if (d.integre === true) {
+            dis(avec(garnis(L.chaine_intacte, {
                 scellees: d.scellees, orphelines: d.orphelines, tete: d.tete || '—',
-            }), 'ok');
+            })), cleParDefaut ? 'attention' : 'ok');
 
             return;
         }
-        dis(garnis(L.chaine_rompue, {
-            ligne: d.erreur ? d.erreur.id : '?',
-            type: d.erreur ? d.erreur.type : '?',
-            attendu: d.erreur ? d.erreur.attendu : '?',
-            trouve: d.erreur ? d.erreur.trouve : '?',
-        }), 'echec');
+        const e = d.erreur || {};
+        const valeurs = {
+            ligne: e.id !== undefined ? e.id : '?',
+            type: e.type || '?',
+            attendu: e.attendu || '?',
+            trouve: e.trouve || '?',
+        };
+        const modele = e.type === 'ANCRE_ALTEREE' && L.ancre_alteree ? L.ancre_alteree : L.chaine_rompue;
+        dis(avec(garnis(modele, valeurs)), 'echec');
     }
 
     async function verifie() {
