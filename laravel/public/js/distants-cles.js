@@ -106,10 +106,22 @@
              * injoignable, empreinte inconnue. Le remplacer par un libelle
              * generique ferait chercher au mauvais endroit.
              */
-            annonce(ligne, (corps && corps.message) || t('echec'), true);
+            /*
+             * Audit n°2 (L6-23, C8) : SEUL `success: false` EST UN REFUS. Un
+             * corps illisible (delai depasse apres execution, 502, page de
+             * connexion) ou une requete perdue ne disent pas « la cle est
+             * toujours en place » : le retrait a pu avoir lieu sur la machine.
+             * DEPENDANCE lot B (cle `distants.cle_incertain`) : tant qu'elle
+             * manque, le repli est l'ancienne phrase.
+             */
+            if (corps && corps.success === false) {
+                annonce(ligne, (typeof corps.message === 'string' && corps.message) || t('echec'), true);
+            } else {
+                annonce(ligne, t('incertain') || t('echec'), true);
+            }
             bouton.disabled = false;
         }).catch(function () {
-            annonce(ligne, t('echec'), true);
+            annonce(ligne, t('incertain') || t('echec'), true);
             bouton.disabled = false;
         });
     });

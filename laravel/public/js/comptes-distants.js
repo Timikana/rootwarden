@@ -33,18 +33,44 @@
      * defaut. Un `undefined` affiche comme « fait » serait un mensonge, et
      * c'est ici un mensonge sur une machine qu'on vient de modifier.
      */
+    /*
+     * Audit n°2 (L6-23, C5 et C8) : TROIS ISSUES, PAS DEUX. Le verdict etait un
+     * booleen : un refus motive (403 de role, 422, message du backend) et une
+     * reponse PERDUE (reseau, delai depasse apres execution, corps illisible)
+     * aboutissaient tous a « Le geste n'a pas abouti. » — un etat certain pour
+     * la seconde, alors que le geste a pu avoir lieu sur la machine.
+     *
+     * Rend `{ issue: 'fait' | 'refus' | 'incertain', message }`. Seul
+     * `success === true` est une reussite, seul `success === false` un refus.
+     */
     function appelle(chemin, corps) {
         return fetch(PASSERELLE + chemin, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify(corps),
         }).then(function (r) {
             return r.json().catch(function () { return null; });
         }).then(function (d) {
-            return d && d.success === true;
+            if (d && d.success === true) { return { issue: 'fait', message: '' }; }
+            if (d && d.success === false) {
+                return { issue: 'refus', message: typeof d.message === 'string' ? d.message : '' };
+            }
+            return { issue: 'incertain', message: '' };
         }).catch(function () {
-            return false;
+            return { issue: 'incertain', message: '' };
         });
+    }
+
+    /** La phrase d'un verdict, prefixee du compte VISE : elle peut arriver sous un autre panneau. */
+    function phraseDuVerdict(compte, v) {
+        var texte = v.issue === 'fait' ? libelles.geste_fait
+            : (v.issue === 'refus'
+                ? [libelles.geste_echec, v.message].filter(function (x) { return x; }).join(' ')
+                // DEPENDANCE lot B (cle `distants.geste_incertain`) : tant
+                // qu'elle manque, le repli est l'ancienne phrase.
+                : (libelles.geste_incertain || libelles.geste_echec));
+
+        return compte + ' — ' + (texte || '');
     }
 
     /**
@@ -392,6 +418,7 @@
         annuler.addEventListener('click', function () { panneau.hidden = true; enCours = null; });
     }
 
+    var gesteEnVol = false;
     var confirmer = document.querySelector('[data-rw="distant-confirmer"]');
     if (confirmer && panneau) {
         confirmer.addEventListener('click', function () {
@@ -402,14 +429,27 @@
             // rien que la phrase de confirmation n'ait dit.
             if (enCours.geste.chemin === '/delete_remote_user') { corps.remove_home = true; }
 
+            // Un geste a la fois : le bouton n'en est que le reflet.
+            if (gesteEnVol) { return; }
+            gesteEnVol = true;
             confirmer.disabled = true;
             dit('[data-rw="distant-geste-etat"]', libelles.geste_en_cours);
 
-            appelle(enCours.geste.chemin, corps).then(function (ok) {
-                dit('[data-rw="distant-geste-etat"]', ok ? libelles.geste_fait : libelles.geste_echec);
+            /*
+             * Audit n°2 (L6-22, C3) : LE GESTE EST RETENU AU DEPART. La reponse
+             * d'un geste sur alice refermait le panneau de bob ouvert entre-temps
+             * et annoncait « Action terminee » sans nommer personne. Elle ne
+             * referme que SON panneau, et son verdict nomme son compte.
+             */
+            var mien = enCours;
+            appelle(mien.geste.chemin, corps).then(function (v) {
+                gesteEnVol = false;
+                dit('[data-rw="distant-geste-etat"]', phraseDuVerdict(mien.compte, v));
                 confirmer.disabled = false;
-                panneau.hidden = true;
-                enCours = null;
+                if (enCours === mien) {
+                    panneau.hidden = true;
+                    enCours = null;
+                }
             });
         });
     }

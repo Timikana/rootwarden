@@ -85,9 +85,15 @@ const LIBELLES = {
         // du lot JS. Retirer cette ligne quand la cle y sera : le banc la verifiera.
         err_reseau: 'DEPENDANCE lot portail : cle absente du catalogue et de l\'ilot' } },
     'comptes.js': { cat: ['comptes'], alias: { mdp_vide: 'err_mdp_vide' } },
-    'comptes-distants.js': { cat: ['distants'], hors: { url_inventaire: 'route' } },
+    'comptes-distants.js': { cat: ['distants'], hors: { url_inventaire: 'route',
+        // ⚠ DEPENDANCE, PAS EXEMPTION (audit n°2, L6-23) : `distants.geste_incertain`
+        // manque au catalogue et a l'ilot. Retirer quand elle y sera.
+        geste_incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
     'derive-config.js': { cat: ['drift'] },
-    'distants-cles.js': { cat: ['distants'], alias: { confirme: 'cle_confirme', retiree: 'cle_retiree', echec: 'cle_echec' } },
+    'distants-cles.js': { cat: ['distants'], alias: { confirme: 'cle_confirme', retiree: 'cle_retiree', echec: 'cle_echec' },
+        // ⚠ DEPENDANCE (audit n°2, L6-23) : `distants.cle_incertain`, a ajouter au
+        // catalogue et a l'ilot `distants-cles-libelles` (cle `incertain`).
+        hors: { incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
     'docker.js': { cat: ['docker'] },
     'fail2ban.js': { cat: ['fail2ban'] },
     'graylog.js': { cat: ['graylog'] },
@@ -99,7 +105,10 @@ const LIBELLES = {
     'notifications.js': { cat: ['notif'] },
     'mises-a-jour.js': { cat: ['maj'] },
     'pare-feu.js': { cat: ['pare-feu'] },
-    'permissions.js': { cat: ['perms'] },
+    'permissions.js': { cat: ['perms'],
+        // ⚠ DEPENDANCE (audit n°2, L6-23) : `perms.err_incertain`, a ajouter au
+        // catalogue et a l'ilot `perms-libelles`.
+        hors: { err_incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
     'planification-cve.js': { cat: ['planif'], hors: { langue: 'locale', url_planifs: 'route', url_apercu: 'route' } },
     'politiques.js': { cat: ['politiques'], hors: { portee: 'Politiques::PORTEE', aide: 'calcule' } },
     'recherche.js': { cat: ['search'] },
@@ -1895,6 +1904,126 @@ scenario('STEPUP', 'permissions : temoin — retirer une cle refuse sans step_up
     verifie('l\'echec est annonce', p.rw('perms-annonce').textContent === 'hors de rang');
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
 });
+
+/* ── L6-22 et L6-23 : comptes distants — le verdict nomme son compte, un refus garde son motif ── */
+
+function pageDistants() {
+    return page(`
+        ${ilot('distants-libelles', libellesDe('comptes-distants.js'))}
+        <select data-rw="distants-geste-compte"><option value="">--</option>
+            <option value="alice">alice</option><option value="bob">bob</option></select>
+        <button data-rw="distant-retirer-cles">Effacer ses cles</button><button data-rw="distant-sshd">sshd</button>
+        <button data-rw="distant-supprimer">Supprimer le compte</button>
+        <p data-rw="distant-geste-etat"></p>
+        <div data-rw="distant-panneau" data-machine="3" data-nom-machine="srv-c" hidden>
+            <h2 data-rw="distant-panneau-titre"></h2><p data-rw="distant-panneau-texte"></p>
+            <button data-rw="distant-annuler">non</button><button data-rw="distant-confirmer">oui</button></div>`,
+    'comptes-distants.js');
+}
+
+function gesteDistant(p, compte, bouton) {
+    p.choisit(p.rw('distants-geste-compte'), compte);
+    p.rw(bouton).click();
+}
+
+scenario('L6-22', 'comptes distants : la reponse du geste sur alice ne referme pas le panneau de bob', async () => {
+    const p = pageDistants();
+    gesteDistant(p, 'alice', 'distant-retirer-cles');
+    p.rw('distant-confirmer').click();
+    const a = p.dernier('/remove_user_keys');
+    verifie('temoin : le geste sur alice part', !! a && a.corps.username === 'alice');
+    gesteDistant(p, 'bob', 'distant-supprimer');
+    a.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le panneau de bob reste ouvert', ! p.rw('distant-panneau').hidden);
+    const dit = p.rw('distant-geste-etat').textContent;
+    verifie('le verdict nomme alice', dit === 'alice — geste_fait', dit);
+    p.rw('distant-confirmer').click();
+    await laisse();
+    const b = p.dernier('/delete_remote_user');
+    verifie('la confirmation vise bob', !! b && b.corps.username === 'bob', b && JSON.stringify(b.corps));
+});
+
+scenario('L6-23', 'comptes distants : un refus garde son motif, une reponse perdue n\'est pas dite « n\'a pas abouti »', async () => {
+    const p = pageDistants();
+    gesteDistant(p, 'alice', 'distant-sshd');
+    p.rw('distant-confirmer').click();
+    p.dernier('/sshd_allow_user').repond(reponse(403, { success: false, message: 'role insuffisant' }));
+    await laisse();
+    let dit = p.rw('distant-geste-etat').textContent;
+    verifie('le refus porte son motif', dit === 'alice — geste_echec role insuffisant', dit);
+    gesteDistant(p, 'alice', 'distant-sshd');
+    p.rw('distant-confirmer').click();
+    p.dernier('/sshd_allow_user').repond(reponse(502, '<html>passerelle</html>'));
+    await laisse();
+    dit = p.rw('distant-geste-etat').textContent;
+    verifie('une reponse illisible est dite incertaine', dit === 'alice — geste_incertain', dit);
+});
+
+scenario('L6-19', 'comptes distants : un double clic sur « confirmer » n\'envoie qu\'un geste', async () => {
+    const p = pageDistants();
+    gesteDistant(p, 'alice', 'distant-supprimer');
+    const c = p.rw('distant-confirmer');
+    c.click();
+    c.disabled = false;
+    c.click();
+    await laisse();
+    verifie('un seul userdel', p.appels.filter((a) => a.url.endsWith('/delete_remote_user')).length === 1,
+        p.appels.filter((a) => a.url.endsWith('/delete_remote_user')).length);
+});
+
+/* ── L6-23 : permissions et cles distantes — une reponse sans verdict n'est pas un etat certain ── */
+
+scenario('L6-23', 'permissions : une page de connexion rendue a une pose de cle n\'est pas « rien n\'a ete modifie »', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = true;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    p.dernier('/permissions/4/cles/5').repond(pageDeConnexion());
+    await laisse();
+    verifie('l\'issue est dite incertaine', p.rw('perms-annonce').textContent === 'err_incertain'
+        && p.rw('perms-annonce').className.includes('attention'), p.rw('perms-annonce').textContent);
+});
+
+scenario('L6-23', 'permissions : temoin — un refus motive reste un echec avec son motif', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = true;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    p.dernier('/permissions/4/cles/5').repond(reponse(422, { success: false, message: 'machine inconnue' }));
+    await laisse();
+    verifie('le motif est dit', p.rw('perms-annonce').textContent === 'machine inconnue'
+        && p.rw('perms-annonce').className.includes('echec'), p.rw('perms-annonce').textContent);
+});
+
+function pageDistantsCles() {
+    return page(`
+        ${ilot('distants-cles-libelles', libellesDe('distants-cles.js'))}
+        <table><tbody data-rw="distants-cles-liste" data-machine="3" data-username="alice">
+            <tr><td>SHA256:abc</td><td data-rw="distants-cle-verdict"></td>
+                <td><button data-rw="distants-cle-retirer" data-empreinte="SHA256:abc">retirer</button></td></tr>
+        </tbody></table>`, 'distants-cles.js');
+}
+
+for (const [cas, rep, attendu] of [
+    ['une reponse illisible (502)', () => reponse(502, '<html>passerelle</html>'), 'incertain'],
+    ['une requete perdue', null, 'incertain'],
+    ['temoin : un refus motive', () => reponse(400, { success: false, message: 'cle plateforme' }), 'cle plateforme'],
+]) {
+    scenario('L6-23', `cles distantes : ${cas} — ${attendu === 'incertain' ? 'l\'issue est dite incertaine' : 'le motif est dit'}`, async () => {
+        const p = pageDistantsCles();
+        p.rw('distants-cle-retirer').click();
+        const a = p.dernier('/server_user_remove_key');
+        verifie('temoin : le retrait part', !! a);
+        if (! a) { return; }
+        if (rep) { a.repond(rep()); } else { a.rejette(); }
+        await laisse();
+        verifie('l\'annonce', p.rw('distants-cle-verdict').textContent === attendu, p.rw('distants-cle-verdict').textContent);
+        verifie('le bouton est rendu', ! p.rw('distants-cle-retirer').disabled);
+    });
+}
 
 /* ── L6-20 et L6-23 : maintenance — la bascule nomme sa fenetre, un echec de lecture n'est pas une liste vide ── */
 

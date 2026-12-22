@@ -82,6 +82,24 @@
         }
     }
 
+    /*
+     * Audit n°2 (L6-23, C8) : UNE REPONSE SANS VERDICT N'EST PAS UN REFUS.
+     * Requete perdue, delai depasse apres execution, page de connexion, 502 :
+     * `perms.err_reseau` disait « Rien n'a ete modifie », un etat certain que
+     * personne n'a verifie. Le changement a pu avoir lieu. Seul un corps qui
+     * porte `success` booleen est un verdict.
+     * DEPENDANCE lot B (cle `perms.err_incertain`, parametre `:statut`) : tant
+     * qu'elle manque, le repli est l'ancienne phrase.
+     *
+     * Rend `true` (et le dit) si la reponse n'a pas de verdict.
+     */
+    function sansVerdict(r) {
+        if (r.corps && typeof r.corps.success === 'boolean') return false;
+        dis(garnis(L.err_incertain || L.err_reseau, { statut: r.statut }), 'attention');
+
+        return true;
+    }
+
     function demandeStepUp(action, rejouer) {
         enAttente = { action, rejouer };
         const champ = panneau.querySelector('[data-rw="perms-stepup-code"]');
@@ -139,7 +157,7 @@
                 await bascule(caseCible);
             });
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
+        if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         caseCible.checked = r.corps.actif;
@@ -208,7 +226,7 @@
                 await changePreset(liste, true);
             });
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
+        if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         const ecrit = typeof r.corps.preset === 'string' ? r.corps.preset : '';
@@ -248,7 +266,7 @@
                 await basculeCle(caseCible);
             });
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
+        if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         caseCible.checked = r.corps.actif;
@@ -290,7 +308,7 @@
 
             return demandeStepUp(r.corps.action, () => ajouteCle(bouton));
         }
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
+        if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
     }
@@ -301,7 +319,7 @@
         bouton.disabled = true;
         const r = await appelle(`/permissions/${bouton.dataset.userId}/cles/${bouton.dataset.cleId}/retirer`, {});
         bouton.disabled = false;
-        if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
+        if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
     }
