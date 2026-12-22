@@ -18,6 +18,7 @@ Routes :
 import os
 import re
 import json
+import secrets
 import shlex
 import socket
 import base64
@@ -35,7 +36,7 @@ from configure_servers import (
     _valid_username as _valid_username_decouvert,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
-from identite_distante import en_tant_que
+from identite_distante import en_tant_que, nom_utilisable_dans_sudoers
 from config import Config
 
 bp = Blueprint('ssh', __name__)
@@ -97,11 +98,22 @@ def _parse_ssh_key_line(line: str):
     }
 
 
-def _parse_authorized_keys_dump(dump: str):
+def _jeton_dump() -> str:
+    """Le jeton des marqueurs du dump d'authorized_keys, tire a chaque lecture."""
+    return secrets.token_hex(8)
+
+
+def _parse_authorized_keys_dump(dump: str, jeton: str = None):
     """Parse le dump multi-user produit par scan_server_users.
 
-    Format attendu : sequences ``###USER:xxx###`` ... ``###ENDUSER###``.
+    Format attendu : sequences ``###USER_<jeton>:xxx###`` ... ``###ENDUSER_<jeton>###``
+    (``###USER:xxx###`` ... ``###ENDUSER###`` si ``jeton`` est None).
     Retourne ``{username: [parsed_keys]}``.
+
+    Audit n°2, L1-08 : les marqueurs etaient FIXES. Un compte qui ecrivait
+    ``###ENDUSER###`` puis ``###USER:root###`` dans SON authorized_keys faisait
+    attribuer ses cles a un autre compte dans l'inventaire. Le jeton est tire a
+    chaque lecture : le contenu d'un fichier ne peut pas le predire.
 
     Tolere les cas degrades :
     - authorized_keys sans newline finale -> ###ENDUSER### colle a la
@@ -111,11 +123,13 @@ def _parse_authorized_keys_dump(dump: str):
     result = {}
     if not dump:
         return result
+    debut = f'###USER_{jeton}:' if jeton else '###USER:'
+    fin = f'###ENDUSER_{jeton}###' if jeton else '###ENDUSER###'
     current_user = None
     buf = []
     for raw_line in dump.splitlines():
-        # Si la ligne CONTIENT ###ENDUSER### (potentiellement collee a une cle)
-        idx_end = raw_line.find('###ENDUSER###')
+        # Si la ligne CONTIENT le marqueur de fin (potentiellement colle a une cle)
+        idx_end = raw_line.find(fin)
         if idx_end >= 0:
             # Capture le prefixe (potentielle derniere cle) avant le marqueur
             prefix = raw_line[:idx_end]
@@ -128,13 +142,13 @@ def _parse_authorized_keys_dump(dump: str):
             buf = []
             # Le suffixe apres ###ENDUSER### pourrait theoriquement contenir
             # un nouveau ###USER:xxx### sur la meme ligne, on le retraite
-            suffix = raw_line[idx_end + len('###ENDUSER###'):]
-            if '###USER:' in suffix:
+            suffix = raw_line[idx_end + len(fin):]
+            if debut in suffix:
                 raw_line = suffix
             else:
                 continue
-        if raw_line.startswith('###USER:') and raw_line.rstrip().endswith('###'):
-            current_user = raw_line[len('###USER:'):raw_line.rstrip().rfind('###')].strip()
+        if raw_line.startswith(debut) and raw_line.rstrip().endswith('###'):
+            current_user = raw_line[len(debut):raw_line.rstrip().rfind('###')].strip()
             buf = []
             continue
         if current_user is not None:
@@ -207,8 +221,11 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
       2. Si present et sa_name absent : backup + sed-append + sshd -t + reload
       3. Rollback si une etape echoue (restaure backup et reload)
 
-    Returns (modified: bool, message: str). modified=True si patch applique.
-    Idempotent : si sa_name deja dans AllowUsers, retourne (False, msg).
+    Returns (modified: bool, atteste: bool, message: str). modified=True si
+    patch applique ; atteste=True si `sshd -T` en montre l'effet (E-214), ou
+    s'il n'y avait rien a patcher. (La docstring annoncait deux valeurs ; la
+    fonction en rend trois — audit n°2, L1-30.)
+    Idempotent : si sa_name deja dans AllowUsers, retourne (False, True, msg).
     """
     grep_cmd = (
         "grep -rEH '^[[:space:]]*AllowUsers[[:space:]]' "
@@ -423,6 +440,43 @@ def _journalise_verdict_deploiement(texte: str) -> None:
         logging.error("[deploy] verdict non journalise : %s", e)
 
 
+def _texte(valeur, defaut: str = '') -> str:
+    """Une valeur JSON lue comme texte : tout ce qui n'est pas une chaine vaut `defaut`.
+
+    Audit n°2, L1-30 : `(data.get('x') or '').strip()` levait sur un nombre ou
+    une liste (`AttributeError`, donc un 500) au lieu de refuser la requete.
+    """
+    return valeur if isinstance(valeur, str) else defaut
+
+
+def _raison_publique(e) -> str:
+    """Ce que le CLIENT apprend d'une exception (audit n°2, L1-30).
+
+    `str(e)` partait dans la reponse : chemins, messages de paramiko, details
+    internes. Le detail complet reste dans le journal du backend ; la reponse
+    dit la CLASSE d'echec, qui suffit a l'operateur pour savoir ou regarder.
+    """
+    if isinstance(e, paramiko.AuthenticationException):
+        return "authentification SSH refusee"
+    if type(e).__name__ == 'CleHoteChangee':
+        return "cle d'hote SSH changee (voir la memoire des cles d'hote)"
+    if type(e).__name__ == 'MachineInjoignable' or isinstance(e, (socket.timeout, TimeoutError,
+                                                                   ConnectionError)):
+        return "machine injoignable"
+    if isinstance(e, paramiko.SSHException):
+        return "erreur du protocole SSH"
+    return "erreur interne (detail dans le journal du backend)"
+
+
+# Borne du preflight (audit n°2, L1-21) : une connexion SSH par machine.
+PREFLIGHT_MAX_MACHINES = 200
+
+# Un seul deploiement a la fois PAR PROCESSUS (audit n°2, L1-22) : deux
+# deploiements simultanes tronquaient le meme `deployment.log` et lancaient
+# `configure_servers` en parallele sur les memes machines.
+_VERROU_DEPLOIEMENT = threading.Lock()
+
+
 def _identifiants_de_machines(valeurs):
     """Rend la liste des identifiants en entiers positifs, ou `None` si UNE seule
     valeur n'en est pas un (audit 2026-11-24, FRT-2).
@@ -555,8 +609,18 @@ def deploy():
                 return jsonify({"success": False, "message": f"Acces refuse a la machine {mid}"}), 403
 
         logging.debug(f"Machines selectionnees pour le deploiement : {machine_ids}")
-        # Rotation eventuelle des logs avant le lancement du deploiement
-        rotate_logs_deployment()
+        # Audit n°2, L1-22 : refuser plutot que d'empiler. Le verrou est pris
+        # AVANT la rotation du journal (qui tronquerait celui en cours) et
+        # rendu par le fil a la fin du sous-processus, quelle qu'elle soit.
+        if not _VERROU_DEPLOIEMENT.acquire(blocking=False):
+            return jsonify({"success": False,
+                            "message": "Un deploiement est deja en cours."}), 409
+        try:
+            # Rotation eventuelle des logs avant le lancement du deploiement
+            rotate_logs_deployment()
+        except Exception:
+            _VERROU_DEPLOIEMENT.release()
+            raise
 
         def run_deployment():
             # ══ LE CODE DE SORTIE DU SOUS-PROCESSUS EST LU, ET IL EST DIT ════
@@ -577,6 +641,12 @@ def deploy():
             # un JETON DE PROTOCOLE que le client compare litteralement, et
             # l'ecrire dans le fichier ferait croire au client que le flux est
             # fini alors que le serveur continue de le tenir.
+            try:
+                _execute_deploiement()
+            finally:
+                _VERROU_DEPLOIEMENT.release()
+
+        def _execute_deploiement():
             code = None
             try:
                 with open(deployment_log_file, "w") as log_file:
@@ -602,7 +672,11 @@ def deploy():
                     f"ECHEC : le deploiement s'est termine avec le code {code}. "
                     f"Les gestes deja emis n'ont PAS ete annules.")
         thread = threading.Thread(target=run_deployment)
-        thread.start()
+        try:
+            thread.start()
+        except Exception:
+            _VERROU_DEPLOIEMENT.release()
+            raise
         return jsonify({"success": True, "message": "Deploiement lance avec succes."})
     except Exception as e:
         logging.error(f"[deploy] Erreur interne : {traceback.format_exc()}")
@@ -751,9 +825,17 @@ def preflight_check():
     Retourne un rapport par machine : connectivite, version OS, espace disque.
     """
     data = request.get_json(silent=True) or {}
-    machine_ids = data.get('machines', [])
-    if not machine_ids:
+    if not data.get('machines'):
         return jsonify({'success': False, 'message': 'Aucune machine specifiee'}), 400
+    # Audit n°2, L1-21 : `machines` n'etait valide ni comme liste ni en taille.
+    # Meme regle que `/deploy` (entiers positifs, refus de tout au premier
+    # douteux), et une borne : chaque machine coute une connexion.
+    machine_ids = _identifiants_de_machines(data.get('machines'))
+    if machine_ids is None:
+        return jsonify({'success': False, 'message': 'Identifiants de machines invalides'}), 400
+    if len(machine_ids) > PREFLIGHT_MAX_MACHINES:
+        return jsonify({'success': False,
+                        'message': f'Au plus {PREFLIGHT_MAX_MACHINES} machines par verification'}), 400
 
     # Verifier l'acces a chaque machine
     from routes.helpers import check_machine_access
@@ -823,10 +905,15 @@ def preflight_check():
             results.append(result)
             continue
 
+        # Audit n°2, L1-21 : la sonde de port partait SANS `_is_safe_ssh_host` —
+        # le backend sondait ses propres services locaux pour une machine
+        # enregistree sur la boucle locale. `create_connection` lit aussi IPv6.
+        if not _is_safe_ssh_host(str(m.get('ip') or '')):
+            result['errors'].append(f"Adresse refusee pour {m['name']} (boucle locale ou lien local)")
+            results.append(result)
+            continue
         try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(5)
-            sock.connect((m['ip'], m['port']))
+            sock = socket.create_connection((m['ip'], m['port']), timeout=5)
             sock.close()
         except Exception:
             result['errors'].append(f"Port {m['port']} injoignable sur {m['ip']}")
@@ -873,7 +960,8 @@ def preflight_check():
                     )
 
         except Exception as e:
-            result['errors'].append(f"Connexion SSH echouee: {str(e)[:100]}")
+            logger.warning("[preflight] %s : %s", m['name'], e)
+            result['errors'].append(f"Connexion SSH echouee : {_raison_publique(e)}")
 
         results.append(result)
 
@@ -898,6 +986,70 @@ def get_platform_key():
     if not pubkey:
         return jsonify({'success': False, 'message': 'Keypair non generee'}), 404
     return jsonify({'success': True, 'public_key': pubkey})
+
+
+# ══ L'INSTALLATION DU COMPTE DE SERVICE : UN SEUL CHEMIN (audit n°2, L1-19) ══
+#
+# `deploy_platform_key` et `deploy_service_account` portaient chacun les MEMES
+# neuf commandes root (le commentaire de l'un le disait : « un correctif sur
+# l'un des deux chemins laisse l'autre arme »). Et le `sudoers` etait ecrit
+# DIRECTEMENT dans `/etc/sudoers.d/<nom>` (`echo ... >`) AVANT `visudo -cf` :
+# un fichier invalide restait en place apres l'echec de la validation, et un
+# sudoers.d invalide casse `sudo` pour TOUS les comptes de la machine.
+#
+# Desormais un seul chemin, et le fichier est pose comme `add_to_sudoers` le
+# fait : ecrit dans un temporaire de `/etc/sudoers.d/` dont le nom porte un
+# POINT (sudo l'ignore donc, meme un instant), valide par `visudo -cf`, puis
+# renomme. Chaque etape lit son code ; la premiere en echec arrete tout.
+def _installer_compte_de_service(client, root_pass, pubkey, logger):
+    """Cree le compte de service, pose la cle plateforme, installe son sudoers.
+
+    Rend ``(ok, message)``. Ne leve pas pour un echec distant (code non nul) ;
+    une exception de transport remonte a l'appelant.
+    """
+    sa_name = Config.NOM_COMPTE_SERVICE
+    # Le nom compose un fichier `sudoers.d` et une ligne sudoers : la regle
+    # est celle des noms utilisables dans sudoers (L1-02 / L1-29).
+    if not nom_utilisable_dans_sudoers(sa_name):
+        return False, f"Nom de compte de service invalide : {sa_name!r}"
+    key_b64 = base64.b64encode((pubkey.strip() + '\n').encode()).decode()
+
+    _o, err, code = execute_as_root(
+        client,
+        f"id -u -- {shlex.quote(sa_name)} >/dev/null 2>&1 || "
+        f"/usr/sbin/useradd -r -m -s /bin/bash -- {shlex.quote(sa_name)}",
+        root_pass, logger=logger)
+    if code != 0:
+        return False, f"Creation du compte {sa_name} echouee : {(err or '').strip()[:200]}"
+
+    _o, err, code = execute_as_root(
+        client,
+        f"h=$(getent passwd {shlex.quote(sa_name)} | cut -d: -f6) && [ -n \"$h\" ] && "
+        f"mkdir -p \"$h/.ssh\" && chown {shlex.quote(sa_name)}: \"$h\" && chmod 700 \"$h/.ssh\" && "
+        f"printf %s {key_b64} | base64 -d > \"$h/.ssh/authorized_keys\" && "
+        f"chmod 600 \"$h/.ssh/authorized_keys\" && chown -R {shlex.quote(sa_name)}: \"$h/.ssh\"",
+        root_pass, logger=logger)
+    if code != 0:
+        return False, f"Pose de la cle du compte {sa_name} echouee : {(err or '').strip()[:200]}"
+
+    _o, err, code = execute_as_root(
+        client,
+        f"t=$(mktemp /etc/sudoers.d/.rootwarden.XXXXXX) || exit 1; "
+        f"printf '%s\\n' {shlex.quote(sa_name + ' ALL=(ALL:ALL) NOPASSWD: ALL')} > \"$t\" && "
+        f"chmod 440 \"$t\" && /usr/sbin/visudo -cf \"$t\" >/dev/null && "
+        f"mv -f \"$t\" /etc/sudoers.d/{shlex.quote(sa_name)}; rc=$?; rm -f \"$t\"; exit $rc",
+        root_pass, logger=logger)
+    if code != 0:
+        return False, f"Validation sudoers echouee : {(err or '').strip()[:200]}"
+    return True, f"Compte {sa_name} installe"
+
+
+def _sonde_ferme(client):
+    """Ferme un client paramiko de TEST, quoi qu'il arrive (audit n°2, L1-20)."""
+    try:
+        client.close()
+    except Exception:
+        pass
 
 
 @bp.route('/deploy_platform_key', methods=['POST'])
@@ -930,6 +1082,11 @@ def deploy_platform_key():
     finally:
         conn.close()
 
+    # Audit n°2, L1-14 : aucune machine trouvee rendait `success: true` avec
+    # `results: []` (`all([])` vaut vrai). Rien n'a ete fait : c'est un 404.
+    if not machines:
+        return jsonify({'success': False, 'message': 'Aucune machine trouvee', 'results': []}), 404
+
     results = []
     for m in machines:
         r = {'machine_id': m['id'], 'name': m['name'], 'success': False, 'message': ''}
@@ -957,26 +1114,56 @@ def deploy_platform_key():
                 stdin, stdout, stderr = client.exec_command(deploy_cmd, timeout=15)
                 stdout.read()
 
-                # Deployer pour root (via sudo/su)
-                root_cmd = (
-                    "mkdir -p /root/.ssh && chmod 700 /root/.ssh && "
-                    f"printf '%s' '{_key_b64}' | base64 -d >> /root/.ssh/authorized_keys && "
-                    "sort -u /root/.ssh/authorized_keys -o /root/.ssh/authorized_keys && "
-                    "chmod 600 /root/.ssh/authorized_keys"
-                )
-                try:
-                    execute_as_root(client, root_cmd, root_pass, logger=logger)
-                except Exception as root_err:
-                    logger.debug("Deploy platform key root failed for %s: %s", m['name'], root_err)
+                # ══ LA CLE SUR /root : SEULEMENT SI ON LE DEMANDE (audit n°2, L1-10 / E-219) ══
+                #
+                # La cle plateforme etait ajoutee a `/root/.ssh/authorized_keys`
+                # sur chaque machine : une connexion root DIRECTE devenait
+                # possible avec elle, en plus du compte nominal et du compte de
+                # service — et `revoke_service_account` ne la retirait pas. Le
+                # resultat n'etait journalise qu'en DEBUG.
+                #
+                # Aucune connexion du produit n'emploie cette copie : le compte
+                # nominal (ci-dessus) et le compte de service portent les leurs.
+                # Elle n'est donc plus posee, sauf si `PLATFORM_KEY_SUR_ROOT=1`
+                # (comportement historique, pour un parc qui en dependrait).
+                # Le compte de connexion `root` la recoit deja par la commande
+                # ci-dessus. Le resultat est journalise dans les deux cas.
+                if os.getenv('PLATFORM_KEY_SUR_ROOT', '0').strip() == '1' and ssh_user != 'root':
+                    root_cmd = (
+                        "mkdir -p /root/.ssh && chmod 700 /root/.ssh && "
+                        f"printf '%s' '{_key_b64}' | base64 -d >> /root/.ssh/authorized_keys && "
+                        "sort -u /root/.ssh/authorized_keys -o /root/.ssh/authorized_keys && "
+                        "chmod 600 /root/.ssh/authorized_keys"
+                    )
+                    try:
+                        _o, _e, _c = execute_as_root(client, root_cmd, root_pass, logger=logger)
+                        if _c == 0:
+                            logger.warning("Cle plateforme posee sur /root de %s (PLATFORM_KEY_SUR_ROOT=1)",
+                                           m['name'])
+                        else:
+                            logger.warning("Cle plateforme NON posee sur /root de %s (code %s)",
+                                           m['name'], _c)
+                    except Exception as root_err:
+                        logger.warning("Cle plateforme NON posee sur /root de %s : %s", m['name'], root_err)
+                else:
+                    logger.info("Cle plateforme non posee sur /root de %s (PLATFORM_KEY_SUR_ROOT absent)",
+                                m['name'])
 
                 # Tester la connexion en keypair
                 try:
+                    # Audit n°2, L1-20 : ni delai ni `_is_safe_ssh_host`, et le
+                    # client n'etait pas ferme sur exception.
+                    if not _is_safe_ssh_host(str(m.get('ip') or '')):
+                        raise ValueError("adresse refusee (boucle locale ou lien local)")
                     test_client = paramiko.SSHClient()
-                    test_client.set_missing_host_key_policy(politique_cle_hote())
-                    from ssh_key_manager import get_platform_private_key
-                    pkey = get_platform_private_key()
-                    test_client.connect(hostname=m['ip'], port=m['port'], username=ssh_user, pkey=pkey, look_for_keys=False, allow_agent=False)
-                    test_client.close()
+                    try:
+                        test_client.set_missing_host_key_policy(politique_cle_hote())
+                        from ssh_key_manager import get_platform_private_key
+                        pkey = get_platform_private_key()
+                        test_client.connect(hostname=m['ip'], port=m['port'], username=ssh_user, pkey=pkey,
+                                            look_for_keys=False, allow_agent=False, timeout=10)
+                    finally:
+                        _sonde_ferme(test_client)
                     r['success'] = True
                     r['message'] = 'Cle deployee et testee OK'
                     r['auth_method'] = 'keypair'
@@ -994,82 +1181,35 @@ def deploy_platform_key():
                     sa_ok = False
                     try:
                         sa_name = Config.NOM_COMPTE_SERVICE
-                        if not re.fullmatch(r'^[a-z][a-z0-9_-]+$', sa_name):
-                            raise ValueError(f"Nom de compte invalide: {sa_name}")
                         # Installer sudo si absent (utilise su - avec root_password)
                         try:
                             ensure_sudo_installed(client, root_pass, logger=logger)
                         except Exception as sudo_err:
                             logger.warning("Installation sudo echouee pour %s: %s", m['name'], sudo_err)
 
-                        # Commandes separees (su -c casse le chainage &&)
-                        import base64 as _b64
-
-                        # Creer le user rootwarden
-                        # ── ORIGINE LITTERALE : l'attaque n'est pas EXPRIMABLE ──────────────────
-                        # `sa_name` n'a que deux affectations dans ce fichier :
-                        #   :879   sa_name = Config.NOM_COMPTE_SERVICE
-                        #   :1334  sa_name = 'rootwarden'
-                        # et `NOM_COMPTE_SERVICE` est un litteral, `backend/config.py:71`
-                        # (`'rootwarden'`), une seule affectation dans tout le depot.
-                        # Aucune requete, aucune base, aucun argument ne l'atteint : il n'y a pas de
-                        # valeur hostile a echapper parce qu'il n'y a pas de valeur VARIABLE.
-                        # `configure_servers.py:287` le reprend meme comme nom RESERVE.
-                        # ⚠ CE QUE CETTE EXEMPTION NE DIT PAS : la ligne :904 ecrit
-                        # `NOPASSWD: ALL` dans `/etc/sudoers.d/rootwarden`. C'est deliberé — c'est
-                        # le compte de service du produit — et c'est une question de PORTEE de
-                        # droit, pas d'injection. L'exemption ne couvre que l'injection.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"id {sa_name} >/dev/null 2>&1 || /usr/sbin/useradd -r -m -s /bin/bash {sa_name}", root_pass, logger=logger)
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"chown {sa_name}:{sa_name} /home/{sa_name}", root_pass, logger=logger)
-
-                        # Deployer la keypair
-                        key_b64 = _b64.b64encode(pubkey.encode()).decode()
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"mkdir -p /home/{sa_name}/.ssh", root_pass, logger=logger)
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"chmod 700 /home/{sa_name}/.ssh", root_pass, logger=logger)
-                        execute_as_root(client, f"printf %s {key_b64} | base64 -d > /home/{sa_name}/.ssh/authorized_keys", root_pass, logger=logger)
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"chmod 600 /home/{sa_name}/.ssh/authorized_keys", root_pass, logger=logger)
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"chown -R {sa_name}:{sa_name} /home/{sa_name}/.ssh", root_pass, logger=logger)
-
-                        # Configurer sudoers NOPASSWD
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"echo '{sa_name} ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/{sa_name}", root_pass, logger=logger)
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        execute_as_root(client, f"chmod 440 /etc/sudoers.d/{sa_name}", root_pass, logger=logger)
-
-                        # Valider sudoers
-                        # `sa_name` — litteral `'rootwarden'` (`config.py:71`), cf. le bloc de :892.
-                        # nosemgrep: rw-shell-fstring-execute-as-root
-                        _, err_sudo, code_sudo = execute_as_root(
-                            client, f"/usr/sbin/visudo -cf /etc/sudoers.d/{sa_name}", root_pass, logger=logger
-                        )
+                        # Un seul chemin d'installation (L1-19), chaque etape lue.
+                        installe, msg_install = _installer_compte_de_service(
+                            client, root_pass, pubkey, logger)
+                        if not installe:
+                            logger.warning("Compte de service non installe sur %s : %s",
+                                           m['name'], msg_install)
+                        code_sudo = 0 if installe else 1
                         if code_sudo == 0:
                             # Test connexion SA + sudo (avec retry automatique
                             # si sshd_config a AllowUsers qui bloque rootwarden,
                             # cas observe en prod sur serveurs hardenes).
                             def _try_sa_login():
                                 sa_test = paramiko.SSHClient()
-                                sa_test.set_missing_host_key_policy(politique_cle_hote())
-                                sa_test.connect(
-                                    hostname=m['ip'], port=m['port'], username=sa_name,
-                                    pkey=pkey, look_for_keys=False, allow_agent=False, timeout=10
-                                )
-                                stdin_t, stdout_t, _ = sa_test.exec_command("sudo whoami", timeout=10)
-                                whoami = stdout_t.read().decode().strip()
-                                sa_test.close()
-                                return whoami
+                                try:
+                                    sa_test.set_missing_host_key_policy(politique_cle_hote())
+                                    sa_test.connect(
+                                        hostname=m['ip'], port=m['port'], username=sa_name,
+                                        pkey=pkey, look_for_keys=False, allow_agent=False, timeout=10
+                                    )
+                                    stdin_t, stdout_t, _ = sa_test.exec_command("sudo whoami", timeout=10)
+                                    return stdout_t.read().decode().strip()
+                                finally:
+                                    _sonde_ferme(sa_test)
 
                             whoami = ''
                             try:
@@ -1120,10 +1260,12 @@ def deploy_platform_key():
                         pass
                 except Exception as test_err:
                     r['success'] = False
-                    r['message'] = f'Cle deployee mais test echoue: {test_err}'
+                    logger.warning("[deploy_platform_key] test %s : %s", m['name'], test_err)
+                    r['message'] = f'Cle deployee mais test echoue : {_raison_publique(test_err)}'
 
         except Exception as e:
-            r['message'] = str(e)[:200]
+            logger.warning("[%s] %s : %s", request.path, m.get('name'), e)
+            r['message'] = _raison_publique(e)
 
         results.append(r)
 
@@ -1186,7 +1328,7 @@ def revoke_service_account():
     """
     data = request.get_json(silent=True) or {}
     machine_ids = data.get('machine_ids', [])
-    reason = (data.get('reason') or 'panic_revoke').strip()[:200]
+    reason = (_texte(data.get('reason')) or 'panic_revoke').strip()[:200]
     if not machine_ids:
         return jsonify({'success': False, 'message': 'machine_ids requis'}), 400
 
@@ -1234,6 +1376,11 @@ def revoke_service_account():
         machines = cur.fetchall()
     finally:
         conn.close()
+
+    # Audit n°2, L1-14 : aucune machine trouvee n'est pas une reussite.
+    if not machines:
+        return jsonify({'success': False, 'message': 'Aucune machine trouvee',
+                        'count': 0, 'results': []}), 404
 
     import shlex as _shlex
     results = []
@@ -1413,7 +1560,8 @@ def revoke_service_account():
                     r['message'] = (err_out or '')[-300:].strip() or f'exit={code}'
         except Exception as e:
             logger.exception("revoke_service_account %s : %s", m['name'], e)
-            r['message'] = str(e)[:200]
+            logger.warning("[%s] %s : %s", request.path, m.get('name'), e)
+            r['message'] = _raison_publique(e)
 
         # ⚠ Le commentaire precedent disait « Audit log immutable (HMAC chain cote
         # PHP, ici juste user_logs INSERT) » : il nommait la propriete ET disait
@@ -1468,74 +1616,32 @@ def deploy_service_account():
     finally:
         conn.close()
 
+    # Audit n°2, L1-14 : aucune machine trouvee n'est pas une reussite.
+    if not machines:
+        return jsonify({'success': False, 'message': 'Aucune machine trouvee', 'results': []}), 404
+
     results = []
     for m in machines:
         r = {'machine_id': m['id'], 'name': m['name'], 'success': False, 'message': ''}
         ssh_pass = server_decrypt_password(m['password'])
         root_pass = server_decrypt_password(m['root_password'])
+        sa_name = Config.NOM_COMPTE_SERVICE
 
         try:
             # Connexion via keypair ou password existant
             with ssh_session(m['ip'], m['port'], m['user'], ssh_pass, logger=logger,
                              service_account=m.get('service_account_deployed', False)) as client:
-                sa_name = 'rootwarden'
-
                 # 0. Installer sudo si absent
                 try:
                     ensure_sudo_installed(client, root_pass, logger=logger)
                 except Exception as sudo_err:
                     logger.warning("Installation sudo echouee pour %s: %s", m['name'], sudo_err)
 
-                # Commandes separees (pas de && - su -c casse le chainage)
-                import base64 as _b64
-
-                # 1. Creer l'utilisateur rootwarden s'il n'existe pas
-                # `sa_name` — meme origine litterale qu'a :892 (`config.py:71`).
-                # ⚠ ET CE BLOC EST LE JUMEAU DE :892-:908. `deploy_platform_key` (:792) et
-                # `deploy_service_account` (:1295) executent les MEMES neuf commandes root,
-                # a l'identique aux commentaires et aux noms de variables pres (mesure par
-                # `diff` le 2026-09-09). Un correctif sur l'un des deux chemins laisse
-                # l'autre arme : c'est la forme exacte du defaut V7, ou le CHEMIN avait ete
-                # corrige et pas l'ADRESSE. Unifier est un geste sur le deploiement, donc
-                # hors de mon perimetre — consigne en arbitrage, pas corrige ici.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"id {sa_name} >/dev/null 2>&1 || /usr/sbin/useradd -r -m -s /bin/bash {sa_name}", root_pass, logger=logger)
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"chown {sa_name}:{sa_name} /home/{sa_name}", root_pass, logger=logger)
-
-                # 2. Deployer la keypair plateforme
-                key_b64 = _b64.b64encode(pubkey.encode()).decode()
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"mkdir -p /home/{sa_name}/.ssh", root_pass, logger=logger)
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"chmod 700 /home/{sa_name}/.ssh", root_pass, logger=logger)
-                execute_as_root(client, f"printf %s {key_b64} | base64 -d > /home/{sa_name}/.ssh/authorized_keys", root_pass, logger=logger)
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"chmod 600 /home/{sa_name}/.ssh/authorized_keys", root_pass, logger=logger)
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"chown -R {sa_name}:{sa_name} /home/{sa_name}/.ssh", root_pass, logger=logger)
-
-                # 3. Configurer sudoers NOPASSWD:ALL
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"echo '{sa_name} ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/{sa_name}", root_pass, logger=logger)
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"chmod 440 /etc/sudoers.d/{sa_name}", root_pass, logger=logger)
-
-                # 4. Valider la syntaxe sudoers
-                # `sa_name` — litteral ; ce bloc est le jumeau de :892-:908, cf. :1346.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                out, err, code = execute_as_root(
-                    client, f"/usr/sbin/visudo -cf /etc/sudoers.d/{sa_name}", root_pass, logger=logger
-                )
-                if code != 0:
-                    r['message'] = f'Validation sudoers echouee: {err}'
+                # 1-4. Compte, cle, sudoers valide AVANT d'etre en place : le
+                # meme chemin que `deploy_platform_key` (audit n°2, L1-19).
+                installe, msg_install = _installer_compte_de_service(client, root_pass, pubkey, logger)
+                if not installe:
+                    r['message'] = msg_install
                     results.append(r)
                     continue
 
@@ -1543,21 +1649,24 @@ def deploy_service_account():
             try:
                 pkey = get_platform_private_key()
                 test_client = paramiko.SSHClient()
-                test_client.set_missing_host_key_policy(politique_cle_hote())
-                test_client.connect(
-                    hostname=m['ip'], port=m['port'], username='rootwarden',
-                    pkey=pkey, look_for_keys=False, allow_agent=False, timeout=10
-                )
-                stdin_t, stdout_t, stderr_t = test_client.exec_command("sudo whoami", timeout=10)
-                whoami = stdout_t.read().decode().strip()
-                test_client.close()
+                try:
+                    test_client.set_missing_host_key_policy(politique_cle_hote())
+                    test_client.connect(
+                        hostname=m['ip'], port=m['port'], username=sa_name,
+                        pkey=pkey, look_for_keys=False, allow_agent=False, timeout=10
+                    )
+                    stdin_t, stdout_t, stderr_t = test_client.exec_command("sudo whoami", timeout=10)
+                    whoami = stdout_t.read().decode().strip()
+                finally:
+                    _sonde_ferme(test_client)
 
                 if whoami != 'root':
                     r['message'] = f"Test sudo echoue: whoami={whoami}"
                     results.append(r)
                     continue
             except Exception as test_err:
-                r['message'] = f"Test connexion service account echoue: {test_err}"
+                logger.warning("[deploy_service_account] test %s : %s", m['name'], test_err)
+                r['message'] = f"Test connexion service account echoue : {_raison_publique(test_err)}"
                 results.append(r)
                 continue
 
@@ -1587,7 +1696,8 @@ def deploy_service_account():
                 pass
 
         except Exception as e:
-            r['message'] = str(e)[:200]
+            logger.warning("[%s] %s : %s", request.path, m.get('name'), e)
+            r['message'] = _raison_publique(e)
 
         results.append(r)
 
@@ -1661,7 +1771,9 @@ def test_platform_key():
             'message': f"Authentification keypair refusee sur {label} - re-deploie la cle."
         })
     except Exception as e:
-        return jsonify({'success': False, 'auth_method': 'password', 'message': f"Keypair echouee sur {label} : {e}"})
+        logger.warning("[test_platform_key] %s : %s", label, e)
+        return jsonify({'success': False, 'auth_method': 'password',
+                        'message': f"Keypair echouee sur {label} : {_raison_publique(e)}"})
 
 
 @bp.route('/remove_ssh_password', methods=['POST'])
@@ -1904,15 +2016,45 @@ def _lire_cles_autorisees(client, root_pass, mid):
     # le parser ne le voit pas -> les cles de l'user ne sont jamais
     # enregistrees. Bug observe sur 4 comptes (rootwarden et trois
     # comptes d'administrateurs) v1.19.0.
+    #
+    # ══ AUDIT n°2, L1-08 : LE FICHIER APPARTIENT AU COMPTE, PAS A ROOT ══
+    #
+    # `cat "$ak"` tournait EN ROOT sur un chemin que le compte controle :
+    #   - un lien vers `/dev/zero` donnait une lecture SANS FIN (le delai ne
+    #     porte que sur l'inactivite) : la memoire du backend s'epuisait ;
+    #   - une FIFO bloquait la lecture ;
+    #   - un lien vers `/root/.ssh/authorized_keys` faisait lire a root les
+    #     cles d'un autre compte, et l'inventaire les attribuait au compte ;
+    #   - des lignes `###ENDUSER###` / `###USER:autre###` dans son propre
+    #     fichier attribuaient ses cles a un autre compte.
+    # Desormais :
+    #   - le fichier est lu AVEC LES DROITS DU COMPTE (`setpriv`, sans PAM ni
+    #     journal de session), comme sshd le lit ; sans `setpriv`, root ne lit
+    #     que si ni le fichier ni `.ssh` ne sont des liens ;
+    #   - seul un fichier ORDINAIRE est lu (`-f` : ni FIFO ni peripherique),
+    #     borne a 256 Kio (`head -c`) et a 5 s (`timeout`) ;
+    #   - les marqueurs portent un jeton tire a chaque lecture.
+    jeton = _jeton_dump()
     dump_script = (
+        "if command -v setpriv >/dev/null 2>&1 && "
+        "setpriv --reuid=0 --regid=0 --init-groups true >/dev/null 2>&1; "
+        "then mode=compte; else mode=root; fi; "
         "awk -F: '{print $6\":\"$1}' /etc/passwd | "
         "while IFS=: read home user; do "
         "  ak=\"$home/.ssh/authorized_keys\"; "
-        "  [ -r \"$ak\" ] || continue; "
-        "  echo \"###USER:$user###\"; "
-        "  cat \"$ak\"; "
+        "  [ -f \"$ak\" ] || continue; "
+        "  if [ \"$mode\" = root ]; then "
+        "    { [ -L \"$home/.ssh\" ] || [ -L \"$ak\" ]; } && continue; "
+        "  fi; "
+        "  echo \"###USER_${j}:$user###\"; "
+        "  if [ \"$mode\" = compte ]; then "
+        "    timeout 5 setpriv --reuid=\"$user\" --regid=\"$(id -g -- \"$user\")\" --init-groups "
+        "      head -c 262144 -- \"$ak\" </dev/null 2>/dev/null; "
+        "  else "
+        "    timeout 5 head -c 262144 -- \"$ak\" </dev/null 2>/dev/null; "
+        "  fi; "
         "  printf '\\n'; "
-        "  echo \"###ENDUSER###\"; "
+        "  echo \"###ENDUSER_${j}###\"; "
         "done"
     )
     ak_dump_root = ''
@@ -1923,8 +2065,9 @@ def _lire_cles_autorisees(client, root_pass, mid):
     # la colonne `keys_count`.
     dump_root_ok = False
     try:
-        ak_dump_root, _err, _code = execute_as_root(client, dump_script, root_pass,
-                                                    logger=logger, timeout=30)
+        # Le jeton (hexadecimal) entre par `j=`, cite : le script reste un litteral.
+        ak_dump_root, _err, _code = execute_as_root(client, f"j={shlex.quote(jeton)}; {dump_script}",
+                                                    root_pass, logger=logger, timeout=30)
         # `_code` etait capture et JAMAIS lu. C'etait la seule occurrence
         # de ce nom dans la fonction : la valeur qui ferme le trou etait
         # deja la, a portee d'un `if`.
@@ -1945,11 +2088,11 @@ def _lire_cles_autorisees(client, root_pass, mid):
     try:
         user_script = (
             "ak=\"$HOME/.ssh/authorized_keys\"; "
-            "if [ -r \"$ak\" ]; then "
-            "  echo \"###USER:$(whoami)###\"; "
-            "  cat \"$ak\"; "
+            "if [ -f \"$ak\" ] && [ -r \"$ak\" ]; then "
+            f"  echo \"###USER_{jeton}:$(whoami)###\"; "
+            "  timeout 5 head -c 262144 -- \"$ak\" </dev/null; "
             "  printf '\\n'; "
-            "  echo \"###ENDUSER###\"; "
+            f"  echo \"###ENDUSER_{jeton}###\"; "
             "fi"
         )
         _stdin, _stdout, _stderr = client.exec_command(user_script, timeout=10)
@@ -1982,8 +2125,8 @@ def _lire_cles_autorisees(client, root_pass, mid):
 
     # Parse les 2 dumps. Root gagne en cas de doublon (dump_root est
     # autoritatif). Le simple-user comble les trous.
-    keys_root = _parse_authorized_keys_dump(ak_dump_root)
-    keys_user = _parse_authorized_keys_dump(ak_dump_user)
+    keys_root = _parse_authorized_keys_dump(ak_dump_root, jeton)
+    keys_user = _parse_authorized_keys_dump(ak_dump_user, jeton)
     keys_by_user = dict(keys_user)  # base = user
     keys_by_user.update(keys_root)  # root ecrase si present
     logger.info("scan_server_users(%s): %d user(s) avec cles (root=%d, fallback=%d)",
@@ -2421,7 +2564,7 @@ def sshd_allow_user():
     """
     data = request.get_json(silent=True) or {}
     machine_id = data.get('machine_id')
-    username = (data.get('username') or '').strip()
+    username = (_texte(data.get('username'))).strip()
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
     if not _validate_username(username):
@@ -2466,7 +2609,7 @@ def sshd_allow_user():
         })
     except Exception as e:
         logger.error("sshd_allow_user(%s, %s): %s", machine_id, username, e)
-        return jsonify({'success': False, 'message': f'Erreur SSH : {str(e)[:200]}'}), 500
+        return jsonify({'success': False, 'message': f'Erreur SSH : {_raison_publique(e)}'}), 500
 
 
 @bp.route('/server_user_keys', methods=['GET'])
@@ -2495,7 +2638,9 @@ def server_user_keys():
     username = (request.args.get('username') or '').strip()
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    if not re.fullmatch(r'^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$', username):
+    # Audit n°2, L1-29 : une cinquieme regle de nom vivait ici ; la regle
+    # unique des noms decouverts (`_validate_username`) la remplace.
+    if not _validate_username(username):
         return jsonify({'success': False, 'message': 'username invalide'}), 400
 
     conn = get_db_connection()
@@ -2572,7 +2717,9 @@ def _script_retrait_par_empreintes(username, empreintes):
 
     - la selection se fait sur l'EMPREINTE SHA256 recalculee ligne par ligne
       (`ssh-keygen -lf`), jamais sur le texte du commentaire ;
-    - une sauvegarde est posee AVANT toute reecriture ;
+    - une sauvegarde est posee AVANT toute reecriture, et RETIREE une fois la
+      reecriture faite (audit n°2, L1-30 : `${tmp}.bak` restait dans `/tmp`
+      apres chaque retrait reussi) ;
     - les commentaires du fichier sont preserves ;
     - le code de sortie DISTINGUE les etats :
         0  au moins une cle retiree
@@ -2615,7 +2762,7 @@ if [ "$removed" -eq 0 ]; then
     exit 2
 fi
 mv "$tmp" "$ak"
-chown $(stat -c '%U:%G' "$home") "$ak" 2>/dev/null || true
+rm -f "${{tmp}}.bak"
 chmod 600 "$ak"
 echo "removed=$removed"
 """
@@ -2682,12 +2829,14 @@ def server_user_remove_key():
     """
     data = request.get_json(silent=True) or {}
     machine_id = data.get('machine_id')
-    username = (data.get('username') or '').strip()
-    fingerprint = (data.get('fingerprint_sha256') or '').strip()
+    username = (_texte(data.get('username'))).strip()
+    fingerprint = (_texte(data.get('fingerprint_sha256'))).strip()
     # Strip eventuel prefixe "SHA256:" envoye par le frontend
     if fingerprint.startswith('SHA256:'):
         fingerprint = fingerprint[len('SHA256:'):]
-    force = bool(data.get('force', False))
+    # Audit n°2 (classe de L1-16) : `bool("false")` vaut vrai. Seul le
+    # booleen JSON `true` leve la protection de la cle plateforme.
+    force = data.get('force') is True
 
     if not machine_id or not username or not fingerprint:
         return jsonify({'success': False, 'message': 'machine_id, username et fingerprint_sha256 requis'}), 400
@@ -2779,7 +2928,7 @@ def server_user_remove_key():
         })
     except Exception as e:
         logger.error("server_user_remove_key(%s, %s, %s): %s", machine_id, username, fingerprint, e)
-        return jsonify({'success': False, 'message': f'Erreur SSH : {str(e)[:200]}'}), 500
+        return jsonify({'success': False, 'message': f'Erreur SSH : {_raison_publique(e)}'}), 500
 
 
 @bp.route('/remove_user_keys', methods=['POST'])
@@ -2828,9 +2977,11 @@ def remove_user_keys():
     """
     data = request.get_json(silent=True) or {}
     machine_id = data.get('machine_id')
-    username = (data.get('username') or '').strip()
+    username = (_texte(data.get('username'))).strip()
     mode = data.get('mode', 'all')  # 'all' ou 'rootwarden_only'
-    force = bool(data.get('force', False))
+    # Audit n°2 (classe de L1-16) : `bool("false")` vaut vrai. Seul le
+    # booleen JSON `true` leve la protection de la cle plateforme.
+    force = data.get('force') is True
 
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
@@ -2890,7 +3041,7 @@ def remove_user_keys():
                                                  logger=logger, timeout=60)
     except Exception as e:
         logger.error("[remove_user_keys] %s : %s", m['name'], e)
-        return jsonify({'success': False, 'message': f'Erreur SSH : {str(e)[:200]}'}), 500
+        return jsonify({'success': False, 'message': f'Erreur SSH : {_raison_publique(e)}'}), 500
 
     # ── LE CODE DE SORTIE EST LU, ET IL DISTINGUE ────────────────────────────
     motifs = {
@@ -2942,7 +3093,7 @@ def delete_remote_user():
     """
     data = request.get_json(silent=True) or {}
     machine_id = data.get('machine_id')
-    username = (data.get('username') or '').strip()
+    username = (_texte(data.get('username'))).strip()
     remove_home = data.get('remove_home', False)
 
     if not machine_id or not username:
@@ -3056,37 +3207,36 @@ def delete_remote_user():
             if remove_home:
                 flags.append('-r')
             flag_str = ' '.join(flags)
-            # Chemin absolu : su -c n'a pas /usr/sbin dans le PATH
-            cmd = f"/usr/sbin/userdel {flag_str} {shlex.quote(username)} 2>&1"
+            # Chemin absolu : su -c n'a pas /usr/sbin dans le PATH.
+            # `--` (audit n°2, L1-15) : un nom ne peut plus etre lu comme une option.
+            cmd = f"/usr/sbin/userdel {flag_str} -- {shlex.quote(username)} 2>&1"
             output, _, exit_code = execute_as_root(client, cmd, root_pass, logger=logger)
             output_str = output if isinstance(output, str) else str(output)
 
-            if 'no such user' in output_str.lower():
-                # Deja absent : on nettoie quand meme la DB et on renvoie success.
-                _cleanup_user_inventory(machine_id, username)
-                return jsonify({'success': True, 'message': f"'{username}' n'existait deja plus - inventaire nettoye"})
-
-            # Verifier si l'utilisateur existe encore via `id`. C'est la
-            # source de verite : userdel peut retourner exit != 0 avec des
-            # warnings (mail spool, subuid, cron) alors que l'user EST
-            # bien supprime. Sans ce check on renvoyait "Echec" a tort.
+            # ══ LE VERDICT EXIGE UNE REPONSE, PAS UN ECHEC (audit n°2, L1-05) ══
             #
-            # IMPORTANT : on regarde l'EXIT CODE de `id` (universal), pas le
-            # message qui depend de la locale. En FR : "utilisateur
-            # inexistant", en EN : "no such user", en ES : "no existe el
-            # usuario"... Le exit code lui est toujours 1 si user absent.
-            # Bug v1.19.x : message FR ne matchait pas -> "echec" alors que
-            # delete OK. Fix : exit_code est l'autorite, message en fallback.
-            check, check_err, check_exit = execute_as_root(
-                client, f"id {shlex.quote(username)} 2>&1", root_pass, timeout=5)
-            check_str = (check or '').lower()
-            user_gone = (
-                (check_exit is not None and int(check_exit) != 0)
-                or 'no such user' in check_str
-                or 'does not exist' in check_str
-                or 'utilisateur inexistant' in check_str
-                or 'no existe el usuario' in check_str
-            )
+            # Le verdict etait « `id <user>` sort != 0 » — lance EN ROOT. Si
+            # l'elevation echouait (mot de passe root change, sudo retire),
+            # `id` ne tournait pas, sortait != 0, et la route repondait
+            # `success: true` et nettoyait l'inventaire alors que le compte
+            # existait toujours.
+            #
+            # La verification rend desormais l'un de DEUX marqueurs, et seul
+            # `__RW_ABSENT__` (avec un code 0) vaut suppression. Un code non
+            # nul, ou aucun marqueur, c'est « on ne sait pas » : un echec, sans
+            # toucher a l'inventaire. `id -u` est juge par son CODE, jamais par
+            # son message (qui depend de la langue : bug v1.19.x).
+            check, _check_err, check_exit = execute_as_root(
+                client,
+                f"if id -u -- {shlex.quote(username)} >/dev/null 2>&1; "
+                f"then echo __RW_PRESENT__; else echo __RW_ABSENT__; fi",
+                root_pass, timeout=5)
+            lignes_check = [ligne.strip() for ligne in (check or '').splitlines()]
+            verifie = check_exit == 0 and (
+                '__RW_ABSENT__' in lignes_check) != ('__RW_PRESENT__' in lignes_check)
+            user_gone = verifie and '__RW_ABSENT__' in lignes_check
+            deja_absent = user_gone and (
+                'no such user' in output_str.lower() or str(exit_code) == '6')
 
             # Journal des commandes (trail bastion)
             try:
@@ -3097,6 +3247,19 @@ def delete_remote_user():
                             detail=f"remove_home={remove_home}")
             except Exception:
                 pass
+
+            if not verifie:
+                logger.error("userdel '%s' sur %s : verification impossible (code=%s) - "
+                             "inventaire NON modifie", username, m['name'], check_exit)
+                return jsonify({
+                    'success': False,
+                    'message': (f"Suppression de '{username}' NON confirmee : la verification "
+                                f"en root n'a pas abouti (elevation refusee ?). Inventaire inchange."),
+                })
+
+            if deja_absent:
+                _cleanup_user_inventory(machine_id, username)
+                return jsonify({'success': True, 'message': f"'{username}' n'existait deja plus - inventaire nettoye"})
 
             if user_gone:
                 if exit_code and int(exit_code) != 0:
