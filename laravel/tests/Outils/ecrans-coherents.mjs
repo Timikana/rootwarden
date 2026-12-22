@@ -866,6 +866,48 @@ scenario('JS-6', 'planification : une page de connexion en 200 n\'annonce pas «
     verifie('le nom saisi est conserve', p.q('#sched-name').value === 'hebdo');
 });
 
+scenario('L6-19', 'planification : un double clic sur « ajouter » ne cree qu\'une planification', async () => {
+    const p = pagePlanification();
+    p.dernier('/scan-cve/planifications').repond(reponse(200, { success: true, planifications: [] }));
+    await laisse();
+    p.rw('planif-ajouter').click();
+    p.rw('planif-ajouter').click();
+    await laisse();
+    const posts = p.appels.filter((a) => a.url === '/scan-cve/planifications' && a.methode === 'POST');
+    verifie('un seul POST', posts.length === 1, posts.length);
+});
+
+scenario('L6-22', 'planification : une liste ancienne revenue apres une plus recente ne la remplace pas', async () => {
+    const p = pagePlanification();
+    const premiere = p.dernier('/scan-cve/planifications');
+    p.rw('planif-ajouter').click();
+    await laisse();
+    p.enAttente('/scan-cve/planifications').find((a) => a.methode === 'POST')
+        .repond(reponse(200, { success: true }));
+    await laisse();
+    const lectures = p.appels.filter((a) => a.url === '/scan-cve/planifications' && a.methode === 'GET');
+    verifie('temoin : deux lectures', lectures.length === 2, lectures.length);
+    lectures[1].repond(reponse(200, { success: true, planifications: [{ id: 2, name: 'recente', enabled: true,
+        cron_expression: '0 3 * * 1', target_type: 'tag', target_value: 'x', min_cvss: 7, scan_source: 'hybrid' }] }));
+    await laisse();
+    premiere.repond(reponse(200, { success: true, planifications: [] }));
+    await laisse();
+    verifie('la liste recente reste affichee', p.q('#schedules-list').textContent.includes('recente'),
+        p.q('#schedules-list').textContent);
+});
+
+scenario('L6-22', 'planification : l\'apercu d\'une expression effacee ne revient pas apres coup', async () => {
+    const p = pagePlanification();
+    const ancien = p.dernier('/scan-cve/apercu');
+    verifie('temoin : l\'apercu initial est demande', !! ancien);
+    if (! ancien) { return; }
+    p.saisit(p.q('#sched-cron'), '');
+    await new Promise((r) => setTimeout(r, 330));
+    ancien.repond(reponse(200, { success: true, valide: true, prochaines: ['2026-01-05 03:00:00'] }));
+    await laisse();
+    verifie('l\'apercu reste vide', p.q('#cron-preview').textContent === '', p.q('#cron-preview').textContent);
+});
+
 /*
  * La page du scan CVE NE PORTE PLUS les vulnerabilites : depuis cc79ba27 elles
  * sont DEMANDEES a la premiere ouverture du detail d'une machine
