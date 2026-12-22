@@ -70,3 +70,42 @@ def test_sans_la_permission_refuse_meme_dans_le_perimetre(client, user_headers, 
     r = client.post('/iptables-rollback', headers=user_headers, json={'history_id': 1})
     assert r.status_code == 403
     assert banc == []
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Mutations D08 et D09 (RAPPORT-L2 §4) : les decorateurs de `/iptables-apply`
+# et `/iptables-logs`. La route n'est pas modifiee (lot E) : elle est eprouvee.
+# ═════════════════════════════════════════════════════════════════════════════
+
+CREDS = ('192.0.2.9', 22, 'u', 'p', 'r', False, 9, None)
+
+
+@pytest.mark.parametrize('dedans, attendu', [(False, 403), (True, 400)])
+def test_apply_borne_au_perimetre_du_compte(dedans, attendu, client, user_headers, mock_db,
+                                            banc, monkeypatch):
+    """D08 : sans `@require_machine_access`, un role 1 hors perimetre atteignait la
+    route. Le temoin (dans le perimetre) s'arrete sur « Action manquante » (400),
+    avant toute session SSH : seule l'appartenance au perimetre change."""
+    monkeypatch.setattr(ri, '_resolve_ssh_creds', lambda data: CREDS)
+    _perimetre(mock_db, dedans)
+    r = client.post('/iptables-apply', headers=user_headers, json={'machine_id': 9})
+    assert r.status_code == attendu
+    assert banc == []
+
+
+@pytest.mark.parametrize('role, attendu', [('user', 403), ('admin', 200)])
+def test_flux_des_journaux_reserve_au_role_2(role, attendu, client, user_headers,
+                                             admin_headers, mock_db, monkeypatch):
+    """D09 : le compte de role 1 PORTE la permission (banc : toutes a 1) ; seul le
+    role le refuse. Le temoin est un role 2. Le fichier de journal est rendu
+    introuvable : le flux emet une ligne et se ferme, au lieu d'attendre le
+    premier battement (10 s) sur un fichier present dans l'image."""
+    def introuvable(*a, **k):
+        raise FileNotFoundError(a[0] if a else '')
+    monkeypatch.setattr(ri, 'open', introuvable, raising=False)
+    entetes = user_headers if role == 'user' else admin_headers
+    r = client.get('/iptables-logs', headers=entetes)
+    try:
+        assert r.status_code == attendu
+    finally:
+        r.close()
