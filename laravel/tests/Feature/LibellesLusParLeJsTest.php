@@ -106,4 +106,25 @@ class LibellesLusParLeJsTest extends TestCase
         $this->assertStringNotContainsString('under /var/log', $aide);
         $this->assertStringNotContainsString('sous /var/log', $aide);
     }
+
+    /* ═══ GeoIP : le panneau dit le service reellement appele ═════════════ */
+
+    #[Test]
+    #[DataProvider('langues')]
+    public function le_panneau_geoip_nomme_ipwho_is_et_le_tiers(string $langue): void
+    {
+        $conf = __('fail2ban.geo_conf_texte', ['ip' => '203.0.113.7'], $langue);
+        $off = __('fail2ban.geo_off_texte', [], $langue);
+
+        foreach ([$conf, $off] as $texte) {
+            $this->assertStringContainsString('ipwho.is', $texte);
+            $this->assertStringNotContainsString('ip-api', $texte);
+        }
+        // Le transport n'est plus en clair : l'ecran ne doit plus le dire.
+        $this->assertDoesNotMatchRegularExpression('/\(HTTP\)|en clair|clear text/i', $conf);
+        $this->assertStringContainsString('203.0.113.7', $conf);
+        // Eteint, il dit ce que l'activer enverrait, et a qui.
+        $this->assertMatchesRegularExpression('/GEOIP_ENABLED=true/', $off);
+        $this->assertMatchesRegularExpression($langue === 'fr' ? '/service tiers/' : '/third-party/', $off);
+    }
 }
