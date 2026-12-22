@@ -41,7 +41,7 @@ return [
     'aide_all_nopasswd'       => "Toutes les commandes en root. À réserver aux comptes de service.",
     'aide_apt_only'           => "Autorise apt à installer et mettre à jour des logiciels. Équivaut à un accès root : un paquet fabriqué peut ouvrir un interpréteur root.",
     'aide_restart_services'   => "Redémarrer, recharger et consulter l'état de n'importe quel service systemd.",
-    'aide_read_logs'          => "Lecture des journaux : tail et cat sous /var/log, journalctl sans pagination.",
+    'aide_read_logs'          => "Lecture des journaux, liste fermée : cat et tail sur les seuls fichiers syslog, messages, auth.log, kern.log, daemon.log et dpkg.log de /var/log, tail aussi avec -n 200 ou -f ; journalctl --no-pager, seul ou avec -n 200, -b ou -k. Aucun autre fichier, aucune autre option.",
     'aide_systemctl_specific' => "Redémarrer, recharger et consulter l'état des seuls services nommés ci-dessous.",
     'aide_custom'             => "Règles écrites à la main. Leur portée n'est pas analysée : elles peuvent donner root sans que rien ne le signale.",
 

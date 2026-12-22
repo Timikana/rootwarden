@@ -24,6 +24,7 @@ return [
     'motif_trop_long' => "name longer than 32 characters",
     'motif_composant_de_chemin' => "not a name but a path component",
     'motif_caracteres_interdits' => "characters not allowed in an account name",
+    'motif_nom_reserve' => "Reserved name: all-uppercase names (such as ALL) are sudoers aliases.",
     'motif_inconnu' => "reason not recognised by this screen",
     'scan_non_concluant' => "Scan not conclusive. Failed reads: :sources. The inventory shown was not modified.",
     'scan_comptes_lus' => "The accounts were read; only the key counts are stale.",

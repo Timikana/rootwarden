@@ -81,6 +81,7 @@ class ComptesDistantsController extends Controller
                 'motif_trop_long' => __('distants.motif_trop_long'),
                 'motif_composant_de_chemin' => __('distants.motif_composant_de_chemin'),
                 'motif_caracteres_interdits' => __('distants.motif_caracteres_interdits'),
+                'motif_nom_reserve' => __('distants.motif_nom_reserve'),
                 'motif_inconnu' => __('distants.motif_inconnu'),
                 'scan_non_concluant' => __('distants.scan_non_concluant', ['sources' => '{sources}']),
                 'scan_comptes_lus' => __('distants.scan_comptes_lus'),

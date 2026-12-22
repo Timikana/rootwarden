@@ -36,6 +36,7 @@ return [
     'verifier_aide' => "Interroge les serveurs cochés en lecture seule. Ne déploie rien.",
     'verif_en_cours' => 'Vérification en cours…',
     'verif_echec' => 'La vérification a échoué (code :statut)',
+    'err_reseau' => "Erreur réseau : la réponse n'est pas parvenue.",
     'verif_non_concluante' => "Vérification non concluante : le serveur n'a pas rendu de verdict.",
     'verif_pret' => 'Aucun prérequis manquant',
     'verif_bloque' => ':nombre serveur(s) bloqué(s) : corrigez ci-dessous ou décochez-les',

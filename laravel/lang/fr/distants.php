@@ -24,6 +24,7 @@ return [
     'motif_trop_long' => "nom de plus de 32 caractères",
     'motif_composant_de_chemin' => "n'est pas un nom mais un composant de chemin",
     'motif_caracteres_interdits' => "caractères interdits dans un nom de compte",
+    'motif_nom_reserve' => "Nom réservé : les noms entièrement en majuscules (comme ALL) sont des alias sudoers.",
     'motif_inconnu' => "motif non reconnu par cet écran",
     'scan_non_concluant' => "Scan non concluant. Lectures en échec : :sources. L'inventaire affiché n'a pas été modifié.",
     'scan_comptes_lus' => "Les comptes ont bien été lus ; seuls les compteurs de clés sont périmés.",
