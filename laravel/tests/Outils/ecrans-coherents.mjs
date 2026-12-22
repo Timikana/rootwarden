@@ -637,7 +637,10 @@ scenario('L6-24', 'pare-feu : le marqueur « No IPv6 rules » n\'est pas enregis
 
 /* ── L6-24 (B-2) et L6-23 (B-1) : le retour arriere ── */
 
-const REGLES_OUVERTES = '*filter\n:INPUT DROP [0:0]\n-A INPUT -p tcp --dport 22 -j ACCEPT\nCOMMIT\n';
+// Forme d'`iptables-save` : la garde Q2 (lot E) exige la politique de chaque chaine
+// decisive — sans `:OUTPUT`, elle rend « je ne sais pas » et rien ne s'arme.
+const REGLES_OUVERTES = '*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\n'
+    + '-A INPUT -p tcp --dport 22 -j ACCEPT\nCOMMIT\n';
 
 async function versionLue(p, v) {
     p.rw('ipt-rb-choisir-' + v).click();
