@@ -856,6 +856,78 @@ scenario('JS-6', 'mises a jour : une page HTML n\'est pas un flux, et ne finit p
     verifie('l\'annonce finale est un echec', p.q('#maj-annonce').className.includes('echec'), p.q('#maj-annonce').className);
 });
 
+for (const [cas, flux, attendu] of [
+    ['apt echoue (code 100)', 'Début de l\'exécution...\nE: paquet casse\n\nExécution terminée (code 100).\n', false],
+    ['verrou apt tenu (ERREUR:)', 'INFO: apt ou dpkg est deja en cours.\nERREUR: apt ou dpkg tient toujours le verrou apres 300 s.\n', false],
+    ['flux coupe sans marqueur de fin', 'Début de l\'exécution...\nLecture des listes de paquets...\n', false],
+    ['delai depasse', 'Début de l\'exécution...\n\nDélai dépassé (600 s) : exécution interrompue.\n', false],
+    ['temoin : (code 0)', 'Début de l\'exécution...\n0 mis à jour\n\nExécution terminée (code 0).\n', true],
+]) {
+    scenario('L6-07', `mises a jour : un flux termine n'est pas un flux reussi — ${cas}`, async () => {
+        const p = pageMisesAJour();
+        p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+        p.q('#dry-run-btn').click();
+        await laisse();
+        p.dernier('/dry_run_update').repond(reponse(200, flux, { type: 'text/plain; charset=utf-8' }));
+        await laisse(30);
+        const fini = p.journal.some((l) => l.t === 'flux_fini');
+        verifie(attendu ? 'la machine est declaree finie' : 'la machine n\'est pas declaree finie', fini === attendu,
+            JSON.stringify(p.journal.map((l) => l.t)));
+        verifie(attendu ? 'l\'annonce finale est un succes' : 'l\'annonce finale est un echec',
+            p.q('#maj-annonce').className.includes(attendu ? 'ok' : 'echec'), p.q('#maj-annonce').className);
+    });
+}
+
+scenario('L6-19', 'mises a jour : frapper dans le champ pendant l\'envoi ne rearme pas le redemarrage', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#reboot-btn').click();
+    p.saisit(p.q('#reboot-nombre'), '1');
+    verifie('temoin : la recopie arme le bouton', ! p.q('#reboot-confirmer').disabled);
+    p.q('#reboot-confirmer').click();
+    await laisse();
+    p.saisit(p.q('#reboot-nombre'), '1');
+    verifie('le bouton reste desactive pendant l\'envoi', p.q('#reboot-confirmer').disabled);
+    p.q('#reboot-confirmer').disabled = false;
+    p.q('#reboot-confirmer').click();
+    await laisse();
+    verifie('une seule serie de redemarrages', p.appels.filter((a) => a.url.endsWith('/reboot_server')).length === 1,
+        p.appels.filter((a) => a.url.endsWith('/reboot_server')).length);
+});
+
+scenario('L6-24', 'mises a jour : la reparation dpkg ne s\'ouvre pas pendant une simulation en cours', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#dry-run-btn').click();
+    await laisse();
+    verifie('temoin : la simulation est en vol', p.enAttente('/dry_run_update').length === 1);
+    p.q('#action-panneau').hidden = true;      // la fixture pose un champ, visible par defaut
+    p.q('#dpkg-repair-btn').click();
+    verifie('le panneau dpkg reste ferme', p.q('#action-panneau').hidden);
+    p.saisit(p.q('#action-confirmation'), 'dpkg_mot');
+    p.q('#action-confirmer').disabled = false;
+    p.q('#action-confirmer').click();
+    await laisse();
+    verifie('aucune reparation ne part', p.appels.filter((a) => a.url.endsWith('/dpkg_repair')).length === 0);
+});
+
+scenario('L6-23', 'mises a jour : la relecture du parc apres un echec de securite ne repeint pas l\'annonce', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#security-update-btn').click();
+    p.saisit(p.q('#secu-confirmation'), 'secu_mot');
+    p.q('#secu-confirmer').click();
+    await laisse();
+    p.dernier('/security_updates').repond(reponse(423, { success: false, message: 'hors fenetre' }));
+    await laisse(20);
+    verifie('temoin : l\'echec est annonce', p.q('#maj-annonce').className.includes('echec'), p.q('#maj-annonce').className);
+    const relecture = p.dernier('/filter_servers');
+    if (relecture) { relecture.repond(reponse(200, { success: true, machines: [] })); }
+    await laisse(20);
+    verifie('l\'annonce reste un echec apres la relecture', p.q('#maj-annonce').className.includes('echec'),
+        p.q('#maj-annonce').className + ' / ' + p.q('#maj-annonce').textContent);
+});
+
 function creeLigneMachine(p, id, nom) {
     const d = p.fenetre.document;
     const tr = d.createElement('tr');
