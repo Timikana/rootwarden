@@ -302,6 +302,36 @@ if [ -n "$SECRETS_DEFAUT" ]; then
     echo -e "    → les remplacer dans ${YELLOW}srv-docker.env${NC} (openssl rand -hex 32), puis relancer ./maj.sh"
 fi
 
+# ── Etape 2c : SECRET_KEY doit etre 64 caracteres hexadecimaux ───────────────
+# (audit n°2, L3-02 / L5-03) Le backend et le portail REFUSENT desormais de
+# chiffrer sous une SECRET_KEY qui n'est pas exactement 64 caracteres
+# hexadecimaux (32 octets) : avant, une telle cle chiffrait sous une cle nulle
+# ou tronquee. La LECTURE reste possible, donc rien ne casse au demarrage —
+# mais apres cette mise a jour, ajouter un serveur ou changer un mot de passe
+# echouerait. Mieux vaut le dire ICI, avant toute construction, que le
+# decouvrir au premier geste. La valeur d'exemple est deja signalee plus haut.
+# Procedure : OPERATIONS.md, rotation de SECRET_KEY (rechiffrer_secrets.py).
+# `MAJ_SECRET_KEY_NON_CONFORME=1` assume l'ecart et laisse passer.
+SECRET_KEY_ACTUELLE=$(grep -m1 '^SECRET_KEY=' "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
+SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE%\"}; SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE#\"}
+SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE%\'}; SECRET_KEY_ACTUELLE=${SECRET_KEY_ACTUELLE#\'}
+if [ -n "$SECRET_KEY_ACTUELLE" ] \
+   && ! printf '%s\n' "$SECRETS_DEFAUT" | grep -qx 'SECRET_KEY' \
+   && ! [[ "$SECRET_KEY_ACTUELLE" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo -e "  ${RED}✗${NC} SECRET_KEY n'est pas une chaine de 64 caracteres hexadecimaux (${#SECRET_KEY_ACTUELLE} caracteres)."
+    echo -e "    Apres cette mise a jour, aucun nouveau secret ne pourrait etre chiffre."
+    echo -e "    → faire la rotation decrite dans ${YELLOW}OPERATIONS.md${NC} (nouvelle cle : openssl rand -hex 32,"
+    echo -e "      ancienne dans OLD_SECRET_KEY, puis backend/rechiffrer_secrets.py --appliquer)"
+    if [ "${MAJ_SECRET_KEY_NON_CONFORME:-0}" = 1 ]; then
+        echo -e "  ${YELLOW}!${NC} MAJ_SECRET_KEY_NON_CONFORME=1 : ecart assume, la mise a jour continue."
+    elif [ "$DRY_RUN" -eq 1 ]; then
+        echo -e "${CYAN}  [dry-run]${NC} la mise a jour REELLE s'arreterait ici."
+    else
+        echo -e "${RED}[maj]${NC} Mise a jour arretee avant toute construction (MAJ_SECRET_KEY_NON_CONFORME=1 pour passer outre)." >&2
+        exit 3
+    fi
+fi
+
 # ── Etape 3 : rebuild Docker ─────────────────────────────────────────────────
 if [ "$DO_BUILD" -eq 1 ]; then
     echo -e "${GREEN}[maj 3/5]${NC} docker compose build..."
