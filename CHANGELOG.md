@@ -5,6 +5,78 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Sécurité : correctifs de l'audit du 2026-11-24
+
+Audit complet du dépôt (passerelle, permissions, exécution distante, session, sorties du
+portail, infrastructure, dépôt public). Chaque correctif a un test qui échoue sans lui.
+
+**Passerelle et permissions du backend**
+- Les routes du backend exigent la permission de la page qui les appelle, plus seulement un
+  rôle (50 routes alignées). `/deploy` exige `can_deploy_keys`, des identifiants de machine
+  entiers, et ne passe plus par la passerelle.
+- La passerelle refuse un chemin qui porte un caractère hors liste (`?`, `#`, `..`, espaces,
+  octets de contrôle) : `%3F` contournait la ré-authentification.
+- `/cve_trends` est bornée aux machines de l'appelant ; `/cve_test_connection` ne rend plus
+  l'adresse d'OpenCVE.
+
+**Approbations, ChatOps, services**
+- Une approbation porte sur le contenu exact demandé et expire ; une erreur de base la refuse.
+- Dans les routes exécutées en arrière-plan, l'identité vérifiée était perdue au profit de
+  l'en-tête `X-User-ID` : un administrateur pouvait s'auto-approuver. Corrigé.
+- ChatOps : décider exige `can_admin_portal` et une signature Slack.
+- Les unités systemd sensibles (`poweroff`, `reboot`, `auditd`, agents EDR…) et les `.target`
+  sont refusées. Une valeur d'agent de supervision tient sur une ligne.
+- Une clé d'API révoquée ne revient plus ; la clé d'exemple empêche le démarrage hors debug.
+- Les erreurs ne relaient plus d'exception, de chemin ni de jeton au navigateur.
+
+**Exécution distante**
+- Les écritures dans le HOME d'un compte géré (`authorized_keys`, `.bashrc`) se font sous son
+  identité, plus en root. `git` des scans Docker tourne sous le propriétaire du dépôt.
+- Les commandes root ne passent plus en argument, les secrets ne vont plus dans les journaux,
+  plus de fichier temporaire à nom fixe dans `/tmp`.
+- `_su_exec` ne rend plus 0 sans marqueur de fin ; les flux root sont bornés à 3600 s.
+- Une politique sudo custom ne sort plus du périmètre de son compte (`#include`, `Defaults`…).
+- Un identifiant ne suit plus une redirection vers un autre hôte. GeoIP éteint par défaut.
+
+**Session et authentification du portail**
+- Le rôle et la suspension sont relus en base à chaque requête ; un geste d'administration
+  ferme les sessions et les jetons « se souvenir de moi » du compte visé.
+- Un administrateur n'agit que sur un rang strictement inférieur.
+- Step-up lié à la session, 10 essais sur 10 minutes, échecs journalisés.
+- Changer d'adresse de courriel exige le mot de passe actuel.
+- La connexion ne révèle plus si un compte existe ; compteur d'échecs par IP lu.
+- `/reinitialiser` est borné ; le lien envoyé est bâti sur `APP_URL`, jamais sur `Host`.
+- `GET /deconnexion` est retiré ; sessions chiffrées sur disque par défaut.
+
+**Sorties du portail**
+- CSV : une cellule qui commence par `=`, `+`, `-` ou `@` est neutralisée.
+- CSP `script-src 'self'` appliquée : plus aucun script en ligne.
+- Un paramètre en tableau (`?q[]=x`) rend 422, plus 500 (59 sites).
+- La redirection HTTP vers HTTPS ne recopie plus un hôte mal formé.
+
+**Infrastructure et CI**
+- Le mot de passe root MySQL ne passe plus par l'hôte ; chaque conteneur ne reçoit que ses
+  secrets ; plus de clé TLS dans l'image du backend ; outils de dev hors production.
+- `maj.sh` ne déploie qu'un commit étiqueté par la CI ; scripts en mode strict.
+- Les portes dont dépend l'étiquette bloquent vraiment (Trivy, cliquet semgrep).
+- Helm : NetworkPolicy active, pods sans jeton ni seccomp libre, Ingress sans TLS refusé.
+
+**Dépôt public**
+- Les suites E2E lisent leurs identifiants hors du dépôt (`tests/e2e/banc.env`).
+- Plus d'adresse interne, de nom de machine de production ni de messagerie personnelle.
+
+**À faire au déploiement**
+- Changer le mot de passe et les graines TOTP des comptes `rw-test-*` (publiés dans
+  l'historique), et le mot de passe SMTP.
+- Renseigner `APP_URL` avec l'adresse réelle du portail (sinon aucun lien n'est envoyé).
+- Tout le monde se reconnecte une fois (`SESSION_ENCRYPT=true`).
+- Banc E2E : `RW_COMPTES_DE_BANC=1` et les variables de `tests/e2e/banc.env.example`.
+- Les approbations en attente sont à redemander ; ChatOps par simple jeton ne décide plus.
+- Reconstruire les images (en-têtes de sécurité, clé TLS, outils de dev).
+- `maj.sh` exige une étiquette CI (`--sans-etiquette` pour le canal beta).
+
+---
+
 ## Accès & permissions : ajouter ou retirer une clé SSH d'un compte
 
 Un administrateur ne pouvait plus poser la clé publique d'un utilisateur : l'ancien portail le
