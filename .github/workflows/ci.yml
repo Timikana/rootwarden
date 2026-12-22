@@ -372,12 +372,13 @@ jobs:
         #
         # ⛔ POURQUOI `continue-on-error` ALORS QUE CE DEPOT DIT « une porte qui ne
         # bloque pas est un rapport, pas une porte » (ci.yml:132). Parce qu'on ne
-        # sait pas encore ce qu'un scan d'arbre rend : 37 fichiers de `tests/e2e/`
-        # portent un champ `secret:` — des TOTP de comptes `rw-test-*`. Rendre ce
-        # pas bloquant avant d'avoir INVENTORIE, c'est arreter les huit sessions sur
-        # un compte qu'on n'a pas fait. Ce pas mesure d'abord et son compte decide
-        # ensuite. **Cet etat est transitoire, et il l'est PAR ECRIT ici pour ne pas
-        # se perimer en silence.**
+        # sait pas encore ce qu'un scan d'arbre rend. 37 fichiers de `tests/e2e/`
+        # portaient un champ `secret:` (des TOTP de comptes `rw-test-*`) ; depuis
+        # l'audit du 2026-11-24 (INF-1) ils lisent leurs secrets hors du depot et
+        # n'en portent plus aucun, et `.gitleaks.toml` ne les exempte plus. Reste
+        # a lire le rapport de ce pas sur un premier run avant de le rendre
+        # bloquant. **Cet etat est transitoire, et il l'est PAR ECRIT ici pour ne
+        # pas se perimer en silence.**
         continue-on-error: true
         run: |
           set -euo pipefail
