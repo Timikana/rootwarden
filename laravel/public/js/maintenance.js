@@ -214,7 +214,7 @@
 
     async function charge() {
         const r = await appelle('/maintenance/windows');
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             annonce(r.reseau ? L.err_reseau : L.err_load, 'echec');
             rend([]);
 
@@ -336,7 +336,7 @@
             }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.saved, 'ok');
             ferme();
             charge();
@@ -353,7 +353,7 @@
             body: JSON.stringify({ enabled: ! f.enabled }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) { charge(); return; }
+        if (r.ok && r.corps && r.corps.success === true) { charge(); return; }
         annonce(r.reseau ? L.err_reseau : L.err_save, 'echec');
     }
 
@@ -363,7 +363,7 @@
             { method: 'DELETE' });
         bouton.disabled = false;
         ligne.remove();
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.deleted, 'ok');
             charge();
 

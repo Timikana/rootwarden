@@ -765,7 +765,7 @@
         hoteHisto.textContent = t('chargement');
         lis('/ssh-audit/results?machine_id=' + encodeURIComponent(id)).then(function (r) {
             if (mienne !== lectureHisto) { return; }
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hoteHisto, t('historique_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hoteHisto, t('historique_err'), true); return; }
             var releves = r.corps.results || r.corps.history || [];
             if (! releves.length) { vide(hoteHisto, t('historique_vide')); return; }
 
@@ -811,7 +811,7 @@
         hotePol.textContent = t('chargement');
         lis('/ssh-audit/policies?machine_id=' + encodeURIComponent(id)).then(function (r) {
             if (mienne !== lecturePol) { return; }
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hotePol, t('politique_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hotePol, t('politique_err'), true); return; }
             var regles = r.corps.policies || [];
             if (! regles.length) { vide(hotePol, t('politique_vide')); return; }
 
@@ -855,7 +855,7 @@
     if (hoteFlotte) {
         hoteFlotte.textContent = t('chargement');
         lis('/ssh-audit/fleet').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hoteFlotte, t('flotte_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hoteFlotte, t('flotte_err'), true); return; }
             var lignes = r.corps.fleet || r.corps.servers || [];
             if (! lignes.length) { vide(hoteFlotte, t('flotte_vide')); return; }
 
@@ -948,7 +948,7 @@
         if (! hotePlanifs) { return; }
         hotePlanifs.textContent = t('chargement');
         return lis('/ssh-audit/schedules').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hotePlanifs, t('planifs_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hotePlanifs, t('planifs_err'), true); return; }
             var planifs = r.corps.schedules || [];
             if (! planifs.length) { vide(hotePlanifs, t('planifs_vide')); return; }
 
@@ -1104,7 +1104,7 @@
         annoncePlanif(t('chargement'), false);
         supprimePlanif(p.id).then(function (r) {
             fermePanneau();
-            if (r.reseau || ! r.ok || ! r.corps || ! r.corps.success) {
+            if (r.reseau || ! r.ok || ! r.corps || r.corps.success !== true) {
                 annoncePlanif(t('planif_suppr_echec', {
                     message: (r.corps && r.corps.message) || t('planifs_err'),
                 }), true);

@@ -216,7 +216,7 @@
         // Une reponse depassee n'ecrit pas : un autre onglet a ete demande.
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             message(libelles.err_load);
             return;
         }
@@ -247,7 +247,7 @@
             decisionsEnVol.delete(id);
             if (bouton) { bouton.disabled = false; }
         }
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             message((res.corps && res.corps.message) || libelles.err_decide);
             return;
         }

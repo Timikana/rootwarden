@@ -232,7 +232,7 @@
 
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             message(libelles.err_load);
             dit(libelles.err_load, 'echec');
             return;
@@ -247,7 +247,7 @@
         const res = await appelle('/admin/backups', { method: 'POST', body: '{}' });
 
         bouton.disabled = false;
-        if (res.ok && res.corps && res.corps.success) {
+        if (res.ok && res.corps && res.corps.success === true) {
             dit(libelles.created, 'ok');
         } else {
             dit((res.corps && res.corps.message) || libelles.err_create, 'echec');
@@ -267,7 +267,7 @@
         bouton.disabled = false;
         const c = res.corps || {};
 
-        if (!res.ok || !c.success || !c.valid) {
+        if (!res.ok || c.success !== true || !c.valid) {
             dit(`${libelles.verify_fail} — ${c.error || c.message || ''}`.trim(), 'echec');
             return;
         }
@@ -290,7 +290,7 @@
             body: JSON.stringify({ filename: fichier }),
         });
 
-        if (res.ok && res.corps && res.corps.success) {
+        if (res.ok && res.corps && res.corps.success === true) {
             dit(`${libelles.restore_ok} (${res.corps.statements || 0} ${libelles.instructions})`, 'ok');
             ligne.remove();
         } else {

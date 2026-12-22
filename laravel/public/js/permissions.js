@@ -100,7 +100,7 @@
         const r = await appelle('/profil/step-up',
             { action: enAttente.action, code: champ.value.trim() });
         bouton.disabled = false;
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
@@ -140,7 +140,7 @@
             });
         }
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         caseCible.checked = r.corps.actif;
         recompte(id);
@@ -180,7 +180,7 @@
             });
         }
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         const ecrit = typeof r.corps.preset === 'string' ? r.corps.preset : '';
         liste.value = ecrit;
@@ -206,7 +206,7 @@
         caseCible.disabled = false;
 
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
         caseCible.checked = r.corps.actif;
         const bloc = caseCible.closest('details');
@@ -248,7 +248,7 @@
             return demandeStepUp(r.corps.action, () => ajouteCle(bouton));
         }
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
     }
 
@@ -259,7 +259,7 @@
         const r = await appelle(`/permissions/${bouton.dataset.userId}/cles/${bouton.dataset.cleId}/retirer`, {});
         bouton.disabled = false;
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
+        if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
     }
 

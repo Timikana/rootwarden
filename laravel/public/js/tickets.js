@@ -200,7 +200,7 @@
 
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             message(libelles.err_load);
             dit(libelles.err_load, 'echec');
             return;
@@ -226,7 +226,7 @@
             }),
         });
 
-        if (res.ok && res.corps && res.corps.success) {
+        if (res.ok && res.corps && res.corps.success === true) {
             // `deduped` veut dire : rien n'a ete cree. Le dire clairement, et
             // dire sur quoi la cle a joue — sinon on repart en croyant avoir
             // ouvert un ticket qui n'existe pas.

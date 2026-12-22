@@ -211,7 +211,7 @@
         // Une reponse depassee n'ecrit pas : un scan plus recent a ete lance.
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             message(libelles.err_load);
             resume.replaceChildren();
             dit(libelles.err_load, 'echec');
@@ -236,7 +236,7 @@
         bouton.disabled = false;
         bouton.textContent = libelleInitial;
 
-        if (res.ok && res.corps && res.corps.success) {
+        if (res.ok && res.corps && res.corps.success === true) {
             dit(libelles.scanned, 'ok');
         } else {
             dit((res.corps && res.corps.message) || libelles.err_scan, 'echec');
@@ -252,7 +252,7 @@
 
         bouton.disabled = false;
 
-        if (res.ok && res.corps && res.corps.success) {
+        if (res.ok && res.corps && res.corps.success === true) {
             dit(libelles.scan_done + ' (' + (res.corps.scanned || 0) + ')', 'ok');
         } else {
             dit((res.corps && res.corps.message) || libelles.err_scan, 'echec');

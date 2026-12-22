@@ -196,7 +196,7 @@
     var hoteConfig = document.querySelector('[data-rw="wazuh-config"]');
     if (hoteConfig) {
         lis('/wazuh/config').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteConfig, t('err_config'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteConfig, t('err_config'), true); return; }
             var c = r.corps.config;
             if (! c || Object.keys(c).length === 0) { messageSeul(hoteConfig, t('no_config')); return; }
 
@@ -318,7 +318,7 @@
     var hoteAgents = document.querySelector('[data-rw="wazuh-agents"]');
     if (hoteAgents) {
         lis('/wazuh/servers').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteAgents, t('err_servers'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteAgents, t('err_servers'), true); return; }
             var serveurs = r.corps.servers || [];
             // ZERO n'est pas une panne : le texte le DIT, plutot que de rendre
             // le meme ecran vide que sur une erreur de lecture.
@@ -403,7 +403,7 @@
             messageSeul(hoteOptions, t('loading'));
             lis('/wazuh/options?machine_id=' + encodeURIComponent(id)).then(function (r) {
                 if (mien !== lectureOptions) { return; }
-                if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteOptions, t('err_options'), true); return; }
+                if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteOptions, t('err_options'), true); return; }
                 var o = r.corps.options;
                 if (! o || Object.keys(o).length === 0) { messageSeul(hoteOptions, t('no_options')); return; }
 
@@ -517,7 +517,7 @@
     function rechargeListeRegles() {
         if (! hoteRegles) { return; }
         lis('/wazuh/rules').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { messageSeul(hoteRegles, t('err_rules'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { messageSeul(hoteRegles, t('err_rules'), true); return; }
             var regles = r.corps.rules || [];
             if (! regles.length) { messageSeul(hoteRegles, t('no_rules')); return; }
 

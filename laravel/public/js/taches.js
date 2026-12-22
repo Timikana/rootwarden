@@ -213,7 +213,7 @@
         // Une reponse depassee n'ecrit pas : le filtre a change entre-temps.
         if (numero !== dernierChargement) return;
 
-        if (liste.ok && liste.corps && liste.corps.success) {
+        if (liste.ok && liste.corps && liste.corps.success === true) {
             rendTableau(liste.corps.tasks || [], statut);
             dit(libelles.derniere_maj.replace(':heure', heure()));
         } else if (statut) {
@@ -227,7 +227,7 @@
             dit(libelles.err_load, 'echec');
         }
 
-        if (stats.ok && stats.corps && stats.corps.success) {
+        if (stats.ok && stats.corps && stats.corps.success === true) {
             rendResume(stats.corps);
         } else {
             resume.replaceChildren();

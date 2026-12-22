@@ -171,8 +171,16 @@ class AppelantsDuBackendTest extends TestCase
             // 493 -> 511 le 2026-12-17 (JS-4) : la selection du panneau est
             // figee a l'ouverture, plus haut. Site RELU : `declenche()` vise
             // toujours la route du portage, il envoie la selection FIGEE.
-            'cles-ssh.js:511',
-            'journal-audit.js:73',
+            /*
+             * `cles-ssh.js:511` EST SORTI de cette liste (audit n°2, L6-21), et
+             * c'est une CORRECTION : `declenche()` lit desormais
+             * `rep.ok && d.success === true`. `CompteEnVigueur` redirige un
+             * compte suspendu vers la page de connexion en 200 : `rep.ok` seul
+             * y lisait un deploiement reussi.
+             */
+            // 73 -> 72 (audit n°2, L6-05) : les substitutions passent par
+            // RW.remplit, plus haut. Site RELU : `appelle()` inchange.
+            'journal-audit.js:72',
             /*
              * `liste-blanche-cve.js:59` et `planification-cve.js:204` SONT SORTIS
              * de cette liste le 2026-12-17 (audit 2026-11-24, JS-6), et c'est

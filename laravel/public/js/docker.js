@@ -205,7 +205,7 @@
             body: JSON.stringify({ machine_id: parseInt(id, 10) }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(r.corps.docker ? L.scan_done : L.no_docker, 'ok');
             charge();
 

@@ -137,7 +137,7 @@
 
     async function chargeContextes() {
         const res = await appelle('/command_log/contexts');
-        if (!res.ok || !res.corps || !res.corps.success) return;
+        if (!res.ok || !res.corps || res.corps.success !== true) return;
         for (const contexte of res.corps.contexts || []) {
             const option = document.createElement('option');
             option.value = contexte;
@@ -159,7 +159,7 @@
         // demande, et son resultat est le seul qui corresponde a l'ecran.
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             messagePleineLargeur(libelles.err_load);
             return;
         }

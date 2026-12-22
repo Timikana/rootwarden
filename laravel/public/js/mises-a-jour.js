@@ -299,7 +299,7 @@
 
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             // L'erreur ne s'avale pas : garder les lignes precedentes les ferait
             // passer pour le resultat de la demande.
             message(libelles.err_load);

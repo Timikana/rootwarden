@@ -107,7 +107,7 @@ window.RW_CLE_PLATEFORME = true;
      * ══ P2 : LE TEST DE CONNEXION — QUATRE SITUATIONS, PAS DEUX ═══════════
      *
      * `POST /test_platform_key` rend quatre reponses distinctes, et le legacy
-     * les replie toutes sur `d.success ? 'success' : 'error'` :
+     * les replie toutes sur `d.success === true ? 'success' : 'error'` :
      *
      *   success, `keypair`   la cle fonctionne
      *   false,   `none`      la cle n'est pas deployee, ou aucune paire n'existe
@@ -694,10 +694,10 @@ window.RW_CLE_PLATEFORME = true;
 
                     return;
                 }
-                noteGeste(remplit(d.success ? 'geste_ligne_ok' : 'geste_ligne_echec', {
+                noteGeste(remplit(d.success === true ? 'geste_ligne_ok' : 'geste_ligne_echec', {
                     machine: titreGeste,
                     message: String(d.message || ''),
-                }), d.success ? 'rw-annonce--ok' : 'rw-non-resolu');
+                }), d.success === true ? 'rw-annonce--ok' : 'rw-non-resolu');
             });
         } else if (def.liste) {
             var charge = { machine_ids: cibles.ids };
@@ -719,10 +719,10 @@ window.RW_CLE_PLATEFORME = true;
 
                     return;
                 }
-                noteGeste(remplit(d.success ? 'geste_ligne_ok' : 'geste_ligne_echec', {
+                noteGeste(remplit(d.success === true ? 'geste_ligne_ok' : 'geste_ligne_echec', {
                     machine: String(cibles.noms[0] || ''),
                     message: String(d.message || ''),
-                }), d.success ? 'rw-annonce--ok' : 'rw-non-resolu');
+                }), d.success === true ? 'rw-annonce--ok' : 'rw-non-resolu');
             });
         }
 
