@@ -136,6 +136,25 @@ else:
     print("[INFO] WAZUH_ENABLED=false - blueprint Wazuh non enregistre", flush=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Erreur non traitee (audit n°2, L3-25 (i))
+# ─────────────────────────────────────────────────────────────────────────────
+# Sans gestionnaire global, une exception imprevue rendait la page HTML de
+# Werkzeug (le portail attend du JSON) et sa trace n'etait reliee a aucune
+# route dans le journal. Les erreurs HTTP voulues (abort(404), 405...) passent
+# telles quelles ; le message rendu est generique, la cause va au journal.
+from werkzeug.exceptions import HTTPException  # noqa: E402
+
+
+@app.errorhandler(Exception)
+def erreur_non_traitee(e):
+    if isinstance(e, HTTPException):
+        return e
+    logging.getLogger('rootwarden').exception(
+        "Erreur non traitee sur %s %s", request.method, request.path)
+    return {'success': False, 'message': 'Erreur interne du serveur'}, 500
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # CORS manuel (compatible Hypercorn ASGI)
 # ─────────────────────────────────────────────────────────────────────────────
 allowed_origin = os.getenv("URL_HTTPS", "https://srv-docker:8443")
