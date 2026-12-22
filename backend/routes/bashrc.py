@@ -52,12 +52,9 @@ from routes.helpers import (
     erreur_interne,
 )
 from ssh_utils import ssh_session, validate_machine_id, execute_as_root
-from identite_distante import en_tant_que
+from identite_distante import en_tant_que, nom_de_compte_valide
 
 bp = Blueprint('bashrc', __name__)
-
-# ── Regex de validation ──────────────────────────────────────────────────────
-_USERNAME_RE = re.compile(r'^[a-z_][a-z0-9_-]{0,31}$')
 
 
 def _nom_valide(nom) -> bool:
@@ -66,7 +63,10 @@ def _nom_valide(nom) -> bool:
     UN SEUL point de decision pour tout le module : la regle de nom de compte
     du backend doit pouvoir le remplacer d'une ligne, sans toucher aux appelants.
     """
-    return isinstance(nom, str) and bool(_USERNAME_RE.fullmatch(nom))
+    return nom_de_compte_valide(nom)
+
+
+# ── Regex de validation ──────────────────────────────────────────────────────
 _BACKUP_NAME_RE = re.compile(r'^\.bashrc\.bak\.\d{8}_\d{6}$')
 _VALID_MODES = {'overwrite', 'merge'}
 # Patch A03 (defense en profondeur) : home vient du /etc/passwd distant. Les
