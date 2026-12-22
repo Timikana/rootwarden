@@ -99,6 +99,7 @@ const LIBELLES = {
     'notifications.js': { cat: ['notif'] },
     'mises-a-jour.js': { cat: ['maj'] },
     'pare-feu.js': { cat: ['pare-feu'] },
+    'permissions.js': { cat: ['perms'] },
     'planification-cve.js': { cat: ['planif'], hors: { langue: 'locale', url_planifs: 'route', url_apercu: 'route' } },
     'politiques.js': { cat: ['politiques'], hors: { portee: 'Politiques::PORTEE', aide: 'calcule' } },
     'recherche.js': { cat: ['search'] },
@@ -1334,6 +1335,41 @@ function pageSftp(extra) {
             <button data-rw="sftp-confirmer">ok</button><button data-rw="sftp-annuler">non</button></div>
         <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
 }
+
+/* ── L6-20 : permissions — le prereglage sudo ne part pas au seul `change` ── */
+
+function pagePermissions() {
+    return page(`
+        ${ilot('perms-libelles', libellesDe('permissions.js'))}
+        <p data-rw="perms-annonce"></p>
+        <details data-rw="perms-carte-4" data-user-id="4"><summary>alice<span>role</span>
+            <span data-rw="perms-resume-droits"></span><span data-rw="perms-resume-machines"></span></summary>
+            <ul><li data-preset="none"><label for="acces-2-4">srv-b</label>
+                <select id="acces-2-4" data-rw="acces-2-4" data-user-id="4" data-machine-id="2" data-actuel="none">
+                    <option value="">aucun</option><option value="none" selected>acces sans sudo</option>
+                    <option value="all_nopasswd">sudo complet sans mot de passe</option></select></li></ul>
+        </details>
+        <div data-rw="perms-panneau-stepup" hidden></div>`, 'permissions.js');
+}
+
+scenario('L6-20', 'permissions : le prereglage sudo demande une confirmation qui nomme compte, machine et prereglage', async () => {
+    const p = pagePermissions();
+    p.reponseConfirm = false;
+    p.choisit(p.rw('acces-2-4'), 'all_nopasswd');
+    await laisse();
+    const q = p.confirmations[0] || '';
+    verifie('une question est posee', p.confirmations.length === 1);
+    verifie('elle nomme le compte, la machine, l\'avant et l\'apres', q.includes('alice') && q.includes('srv-b')
+        && q.includes('acces sans sudo') && q.includes('sudo complet sans mot de passe'), q);
+    verifie('refusee, rien ne part', p.enAttente('/permissions/4/acces').length === 0);
+    verifie('la liste revient a l\'etat confirme', p.rw('acces-2-4').value === 'none', p.rw('acces-2-4').value);
+    p.reponseConfirm = true;
+    p.choisit(p.rw('acces-2-4'), 'all_nopasswd');
+    await laisse();
+    const envoi = p.dernier('/permissions/4/acces');
+    verifie('temoin : acceptee, le prereglage part', !! envoi && envoi.corps.preset === 'all_nopasswd',
+        envoi && JSON.stringify(envoi.corps));
+});
 
 /* ── L6-20 : journal d'audit — « taper le nombre exact » ne se contourne pas ── */
 

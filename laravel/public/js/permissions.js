@@ -159,10 +159,39 @@
      * suite sur une croyance fausse. Sur un ecran de privilege c'est le defaut
      * le plus couteux.
      */
-    async function changePreset(liste) {
+    /** Le texte d'une option de la liste, pour une question lisible. */
+    function texteOption(liste, valeur) {
+        const o = [...liste.options].find((x) => x.value === valeur);
+
+        return o ? (o.textContent || '').trim() : valeur;
+    }
+
+    /**
+     * Audit n°2 (L6-20, C4) : LE PREREGLAGE NE PART PAS AU SEUL `change`. Une
+     * fleche au clavier sur une liste fermee emet `change` dans certains
+     * navigateurs : elle octroyait `all_nopasswd` (equivalent root) en un
+     * geste, sans un mot. La question nomme le compte, la machine, l'etat
+     * confirme et l'etat demande ; refusee, la liste revient a son etat
+     * confirme et rien ne part.
+     */
+    function confirmePreset(liste, avant, voulu) {
+        const carte = liste.closest('details');
+        const resume = carte ? carte.querySelector('summary') : null;
+        const premier = resume && resume.childNodes && resume.childNodes[0];
+        const compte = premier ? String(premier.textContent || '').trim() : '';
+        const etiquette = liste.id ? document.querySelector(`label[for="${liste.id}"]`) : null;
+        const machine = etiquette ? (etiquette.textContent || '').trim() : '';
+        const qui = [compte, machine].filter((x) => x !== '').join(' — ');
+
+        return window.confirm(`${qui}\n${texteOption(liste, avant)} → ${texteOption(liste, voulu)}`);
+    }
+
+    async function changePreset(liste, dejaConfirme) {
         const voulu = liste.value;
         const avant = liste.dataset.actuel || '';
         liste.value = avant;
+        if (voulu === avant) return;
+        if (! dejaConfirme && ! confirmePreset(liste, avant, voulu)) return;
         liste.disabled = true;
 
         const corps = { machine_id: liste.dataset.machineId, value: voulu ? 1 : 0 };
@@ -176,7 +205,7 @@
 
             return demandeStepUp(r.corps.action, async () => {
                 liste.value = voulu;
-                await changePreset(liste);
+                await changePreset(liste, true);
             });
         }
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
