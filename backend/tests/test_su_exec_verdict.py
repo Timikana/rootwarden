@@ -141,6 +141,9 @@ def rejoue(monkeypatch):
     horloge = _Horloge()
     monkeypatch.setattr(su, 'time', horloge)
     monkeypatch.setattr(su, 'select', _Select(horloge))
+    # Le marqueur est aleatoire par execution depuis l'audit n°2 (L1-03) : le
+    # banc le fige pour rejouer des sorties ecrites d'avance.
+    monkeypatch.setattr(su, '_jeton_marqueur', lambda: 'd4e5f6')
 
     def joue(evenements, timeout=120):
         canal = _CanalSu(horloge, evenements)

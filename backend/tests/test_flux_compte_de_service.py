@@ -88,7 +88,10 @@ def _execute(monkeypatch, methode):
 def test_le_compte_de_service_demande_un_pty(monkeypatch):
     commande, kwargs, _script = _execute(monkeypatch, 'service_account')
 
-    assert commande.startswith('sudo sh /tmp/.rw_stream_'), commande
+    # Depuis l'audit n°2 (L1-04), root execute une copie verifiee du script :
+    # `sudo sh -c '<copie + empreinte>'`, le chemin du script figurant dedans.
+    assert commande.startswith('sudo sh -c '), commande
+    assert '/tmp/.rw_stream_' in commande, commande
     assert kwargs.get('get_pty') is True, f'pas de PTY : sortie tamponnee et stderr perdu ({kwargs})'
 
 
