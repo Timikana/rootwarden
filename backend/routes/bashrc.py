@@ -346,7 +346,7 @@ def list_users():
         })
     except Exception as e:
         logger.exception("Erreur list_users bashrc : %s", e)
-        return jsonify({'success': False, 'message': f"Erreur SSH : {e}"}), 500
+        return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
 
 
 @bp.route('/bashrc/prerequisites', methods=['POST'])
@@ -391,7 +391,7 @@ def install_prerequisites():
             }), (200 if ok else 500)
     except Exception as e:
         logger.exception("Erreur install_prerequisites : %s", e)
-        return jsonify({'success': False, 'message': f"Erreur SSH : {e}"}), 500
+        return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
 
 
 @bp.route('/bashrc/preview', methods=['POST'])
@@ -407,7 +407,7 @@ def preview():
     users = data.get('users') or []
     mode = data.get('mode', 'overwrite')
 
-    if mode not in _VALID_MODES:
+    if not isinstance(mode, str) or mode not in _VALID_MODES:
         return jsonify({'success': False, 'message': f"Mode invalide : {mode}"}), 400
     if not users or not isinstance(users, list):
         return jsonify({'success': False, 'message': "Liste d'utilisateurs requise."}), 400
@@ -451,7 +451,7 @@ def preview():
         return jsonify({'success': True, 'mode': mode, 'results': results})
     except Exception as e:
         logger.exception("Erreur preview bashrc : %s", e)
-        return jsonify({'success': False, 'message': f"Erreur SSH : {e}"}), 500
+        return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
 
 
 def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dry_run, ts):
@@ -518,7 +518,15 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
         return {'user': uname, 'ok': False,
                         'error': f'Ecriture echouee : {wr_err.strip()}'}
 
-    # Ecriture du bloc custom dans ~/.bashrc.local si mode merge
+    # ══ LE CONTROLE DECIDE, ET UN ECHEC REMET L'ANCIEN — audit n°2, L2-13 ══
+    #
+    # `ok: True` etait rendu meme quand `bash -n` refusait le nouveau fichier,
+    # sans restaurer la sauvegarde : un `.bashrc` invalide restait en place. Le
+    # code d'ecriture de `.bashrc.local` etait jete alors que `custom_migrated`
+    # annoncait la migration. Desormais : un bloc custom non ecrit ou une
+    # syntaxe refusee remettent le fichier precedent (la sauvegarde, ou rien
+    # s'il n'existait pas) et rendent `ok: False`.
+    custom_migrated = False
     if mode == 'merge' and custom:
         local_b64 = base64.b64encode(
             (f"# Migre depuis ancien .bashrc le {ts}\n{custom}\n").encode('utf-8')
@@ -527,20 +535,55 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
             f"printf %s {local_b64} | base64 -d >> '{home}/.bashrc.local' && "
             f"chmod 644 '{home}/.bashrc.local'"
         )
-        _dans_le_home(client, root_pwd, uname, local_cmd, timeout=10)
+        _, loc_err, loc_code = _dans_le_home(client, root_pwd, uname, local_cmd, timeout=10)
+        if loc_code != 0:
+            retabli = _retablit_bashrc(client, root_pwd, uname, home, backup_name, bool(current))
+            return {'user': uname, 'ok': False, 'restored': retabli,
+                    'backup': backup_name if current else None,
+                    'error': f'Bloc personnalise non ecrit : {loc_err.strip()}'}
+        custom_migrated = True
 
     # Validation syntaxique
     _, syn_err, syn_code = _dans_le_home(client, root_pwd, uname, f"bash -n '{bashrc}'",
                                          timeout=10)
     syntax_ok = (syn_code == 0)
+    if not syntax_ok:
+        retabli = _retablit_bashrc(client, root_pwd, uname, home, backup_name, bool(current))
+        return {
+            'user': uname, 'ok': False, 'skipped': False, 'restored': retabli,
+            'backup': backup_name if current else None,
+            'custom_migrated': custom_migrated,
+            'syntax_ok': False, 'syntax_err': syn_err.strip(),
+            'error': 'Syntaxe refusee par bash -n : fichier precedent remis'
+                     if retabli else 'Syntaxe refusee par bash -n : remise en etat ECHOUEE',
+        }
 
     return {
         'user': uname, 'ok': True, 'skipped': False,
         'backup': backup_name if current else None,
-        'custom_migrated': bool(custom and mode == 'merge'),
-        'syntax_ok': syntax_ok,
-        'syntax_err': syn_err.strip() if not syntax_ok else '',
+        'custom_migrated': custom_migrated,
+        'syntax_ok': True,
+        'syntax_err': '',
     }
+
+
+def _retablit_bashrc(client, root_pwd, uname, home, backup_name, existait):
+    """Remet le `.bashrc` d'avant le deploiement (audit n°2, L2-13).
+
+    La sauvegarde s'il existait un fichier, sinon le retrait du fichier pose.
+    Sous l'identite du compte, comme le reste du deploiement. `home` a deja
+    passe `_safe_home`, `backup_name` est construit ici (`.bashrc.bak.<ts>`).
+    """
+    bashrc = f"{home}/.bashrc"
+    if existait:
+        cmd = (f"cp -a '{home}/{backup_name}' '{bashrc}.rw-retour' && "
+               f"mv -f '{bashrc}.rw-retour' '{bashrc}'")
+    else:
+        cmd = f"rm -f '{bashrc}'"
+    _, err, code = _dans_le_home(client, root_pwd, uname, cmd, timeout=10)
+    if code != 0:
+        logger.error("bashrc deploy : remise en etat ECHOUEE pour %s : %s", uname, err)
+    return code == 0
 
 
 @bp.route('/bashrc/deploy', methods=['POST'])
@@ -557,7 +600,7 @@ def deploy():
     mode = data.get('mode', 'overwrite')
     dry_run = bool(data.get('dry_run', False))
 
-    if mode not in _VALID_MODES:
+    if not isinstance(mode, str) or mode not in _VALID_MODES:
         return jsonify({'success': False, 'message': f"Mode invalide : {mode}"}), 400
     if not users or not isinstance(users, list):
         return jsonify({'success': False, 'message': "Liste d'utilisateurs requise."}), 400
@@ -601,7 +644,7 @@ def deploy():
                         'summary': summary, 'results': results})
     except Exception as e:
         logger.exception("Erreur deploy bashrc : %s", e)
-        return jsonify({'success': False, 'message': f"Erreur SSH : {e}"}), 500
+        return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
 
 
 @bp.route('/bashrc/restore', methods=['POST'])
@@ -616,6 +659,9 @@ def restore():
     machine_id = data.get('machine_id')
     uname = data.get('user', '')
     backup = data.get('backup', '')  # optionnel : nom precis
+    # Audit n°2, L2-23 : un nombre levait dans `fullmatch`, hors de tout `try`.
+    if not isinstance(uname or '', str) or not isinstance(backup or '', str):
+        return jsonify({'success': False, 'message': 'user et backup sont des textes'}), 400
 
     if not _USERNAME_RE.fullmatch(uname or ''):
         return jsonify({'success': False, 'message': f"Username invalide : {uname!r}"}), 400
@@ -678,7 +724,7 @@ def restore():
             }), (200 if ok else 500)
     except Exception as e:
         logger.exception("Erreur restore bashrc : %s", e)
-        return jsonify({'success': False, 'message': f"Erreur SSH : {e}"}), 500
+        return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
 
 
 @bp.route('/bashrc/template', methods=['GET'])
@@ -828,4 +874,4 @@ def list_backups():
             return jsonify({'success': True, 'user': uname, 'backups': backups})
     except Exception as e:
         logger.exception("Erreur list_backups bashrc : %s", e)
-        return jsonify({'success': False, 'message': f"Erreur SSH : {e}"}), 500
+        return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
