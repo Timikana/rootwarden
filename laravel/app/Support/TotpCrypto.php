@@ -116,13 +116,74 @@ class TotpCrypto
             $clair = self::dechiffreAvec($valeur, $ancienne);
             if ($clair !== '') {
                 Log::warning('Secret TOTP relu avec OLD_SECRET_KEY : rechiffrer les secrets du portail '
-                    . '(scripts/migrate_crypto.php) avant de retirer OLD_SECRET_KEY');
+                    . '(php artisan rootwarden:rechiffrer-totp --appliquer) avant de retirer OLD_SECRET_KEY');
 
                 return $clair;
             }
         }
 
         return '';
+    }
+
+    /**
+     * Rend la valeur RECHIFFREE sous SECRET_KEY, ou null si elle l'est deja.
+     *
+     * Ce qui termine une rotation cote portail : sans lui, OLD_SECRET_KEY
+     * devait rester configuree pour toujours (`scripts/migrate_crypto.php`,
+     * que l'ancien message citait, ne lit pas `users.totp_secret`).
+     *
+     * A rechiffrer : ce que seule OLD_SECRET_KEY ouvre, le format `totp:aes:`
+     * (CBC sans MAC) et le clair historique sans prefixe. Un secret deja en
+     * `totp:sodium:` ou `totp:gcm:` sous la cle courante rend null.
+     *
+     * Le clair doit ressembler a un secret TOTP (base32) : un CBC sans MAC peut
+     * « s'ouvrir » sous une mauvaise cle et rendre du bruit, qu'on ne doit pas
+     * rechiffrer comme s'il etait le secret. Le nouveau blob est relu avant
+     * d'etre rendu.
+     *
+     * @throws \UnexpectedValueException  si aucune cle n'ouvre la valeur (elle n'est alors PAS touchee)
+     * @throws CleSecreteInvalide          si SECRET_KEY ne permet pas d'ecrire
+     */
+    public static function rechiffre(?string $valeur): ?string
+    {
+        if ($valeur === null || $valeur === '') {
+            return null;
+        }
+
+        $cle = (string) config('rootwarden.secret_key', '');
+        $ancienne = (string) config('rootwarden.old_secret_key', '');
+        $clair = '';
+
+        if (! str_starts_with($valeur, 'totp:')) {
+            $clair = $valeur;
+        } else {
+            $sousCourante = $cle !== '' ? self::dechiffreAvec($valeur, $cle) : '';
+            if (self::ressembleAUnSecret($sousCourante)) {
+                if (str_starts_with($valeur, 'totp:sodium:') || str_starts_with($valeur, 'totp:gcm:')) {
+                    return null;
+                }
+                $clair = $sousCourante;
+            } elseif ($ancienne !== '' && $ancienne !== $cle) {
+                $clair = self::dechiffreAvec($valeur, $ancienne);
+            }
+        }
+
+        if (! self::ressembleAUnSecret($clair)) {
+            throw new \UnexpectedValueException('Secret TOTP illisible sous SECRET_KEY comme sous OLD_SECRET_KEY');
+        }
+
+        $nouveau = self::chiffre($clair);
+        if (self::dechiffreAvec($nouveau, $cle) !== $clair) {
+            throw new \UnexpectedValueException('Rechiffrement TOTP non relu a l\'identique');
+        }
+
+        return $nouveau;
+    }
+
+    /** Un secret TOTP est du base32 (RFC 4648), avec un eventuel bourrage. */
+    private static function ressembleAUnSecret(string $clair): bool
+    {
+        return $clair !== '' && preg_match('/^[A-Z2-7]+=*$/i', $clair) === 1;
     }
 
     /** Dechiffre un blob prefixe avec UNE cle ; vide si la cle ne l'ouvre pas. */

@@ -157,6 +157,90 @@ def test_outil_de_rechiffrement_simulation_puis_application(cles):
     assert cles(NOUVELLE).decrypt_password(nouveau) == 'mdp'
 
 
+def _outil_et_conn(lignes, ecrits):
+    import sys
+    sys.path.insert(0, str(_CHEMIN.parent))
+    import rechiffrer_secrets as outil
+
+    class _Cur:
+        rowcount = 1
+
+        def execute(self, sql, params=None):
+            if sql.startswith('UPDATE'):
+                ecrits.append(params)
+
+        def fetchall(self):
+            return lignes
+
+    class _Conn:
+        def cursor(self, **k):
+            return _Cur()
+
+        def commit(self):
+            pass
+
+    return outil, _Conn()
+
+
+def test_les_cibles_couvrent_supervision_et_wazuh():
+    """Une colonne chiffree absente des CIBLES meurt au retrait de OLD_SECRET_KEY."""
+    import sys
+    sys.path.insert(0, str(_CHEMIN.parent))
+    import rechiffrer_secrets as outil
+
+    couvertes = {(t, c) for t, _pk, cols, _o in outil.CIBLES for c in cols}
+    assert {('machines', 'password'), ('machines', 'root_password'),
+            ('supervision_config', 'tls_psk_value'),
+            ('supervision_config', 'telegraf_output_token'),
+            ('wazuh_config', 'registration_password'),
+            ('wazuh_config', 'api_password')} <= couvertes
+
+
+def test_wazuh_l_enveloppe_aes_est_retiree_puis_remise(cles):
+    ancien = 'aes:' + cles(ANCIENNE).encrypt_password('mdp-wazuh')
+    e = cles(NOUVELLE, ANCIENNE)
+    ecrits = []
+    outil, conn = _outil_et_conn([{'id': 1, 'registration_password': ancien, 'api_password': None}], ecrits)
+
+    b = outil.rechiffre_table(conn, e, 'wazuh_config', 'id', ('registration_password', 'api_password'),
+                              True, enveloppe='aes:')
+
+    assert (b['rechiffrees'], b['illisibles']) == (1, [])
+    nouveau = ecrits[0][0]
+    assert nouveau.startswith('aes:')
+    # Le lecteur `wazuh.py:_dec` retire 'aes:' puis dechiffre, sous la SEULE nouvelle cle.
+    assert cles(NOUVELLE).decrypt_password(nouveau[4:]) == 'mdp-wazuh'
+
+
+def test_TEMOIN_wazuh_sans_enveloppe_la_valeur_est_illisible(cles):
+    ancien = 'aes:' + cles(ANCIENNE).encrypt_password('mdp-wazuh')
+    outil, conn = _outil_et_conn([{'id': 1, 'registration_password': ancien}], [])
+
+    b = outil.rechiffre_table(conn, cles(NOUVELLE, ANCIENNE), 'wazuh_config', 'id',
+                              ('registration_password',), True)
+
+    assert b['illisibles'] == [(1, 'registration_password')]
+
+
+def test_jeton_telegraf_en_clair_historique_laisse_tel_quel(cles):
+    ancien = cles(ANCIENNE).encrypt_password('jeton-chiffre')
+    ecrits = []
+    outil, conn = _outil_et_conn([{'id': 1, 'telegraf_output_token': 'jeton-en-clair'},
+                                  {'id': 2, 'telegraf_output_token': ancien}], ecrits)
+
+    b = outil.rechiffre_table(conn, cles(NOUVELLE, ANCIENNE), 'supervision_config', 'id',
+                              ('telegraf_output_token',), True, clair_herite_tolere=True)
+
+    assert (b['illisibles'], b['rechiffrees']) == ([], 1)
+    assert [p[1] for p in ecrits] == [2]
+
+    # Temoin : sans l'option, le clair se lit comme un CBC herite et echoue.
+    outil, conn = _outil_et_conn([{'id': 1, 'telegraf_output_token': 'jeton-en-clair'}], [])
+    b = outil.rechiffre_table(conn, cles(NOUVELLE, ANCIENNE), 'supervision_config', 'id',
+                              ('telegraf_output_token',), True)
+    assert b['illisibles'] == [(1, 'telegraf_output_token')]
+
+
 # ── L3-07 : les gardes cryptographiques (E01 a E06) ─────────────────────────
 
 def test_E01_un_tag_gcm_modifie_est_refuse(cles):

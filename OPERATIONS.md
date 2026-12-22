@@ -272,27 +272,33 @@ savent aujourd'hui vérifier avec deux clés.
 
 ### Rotation de `SECRET_KEY`
 
-`SECRET_KEY` chiffre des secrets **des deux côtés** : mots de passe des machines côté backend,
-secrets TOTP et secrets d'exploitation côté portail (`TotpCrypto`, `SecretExploitation`).
+`SECRET_KEY` chiffre des secrets **des deux côtés**, et chaque côté a son outil de rechiffrement :
+
+| Secrets | Colonnes | Outil |
+|---|---|---|
+| Exploitation (lus par le backend, écrits par le backend ou le portail) | `machines.password`, `machines.root_password`, `supervision_config.tls_psk_value`, `supervision_config.telegraf_output_token`, `wazuh_config.registration_password`, `wazuh_config.api_password` | `backend/rechiffrer_secrets.py` |
+| Second facteur (portail, dérivation `rootwarden-totp`) | `users.totp_secret` | `php artisan rootwarden:rechiffrer-totp` |
+
+Les deux côtés **relisent** sous `OLD_SECRET_KEY` et n'**écrivent** que sous `SECRET_KEY`. Tant que
+les deux outils n'ont pas tout rechiffré, retirer `OLD_SECRET_KEY` rend ces secrets illisibles :
+serveurs injoignables, supervision cassée, **comptes privés de leur second facteur**.
 
 1. **Avant tout** : séparer la clé du journal (ci-dessus), sinon la rotation casse la vérification
    du journal.
 2. Sauvegarde de la base : page `/sauvegardes` du portail (backend `POST /admin/backups`, dump dans
    `backups/`), ou un `mysqldump` (les dumps ne sont pas chiffrés : les ranger hors du serveur,
    en mode 600).
-3. `SECRET_KEY=<nouvelle>` (`openssl rand -hex 32`) et `OLD_SECRET_KEY=<ancienne>` dans
-   `srv-docker.env`, redémarrage.
+3. `SECRET_KEY=<nouvelle>` (`openssl rand -hex 32`, 64 caractères hexadécimaux : `maj.sh` refuse
+   une autre forme) et `OLD_SECRET_KEY=<ancienne>` dans `srv-docker.env`, redémarrage.
 4. Backend : `docker exec rootwarden_python python rechiffrer_secrets.py` (simulation), puis
-   `--appliquer`. Une seconde simulation doit annoncer 0 à rechiffrer et 0 illisible. (L'outil
-   et la lecture de `OLD_SECRET_KEY` arrivent avec le correctif du lot chiffrement de l'audit n°2 ;
-   sans lui, s'arrêter là.)
-5. ⚠ **Portail** : à ce jour il ne lit **que** `SECRET_KEY`, sans `OLD_SECRET_KEY`. Après la
-   rotation, les secrets TOTP et d'exploitation chiffrés sous l'ancienne clé ne se déchiffrent
-   plus : **tous les comptes perdent leur second facteur**. Tant que le portail ne sait pas lire
-   l'ancienne clé, **ne pas tourner `SECRET_KEY`** sauf compromission avérée, et prévoir alors la
-   réinscription TOTP de chaque compte. (`scripts/migrate_crypto.php` ne sert pas ici : il vise la
-   table du legacy.)
-6. `OLD_SECRET_KEY` vide, redémarrage — seulement quand les deux côtés ont tout rechiffré.
+   `--appliquer`. Une seconde simulation doit annoncer 0 à rechiffrer et 0 illisible pour chaque
+   table.
+5. Portail : `docker exec -u www-data rootwarden_laravel php artisan rootwarden:rechiffrer-totp`
+   (simulation), puis `--appliquer`. Même critère : une seconde simulation annonce 0 à rechiffrer.
+   Code de sortie 2 = au moins un compte illisible, nommé par son id : sa valeur n'est pas
+   touchée ; ce compte devra se réinscrire au second facteur. Code 3 = `SECRET_KEY` non conforme,
+   rien n'est écrit.
+6. `OLD_SECRET_KEY` vide, redémarrage — seulement quand les deux simulations annoncent 0.
 
 ---
 
