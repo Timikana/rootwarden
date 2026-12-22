@@ -466,6 +466,9 @@ def deploy():
                 # RootWarden poses sont RETIRES, pour que le prochain demarrage
                 # (redemarrage, reboot) ne charge pas une configuration refusee.
                 restart_ok, rst_err = False, ''
+                #   Les deux interpolations sont les constantes de module
+                #   `_RW_FORWARD_CONF` et `_RW_CONF_PREFIX` (une seule affectation
+                #   chacune) : aucune donnee de requete ne les atteint.
                 # nosemgrep: rw-shell-fstring-execute-as-root
                 _, _, ret_code = execute_as_root(client,
                     f"rm -f {_RW_FORWARD_CONF} {_RW_CONF_PREFIX}*.conf",
