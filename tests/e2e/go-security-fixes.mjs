@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-security-fixes.mjs - Non-regression des correctifs de securite v1.37.16.
  *
  * Verifie que les pages dont les requetes SQL / gardes d'acces ont ete modifiees

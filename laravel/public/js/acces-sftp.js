@@ -115,7 +115,22 @@
              * `corps` est AJOUTE, pas substitue : les appelants existants
              * lisent `ok` et `texte`, et ne changent pas.
              */
-            return { corps: d, ok: !!(d && d.success === true), texte: (d && (d.content || d.output || d.message || d.error)) || '' };
+            /*
+             * ⚠ DEUX ETATS QUI NE SONT PAS DES ECHECS ORDINAIRES (audit n°2,
+             * lot D). `etat_intermediaire` : la machine n'a PAS ete remise dans
+             * son etat anterieur — ni l'etat demande, ni celui d'avant ; il faut
+             * aller voir. `etat_illisible` (502) : l'etat precedent n'a pas pu
+             * etre lu, rien n'a ete applique. Le texte est le `message` du
+             * backend, seul : un `output` ou un `content` partiel le masquerait.
+             */
+            var etat = (d && d.etat_intermediaire === true) ? 'intermediaire'
+                : ((d && d.etat_illisible === true) ? 'illisible' : '');
+            if (etat) {
+                return { corps: d, ok: false, etat: etat,
+                    texte: typeof d.message === 'string' ? d.message : '' };
+            }
+
+            return { corps: d, ok: !!(d && d.success === true), etat: '', texte: (d && (d.content || d.output || d.message || d.error)) || '' };
         }).catch(function () {
             return { ok: false, texte: '' };
         });
@@ -157,6 +172,12 @@
         zoneResultat.hidden = false;
         zoneSortie.textContent = verdict.texte || '';
         zoneResultat.classList.toggle('rw-resultat--externe', ! verdict.ok);
+        // Une ALERTE distincte, pas un echec de plus : la forme change (cadre,
+        // role) et pas seulement la couleur, et un lecteur d'ecran l'annonce.
+        zoneResultat.classList.toggle('rw-resultat--etat-intermediaire', verdict.etat === 'intermediaire');
+        zoneResultat.classList.toggle('rw-resultat--etat-illisible', verdict.etat === 'illisible');
+        if (verdict.etat) { zoneResultat.setAttribute('role', 'alert'); }
+        else { zoneResultat.removeAttribute('role'); }
     }
 
     /* ═══ LES DEUX GESTES QUI ECRIVENT : PANNEAU D'ABORD ══════════════════ */
@@ -283,7 +304,13 @@
         if (! bouton) { return; }
         var id = parseInt(bouton.getAttribute('data-deploiement'), 10);
         if (! id) { return; }
-        if (! window.confirm(libelles.rollback_confirme || '')) { return; }
+        // Audit n°2 (L6-20) : la question NOMME ce qu'elle annule — la machine,
+        // le compte et la date du deploiement vise —, pas seulement le geste.
+        var ligne = bouton.closest('tr');
+        var date = ligne && ligne.querySelector('td') ? (ligne.querySelector('td').textContent || '').trim() : '';
+        var cible = [form.dataset.nomMachine || '', form.dataset.nomCompte || '', date]
+            .filter(function (x) { return x !== ''; }).join(' — ');
+        if (! window.confirm((libelles.rollback_confirme || '') + (cible ? '\n\n' + cible : ''))) { return; }
         annule(id, bouton);
     });
 

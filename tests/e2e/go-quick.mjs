@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-quick.mjs - Login + 2FA + password change + go to admin
  * Navigateur visible, reste ouvert sur admin_page.php
  */

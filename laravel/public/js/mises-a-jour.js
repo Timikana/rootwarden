@@ -160,7 +160,7 @@
         ouvre.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule rw-menu-ligne__bouton';
         ouvre.setAttribute('popovertarget', liste.id);
         ouvre.setAttribute('aria-expanded', 'false');
-        ouvre.setAttribute('aria-label', (libelles.actions_pour || '').replace(':machine', nom));
+        ouvre.setAttribute('aria-label', (libelles.actions_pour || '').replace(':machine', () => nom));
         ouvre.dataset.rw = 'maj-menu-' + id;
         ouvre.append(document.createTextNode(libelles.btn_actions || ''), icone('chevron-down'));
 
@@ -213,7 +213,7 @@
             coche.name = 'selected_machines[]';
             coche.value = String(id);
             // Une case sans nom se lit « case a cocher, non cochee » : laquelle ?
-            coche.setAttribute('aria-label', (libelles.selectionner || '').replace(':machine', m.name ?? ''));
+            coche.setAttribute('aria-label', (libelles.selectionner || '').replace(':machine', () => m.name ?? ''));
             tdCase.appendChild(coche);
             tr.appendChild(tdCase);
 
@@ -281,7 +281,13 @@
      * colonnes — c'est pour cela qu'il sert AUSSI au rafraichissement, la ou le
      * legacy appelle un endpoint qui en rend onze.
      */
-    async function relit(filtres) {
+    /*
+     * `garderAnnonce` (audit n°2, L6-23) : relire le parc APRES un geste ne doit
+     * pas remplacer son verdict par « Parc relu a … ». Une securite en echec
+     * s'annoncait en rouge, puis la relecture repeignait l'annonce en neutre.
+     */
+    async function relit(filtres, options) {
+        const garderAnnonce = !!(options && options.garderAnnonce);
         const numero = ++dernierChargement;
         const params = new URLSearchParams();
         for (const [cle, valeur] of Object.entries(filtres || {})) {
@@ -293,7 +299,7 @@
 
         if (numero !== dernierChargement) return;
 
-        if (!res.ok || !res.corps || !res.corps.success) {
+        if (!res.ok || !res.corps || res.corps.success !== true) {
             // L'erreur ne s'avale pas : garder les lignes precedentes les ferait
             // passer pour le resultat de la demande.
             message(libelles.err_load);
@@ -309,9 +315,10 @@
         parc = res.corps.machines || [];
         rend(parc, filtreActif);
         compteSelection();
+        if (garderAnnonce) return;
         dit(filtreActif
-            ? libelles.filtre_ok.replace(':nombre', parc.length)
-            : libelles.maj_ok.replace(':heure', heure()).replace(':nombre', parc.length));
+            ? libelles.filtre_ok.replace(':nombre', () => parc.length)
+            : libelles.maj_ok.replace(':heure', () => heure()).replace(':nombre', () => parc.length));
     }
 
     function filtresCourants() {
@@ -456,7 +463,7 @@
         if (!compteurSelection) return;
         const n = corps.querySelectorAll('input[name="selected_machines[]"]:checked').length;
         compteurSelection.textContent = n
-            ? libelles.selection.replace(':nombre', n)
+            ? libelles.selection.replace(':nombre', () => n)
             : libelles.selection_vide;
         compteurSelection.setAttribute('data-nombre', String(n));
     }
@@ -500,7 +507,7 @@
                 continue;
             }
 
-            journal(libelles.paquets_nombre.replace(':nombre', nombre), 'info', m.nom);
+            journal(libelles.paquets_nombre.replace(':nombre', () => nombre), 'info', m.nom);
             for (const p of (c.packages || [])) {
                 const versions = p.current ? p.current + ' -> ' + p.available : p.available;
                 journal('  - ' + p.name + ' (' + versions + ')', 'info', m.nom);
@@ -510,8 +517,8 @@
         boutonPaquets.disabled = false;
         boutonPaquets.textContent = initial;
         dit(echecs
-            ? libelles.paquets_fin_partielle.replace(':nombre', echecs)
-            : libelles.paquets_fin.replace(':nombre', choix.length),
+            ? libelles.paquets_fin_partielle.replace(':nombre', () => echecs)
+            : libelles.paquets_fin.replace(':nombre', () => choix.length),
             echecs ? 'echec' : 'ok');
     }
 
@@ -588,20 +595,20 @@
         if (recurrence === 'weekly') {
             return {
                 cron: `${mm} ${hh} * * ${jourCron}`,
-                texte: planif.apercu_weekly.replace(':jour', planif.jours[jourCron - 1]),
+                texte: planif.apercu_weekly.replace(':jour', () => planif.jours[jourCron - 1]),
                 reserve: '',
             };
         }
         if (recurrence === 'monthly') {
             return {
                 cron: `${mm} ${hh} ${jour} * *`,
-                texte: planif.apercu_monthly.replace(':jour', jour),
+                texte: planif.apercu_monthly.replace(':jour', () => jour),
                 reserve: '',
             };
         }
         return {
             cron: `${mm} ${hh} ${jour} ${mois} *`,
-            texte: planif.apercu_none.replace(':jour', jour).replace(':mois', mois),
+            texte: planif.apercu_none.replace(':jour', () => jour).replace(':mois', () => mois),
             reserve: planif.reserve_annuel,
         };
     }
@@ -617,7 +624,7 @@
             return;
         }
         const r = calculeCron(d, h, champRecurrence.value);
-        const heureTexte = r.texte.replace(':heure', h);
+        const heureTexte = r.texte.replace(':heure', () => h);
         zoneApercu.textContent = heureTexte + '  —  ' + r.cron + (r.reserve ? '  ' + r.reserve : '');
         zoneApercu.className = 'rw-apercu' + (r.reserve ? ' rw-apercu--reserve' : '');
         boutonEnregistrer.disabled = false;
@@ -626,7 +633,7 @@
     function ouvrePlanification(id, nom) {
         planifEnCours = { id: id, nom: nom };
         titrePlanif.textContent = planif.titre_secu;
-        machinePlanif.textContent = planif.desc_secu.replace(':machine', nom);
+        machinePlanif.textContent = planif.desc_secu.replace(':machine', () => nom);
         fermeLesAutresPanneaux('schedule-form');
         // Repartir d'un etat connu, comme les trois autres panneaux : sans
         // cela, la date saisie pour une AUTRE machine reste dans le champ et
@@ -681,7 +688,7 @@
         const c = res.corps;
         if (!res.ok || !c || c.success === false) {
             ecritEtatExistantes(planif.existantes_err
-                .replace(':message', (c && c.message) || String(res.statut)));
+                .replace(':message', () => (c && c.message) || String(res.statut)));
             return;
         }
         rendPlanifications(id, nom, (c.planifications || []).filter((p) => p.present));
@@ -762,10 +769,10 @@
             journal((c && c.message) || planif.retrait_err, 'error', nom);
             dit((c && c.message) || planif.retrait_err, 'echec');
         } else {
-            journal(planif.retrait_ok.replace(':fichier', '/etc/cron.d/' + fichier).replace(':machine', nom), 'ok', nom);
-            dit(planif.retrait_ok.replace(':fichier', libelle).replace(':machine', nom), 'ok');
+            journal(planif.retrait_ok.replace(':fichier', () => '/etc/cron.d/' + fichier).replace(':machine', () => nom), 'ok', nom);
+            dit(planif.retrait_ok.replace(':fichier', () => libelle).replace(':machine', () => nom), 'ok');
             // Retirer la planification actuelle efface aussi sa date en base.
-            if (fichier === 'auto_security_update_advanced') await relit(filtresCourants());
+            if (fichier === 'auto_security_update_advanced') await relit(filtresCourants(), { garderAnnonce: true });
         }
         // L'etat affiche est celui que la MACHINE rend, relu apres le geste.
         if (planifEnCours && planifEnCours.id === id) await lisPlanificationsMachine(id, nom);
@@ -808,7 +815,7 @@
             return;
         }
 
-        journal(planif.sched_pose.replace(':cron', attendu.cron), 'ok', nom);
+        journal(planif.sched_pose.replace(':cron', () => attendu.cron), 'ok', nom);
         if (attendu.reserve) journal(attendu.reserve, 'info', nom);
 
         fermePlanification();
@@ -818,7 +825,7 @@
         // colonne montre ce que la BASE contient.
         await relit(filtresCourants());
 
-        dit(planif.sched_ok.replace(':machine', nom), 'ok');
+        dit(planif.sched_ok.replace(':machine', () => nom), 'ok');
     }
 
     champDate.addEventListener('change', montreApercu);
@@ -868,7 +875,25 @@
     /** Machines retenues au moment de l'ouverture du panneau. */
     let redemarrageEnCours = null;
 
+    /*
+     * ══ UN GESTE DE PARC A LA FOIS (audit n°2, L6-24) ═════════════════════
+     *
+     * Rien n'empechait de lancer la « reparation dpkg » (`killall -9 apt
+     * apt-get dpkg`, retrait des verrous) PENDANT une mise a jour complete ou
+     * de securite sur les memes machines : seul le bouton du geste en cours
+     * etait desactive. Tant qu'un geste est en vol, aucun autre ne s'ouvre ni
+     * ne part, et l'ecran redit ce qui est en cours.
+     */
+    let gesteEnVol = null;
+    function refuseSiGesteEnVol() {
+        if (gesteEnVol === null) return false;
+        dit(gesteEnVol);
+        return true;
+    }
+
+
     function ouvreRedemarrage() {
+        if (refuseSiGesteEnVol()) return;
         const choix = machinesCochees();
         if (!choix.length) {
             dit(libelles.aucune_selection, 'echec');
@@ -877,9 +902,9 @@
         redemarrageEnCours = choix;
 
         listeMachines.textContent = libelles.reboot_machines
-            .replace(':nombre', choix.length)
-            .replace(':machines', choix.map(m => m.nom).join(', '));
-        consigneNombre.textContent = libelles.reboot_consigne.replace(':nombre', choix.length);
+            .replace(':nombre', () => choix.length)
+            .replace(':machines', () => choix.map(m => m.nom).join(', '));
+        consigneNombre.textContent = libelles.reboot_consigne.replace(':nombre', () => choix.length);
 
         champNombre.value = '';
         // Le delai aussi : c'est le seul champ des quatre panneaux qui restait
@@ -906,14 +931,18 @@
      */
     function verifieConsigne() {
         const attendu = redemarrageEnCours ? String(redemarrageEnCours.length) : '';
-        boutonConfirmer.disabled = champNombre.value.trim() !== attendu;
+        // PENDANT L'ENVOI, la frappe ne REARME pas le bouton (audit n°2,
+        // L6-19) : l'ecouteur `input` defaisait le verrou, et un second clic
+        // envoyait une seconde serie de redemarrages.
+        boutonConfirmer.disabled = gesteEnVol !== null || champNombre.value.trim() !== attendu;
     }
 
     async function confirmeRedemarrage() {
-        if (!redemarrageEnCours) return;
+        if (!redemarrageEnCours || refuseSiGesteEnVol()) return;
         const choix = redemarrageEnCours;
         const delai = parseInt(champDelai.value, 10) || 0;
 
+        gesteEnVol = libelles.reboot_en_cours;
         boutonConfirmer.disabled = true;
         const initial = boutonConfirmer.textContent;
         boutonConfirmer.textContent = libelles.reboot_en_cours;
@@ -923,7 +952,7 @@
         let echecs = 0;
 
         for (const m of choix) {
-            journal(libelles.reboot_demande.replace(':machine', m.nom), 'info', m.nom);
+            journal(libelles.reboot_demande.replace(':machine', () => m.nom), 'info', m.nom);
 
             const res = await appelle('/reboot_server', {
                 method: 'POST',
@@ -936,7 +965,7 @@
             // l'affiche en rouge parce qu'il ne regarde que `success`.
             if (c && c.pending_approval) {
                 demandes++;
-                journal(libelles.reboot_attente.replace(':id', c.request_id), 'ok', m.nom);
+                journal(libelles.reboot_attente.replace(':id', () => c.request_id), 'ok', m.nom);
                 continue;
             }
             if (res.statut === 423) {
@@ -944,7 +973,7 @@
                 journal((c && c.message) || libelles.reboot_fenetre, 'error', m.nom);
                 continue;
             }
-            if (!res.ok || !c || c.success === false) {
+            if (!res.ok || !c || c.success !== true) {
                 echecs++;
                 journal((c && c.message) || libelles.reboot_err, 'error', m.nom);
                 continue;
@@ -952,15 +981,16 @@
             journal(c.message || libelles.reboot_envoye, 'ok', m.nom);
         }
 
+        gesteEnVol = null;
         boutonConfirmer.textContent = initial;
         fermeRedemarrage();
 
         if (echecs) {
-            dit(libelles.reboot_fin_partielle.replace(':nombre', echecs), 'echec');
+            dit(libelles.reboot_fin_partielle.replace(':nombre', () => echecs), 'echec');
         } else if (demandes) {
-            dit(libelles.reboot_fin_attente.replace(':nombre', demandes), 'ok');
+            dit(libelles.reboot_fin_attente.replace(':nombre', () => demandes), 'ok');
         } else {
-            dit(libelles.reboot_fin.replace(':nombre', choix.length), 'ok');
+            dit(libelles.reboot_fin.replace(':nombre', () => choix.length), 'ok');
         }
     }
 
@@ -1051,6 +1081,7 @@
         const lecteur = reponse.body.getReader();
         const decodeur = new TextDecoder();
         let reste = '';
+        const lues = [];
 
         // Les lignes sont ecrites au fur et a mesure de leur ARRIVEE. Si le
         // backend se met un jour a livrer progressivement, l'affichage suivra
@@ -1063,17 +1094,55 @@
             reste = lignes.pop();
             for (const ligne of lignes) {
                 const propre = ligne.replace(/\r$/, '');
-                if (propre.trim()) journal(propre, 'info', machine.nom);
+                if (propre.trim()) { journal(propre, 'info', machine.nom); lues.push(propre); }
             }
         }
-        if (reste.trim()) journal(reste.replace(/\r$/, ''), 'info', machine.nom);
+        if (reste.trim()) { journal(reste.replace(/\r$/, ''), 'info', machine.nom); lues.push(reste.replace(/\r$/, '')); }
+
+        // UN FLUX TERMINE N'EST PAS UN FLUX REUSSI (audit n°2, L6-07).
+        if (!fluxReussi(lues)) {
+            journal(libelles.flux_err, 'error', machine.nom);
+            return false;
+        }
         return true;
+    }
+
+    /*
+     * ══ LE VERDICT EST DANS LE FLUX, PAS DANS SA FIN ═══════════════════════
+     *
+     * `execute_as_root_stream` (backend/ssh_utils.py) termine TOUJOURS par
+     * « Exécution terminée (code N). » quand la commande a tourne, et cede
+     * « ERROR: … » s'il n'a pas pu l'executer ; le pre-controle du verrou apt
+     * cede « ERREUR: … » et s'arrete ; un depassement de delai cede « Délai
+     * dépassé … ». La version precedente rendait `true` des que le flux se
+     * fermait : « E: … / (code 100) » ou « ERREUR: apt tient le verrou »
+     * s'annoncaient « Mises à jour appliquées », en vert. C'est le defaut que
+     * `supervision.js` (verdictDuFlux) corrigeait deja.
+     *
+     * Echec ferme : il faut AU MOINS un `(code N)` de fin, TOUS a 0, et aucune
+     * ligne d'erreur. Un flux sans marqueur de fin est un flux inacheve.
+     */
+    function fluxReussi(lignes) {
+        let codes = 0;
+        for (const l of lignes) {
+            const t = l.trim();
+            if (/^(ERROR|ERREUR)\s*:/.test(t)) return false;
+            if (/^D[ée]lai d[ée]pass[ée]/i.test(t)) return false;
+            const m = t.match(/\(code (\d+)\)\.?$/);
+            if (m) {
+                if (Number(m[1]) !== 0) return false;
+                codes += 1;
+            }
+        }
+        return codes > 0;
     }
 
     /** Enchaine un flux sur chaque machine retenue, en serie. */
     async function surChaqueMachine(bouton, chemin, choix, libelleEnCours, libelleFin, executeUne) {
         // Sans quatrieme forme, on deverse un FLUX — le comportement de U6a.
         const executeSurUne = executeUne || verseLeFlux;
+        if (refuseSiGesteEnVol()) return;
+        gesteEnVol = libelleEnCours;
         const initial = bouton.textContent;
         bouton.disabled = true;
         bouton.textContent = libelleEnCours;
@@ -1081,7 +1150,7 @@
 
         let echecs = 0;
         for (const m of choix) {
-            journal(libelles.flux_debut.replace(':machine', m.nom), 'info', m.nom);
+            journal(libelles.flux_debut.replace(':machine', () => m.nom), 'info', m.nom);
             let ok = false;
             try {
                 ok = await executeSurUne(chemin, m);
@@ -1092,15 +1161,17 @@
             else journal(libelles.flux_fini, 'ok', m.nom);
         }
 
+        gesteEnVol = null;
         bouton.disabled = false;
         bouton.textContent = initial;
         dit(echecs
-            ? libelles.flux_fin_partielle.replace(':nombre', echecs)
-            : libelleFin.replace(':nombre', choix.length),
+            ? libelles.flux_fin_partielle.replace(':nombre', () => echecs)
+            : libelleFin.replace(':nombre', () => choix.length),
             echecs ? 'echec' : 'ok');
     }
 
     async function simule() {
+        if (refuseSiGesteEnVol()) return;
         const choix = machinesCochees();
         if (!choix.length) { dit(libelles.aucune_selection, 'echec'); return; }
         await surChaqueMachine(boutonSimuler, '/dry_run_update', choix,
@@ -1108,13 +1179,14 @@
     }
 
     function ouvreSecurite() {
+        if (refuseSiGesteEnVol()) return;
         const choix = machinesCochees();
         if (!choix.length) { dit(libelles.aucune_selection, 'echec'); return; }
         securiteEnCours = choix;
 
         listeSecurite.textContent = libelles.secu_machines
-            .replace(':nombre', choix.length)
-            .replace(':machines', choix.map(m => m.nom).join(', '));
+            .replace(':nombre', () => choix.length)
+            .replace(':machines', () => choix.map(m => m.nom).join(', '));
         consigneSecurite.textContent = libelles.secu_consigne;
 
         champSecurite.value = '';
@@ -1146,7 +1218,7 @@
         await surChaqueMachine(boutonSecurite, '/security_updates', choix,
             libelles.secu_en_cours, libelles.secu_fin);
         // La date de derniere execution a pu changer en base.
-        await relit(filtresCourants());
+        await relit(filtresCourants(), { garderAnnonce: true });
     }
 
     if (boutonSimuler) boutonSimuler.addEventListener('click', simule);
@@ -1250,6 +1322,7 @@
     }
 
     function ouvreAction(nom) {
+        if (refuseSiGesteEnVol()) return;
         const reglage = ACTIONS[nom];
         const choix = machinesCochees();
         if (!choix.length) {
@@ -1260,8 +1333,8 @@
 
         titreAction.textContent = reglage.titre();
         machinesAction.textContent = libelles.action_machines
-            .replace(':nombre', choix.length)
-            .replace(':machines', choix.map(m => m.nom).join(', '));
+            .replace(':nombre', () => choix.length)
+            .replace(':machines', () => choix.map(m => m.nom).join(', '));
         consequencesAction.textContent = reglage.consequences();
         reserveAction.textContent = reglage.reserve();
         consigneAction.textContent = reglage.consigne();

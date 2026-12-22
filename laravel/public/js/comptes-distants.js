@@ -33,18 +33,44 @@
      * defaut. Un `undefined` affiche comme « fait » serait un mensonge, et
      * c'est ici un mensonge sur une machine qu'on vient de modifier.
      */
+    /*
+     * Audit n°2 (L6-23, C5 et C8) : TROIS ISSUES, PAS DEUX. Le verdict etait un
+     * booleen : un refus motive (403 de role, 422, message du backend) et une
+     * reponse PERDUE (reseau, delai depasse apres execution, corps illisible)
+     * aboutissaient tous a « Le geste n'a pas abouti. » — un etat certain pour
+     * la seconde, alors que le geste a pu avoir lieu sur la machine.
+     *
+     * Rend `{ issue: 'fait' | 'refus' | 'incertain', message }`. Seul
+     * `success === true` est une reussite, seul `success === false` un refus.
+     */
     function appelle(chemin, corps) {
         return fetch(PASSERELLE + chemin, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify(corps),
         }).then(function (r) {
             return r.json().catch(function () { return null; });
         }).then(function (d) {
-            return d && d.success === true;
+            if (d && d.success === true) { return { issue: 'fait', message: '' }; }
+            if (d && d.success === false) {
+                return { issue: 'refus', message: typeof d.message === 'string' ? d.message : '' };
+            }
+            return { issue: 'incertain', message: '' };
         }).catch(function () {
-            return false;
+            return { issue: 'incertain', message: '' };
         });
+    }
+
+    /** La phrase d'un verdict, prefixee du compte VISE : elle peut arriver sous un autre panneau. */
+    function phraseDuVerdict(compte, v) {
+        var texte = v.issue === 'fait' ? libelles.geste_fait
+            : (v.issue === 'refus'
+                ? [libelles.geste_echec, v.message].filter(function (x) { return x; }).join(' ')
+                // DEPENDANCE lot B (cle `distants.geste_incertain`) : tant
+                // qu'elle manque, le repli est l'ancienne phrase.
+                : (libelles.geste_incertain || libelles.geste_echec));
+
+        return compte + ' — ' + (texte || '');
     }
 
     /**
@@ -118,9 +144,12 @@
      * persiste ou expose sur un chemin de lecture. Dit au Lead, pas devine ici.
      *
      * LE MOTIF EST UN CODE, DONC IL SE TRADUIT. Le backend rend `vide`,
-     * `trop_long`, `composant_de_chemin`, `caracteres_interdits` — sans espace,
-     * une cause par code. Un code inconnu se DIT inconnu plutot que de
-     * s'afficher tel quel : ce serait un identifiant a l'ecran.
+     * `trop_long`, `composant_de_chemin`, `caracteres_interdits` et, depuis
+     * l'audit n°2 (lot C), `nom_reserve` (nom tout en majuscules : un alias
+     * sudoers comme `ALL`) — sans espace, une cause par code. Un code inconnu
+     * se DIT inconnu plutot que de s'afficher tel quel : ce serait un
+     * identifiant a l'ecran. La table est lue en propre (`hasOwnProperty`) :
+     * un code `constructor` ne rend pas une fonction.
      */
     function libelleMotif(code) {
         var connus = {
@@ -128,9 +157,11 @@
             trop_long: libelles.motif_trop_long,
             composant_de_chemin: libelles.motif_composant_de_chemin,
             caracteres_interdits: libelles.motif_caracteres_interdits,
+            nom_reserve: libelles.motif_nom_reserve,
         };
+        var connu = Object.prototype.hasOwnProperty.call(connus, code) ? connus[code] : '';
 
-        return connus[code] || libelles.motif_inconnu || '';
+        return connu || libelles.motif_inconnu || '';
     }
 
     /*
@@ -170,10 +201,10 @@
         // `textContent` : ces noms viennent d'un `/etc/passwd` distant, donc de
         // ce que le root de la machine a bien voulu y ecrire.
         texte.textContent = (libelles.illisibles_texte || '')
-            .replace('{nombre}', String(total))
-            .replace('{liste}', lignes.map(function (u) {
+            .replace('{nombre}', function () { return String(total); })
+            .replace('{liste}', function () { return lignes.map(function (u) {
                 return (u.username || '') + ' (' + libelleMotif(u.motif_invalide) + ')';
-            }).join(', '));
+            }).join(', '); });
         encart.appendChild(texte);
 
         // LA CONSEQUENCE EST BLOQUANTE, ET C'ETAIT LE MANQUE. Une de ces lignes
@@ -261,7 +292,7 @@
                         marque.className = 'rw-non-resolu';
                         marque.setAttribute('data-rw', 'distant-illisible');
                         marque.textContent = ' ' + (libelles.illisible_ligne || '')
-                            .replace('{motif}', libelleMotif(u.motif_invalide));
+                            .replace('{motif}', function () { return libelleMotif(u.motif_invalide); });
                         etat.parentNode.appendChild(marque);
                     }
                     // Hors du choix des gestes DISTANTS, jamais du classement.
@@ -275,7 +306,7 @@
                     p.className = 'rw-annonce rw-annonce--attention';
                     p.setAttribute('data-rw', 'distants-divergence');
                     p.textContent = (libelles.illisible_divergence || '')
-                        .replace('{nombre}', String(orphelines));
+                        .replace('{nombre}', function () { return String(orphelines); });
                     var encart = document.querySelector('[data-rw="distants-illisibles"]');
                     if (encart) { encart.appendChild(p); }
                 }
@@ -316,7 +347,7 @@
                     var lectures = d.lectures || {};
                     var manquantes = sourcesManquantes(lectures);
                     var phrase = (libelles.scan_non_concluant || '')
-                        .replace('{sources}', manquantes.join(', '));
+                        .replace('{sources}', function () { return manquantes.join(', '); });
                     // La seconde phrase n'apparait QUE dans le cas ou elle est
                     // vraie : les comptes lus, les cles non. Une reserve
                     // permanente devient un decor qu'on ne lit plus.
@@ -367,9 +398,9 @@
         var machine = panneau.dataset.nomMachine || '';
         // `textContent`, jamais `innerHTML` : le nom vient de la base.
         dit('[data-rw="distant-panneau-titre"]',
-            (libelles[g.titre] || '').replace('__NOM__', compte).replace('__MACHINE__', machine));
+            (libelles[g.titre] || '').replace('__NOM__', function () { return compte; }).replace('__MACHINE__', function () { return machine; }));
         dit('[data-rw="distant-panneau-texte"]',
-            (libelles[g.texte] || '').replace('__NOM__', compte).replace('__MACHINE__', machine));
+            (libelles[g.texte] || '').replace('__NOM__', function () { return compte; }).replace('__MACHINE__', function () { return machine; }));
         dit('[data-rw="distant-geste-etat"]', '');
         // Le bouton dit l'EFFET (« Supprimer le compte »), pas « Confirmer ».
         var bc = document.querySelector('[data-rw="distant-confirmer"]');
@@ -392,6 +423,7 @@
         annuler.addEventListener('click', function () { panneau.hidden = true; enCours = null; });
     }
 
+    var gesteEnVol = false;
     var confirmer = document.querySelector('[data-rw="distant-confirmer"]');
     if (confirmer && panneau) {
         confirmer.addEventListener('click', function () {
@@ -402,14 +434,27 @@
             // rien que la phrase de confirmation n'ait dit.
             if (enCours.geste.chemin === '/delete_remote_user') { corps.remove_home = true; }
 
+            // Un geste a la fois : le bouton n'en est que le reflet.
+            if (gesteEnVol) { return; }
+            gesteEnVol = true;
             confirmer.disabled = true;
             dit('[data-rw="distant-geste-etat"]', libelles.geste_en_cours);
 
-            appelle(enCours.geste.chemin, corps).then(function (ok) {
-                dit('[data-rw="distant-geste-etat"]', ok ? libelles.geste_fait : libelles.geste_echec);
+            /*
+             * Audit n°2 (L6-22, C3) : LE GESTE EST RETENU AU DEPART. La reponse
+             * d'un geste sur alice refermait le panneau de bob ouvert entre-temps
+             * et annoncait « Action terminee » sans nommer personne. Elle ne
+             * referme que SON panneau, et son verdict nomme son compte.
+             */
+            var mien = enCours;
+            appelle(mien.geste.chemin, corps).then(function (v) {
+                gesteEnVol = false;
+                dit('[data-rw="distant-geste-etat"]', phraseDuVerdict(mien.compte, v));
                 confirmer.disabled = false;
-                panneau.hidden = true;
-                enCours = null;
+                if (enCours === mien) {
+                    panneau.hidden = true;
+                    enCours = null;
+                }
             });
         });
     }

@@ -86,7 +86,7 @@
         // ecrase `display: table-cell` : la cellule sort du modele de tableau et
         // son `colspan` est IGNORE — le panneau s'arrete a la largeur de la
         // premiere colonne, le reste de la ligne restant blanc. Aucune
-        // assertion DOM ne l'attrape : `colSpan` vaut bien 6, c'est le RENDU
+        // assertion DOM ne l'attrape : `colSpan` porte bien sa valeur, c'est le RENDU
         // qui ment. Vu a l'image sur un portage voisin le 2026-08-26.
         //
         // Le conteneur flex va donc DANS la cellule, jamais sur elle.
@@ -101,8 +101,8 @@
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
         aide.textContent = String(L.confirm_aide)
-            .replace(':chat', correspondance.chat_user_id)
-            .replace(':plateforme', correspondance.platform);
+            .replace(':chat', () => correspondance.chat_user_id)
+            .replace(':plateforme', () => correspondance.platform);
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');
@@ -161,7 +161,7 @@
 
     async function charge() {
         const r = await appelle('/chatops/users');
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             annonce(r.reseau ? L.err_reseau : L.err_load, 'echec');
             rendEtat(false);
             rend([]);
@@ -183,7 +183,7 @@
         bouton.disabled = true;
         const r = await appelle('/chatops/users', { method: 'POST', body: JSON.stringify(charge_) });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.saved, 'ok');
             document.querySelector('[data-rw="chatops-chatid"]').value = '';
             document.querySelector('[data-rw="chatops-etiquette"]').value = '';
@@ -201,7 +201,7 @@
         const r = await appelle(chemin, { method: 'DELETE' });
         bouton.disabled = false;
         ligne.remove();
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.deleted, 'ok');
             charge();
 

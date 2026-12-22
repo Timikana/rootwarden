@@ -116,10 +116,8 @@
     function t(cle, subst) {
         var s = libelles[cle];
         if (typeof s !== 'string') { return cle; }
-        if (subst) {
-            Object.keys(subst).forEach(function (k) { s = s.split(':' + k).join(String(subst[k])); });
-        }
-        return s;
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return subst ? window.RW.remplit(s, subst) : s;
     }
 
     function lis(chemin) {
@@ -290,6 +288,22 @@
         // besoin, et c'est leur action principale.
         if (pLegacy) { pLegacy.hidden = false; }
         gesteConfirme = null;
+        cibleFigee = null;
+    }
+
+    /*
+     * ══ LA CIBLE EST FIGEE A L'OUVERTURE DU PANNEAU (audit n°2, L6-08) ════
+     *
+     * Le panneau de releve (ou de lecture de configuration) nomme le serveur
+     * A ; la confirmation relisait `selecteur.value` AU CLIC, et changer de
+     * serveur ne fermait pas le panneau : on relevait B sous un panneau qui
+     * disait A. La machine part desormais telle que le panneau l'a nommee, et
+     * changer de serveur referme un panneau lie a une cible.
+     */
+    var cibleFigee = null;
+    function figeCible() {
+        var opt = selecteur.options[selecteur.selectedIndex];
+        cibleFigee = { mid: selecteur.value, nom: opt ? opt.textContent : String(selecteur.value) };
     }
 
     if (pFermer) { pFermer.addEventListener('click', fermePanneau); }
@@ -371,8 +385,8 @@
     }
 
     function lanceReleve() {
-        if (! selecteur || ! selecteur.value) { return; }
-        var mid = selecteur.value;
+        if (! cibleFigee || ! cibleFigee.mid) { return; }
+        var mid = cibleFigee.mid;
         if (pConfirmer) { pConfirmer.disabled = true; }
         annonceReleve(t('relever_en_cours'), false);
 
@@ -431,6 +445,7 @@
                 pConfirmer.textContent = t('relever_lancer');
             }
             gesteConfirme = lanceReleve;
+            figeCible();
         });
     }
 
@@ -454,10 +469,9 @@
     var cfgContenu = document.querySelector('[data-rw="audit-ssh-config-contenu"]');
 
     function litConfig() {
-        if (! selecteur || ! selecteur.value) { return; }
-        var mid = selecteur.value;
-        var opt = selecteur.options[selecteur.selectedIndex];
-        var nom = opt ? opt.textContent : String(mid);
+        if (! cibleFigee || ! cibleFigee.mid) { return; }
+        var mid = cibleFigee.mid;
+        var nom = cibleFigee.nom;
 
         if (pConfirmer) { pConfirmer.disabled = true; }
         if (cfgBloc && cfgTitre && cfgContenu) {
@@ -514,6 +528,7 @@
                 pConfirmer.textContent = t('cfg_lire');
             }
             gesteConfirme = litConfig;
+            figeCible();
         });
     }
 
@@ -647,7 +662,14 @@
         if (type === 'all') { return t('planif_cible_parc'); }
         if (type === 'tag') { return t('planif_cible_tag', { valeur: valeur }); }
         if (type === 'environment') { return t('planif_cible_env', { valeur: valeur }); }
-        return t('planif_cible_machines', { n: 1 });
+        // Audit n°2 (L6-20, C10) : « 1 serveur(s) designe(s) » ne disait pas
+        // LEQUEL. Le nom est celui de l'option choisie, lue dans la liste.
+        var nomMachine = '';
+        var options = planifValeur && planifValeur.options ? planifValeur.options : [];
+        for (var i = 0; i < options.length; i++) {
+            if (options[i].value === String(valeur)) { nomMachine = (options[i].textContent || '').trim(); }
+        }
+        return t('planif_cible_machines', { n: 1 }) + (nomMachine ? ' — ' + nomMachine : '');
     }
 
     if (planifValider) {
@@ -750,7 +772,7 @@
         hoteHisto.textContent = t('chargement');
         lis('/ssh-audit/results?machine_id=' + encodeURIComponent(id)).then(function (r) {
             if (mienne !== lectureHisto) { return; }
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hoteHisto, t('historique_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hoteHisto, t('historique_err'), true); return; }
             var releves = r.corps.results || r.corps.history || [];
             if (! releves.length) { vide(hoteHisto, t('historique_vide')); return; }
 
@@ -796,7 +818,7 @@
         hotePol.textContent = t('chargement');
         lis('/ssh-audit/policies?machine_id=' + encodeURIComponent(id)).then(function (r) {
             if (mienne !== lecturePol) { return; }
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hotePol, t('politique_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hotePol, t('politique_err'), true); return; }
             var regles = r.corps.policies || [];
             if (! regles.length) { vide(hotePol, t('politique_vide')); return; }
 
@@ -827,6 +849,9 @@
 
     if (selecteur) {
         selecteur.addEventListener('change', function () {
+            // Un panneau qui nomme un serveur ne survit pas au changement de
+            // serveur (L6-08) : il nommerait une machine qu'on ne regarde plus.
+            if (cibleFigee) { fermePanneau(); }
             chargeHistorique(selecteur.value);
             chargePolitique(selecteur.value);
         });
@@ -837,7 +862,7 @@
     if (hoteFlotte) {
         hoteFlotte.textContent = t('chargement');
         lis('/ssh-audit/fleet').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hoteFlotte, t('flotte_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hoteFlotte, t('flotte_err'), true); return; }
             var lignes = r.corps.fleet || r.corps.servers || [];
             if (! lignes.length) { vide(hoteFlotte, t('flotte_vide')); return; }
 
@@ -930,7 +955,7 @@
         if (! hotePlanifs) { return; }
         hotePlanifs.textContent = t('chargement');
         return lis('/ssh-audit/schedules').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { vide(hotePlanifs, t('planifs_err'), true); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hotePlanifs, t('planifs_err'), true); return; }
             var planifs = r.corps.schedules || [];
             if (! planifs.length) { vide(hotePlanifs, t('planifs_vide')); return; }
 
@@ -1057,10 +1082,20 @@
      * Dans les deux cas, la seule chose que l'ecran peut honnêtement affirmer
      * est ce que la RELECTURE montre. C'est ce que disent les libelles.
      */
+    /*
+     * UNE BASCULE A LA FOIS PAR PLANIFICATION (audit n°2, L6-19). La route est
+     * AVEUGLE (`SET enabled = NOT enabled`) : un double clic sur « Suspendre »
+     * envoyait deux bascules, et la planification restait ACTIVE — la seconde
+     * la reactivait sans passer par le panneau prevu pour re-armer.
+     */
+    var basculesEnVol = {};
     function lanceBascule(p) {
+        if (basculesEnVol[p.id]) { return; }
+        basculesEnVol[p.id] = true;
         annoncePlanif(t('chargement'), false);
         basculePlanif(p.id).then(function (r) {
-            if (r.reseau || ! r.ok || ! r.corps || ! r.corps.success) {
+            delete basculesEnVol[p.id];
+            if (r.reseau || ! r.ok || ! r.corps || r.corps.success !== true) {
                 annoncePlanif(t('planif_bascule_echec', {
                     message: (r.corps && r.corps.message) || t('planifs_err'),
                 }), true);
@@ -1076,7 +1111,7 @@
         annoncePlanif(t('chargement'), false);
         supprimePlanif(p.id).then(function (r) {
             fermePanneau();
-            if (r.reseau || ! r.ok || ! r.corps || ! r.corps.success) {
+            if (r.reseau || ! r.ok || ! r.corps || r.corps.success !== true) {
                 annoncePlanif(t('planif_suppr_echec', {
                     message: (r.corps && r.corps.message) || t('planifs_err'),
                 }), true);

@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-access-sudo-visual.mjs - Verification visuelle de l'integration sudo preset
  * dans l'onglet Acces & Permissions (admin_page.php).
  */

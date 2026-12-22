@@ -110,6 +110,53 @@ function consulte(noeud, nom) {
 }
 
 /**
+ * Audit n°2 (P10) : `success` est-il lu STRICTEMENT partout sous ce noeud ?
+ *
+ * `consulte()` dit qu'une lecture EXISTE ; il classait donc « verifie » un
+ * `rep.ok || d.success`, qui prend `"oui"`, `1` ou un objet pour un succes.
+ * Ici chaque lecture doit etre comparee a un booleen par `===` ou `!==`
+ * (`d.success === true`, `d.success !== true`, `d.success === false`). Une
+ * destructuration (`const { success }`) n'est pas suivie : elle compte comme
+ * lache — mieux vaut une accusation a examiner qu'un dedouanement.
+ *
+ * Rend la liste des lectures laches (vide = toutes strictes).
+ */
+/*
+ * Les champs NOMMES `success` qui ne sont PAS un verdict : une donnee du
+ * backend portee par ce nom. Exemptes par leur SOURCE exacte (pas par
+ * ligne), chacune avec sa raison. Toute autre lecture lache accuse.
+ */
+const DONNEES_NOMMEES_SUCCESS = {
+    'taches.js': { 'j.success': 'compte de taches reussies (un NOMBRE, lu avec `|| 0`)' },
+    'journal-commandes.js': { 'c.success': 'resultat d\'UNE commande du journal, donnee affichee' },
+};
+
+function lecturesLaches(noeud, nom, code, fichier) {
+    const laches = [];
+    const exemptes = (fichier && DONNEES_NOMMEES_SUCCESS[fichier]) || {};
+    parcours(noeud, (n, parents) => {
+        const parent = parents[parents.length - 1];
+        const estMembre = n.type === 'MemberExpression'
+            && ((!n.computed && n.property?.name === nom) || (n.computed && n.property?.value === nom));
+        if (estMembre) {
+            // Le membre a GAUCHE d'une affectation est une ecriture, pas une lecture.
+            if (parent && parent.type === 'AssignmentExpression' && parent.left === n) return;
+            // `typeof d.success !== 'boolean'` teste le TYPE : c'est une garde, pas une lecture.
+            if (parent && parent.type === 'UnaryExpression' && parent.operator === 'typeof') return;
+            if (code && Object.prototype.hasOwnProperty.call(exemptes, code.slice(n.start, n.end))) return;
+            const strict = parent && parent.type === 'BinaryExpression'
+                && (parent.operator === '===' || parent.operator === '!==')
+                && [parent.left, parent.right].some((c) => c !== n && c.type === 'Literal' && typeof c.value === 'boolean');
+            if (!strict) laches.push(n.loc ? n.loc.start.line : 0);
+        }
+        if (n.type === 'Property' && n.key?.name === nom && parent?.type === 'ObjectPattern') {
+            laches.push(n.loc ? n.loc.start.line : 0);
+        }
+    }, []);
+    return laches;
+}
+
+/**
  * La fonction REND-ELLE le corps analyse a son appelant ?
  *
  * Distinction decisive, et la premiere version ne la faisait pas : un helper qui
@@ -510,9 +557,14 @@ for (const nom of fichiers) {
         if (!estFetch) return;
 
         const englobante = fonctionEnglobante(parents, arbre);
-        const verifie = consulte(englobante, 'success');
-        const flux = !verifie && litUnFlux(englobante, arbre);
-        const delegue = !verifie && !flux && rendLeCorps(englobante);
+        const lit = consulte(englobante, 'success');
+        const laches = lit ? lecturesLaches(englobante, 'success', code, nom) : [];
+        // P10 : « verifie » exige une lecture STRICTE ; une lecture lache est
+        // un verdict a part, qui entre dans la liste a examiner.
+        const verifie = lit && laches.length === 0;
+        const lache = lit && laches.length > 0;
+        const flux = !lit && litUnFlux(englobante, arbre);
+        const delegue = !lit && !flux && rendLeCorps(englobante);
         appels.push({
             fichier: nom,
             ligne: n.loc.start.line,
@@ -523,7 +575,9 @@ for (const nom of fichiers) {
             // `verifie`  : cette fonction lit le verdict elle-meme
             // `delegue`  : elle rend le corps analyse, son appelant decidera
             // `ignore`   : ni l'un ni l'autre — personne ne lit le verdict ici
-            verdict: verifie ? 'verifie' : (flux ? 'flux' : (delegue ? 'delegue' : 'ignore')),
+            // `lache`    : elle lit `success` sans le comparer a un booleen
+            verdict: verifie ? 'verifie' : (lache ? 'lache' : (flux ? 'flux' : (delegue ? 'delegue' : 'ignore'))),
+            lectures_laches: laches,
             // Les chemins litteraux passes par les appelants LOCAUX du helper.
             // Vide quand la cible est deja litterale, ou quand rien ne se resout.
             chemins_appelants: n.arguments[0]
@@ -543,16 +597,23 @@ for (const nom of fichiers) {
 // Un fichier qui ne prononce JAMAIS `success` ne peut pas avoir delegue a
 // quelqu'un qui le lit : la delegation y est une impasse. On le mesure a part.
 const consultePar = {};
+const lachesPar = {};
 for (const nom of fichiers) {
     const code = readFileSync(join(dossier, nom), 'utf8');
     try {
         const arbre = acorn.parse(code, { ecmaVersion: 2022, sourceType: 'script' });
         consultePar[nom] = consulte(arbre, 'success');
-    } catch { consultePar[nom] = false; }
+        lachesPar[nom] = lecturesLaches(arbre, 'success', code, nom);
+    } catch { consultePar[nom] = false; lachesPar[nom] = []; }
 }
 for (const a of appels) {
     a.fichier_consulte_success = !!consultePar[a.fichier];
     if (a.verdict === 'delegue' && !a.fichier_consulte_success) a.verdict = 'delegue_sans_lecteur';
+    // P10 : le lecteur a qui l'on delegue doit lire STRICTEMENT, lui aussi.
+    else if (a.verdict === 'delegue' && (lachesPar[a.fichier] || []).length) {
+        a.verdict = 'delegue_lache';
+        a.lectures_laches = lachesPar[a.fichier];
+    }
 }
 
 const parVerdict = (v) => appels.filter((a) => a.verdict === v);
@@ -577,6 +638,8 @@ const sortie = {
     fichiers: fichiers.length,
     appels: appels.length,
     verifie: parVerdict('verifie').length,
+    lache: parVerdict('lache').length,
+    delegue_lache: parVerdict('delegue_lache').length,
     flux: parVerdict('flux').length,
     delegue: parVerdict('delegue').length,
     delegue_sans_lecteur: parVerdict('delegue_sans_lecteur').length,
@@ -606,7 +669,7 @@ if (process.argv.includes('--instantane')) {
         dossier,
         totaux: {
             fichiers: sortie.fichiers, appels: sortie.appels,
-            verifie: sortie.verifie, flux: sortie.flux, delegue: sortie.delegue,
+            verifie: sortie.verifie, lache: sortie.lache, delegue_lache: sortie.delegue_lache, flux: sortie.flux, delegue: sortie.delegue,
             delegue_sans_lecteur: sortie.delegue_sans_lecteur, ignore: sortie.ignore,
             illisible: parVerdict('illisible').length,
         },
@@ -614,6 +677,8 @@ if (process.argv.includes('--instantane')) {
         // `illisible` en fait partie : un fichier qu'on ne sait plus lire est le
         // cas le plus urgent a regarder, pas le plus discret.
         a_examiner: appels.filter((a) => a.verdict === 'ignore'
+                                      || a.verdict === 'lache'
+                                      || a.verdict === 'delegue_lache'
                                       || a.verdict === 'delegue_sans_lecteur'
                                       || a.verdict === 'illisible'),
     }, null, 2));
@@ -621,7 +686,9 @@ if (process.argv.includes('--instantane')) {
     console.log(JSON.stringify(sortie, null, 2));
 } else {
     console.log(`${fichiers.length} fichiers, ${appels.length} appels a fetch`);
-    console.log(`  verifie              ${sortie.verifie}  (lit le verdict lui-meme)`);
+    console.log(`  verifie              ${sortie.verifie}  (lit le verdict lui-meme, en === / !== booleen)`);
+    console.log(`  lache                ${sortie.lache}  (lit \`success\` sans le comparer a un booleen)`);
+    console.log(`  delegue_lache        ${sortie.delegue_lache}  (rend le corps, et le fichier le lit sans le comparer a un booleen)`);
     console.log(`  flux                 ${sortie.flux}  (reponse text/plain : \`success\` n'y existe pas)`);
     console.log(`  delegue              ${sortie.delegue}  (rend le corps, un appelant du fichier lit \`success\`)`);
     console.log(`  delegue_sans_lecteur ${sortie.delegue_sans_lecteur}  (rend le corps, et PERSONNE dans le fichier ne lit \`success\`)`);

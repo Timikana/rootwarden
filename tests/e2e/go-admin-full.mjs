@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-admin-full.mjs - Test COMPLET des fonctions admin RootWarden v1.13.1
  * 48 tests : CRUD users/servers, toggle active/sudo, roles, permissions (14 droits),
  * acces serveurs, notification prefs (6 types), notifications in-app, recherche globale,

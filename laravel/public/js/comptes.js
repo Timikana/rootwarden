@@ -35,9 +35,8 @@
     }
 
     function garnis(modele, valeurs) {
-        return Object.keys(valeurs).reduce(
-            (t, c) => t.split(':' + c).join(String(valeurs[c])), String(modele)
-        );
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return window.RW.remplit(modele, valeurs);
     }
 
     /** TOUT echec rend un objet, jamais une exception : un bouton doit revenir. */
@@ -56,10 +55,16 @@
             let json = null;
             try { json = await r.json(); } catch (e) { /* reponse non JSON */ }
 
-            return { ok: r.ok, statut: r.status, corps: json };
+            // Un corps illisible devient {} : `r.corps.message` ne leve plus.
+            return { ok: r.ok, statut: r.status, corps: json && typeof json === 'object' ? json : {} };
         } catch (e) {
             return { ok: false, statut: 0, corps: null };
         }
+    }
+
+    /** Le message du serveur, ou a defaut l'echec de transport avec son statut. */
+    function messageDe(r) {
+        return (r.corps && r.corps.message) || garnis(L.err_reseau || '', { statut: r.statut });
     }
 
     function montreLeSecret(valeur) {
@@ -68,6 +73,41 @@
     }
 
     /* ── Mot de passe ─────────────────────────────────────────────────────── */
+
+    /**
+     * Audit n°2 (L6-20, C-12) : sudo global, suspension, role et mot de passe
+     * partaient en UN clic, sans le nom du compte. La question nomme le compte
+     * (lu dans SA ligne) et le geste (le libelle du bouton, ou l'avant/apres
+     * du role). Refusee, rien ne part.
+     */
+    function nomDuCompte(id) {
+        const ligne = document.querySelector(`[data-rw="compte-ligne-${id}"]`);
+        const cellule = ligne ? ligne.querySelector('td') : null;
+
+        return cellule ? (cellule.textContent || '').trim() : '';
+    }
+
+    function confirmeSur(id, geste) {
+        return window.confirm(`${nomDuCompte(id) || '#' + id}\n${geste}`);
+    }
+
+    /**
+     * Audit n°2 (L4-04, branchement du lot JS) : mot de passe, lien d'acces,
+     * second facteur, role et OCTROI du sudo global exigent un step-up. Le
+     * refus `step_up_required` OUVRE la saisie du code, et le geste DEJA
+     * CONFIRME repart tel quel une fois le code valide — memes valeurs, sans
+     * reposer la question. Sans ce branchement, le 403 s'affichait comme un
+     * echec ordinaire et le geste etait inutilisable depuis l'ecran.
+     *
+     * Rend `true` si le refus etait un step-up (l'appelant s'arrete la).
+     */
+    function siStepUp(r, rejouer) {
+        if (! r.corps || r.corps.step_up_required !== true) return false;
+        dis(messageDe(r), 'attention');
+        demandeStepUp(r.corps.action, rejouer);
+
+        return true;
+    }
 
     async function poseMotDePasse(bouton, generer) {
         const id = bouton.dataset.id;
@@ -78,27 +118,34 @@
 
             return;
         }
+        if (! confirmeSur(id, (bouton.textContent || '').trim())) return;
+        await envoieMotDePasse(bouton, id, champ, generer, saisi);
+    }
+
+    /** L'envoi seul, rejoue apres un step-up avec la saisie CONFIRMEE. */
+    async function envoieMotDePasse(bouton, id, champ, generer, saisi) {
         bouton.disabled = true;
         const r = await appelle(`/comptes/${id}/mot-de-passe`,
             generer ? { generer: true } : { mot_de_passe: saisi });
         // Le bouton revient AVANT toute decision d'affichage.
         bouton.disabled = false;
 
+        if (siStepUp(r, () => envoieMotDePasse(bouton, id, champ, generer, saisi))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
         }
-        if (! r.ok || ! r.corps.success) {
+        if (! r.ok || r.corps.success !== true) {
             // Le refus de la politique arrive ici, avec son motif. Le legacy,
             // lui, accepte (E-112).
-            dis(r.corps.message, 'echec');
+            dis(messageDe(r), 'echec');
 
             return;
         }
         if (champ) champ.value = '';
         if (r.corps.genere) montreLeSecret(r.corps.genere);
-        dis(r.corps.message, 'ok');
+        dis(messageDe(r), 'ok');
     }
 
     /* ── Lien d'acces par courriel ────────────────────────────────────────────
@@ -111,13 +158,14 @@
         bouton.disabled = true;
         const r = await appelle(`/comptes/${bouton.dataset.id}/lien-acces`, {});
         bouton.disabled = false;
+        if (siStepUp(r, () => envoieLien(bouton))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
         }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
-        dis(r.corps.message, r.corps.envoye === false ? 'attention' : 'ok');
+        if (! r.ok || r.corps.success !== true) { dis(messageDe(r), 'echec'); return; }
+        dis(messageDe(r), r.corps.envoye === false ? 'attention' : 'ok');
     }
 
     /* ── Second facteur : decision EN PAGE ────────────────────────────────── */
@@ -126,20 +174,27 @@
 
     async function confirmeTotp() {
         if (cibleTotp === null) return;
-        const bouton = panneauTotp.querySelector('[data-rw="comptes-totp-confirmer"]');
-        bouton.disabled = true;
-        const r = await appelle(`/comptes/${cibleTotp}/second-facteur`, {});
-        bouton.disabled = false;
+        const id = cibleTotp;
         panneauTotp.hidden = true;
         cibleTotp = null;
+        await envoieTotp(id);
+    }
 
+    /** L'envoi seul, pour le compte FIGE a la confirmation : il se rejoue. */
+    async function envoieTotp(id) {
+        const bouton = panneauTotp.querySelector('[data-rw="comptes-totp-confirmer"]');
+        bouton.disabled = true;
+        const r = await appelle(`/comptes/${id}/second-facteur`, {});
+        bouton.disabled = false;
+
+        if (siStepUp(r, () => envoieTotp(id))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Deverrouillage ───────────────────────────────────────────────────── */
@@ -153,8 +208,8 @@
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Suspension / activation ─────────────────────────────────────────────
@@ -172,6 +227,7 @@
      */
     async function basculeActivite(bouton) {
         const actif = bouton.dataset.actif === '1';
+        if (! confirmeSur(bouton.dataset.id, (bouton.textContent || '').trim())) return;
         bouton.disabled = true;
         const r = await appelle(`/comptes/${bouton.dataset.id}/activite`, { actif });
         bouton.disabled = false;
@@ -180,8 +236,8 @@
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Sudo global ─────────────────────────────────────────────────────────
@@ -193,16 +249,23 @@
      */
     async function basculeSudo(bouton) {
         const sudo = bouton.dataset.sudo === '1';
+        if (! confirmeSur(bouton.dataset.id, (bouton.textContent || '').trim())) return;
+        await envoieSudo(bouton, bouton.dataset.id, sudo);
+    }
+
+    /** L'envoi seul : l'etat VOULU confirme repart tel quel apres un step-up. */
+    async function envoieSudo(bouton, id, sudo) {
         bouton.disabled = true;
-        const r = await appelle(`/comptes/${bouton.dataset.id}/sudo`, { sudo });
+        const r = await appelle(`/comptes/${id}/sudo`, { sudo });
         bouton.disabled = false;
+        if (siStepUp(r, () => envoieSudo(bouton, id, sudo))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Role ────────────────────────────────────────────────────────────────
@@ -217,12 +280,34 @@
      */
     async function changeRole(el) {
         const precedent = el.dataset.precedent !== undefined ? el.dataset.precedent : '';
+        const texte = (v) => {
+            const o = [...el.options].find((x) => x.value === v);
+
+            return o ? (o.textContent || '').trim() : v;
+        };
+        if (! confirmeSur(el.dataset.id, `${texte(precedent)} → ${texte(el.value)}`)) {
+            el.value = precedent;
+
+            return;
+        }
+        await envoieRole(el, el.value, precedent);
+    }
+
+    /**
+     * L'envoi seul. En attente d'un step-up, le selecteur montre l'etat
+     * CONFIRME (`precedent`) : le role demande n'est pas en base. Il ne prend
+     * la valeur voulue qu'au succes.
+     */
+    async function envoieRole(el, voulu, precedent) {
         el.disabled = true;
-        const r = await appelle(`/comptes/${el.dataset.id}/role`, { role: el.value });
+        const r = await appelle(`/comptes/${el.dataset.id}/role`, { role: voulu });
         el.disabled = false;
-        if (r.corps && r.corps.success) {
-            el.dataset.precedent = el.value;
-            dis(r.corps.message, 'ok');
+        if (r.corps && r.corps.step_up_required === true) { el.value = precedent; }
+        if (siStepUp(r, () => envoieRole(el, voulu, precedent))) return;
+        if (r.corps && r.corps.success === true) {
+            el.value = voulu;
+            el.dataset.precedent = voulu;
+            dis(messageDe(r), 'ok');
         } else {
             el.value = precedent;
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
@@ -266,7 +351,7 @@
             { action: enAttente.action, code: champ.value.trim() });
         bouton.disabled = false;
 
-        if (! r.corps || ! r.ok || ! r.corps.success) {
+        if (! r.corps || ! r.ok || r.corps.success !== true) {
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
@@ -287,7 +372,7 @@
         bouton.disabled = true;
         const r = await appelle(`/comptes/${id}/etat-suppression`, null, 'GET');
         bouton.disabled = false;
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
@@ -321,26 +406,39 @@
         panneauSuppr.hidden = false;
     }
 
+    /*
+     * Audit n°2 (L6-19) : UNE suppression ou anonymisation a la fois. Un double
+     * clic envoyait deux DELETE ; le second revenait en 404 et son message
+     * d'echec recouvrait la reussite du premier.
+     */
+    let effacementEnVol = false;
+
     async function supprime(id, nom) {
-        const r = await appelle(`/comptes/${id}`, null, 'DELETE');
+        if (effacementEnVol) return;
+        effacementEnVol = true;
+        let r;
+        try { r = await appelle(`/comptes/${id}`, null, 'DELETE'); } finally { effacementEnVol = false; }
         if (r.corps && r.corps.step_up_required) {
             return demandeStepUp(r.corps.action, () => supprime(id, nom));
         }
         fermeLesPanneaux();
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     async function anonymise(id, nom) {
-        const r = await appelle(`/comptes/${id}/anonymiser`, {});
+        if (effacementEnVol) return;
+        effacementEnVol = true;
+        let r;
+        try { r = await appelle(`/comptes/${id}/anonymiser`, {}); } finally { effacementEnVol = false; }
         if (r.corps && r.corps.step_up_required) {
             return demandeStepUp(r.corps.action, () => anonymise(id, nom));
         }
         fermeLesPanneaux();
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     if (panneauSuppr) {
@@ -375,9 +473,9 @@
         el.disabled = true;
         const r = await appelle(`/comptes/${el.dataset.id}/expiration`, { override: el.value });
         el.disabled = false;
-        if (r.corps && r.corps.success) {
+        if (r.corps && r.corps.success === true) {
             el.dataset.precedent = el.value;
-            dis(r.corps.message, 'ok');
+            dis(messageDe(r), 'ok');
         } else {
             el.value = precedent;
             // `L` et `garnis`, comme partout dans ce fichier — `t()` n'existe
@@ -408,6 +506,8 @@
         if (rw === 'comptes-suppression-annuler') { fermeLesPanneaux(); return; }
         if (rw === 'comptes-suppression-confirmer') {
             const s = panneauSuppr.querySelector('[data-rw="comptes-suppression-saisie"]');
+            // Le nom tape est REVERIFIE au clic : le bouton n'en est que le reflet.
+            if (s.value.trim() !== (s.dataset.nom || '')) { el.disabled = true; return; }
 
             return supprime(s.dataset.id, s.dataset.nom);
         }

@@ -130,6 +130,125 @@ class CspScriptsTest extends TestCase
         }
     }
 
+    /**
+     * Audit n°2, P07 : les directives qui SURCHARGENT `script-src` pour une
+     * famille d'elements. Un `script-src-elem 'self' https://cdn.example.com`
+     * ajoute apres `script-src 'self'` rouvre le chargement de scripts tiers
+     * sans toucher a la directive que le test precedent lit.
+     *
+     * @return list<string> les surcharges qui elargissent
+     */
+    private function surchargesElargies(string $csp): array
+    {
+        $fautes = [];
+        foreach (explode(';', $csp) as $directive) {
+            $mots = preg_split('/\s+/', trim($directive)) ?: [];
+            $nom = strtolower((string) array_shift($mots));
+            if (! in_array($nom, ['script-src-elem', 'script-src-attr', 'default-src', 'script-src'], true)) {
+                continue;
+            }
+            $sources = array_values(array_filter($mots, fn ($m) => $m !== ''));
+            if ($sources !== ["'self'"] && $sources !== ["'none'"]) {
+                // `default-src` n'agit sur les scripts qu'a defaut de `script-src`,
+                // qui est exige plus haut : on ne le juge que s'il est seul.
+                if ($nom === 'default-src' && preg_match("/(^|;)\s*script-src\s/", $csp)) {
+                    continue;
+                }
+                $fautes[] = trim($directive);
+            }
+        }
+
+        return $fautes;
+    }
+
+    #[Test]
+    public function aucune_directive_n_elargit_script_src(): void
+    {
+        // TEMOINS : la surcharge forgee de l'audit est vue, la politique sobre ne l'est pas.
+        $this->assertSame(["script-src-elem 'self' https://cdn.example.com"],
+            $this->surchargesElargies("script-src 'self'; script-src-elem 'self' https://cdn.example.com"));
+        $this->assertSame(["script-src-attr 'unsafe-inline'"],
+            $this->surchargesElargies("script-src 'self'; script-src-attr 'unsafe-inline'"));
+        $this->assertSame([], $this->surchargesElargies("frame-ancestors 'none'; script-src 'self'; script-src-attr 'none'"));
+
+        $conf = (string) file_get_contents(base_path('apache-securite.conf'));
+        $this->assertSame(1, preg_match_all(
+            '/^Header always set Content-Security-Policy "([^"]*)"/m', $conf, $m));
+        $this->assertSame([], $this->surchargesElargies($m[1][0]),
+            'une directive de la CSP appliquee rouvre les scripts au-dela de \'self\'');
+    }
+
+    /**
+     * Audit n°2, P06 : CE QUE LA CSP BLOQUERAIT, POSE PAR LE JS. Les vues sont
+     * lues plus haut ; un `setAttribute('onclick', ...)` ou un gabarit HTML
+     * portant `onclick=` dans public/js donnerait un bouton mort en production
+     * sans qu'aucune vue ne change.
+     *
+     * @return list<string>
+     */
+    private function gestionnairesPosesParLeJs(string $source): array
+    {
+        $trouves = [];
+        if (preg_match_all('/setAttribute(?:NS)?\s*\(\s*(?:[^,]+,\s*)?([\'"`])on[a-z]+\1/i', $source, $m)) {
+            foreach ($m[0] as $x) { $trouves[] = $x; }
+        }
+        // Un gabarit HTML (chaine) qui porte un attribut `on...=`.
+        if (preg_match_all('/<[a-z][^<>]*\son[a-z]+\s*=/i', $source, $m)) {
+            foreach ($m[0] as $x) { $trouves[] = $x; }
+        }
+
+        return $trouves;
+    }
+
+    #[Test]
+    public function aucun_script_ne_pose_de_gestionnaire_en_ligne(): void
+    {
+        $this->assertCount(1, $this->gestionnairesPosesParLeJs("a.setAttribute('onclick', 'x()');"), 'temoin setAttribute');
+        $this->assertCount(1, $this->gestionnairesPosesParLeJs('z.innerHTML = \'<b onmouseover="x()">\';'), 'temoin gabarit');
+        $this->assertCount(0, $this->gestionnairesPosesParLeJs("a.setAttribute('data-rw', 'x'); a.onclick = f;"), 'temoin sain');
+
+        $fautes = [];
+        $lus = 0;
+        foreach (glob(public_path('js/*.js')) ?: [] as $f) {
+            $lus++;
+            foreach ($this->gestionnairesPosesParLeJs((string) file_get_contents($f)) as $x) {
+                $fautes[] = basename($f) . ' : ' . $x;
+            }
+        }
+        $this->assertGreaterThan(30, $lus, 'le parcours ne lit pas public/js');
+        $this->assertSame([], $fautes);
+    }
+
+    /**
+     * Audit n°2, L6-17 : un script servi sans `?v=` peut rester masque par le
+     * cache du navigateur apres un correctif — y compris un correctif de
+     * securite. Toute balise `<script src>` d'une vue porte sa version.
+     */
+    #[Test]
+    public function chaque_script_des_vues_porte_sa_version_de_cache(): void
+    {
+        $fautes = [];
+        $vus = 0;
+        $fichiers = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(resource_path('views')));
+        foreach ($fichiers as $f) {
+            if (! str_ends_with($f->getFilename(), '.blade.php')) {
+                continue;
+            }
+            $source = (string) file_get_contents($f->getPathname());
+            if (! preg_match_all('/<script\b[^>]*\bsrc="([^"]*)"/i', $source, $m)) {
+                continue;
+            }
+            foreach ($m[1] as $src) {
+                $vus++;
+                if (! preg_match('/\?v=\{\{.*filemtime\(public_path\(/', $src)) {
+                    $fautes[] = str_replace(resource_path('views') . '/', '', $f->getPathname()) . ' : ' . $src;
+                }
+            }
+        }
+        $this->assertGreaterThan(40, $vus, 'le parcours ne trouve pas les balises script');
+        $this->assertSame([], $fautes, 'script sans version de cache (`?v={{ filemtime(...) }}`)');
+    }
+
     #[Test]
     public function le_socle_est_charge_en_tete_bloquant_par_les_deux_gabarits(): void
     {

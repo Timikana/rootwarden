@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: produit des captures a REGARDER et n'asserte rien : un lot ne saurait pas lire son verdict (REGISTRE-HORS-LOT.md).
  * go-captures-socle.mjs - Captures du socle porte, a REGARDER.
  *
  * Une assertion DOM ne voit pas qu'un bouton est mal place, qu'une colonne est

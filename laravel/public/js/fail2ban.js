@@ -14,10 +14,12 @@
  *
  * ══ F6 : DEUX GESTES QUI NE VISENT AUCUNE MACHINE ════════════════════════
  *
- * `ban_all_servers` et `install_all` ne prennent aucun `machine_id` : leurs
- * cibles sont choisies EN BASE par le backend, et elles sont TOUTES jointes,
- * `srv-prod` comprise. Rien ici ne calcule cette portee : elle est LUE sur
- * la meme base, par `/fail2ban/portee`, avec le SQL des deux routes.
+ * `ban_all_servers` ne prend aucun `machine_id` : ses cibles sont choisies EN
+ * BASE par le backend, et elles sont TOUTES jointes, `srv-prod` comprise.
+ * `install_all` recoit les `machine_ids` affichees (audit n°2, lot D) ; un
+ * backend qui les ignore choisit seul, comme avant. Rien ici ne calcule ces
+ * portees : elles sont LUES sur la meme base, par `/fail2ban/portee`, avec le
+ * SQL des deux routes.
  */
 window.RW_FAIL2BAN = true;
 
@@ -186,10 +188,22 @@ window.RW_FAIL2BAN = true;
      */
     var releveCourant = 0;
 
+    /*
+     * Audit n°2, L6-13 : le numero de la MACHINE affichee. Il ne change qu'au
+     * changement de machine (un releve sur la meme machine ne perime pas
+     * l'historique qu'il vient lui-meme de redemander). Chaque lecture retient
+     * le sien au depart ; au retour, s'il a change, elle n'ecrit rien : la
+     * configuration, le journal, l'historique, la frise, les services, la jail
+     * et la liste blanche de A ne s'affichent plus sous le nom de B.
+     */
+    var machineCourante = 0;
+    function perimee(mien) { return mien !== machineCourante; }
+
     choix.addEventListener('change', function () {
         majChoix();
         // JS-10 : le statut et les jails de A ne restent pas sous le nom de B.
         releveCourant += 1;
+        machineCourante += 1;
         if (blocStatut) { blocStatut.hidden = true; }
         if (blocJails) { blocJails.hidden = true; }
         // L'HISTORIQUE SE CHARGE AU CHOIX, PAS AU RELEVE. Il est en base et ne
@@ -293,7 +307,7 @@ window.RW_FAIL2BAN = true;
     function pluriel(cleUne, clePlusieurs, n) {
         var modele = textes[n > 1 ? clePlusieurs : cleUne] || '';
 
-        return modele.replace(':nb', String(n));
+        return modele.replace(':nb', function () { return String(n); });
     }
 
     function rendJails(jails) {
@@ -431,7 +445,7 @@ window.RW_FAIL2BAN = true;
             return { texte: noms[v], resolu: true, aide: '' };
         }
         if (/^\d+$/.test(v)) {
-            return { texte: (textes.par_inconnu || '').replace(':id', v), resolu: false, aide: '' };
+            return { texte: (textes.par_inconnu || '').replace(':id', function () { return v; }), resolu: false, aide: '' };
         }
 
         return { texte: v, resolu: true, aide: '' };
@@ -490,8 +504,8 @@ window.RW_FAIL2BAN = true;
         // en ayant l'air exhaustif (E-154). Le total vient de la page.
         var montre = lignes.length;
         compteHisto.textContent = (total > montre)
-            ? (textes.histo_tronque || '').replace(':montre', String(montre)).replace(':total', String(total))
-            : (textes.histo_tout || '').replace(':nb', String(montre));
+            ? (textes.histo_tronque || '').replace(':montre', function () { return String(montre); }).replace(':total', function () { return String(total); })
+            : (textes.histo_tout || '').replace(':nb', function () { return String(montre); });
         compteHisto.setAttribute('data-rw-tronque', total > montre ? '1' : '0');
     }
 
@@ -508,7 +522,9 @@ window.RW_FAIL2BAN = true;
         compteHisto.textContent = '';
         messageHisto.innerHTML = '';
 
+        var mien = machineCourante;
         litGet('/fail2ban/history?server_id=' + m.id).then(function (d) {
+            if (perimee(mien)) { return; }
             if (! d) {
                 poseMessage(messageHisto, 'histo_echec_titre', 'histo_echec', true);
 
@@ -579,7 +595,7 @@ window.RW_FAIL2BAN = true;
             barre.appendChild(corps);
 
             var phrase = (textes.frise_jour || '')
-                .replace(':date', j).replace(':bans', String(c.ban)).replace(':unbans', String(c.unban));
+                .replace(':date', function () { return j; }).replace(':bans', function () { return String(c.ban); }).replace(':unbans', function () { return String(c.unban); });
             barre.setAttribute('aria-label', phrase);
             barre.title = phrase;
             barresFrise.appendChild(barre);
@@ -612,7 +628,9 @@ window.RW_FAIL2BAN = true;
         messageFrise.innerHTML = '';
         cadreFrise.hidden = true;
 
+        var mien = machineCourante;
         litGet('/fail2ban/stats?server_id=' + m.id + '&days=30').then(function (d) {
+            if (perimee(mien)) { return; }
             if (! d) {
                 poseMessage(messageFrise, 'histo_echec_titre', 'histo_echec', true);
 
@@ -679,7 +697,7 @@ window.RW_FAIL2BAN = true;
         cadre.contenu.textContent = texte;
         cadre.contenu.hidden = false;
         cadre.source.textContent = (textes.lu_a_l_instant || '')
-            .replace(':machine', nomMachineChoisie());
+            .replace(':machine', function () { return nomMachineChoisie(); });
 
         return 'contenu';
     }
@@ -699,8 +717,10 @@ window.RW_FAIL2BAN = true;
         var o = machineChoisie();
         if (! o) { return; }
         voirConfig.disabled = true;
+        var mien = machineCourante;
         litDistant('/fail2ban/config', { machine_id: parseInt(o.value, 10) }).then(function (d) {
             voirConfig.disabled = false;
+            if (perimee(mien)) { return; }
             rendFichier({
                 section: sectionConfig, source: sourceConfig,
                 message: messageConfig, contenu: contenuConfig,
@@ -713,9 +733,11 @@ window.RW_FAIL2BAN = true;
         var o = machineChoisie();
         if (! o) { return; }
         voirLogs.disabled = true;
+        var mien = machineCourante;
         litDistant('/fail2ban/logs', { machine_id: parseInt(o.value, 10), lines: 100 })
             .then(function (d) {
                 voirLogs.disabled = false;
+                if (perimee(mien)) { return; }
                 rendFichier({
                     section: sectionLogs, source: sourceLogs,
                     message: messageLogs, contenu: contenuLogs,
@@ -787,8 +809,10 @@ window.RW_FAIL2BAN = true;
     function detecteServices() {
         var o = machineChoisie();
         if (! o) { return; }
+        var mien = machineCourante;
         litDistant('/fail2ban/services', { machine_id: parseInt(o.value, 10) })
             .then(function (d) {
+                if (perimee(mien)) { return; }
                 if (! d) {
                     listeServices.innerHTML = '';
                     messageServices.innerHTML = '';
@@ -823,13 +847,10 @@ window.RW_FAIL2BAN = true;
         journalGestes.scrollIntoView({ block: 'nearest' });
     }
 
+    // L'utilitaire commun (socle.js) : le nom ENTIER du parametre est lu, un
+    // `:n` ne mange plus un `:noms` (audit n°2, L6-05).
     function remplit(modele, valeurs) {
-        var t = textes[modele] || '';
-        Object.keys(valeurs).forEach(function (c) {
-            t = t.split(':' + c).join(String(valeurs[c]));
-        });
-
-        return t;
+        return window.RW.remplit(textes[modele] || '', valeurs);
     }
 
     function rendConfigJail(cfg) {
@@ -933,8 +954,11 @@ window.RW_FAIL2BAN = true;
         messageBannies.innerHTML = '';
         cadreBannies.hidden = true;
 
+        var mien = machineCourante;
         litDistant('/fail2ban/jail', { machine_id: parseInt(o.value, 10), jail: nom })
             .then(function (d) {
+                // Perimee aussi si une AUTRE jail a ete ouverte entre-temps.
+                if (perimee(mien) || jailCourante !== nom) { return; }
                 if (! d) {
                     poseMessage(messageBannies, 'lecture_echec_titre', 'lecture_echec', true);
                     rendConfigJail(null);
@@ -1300,6 +1324,16 @@ window.RW_FAIL2BAN = true;
     if (boutonTout) { boutonTout.addEventListener('click', demandeToutDebannir); }
     if (confirmer) { confirmer.addEventListener('click', function () {
         var g = gestEnAttente;
+        // Audit n°2 (L6-24) : la recopie est REVERIFIEE au clic. Le bouton
+        // n'en est que le reflet : un `disabled` retire a la main, ou un
+        // evenement `input` qui ne part pas, ne doit pas suffire.
+        if (attendueRecopie !== null
+            && (champRecopie ? (champRecopie.value || '').trim() : '') !== attendueRecopie) {
+            if (messageRecopie) { messageRecopie.hidden = false; }
+            confirmer.disabled = true;
+
+            return;
+        }
         if (g) { g(); }
     }); }
     if (annuler) { annuler.addEventListener('click', ferme); }
@@ -1401,8 +1435,10 @@ window.RW_FAIL2BAN = true;
     function chargeBlanche() {
         var o = machineChoisie();
         if (! blocBlanche || ! o) { return; }
+        var mien = machineCourante;
         litDistant('/fail2ban/whitelist', { machine_id: parseInt(o.value, 10), action: 'list' })
             .then(function (d) {
+                if (perimee(mien)) { return; }
                 if (! d) {
                     listeBlanche.innerHTML = '';
                     messageBlanche.innerHTML = '';
@@ -1451,7 +1487,18 @@ window.RW_FAIL2BAN = true;
 
     function agitBlanche(envoi) {
         ferme();
+        var mien = machineCourante;
+        var nomVise = nomMachineChoisie();
         litDistant('/fail2ban/whitelist', envoi).then(function (d) {
+            // Le geste a eu lieu sur A : son verdict s'ecrit au journal, NOMME,
+            // mais la liste de A ne se peint pas sous B (L6-13).
+            if (perimee(mien)) {
+                journalise(nomVise + ' — ' + (d
+                    ? remplit('geste_reussi', { message: d.message || '' })
+                    : remplit('geste_echoue', { message: textes.lecture_echec || '' })), ! d);
+
+                return;
+            }
             if (! d) {
                 journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
                 chargeBlanche();
@@ -1922,9 +1969,18 @@ window.RW_FAIL2BAN = true;
                 prod: cibles.filter(function (m) { return m.sensible; }).length,
                 jamais: cibles.filter(function (m) { return m.jamais; }).length,
             },
-            // Le corps est VIDE, comme celui du legacy : c'est le backend qui
-            // choisit. Ce que le portage ajoute, c'est de le DIRE avant.
-            function () { agitParc('/fail2ban/install_all', {}, cibles, true); },
+            /*
+             * Audit n°2 (lot D, L2-16) : le corps porte `machine_ids`, les
+             * machines AFFICHEES et recopiees. Le backend borne desormais le
+             * geste a cette liste ; sans elle, il choisissait seul son
+             * perimetre, qui pouvait avoir change depuis l'affichage. Un
+             * backend qui ignore le champ (main) garde son perimetre.
+             */
+            function () {
+                var ids = cibles.map(function (m) { return Number(m.id); })
+                    .filter(function (n) { return Number.isInteger(n) && n > 0; });
+                agitParc('/fail2ban/install_all', { machine_ids: ids }, cibles, true);
+            },
             { recopie: cibles.length });
     }
 

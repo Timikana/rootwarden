@@ -171,8 +171,16 @@ class AppelantsDuBackendTest extends TestCase
             // 493 -> 511 le 2026-12-17 (JS-4) : la selection du panneau est
             // figee a l'ouverture, plus haut. Site RELU : `declenche()` vise
             // toujours la route du portage, il envoie la selection FIGEE.
-            'cles-ssh.js:511',
-            'journal-audit.js:73',
+            /*
+             * `cles-ssh.js:511` EST SORTI de cette liste (audit n°2, L6-21), et
+             * c'est une CORRECTION : `declenche()` lit desormais
+             * `rep.ok && d.success === true`. `CompteEnVigueur` redirige un
+             * compte suspendu vers la page de connexion en 200 : `rep.ok` seul
+             * y lisait un deploiement reussi.
+             */
+            // 73 -> 72 (audit n°2, L6-05) : les substitutions passent par
+            // RW.remplit, plus haut. Site RELU : `appelle()` inchange.
+            'journal-audit.js:72',
             /*
              * `liste-blanche-cve.js:59` et `planification-cve.js:204` SONT SORTIS
              * de cette liste le 2026-12-17 (audit 2026-11-24, JS-6), et c'est
@@ -183,7 +191,10 @@ class AppelantsDuBackendTest extends TestCase
              * session expiree servait la page de connexion en 200, et `r.ok`
              * annoncait une entree posee, une planification creee.
              */
-            'planification-cve.js:78',    // route Laravel
+            // 78 -> 84 (audit n°2, L6-22) : `charge()` porte desormais un
+            // numero de chargement, plus haut. Site RELU : meme route Laravel,
+            // meme lecture de `rep.ok`.
+            'planification-cve.js:84',    // route Laravel
             /*
              * 2026-11-24 — le detail CVE n'est plus dans la page (85 133 findings
              * y epuisaient les 128 Mo de PHP) : il arrive par page.

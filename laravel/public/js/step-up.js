@@ -3,7 +3,7 @@
  *
  * ══ POURQUOI CE FICHIER EXISTE ═══════════════════════════════════════════
  *
- * Le patron etait ecrit DEUX FOIS — `comptes.js:158` et `permissions.js` — et
+ * Le patron etait ecrit DEUX FOIS — `comptes.js` et `permissions.js` (`demandeStepUp`) — et
  * deux nouveaux consommateurs arrivaient : `politiques` et `acces-sftp`, dont
  * les gestes ecrivent des regles `sudo` et `sftp` sur des machines reelles.
  *
@@ -57,6 +57,9 @@ window.rwStepUp = (function () {
 
         function ferme() {
             if (o.panneau) { o.panneau.hidden = true; }
+            // Audit n°2 (L6-27) : le code consomme ne reste pas dans le champ
+            // masque, ou un defi suivant le renverrait (refuse par l'anti-rejeu).
+            if (o.champ) { o.champ.value = ''; }
             enAttente = null;
         }
 

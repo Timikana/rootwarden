@@ -49,9 +49,8 @@
 
     /** Substitue `:cle` dans un libelle, comme le fait le serveur. */
     function garnis(modele, valeurs) {
-        return Object.keys(valeurs).reduce(
-            (t, c) => t.split(':' + c).join(String(valeurs[c])), String(modele)
-        );
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return window.RW.remplit(modele, valeurs);
     }
 
     /**
@@ -80,21 +79,50 @@
         }
     }
 
-    /** Le verdict d'integrite, en clair. Lecture seule cote serveur. */
+    /**
+     * Le verdict d'integrite, en clair. Lecture seule cote serveur.
+     *
+     * Audit n°2 (lot B, L3-15 et L8-04) : le verdict porte deux faits de plus,
+     * et les taire ferait lire un journal comme protege alors qu'il ne l'est
+     * pas, ou une chaine courte comme complete.
+     *   - `cle_par_defaut` : aucune cle HMAC configuree. La chaine se relit
+     *     avec la constante PUBLIQUE : « intacte » ne prouve alors rien contre
+     *     qui ecrit en base. Le ton passe de `ok` a `attention`, et la phrase
+     *     `sans_cle` est ajoutee.
+     *   - `purgees_jusqua` : la retention a purge les lignes jusqu'a cet
+     *     identifiant ; la verification part de l'ANCRE de purge. On le dit.
+     *   - `erreur.type === 'ANCRE_ALTEREE'` : c'est l'ancre, pas une ligne, qui
+     *     ne verifie plus. Phrase propre, `ancre_alteree`.
+     * DEPENDANCE (lot B / integration) : `sans_cle` existe au catalogue mais pas
+     * dans l'ilot de la vue ; `verif_purge` et `ancre_alteree` sont a creer.
+     * Absentes, le verdict reste celui d'avant (phrases omises, ton corrige).
+     */
     function rendVerdict(d) {
-        if (d.integre) {
-            dis(garnis(L.chaine_intacte, {
+        const complements = [];
+        const purge = Number(d.purgees_jusqua);
+        if (Number.isInteger(purge) && purge > 0 && L.verif_purge) {
+            complements.push(garnis(L.verif_purge, { ligne: purge }));
+        }
+        const cleParDefaut = d.cle_par_defaut === true;
+        if (cleParDefaut && L.sans_cle) { complements.push(L.sans_cle); }
+        const avec = (phrase) => [phrase].concat(complements).join(' ');
+
+        if (d.integre === true) {
+            dis(avec(garnis(L.chaine_intacte, {
                 scellees: d.scellees, orphelines: d.orphelines, tete: d.tete || '—',
-            }), 'ok');
+            })), cleParDefaut ? 'attention' : 'ok');
 
             return;
         }
-        dis(garnis(L.chaine_rompue, {
-            ligne: d.erreur ? d.erreur.id : '?',
-            type: d.erreur ? d.erreur.type : '?',
-            attendu: d.erreur ? d.erreur.attendu : '?',
-            trouve: d.erreur ? d.erreur.trouve : '?',
-        }), 'echec');
+        const e = d.erreur || {};
+        const valeurs = {
+            ligne: e.id !== undefined ? e.id : '?',
+            type: e.type || '?',
+            attendu: e.attendu || '?',
+            trouve: e.trouve || '?',
+        };
+        const modele = e.type === 'ANCRE_ALTEREE' && L.ancre_alteree ? L.ancre_alteree : L.chaine_rompue;
+        dis(avec(garnis(modele, valeurs)), 'echec');
     }
 
     async function verifie() {
@@ -130,6 +158,10 @@
      * legacy possede et qu'aucun de ses elements n'emet.
      */
     async function ouvreScellement() {
+        // Audit n°2 (L6-20) : une NOUVELLE simulation repart d'un panneau vide.
+        // La saisie de l'ancien nombre restait, « confirmer » restait actif, et
+        // le nouveau nombre partait sans avoir ete tape.
+        fermePanneau();
         btnSceller.disabled = true;
         dis(L.sceller_en_cours, '');
         const r = await appelle('/journal-audit/sceller?simulation=1', { method: 'POST' });
@@ -163,6 +195,9 @@
 
     async function confirmeScellement() {
         const bouton = panneau.querySelector('[data-rw="audit-confirmer"]');
+        // La saisie est REVERIFIEE au clic : le bouton n'en est que le reflet.
+        const tape = panneau.querySelector('[data-rw="audit-panneau-saisie"]').value.trim();
+        if (tape !== String(aSceller)) { bouton.disabled = true; return; }
         bouton.disabled = true;
         dis(L.sceller_en_cours, '');
         const r = await appelle('/journal-audit/sceller', {

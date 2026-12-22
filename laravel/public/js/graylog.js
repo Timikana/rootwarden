@@ -81,7 +81,7 @@
 
     async function chargeConfig() {
         const r = await appelle('/graylog/config');
-        if (! r.ok || ! r.corps || ! r.corps.success || ! r.corps.config) {
+        if (! r.ok || ! r.corps || r.corps.success !== true || ! r.corps.config) {
             annonce('graylog-config-etat', r.reseau ? L.err_reseau : L.err_charge, 'echec');
 
             return;
@@ -118,7 +118,7 @@
             }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce('graylog-config-etat', L.enregistre, 'ok');
 
             return;
@@ -190,8 +190,8 @@
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
         aide.textContent = String(L.confirm_aide)
-            .replace(':machine', machine.name || ('#' + machine.id))
-            .replace(':ip', machine.ip || '—');
+            .replace(':machine', () => machine.name || ('#' + machine.id))
+            .replace(':ip', () => machine.ip || '—');
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');
@@ -228,7 +228,7 @@
 
         if (r.reseau) { annonce('graylog-machines-etat', L.err_reseau, 'echec'); return; }
         const corps = r.corps || {};
-        if (r.ok && corps.success) {
+        if (r.ok && corps.success === true) {
             /* Le detail est UTILE et il est rendu dans la page : version de
              * rsyslog, nombre de gabarits pousses, etiquette du test. Le legacy
              * le mettait dans un `alert()`, donc illisible et non copiable. */
@@ -254,7 +254,20 @@
              */
             annonce('graylog-machines-etat', L.err_retrait_actif, 'echec');
         } else {
-            annonce('graylog-machines-etat', corps.message || corps.stderr || L.err_config, 'echec');
+            /*
+             * Audit n°2 (lot D, L2-08) : le deploiement rend `templates_failed`,
+             * les gabarits que la machine a REFUSES. Ils sont nommes : sans eux,
+             * « le deploiement a echoue » ne dit pas quoi corriger.
+             * DEPENDANCE (cle `graylog.gabarits_echec`, parametre `:noms`) :
+             * absente, les noms suivent le motif, separes par « · ».
+             */
+            const enEchec = Array.isArray(corps.templates_failed)
+                ? corps.templates_failed.map(String).filter((x) => x !== '') : [];
+            const motif = corps.message || corps.stderr || L.err_config;
+            const noms = enEchec.join(', ');
+            const detail = enEchec.length === 0 ? ''
+                : (L.gabarits_echec ? window.RW.remplit(L.gabarits_echec, { noms: noms }) : noms);
+            annonce('graylog-machines-etat', [motif, detail].filter((x) => x).join(' · '), 'echec');
         }
         chargeMachines();
     }
@@ -264,7 +277,7 @@
         const r = await appelle('/graylog/servers');
         cadre.textContent = '';
 
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             const p = document.createElement('p');
             p.className = 'rw-vide';
             p.textContent = r.reseau ? L.err_reseau : L.err_charge;
@@ -344,7 +357,7 @@
         const r = await appelle('/graylog/templates');
         liste.textContent = '';
 
-        const gabarits = (r.ok && r.corps && r.corps.success) ? (r.corps.templates || []) : null;
+        const gabarits = (r.ok && r.corps && r.corps.success === true) ? (r.corps.templates || []) : null;
         if (gabarits === null) {
             const p = document.createElement('p');
             p.className = 'rw-vide';
@@ -386,7 +399,7 @@
         const mienne = ++lectureGabarit;
         const r = await appelle('/graylog/templates/' + encodeURIComponent(nom));
         if (mienne !== lectureGabarit) { return; }
-        if (! r.ok || ! r.corps || ! r.corps.success || ! r.corps.template) {
+        if (! r.ok || ! r.corps || r.corps.success !== true || ! r.corps.template) {
             annonce('graylog-gabarit-etat', r.reseau ? L.err_reseau : L.err_charge, 'echec');
 
             return;
@@ -426,7 +439,7 @@
             }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce('graylog-gabarit-etat', L.gabarit_enregistre, 'ok');
             chargeGabarits();
 
@@ -450,7 +463,7 @@
         titre.textContent = L.confirm_titre_gabarit;
         const aide = document.createElement('p');
         aide.className = 'rw-aide';
-        aide.textContent = String(L.confirm_aide_gabarit).replace(':nom', nom);
+        aide.textContent = String(L.confirm_aide_gabarit).replace(':nom', () => nom);
         bloc.append(titre, aide);
 
         const actions = document.createElement('div');
@@ -483,7 +496,7 @@
         panneau.textContent = '';
         panneau.hidden = true;
 
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             videGabarit();
             annonce('graylog-gabarit-etat', L.gabarit_supprime, 'ok');
             chargeGabarits();

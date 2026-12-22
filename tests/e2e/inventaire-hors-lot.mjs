@@ -49,10 +49,16 @@
  * mort que la session 6 nomme chez elle — la racine garantit qu'on CHARGE, pas
  * qu'on MESURE.
  *
- *   usage :  node tests/e2e/inventaire-hors-lot.mjs
+ *   usage :  node tests/e2e/inventaire-hors-lot.mjs [--raisons]
  *   sortie :  0 = aucune suite hors liste ne porte de geste arme
  *             1 = au moins une en porte  ->  a instruire
  *             2 = l'instrument n'a pas pu mesurer  ->  NE RIEN CONCLURE
+ *
+ *   `--raisons` (audit n°2) : ne juge QUE la declaration. Sortie 1 si une
+ *   suite hors liste n'a pas de `HORS-LOT:` ; les suites armees ET declarees
+ *   sont imprimees, comme motif de relecture, sans changer le code. C'est le
+ *   mode du lanceur `controles-statiques.mjs`, dont la garde est « toute suite
+ *   hors lot porte une raison declaree ». Le mode par defaut est inchange.
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 
@@ -406,6 +412,10 @@ if (sansRaison.length) {
 
 if (armees.length === 0) {
     console.log('Chaque suite hors lot porte sa raison, et aucune ne montre de geste non-GET.');
+    process.exit(0);
+}
+if (process.argv.includes('--raisons')) {
+    console.log(`Chaque suite hors lot porte sa raison ; ${armees.length} portent un geste non-GET (relecture, voir plus haut).`);
     process.exit(0);
 }
 console.log(`${armees.length} suite(s) hors liste portent un geste non-GET.`);
