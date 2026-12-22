@@ -24,7 +24,7 @@
  *
  * ⛔ Aucune requete reseau, aucune machine jointe : `fetch` est un double.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { creePage, reponse, pageDeConnexion, laisse } from './faux-dom.mjs';
@@ -88,15 +88,24 @@ const LIBELLES = {
     'comptes-distants.js': { cat: ['distants'], hors: { url_inventaire: 'route',
         // ⚠ DEPENDANCE, PAS EXEMPTION (audit n°2, L6-23) : `distants.geste_incertain`
         // manque au catalogue et a l'ilot. Retirer quand elle y sera.
-        geste_incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
-    'derive-config.js': { cat: ['drift'] },
+        geste_incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot',
+        // ⚠ DEPENDANCE (lot C, code `nom_reserve`) : `distants.motif_nom_reserve` est au
+        // catalogue et a l'ilot sur la branche du lot B, pas encore ici.
+        motif_nom_reserve: 'DEPENDANCE lot B : cle presente sur sa branche' } },
+    'derive-config.js': { cat: ['drift'],
+        // ⚠ DEPENDANCE (lot D -> libelles) : `drift.scan_bilan` (:scannees, :machines,
+        // :categories), a ajouter au catalogue et a l'ilot. Retirer quand elle y sera.
+        hors: { scan_bilan: 'DEPENDANCE : cle a creer' } },
     'distants-cles.js': { cat: ['distants'], alias: { confirme: 'cle_confirme', retiree: 'cle_retiree', echec: 'cle_echec' },
         // ⚠ DEPENDANCE (audit n°2, L6-23) : `distants.cle_incertain`, a ajouter au
         // catalogue et a l'ilot `distants-cles-libelles` (cle `incertain`).
         hors: { incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
     'docker.js': { cat: ['docker'] },
     'fail2ban.js': { cat: ['fail2ban'] },
-    'graylog.js': { cat: ['graylog'] },
+    'graylog.js': { cat: ['graylog'],
+        // ⚠ DEPENDANCE (lot D -> libelles) : `graylog.gabarits_echec` (:noms), a ajouter
+        // au catalogue et a l'ilot. Retirer quand elle y sera.
+        hors: { gabarits_echec: 'DEPENDANCE : cle a creer' } },
     'groupes.js': { cat: ['groups'] },
     'journal-audit.js': { cat: ['audit'],
         // ⚠ DEPENDANCES (lot B, verdict enrichi) : `audit.sans_cle` existe sur la
@@ -933,6 +942,18 @@ scenario('L6-11', 'bashrc : `success: true` avec des comptes en echec n\'annonce
     verifie('pas d\'annonce « deploy_fait »', e.textContent !== 'deploy_fait', e.textContent);
     verifie('le compte en echec est nomme, avec sa raison', e.textContent.includes('bob') && e.textContent.includes('home non conforme'), e.textContent);
     verifie('l\'annonce est dans le ton d\'un echec', e.className.includes('rw-aide--alerte'), e.className);
+});
+
+scenario('LOT-D', 'bashrc : un compte en echec dit si l\'ancien fichier a ete remis (`restored`)', async () => {
+    const p = await bashrcPretADeployer();
+    p.rw('bashrc-deployer').click();
+    p.dernier('/bashrc/deploy').repond(reponse(200, { success: true, mode: 'merge',
+        results: [{ user: 'alice', ok: false, restored: true, error: 'syntaxe refusee' },
+            { user: 'bob', ok: false, restored: false, error: 'syntaxe refusee' }] }));
+    await laisse();
+    const t = p.rw('bashrc-ecriture-etat').textContent;
+    verifie('alice : remis', /alice \(syntaxe refusee\) restore_fait/.test(t), t);
+    verifie('bob : remise echouee', /bob \(syntaxe refusee\) restore_echec/.test(t), t);
 });
 
 scenario('L6-11', 'bashrc : temoin — tous les comptes ecrits, « termine »', async () => {
@@ -1997,6 +2018,21 @@ scenario('L6-23', 'comptes distants : un refus garde son motif, une reponse perd
     verifie('une reponse illisible est dite incertaine', dit === 'alice — geste_incertain', dit);
 });
 
+for (const [code, attendu] of [['nom_reserve', 'motif_nom_reserve'], ['constructor', 'motif_inconnu'], ['temoin-inconnu', 'motif_inconnu']]) {
+    scenario('LOT-C', `comptes distants : le motif « ${code} » se dit « ${attendu} »`, async () => {
+        const p = page(`
+            ${ilot('distants-libelles', libellesDe('comptes-distants.js', { illisibles_texte: '{liste}' }))}
+            <button data-rw="distants-scanner" data-machine="3">scanner</button>
+            <p data-rw="distants-scan-etat"></p><div data-rw="distants-illisibles" hidden></div>`, 'comptes-distants.js');
+        p.rw('distants-scanner').click();
+        p.dernier('/scan_server_users').repond(reponse(200, { success: true, invalides_count: 1,
+            users: [{ username: 'ALL', nom_valide: false, motif_invalide: code }] }));
+        await laisse();
+        const t = p.rw('distants-illisibles').textContent;
+        verifie('le motif est traduit', t.includes('ALL (' + attendu + ')'), t);
+    });
+}
+
 scenario('L6-19', 'comptes distants : un double clic sur « confirmer » n\'envoie qu\'un geste', async () => {
     const p = pageDistants();
     gesteDistant(p, 'alice', 'distant-supprimer');
@@ -2043,6 +2079,15 @@ function pageDistantsCles() {
                 <td><button data-rw="distants-cle-retirer" data-empreinte="SHA256:abc">retirer</button></td></tr>
         </tbody></table>`, 'distants-cles.js');
 }
+
+scenario('LOT-C', 'cles distantes : le retrait d\'une cle n\'envoie jamais `force` (la cle plateforme reste hors de portee de l\'ecran)', async () => {
+    const p = pageDistantsCles();
+    p.rw('distants-cle-retirer').click();
+    const a = p.dernier('/server_user_remove_key');
+    verifie('temoin : le retrait part', !! a);
+    verifie('trois champs, sans force', !! a && JSON.stringify(Object.keys(a.corps).sort()) === '["fingerprint_sha256","machine_id","username"]',
+        a && JSON.stringify(a.corps));
+});
 
 for (const [cas, rep, attendu] of [
     ['une reponse illisible (502)', () => reponse(502, '<html>passerelle</html>'), 'incertain'],
@@ -2366,9 +2411,9 @@ scenario('JS-10', 'services : une liste de A arrivee apres celle de B ne la remp
         !! p.rw('services-action-restart-postgres') && ! p.rw('services-action-restart-nginx'));
 });
 
-function pageFail2ban(portee) {
+function pageFail2ban(portee, surcharges) {
     return page(`
-        ${ilot('f2b-textes', libellesDe('fail2ban.js'))}
+        ${ilot('f2b-textes', libellesDe('fail2ban.js', surcharges))}
         ${ilot('f2b-noms', {})}
         ${ilot('f2b-portee-donnees', portee || { installer: [], bannir: [] })}
         ${fixtureParAncres('fail2ban.js', { 'f2b-serveur': SERVEURS('f2b-serveur') })}`, 'fail2ban.js');
@@ -2500,6 +2545,62 @@ scenario('L6-24', 'fail2ban : la recopie du nombre de machines est reverifiee au
     await laisse();
     verifie('temoin : le nombre recopie fait partir le geste', p.enAttente('/fail2ban/install_all').length === 1);
 });
+
+/* ── Lot D : les reponses changees du backend fail2ban ── */
+
+scenario('LOT-D', 'fail2ban : l\'installation de parc envoie les machines AFFICHEES (machine_ids)', async () => {
+    const parc = [{ id: 1, nom: 'srv-a', sensible: false, jamais: false }, { id: 2, nom: 'srv-b', sensible: false, jamais: false }];
+    const p = pageFail2ban({ installer: parc, bannir: [] });
+    p.rw('f2b-installer-parc').click();
+    p.saisit(p.rw('f2b-recopie'), '2');
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    const e = p.dernier('/fail2ban/install_all');
+    verifie('machine_ids = la selection affichee', !! e && JSON.stringify(e.corps.machine_ids) === '[1,2]', e && JSON.stringify(e.corps));
+});
+
+async function f2bJailOuverte(p) {
+    p.choisit(p.rw('f2b-serveur'), '1');
+    p.rw('f2b-relever').click();
+    p.dernier('/fail2ban/status').repond(reponse(200, { ...RELEVE_F2B, jails: [{ name: 'sshd', currently_banned: 0 }] }));
+    await laisse();
+    p.rw('f2b-jail-sshd').click();
+    p.dernier('/fail2ban/jail').repond(reponse(200, { success: true, config: { bantime: '600' }, banned_ips: [] }));
+    await laisse();
+}
+
+scenario('LOT-D', 'fail2ban : un bannissement refuse par la garde anti-coupure (409) dit son motif, en erreur', async () => {
+    const p = pageFail2ban(undefined, { geste_echoue: 'echoue : :message' });
+    await f2bJailOuverte(p);
+    p.saisit(p.rw('f2b-ban-ip'), '192.0.2.10');
+    p.rw('f2b-bannir').click();
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    const ban = p.dernier('/fail2ban/ban');
+    verifie('temoin : le bannissement part', !! ban);
+    if (! ban) { return; }
+    ban.repond(reponse(409, { success: false, garde: 'anti-coupure',
+        message: '192.0.2.10 est l\'adresse par laquelle RootWarden joint cette machine (garde anti-coupure).' }));
+    await laisse();
+    const lignes = [...p.rw('f2b-journal').querySelectorAll('p')];
+    const motif = lignes.find((l) => l.textContent.includes('garde anti-coupure'));
+    verifie('le motif est journalise', !! motif, lignes.map((l) => l.textContent).join(' | '));
+    verifie('...en erreur', !! motif && motif.className === 'rw-non-resolu', motif && motif.className);
+    verifie('le champ garde l\'adresse refusee', p.rw('f2b-ban-ip').value === '192.0.2.10');
+});
+
+for (const [forme, rep] of [['502 (lot D)', () => reponse(502, { success: false, message: 'injoignable' })],
+    ['200 + success:false (main)', () => reponse(200, { success: false, message: 'injoignable' })]]) {
+    scenario('LOT-D', `fail2ban : un statut en echec ${forme} se dit en echec, sans statut affiche`, async () => {
+        const p = pageFail2ban();
+        p.choisit(p.rw('f2b-serveur'), '1');
+        p.rw('f2b-relever').click();
+        p.dernier('/fail2ban/status').repond(rep());
+        await laisse();
+        verifie('le message d\'echec', p.rw('f2b-etat-message').textContent === 'echec', p.rw('f2b-etat-message').textContent);
+        verifie('aucun statut', p.rw('f2b-statut').hidden);
+    });
+}
 
 scenario('L6-13', 'fail2ban : un geste de liste blanche de A revenu sous B est journalise avec le nom de A', async () => {
     const p = pageFail2ban();
@@ -2698,6 +2799,50 @@ function pageGraylog() {
         ${fixtureParAncres('graylog.js', { 'graylog-gabarit-panneau': '<div data-rw="graylog-gabarit-panneau" hidden></div>' })}`,
         'graylog.js');
 }
+
+for (const [forme, corps, attendu] of [
+    ['lot D : machines et categories', { success: true, scanned: 5, machines_with_drift: 2, categories_in_drift: 4 }, 'scan_done (5 / 2 / 4)'],
+    ['temoin main : sans categories_in_drift, le compte (de categories) n\'est pas affiche',
+        { success: true, scanned: 5, machines_with_drift: 4 }, 'scan_done (5)'],
+]) {
+    scenario('LOT-D', `derive : le bilan du scan global — ${forme}`, async () => {
+        const p = page(`
+            ${ilot('drift-libelles', libellesDe('derive-config.js', { scan_bilan: ':scannees / :machines / :categories' }))}
+            <p id="drift-annonce"></p><div id="drift-summary"></div>
+            <table><tbody id="drift-tbody"></tbody></table>
+            <button id="scan-all-btn">scanner</button>`, 'derive-config.js');
+        p.q('#scan-all-btn').click();
+        p.dernier('/drift/scan_all').repond(reponse(200, corps));
+        await laisse();
+        verifie('le bilan', p.q('#drift-annonce').textContent === attendu, p.q('#drift-annonce').textContent);
+    });
+}
+
+scenario('LOT-D', 'graylog : un deploiement refuse nomme les gabarits en echec (templates_failed)', async () => {
+    const p = page(`
+        ${ilot('graylog-libelles', libellesDe('graylog.js', { gabarits_echec: 'en echec : :noms' }))}
+        <button data-onglet="deploy" data-rw="onglet-deploy">deployer</button><p data-rw="graylog-machines-etat"></p>
+        ${fixtureParAncres('graylog.js', { 'graylog-gabarit-panneau': '<div data-rw="graylog-gabarit-panneau" hidden></div>' })}`,
+    'graylog.js');
+    p.rw('onglet-deploy').click();
+    p.dernier('/graylog/servers').repond(reponse(200, { success: true, servers: [{ id: 4, name: 'srv-g', ip: '192.0.2.4' }] }));
+    await laisse();
+    p.rw('graylog-machine-deploy').click();
+    p.rw('graylog-machine-confirmer').click();
+    const d = p.dernier('/graylog/deploy');
+    verifie('temoin : le deploiement part', !! d);
+    if (! d) { return; }
+    d.repond(reponse(200, { success: false, templates_pushed: ['tpl-ok'], templates_failed: ['tpl-x', 'tpl-y'], stderr: '' }));
+    await laisse();
+    const dit = p.rw('graylog-machines-etat').textContent;
+    verifie('les gabarits refuses sont nommes', dit === 'err_config · en echec : tpl-x, tpl-y', dit);
+});
+
+scenario('LOT-D', 'wazuh : aucun ecran n\'emet `set_group` (501 au lot D) — la liste fermee le rend inexprimable', async () => {
+    const sources = readdirSync(JS).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(JS, f), 'utf8'));
+    verifie('temoin : la liste fermee de wazuh porte ses chemins', sources.some((s) => s.includes("'/wazuh/rules/'")));
+    verifie('aucun script ne vise /wazuh/group', ! sources.some((s) => /['"`]\/wazuh\/group/.test(s)));
+});
 
 scenario('JS-10', 'graylog : le gabarit ouvert en premier ne remplace pas celui choisi ensuite', async () => {
     const p = pageGraylog();

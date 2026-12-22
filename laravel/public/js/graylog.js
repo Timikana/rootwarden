@@ -254,7 +254,20 @@
              */
             annonce('graylog-machines-etat', L.err_retrait_actif, 'echec');
         } else {
-            annonce('graylog-machines-etat', corps.message || corps.stderr || L.err_config, 'echec');
+            /*
+             * Audit n°2 (lot D, L2-08) : le deploiement rend `templates_failed`,
+             * les gabarits que la machine a REFUSES. Ils sont nommes : sans eux,
+             * « le deploiement a echoue » ne dit pas quoi corriger.
+             * DEPENDANCE (cle `graylog.gabarits_echec`, parametre `:noms`) :
+             * absente, les noms suivent le motif, separes par « · ».
+             */
+            const enEchec = Array.isArray(corps.templates_failed)
+                ? corps.templates_failed.map(String).filter((x) => x !== '') : [];
+            const motif = corps.message || corps.stderr || L.err_config;
+            const noms = enEchec.join(', ');
+            const detail = enEchec.length === 0 ? ''
+                : (L.gabarits_echec ? window.RW.remplit(L.gabarits_echec, { noms: noms }) : noms);
+            annonce('graylog-machines-etat', [motif, detail].filter((x) => x).join(' · '), 'echec');
         }
         chargeMachines();
     }

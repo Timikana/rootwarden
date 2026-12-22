@@ -432,7 +432,19 @@
                 } else if (echecs.length > 0) {
                     annonce(etatEcriture, (textes.deploy_echec || '') + ' — ' + echecs.map(function (r) {
                         var raison = r && (r.error || r.message);
-                        return String((r && r.user) || '') + (raison ? ' (' + String(raison) + ')' : '');
+                        var compte = String((r && r.user) || '');
+                        /*
+                         * Audit n°2 (lot D, L2-13) : un echec rend `restored`,
+                         * l'ancien fichier REMIS ou non. C'est ce qui dit si le
+                         * compte a encore un .bashrc valide : on le nomme,
+                         * avec les phrases de la restauration manuelle. Absent
+                         * (backend d'avant), rien n'est ajoute.
+                         */
+                        var remis = r && r.restored === true
+                            ? (textes.restore_fait || '').replace(':compte', function () { return compte; })
+                            : (r && r.restored === false
+                                ? (textes.restore_echec || '').replace(':compte', function () { return compte; }) : '');
+                        return compte + (raison ? ' (' + String(raison) + ')' : '') + (remis ? ' ' + remis : '');
                     }).join(', '), true);
                 } else {
                     annonce(etatEcriture, textes.deploy_fait || '', false);

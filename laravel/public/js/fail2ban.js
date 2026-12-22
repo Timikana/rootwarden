@@ -14,10 +14,12 @@
  *
  * ══ F6 : DEUX GESTES QUI NE VISENT AUCUNE MACHINE ════════════════════════
  *
- * `ban_all_servers` et `install_all` ne prennent aucun `machine_id` : leurs
- * cibles sont choisies EN BASE par le backend, et elles sont TOUTES jointes,
- * `srv-prod` comprise. Rien ici ne calcule cette portee : elle est LUE sur
- * la meme base, par `/fail2ban/portee`, avec le SQL des deux routes.
+ * `ban_all_servers` ne prend aucun `machine_id` : ses cibles sont choisies EN
+ * BASE par le backend, et elles sont TOUTES jointes, `srv-prod` comprise.
+ * `install_all` recoit les `machine_ids` affichees (audit n°2, lot D) ; un
+ * backend qui les ignore choisit seul, comme avant. Rien ici ne calcule ces
+ * portees : elles sont LUES sur la meme base, par `/fail2ban/portee`, avec le
+ * SQL des deux routes.
  */
 window.RW_FAIL2BAN = true;
 
@@ -1967,9 +1969,18 @@ window.RW_FAIL2BAN = true;
                 prod: cibles.filter(function (m) { return m.sensible; }).length,
                 jamais: cibles.filter(function (m) { return m.jamais; }).length,
             },
-            // Le corps est VIDE, comme celui du legacy : c'est le backend qui
-            // choisit. Ce que le portage ajoute, c'est de le DIRE avant.
-            function () { agitParc('/fail2ban/install_all', {}, cibles, true); },
+            /*
+             * Audit n°2 (lot D, L2-16) : le corps porte `machine_ids`, les
+             * machines AFFICHEES et recopiees. Le backend borne desormais le
+             * geste a cette liste ; sans elle, il choisissait seul son
+             * perimetre, qui pouvait avoir change depuis l'affichage. Un
+             * backend qui ignore le champ (main) garde son perimetre.
+             */
+            function () {
+                var ids = cibles.map(function (m) { return Number(m.id); })
+                    .filter(function (n) { return Number.isInteger(n) && n > 0; });
+                agitParc('/fail2ban/install_all', { machine_ids: ids }, cibles, true);
+            },
             { recopie: cibles.length });
     }
 

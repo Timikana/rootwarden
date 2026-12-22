@@ -253,7 +253,23 @@
         bouton.disabled = false;
 
         if (res.ok && res.corps && res.corps.success === true) {
-            dit(libelles.scan_done + ' (' + (res.corps.scanned || 0) + ')', 'ok');
+            /*
+             * Audit n°2 (lot D, L2-27) : `machines_with_drift` additionnait les
+             * CATEGORIES en derive ; il compte desormais des machines, et
+             * `categories_in_drift` porte l'ancien total. La presence de ce
+             * second champ est ce qui dit que le premier compte des machines :
+             * sans lui (backend d'avant), le compte n'est pas affiche, il serait
+             * faux. DEPENDANCE (cle `drift.scan_bilan` : :scannees, :machines,
+             * :categories) : absente, la phrase d'avant.
+             */
+            const c = res.corps;
+            const bilan = Number.isInteger(c.categories_in_drift) && Number.isInteger(c.machines_with_drift)
+                && libelles.scan_bilan
+                ? window.RW.remplit(libelles.scan_bilan, {
+                    scannees: Number(c.scanned) || 0, machines: c.machines_with_drift, categories: c.categories_in_drift,
+                })
+                : String(c.scanned || 0);
+            dit(libelles.scan_done + ' (' + bilan + ')', 'ok');
         } else {
             dit((res.corps && res.corps.message) || libelles.err_scan, 'echec');
         }
