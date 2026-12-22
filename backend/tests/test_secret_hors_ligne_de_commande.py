@@ -224,9 +224,14 @@ def test_le_mode_legacy_ne_journalise_pas_une_commande_sensible(monkeypatch, cap
     su.execute_command_as_root(_CanalLegacy(), COMMANDE, logger=logging.getLogger('epreuve.legacy'),
                                sensible=sensible)
 
-    present = SECRET[:20] in caplog.text
     # Temoin : sans le drapeau, l'apercu journalise est bien celui de la commande.
-    assert present is (not sensible), caplog.text
+    # Il est reconnu a une partie NON secrete : le filtre de journaux
+    # (log_scrub), quand un autre test l'a installe sur le logger racine,
+    # masque deja le secret lui-meme, et le temoin ne mesurerait plus rien.
+    apercu_present = 'base64 -d' in caplog.text
+    assert apercu_present is (not sensible), caplog.text
+    if sensible:
+        assert SECRET[:20] not in caplog.text, caplog.text
 
 
 def test_execute_as_root_sensible_ne_journalise_pas(horloge, caplog):
