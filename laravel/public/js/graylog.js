@@ -81,7 +81,7 @@
 
     async function chargeConfig() {
         const r = await appelle('/graylog/config');
-        if (! r.ok || ! r.corps || ! r.corps.success || ! r.corps.config) {
+        if (! r.ok || ! r.corps || r.corps.success !== true || ! r.corps.config) {
             annonce('graylog-config-etat', r.reseau ? L.err_reseau : L.err_charge, 'echec');
 
             return;
@@ -118,7 +118,7 @@
             }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce('graylog-config-etat', L.enregistre, 'ok');
 
             return;
@@ -228,7 +228,7 @@
 
         if (r.reseau) { annonce('graylog-machines-etat', L.err_reseau, 'echec'); return; }
         const corps = r.corps || {};
-        if (r.ok && corps.success) {
+        if (r.ok && corps.success === true) {
             /* Le detail est UTILE et il est rendu dans la page : version de
              * rsyslog, nombre de gabarits pousses, etiquette du test. Le legacy
              * le mettait dans un `alert()`, donc illisible et non copiable. */
@@ -264,7 +264,7 @@
         const r = await appelle('/graylog/servers');
         cadre.textContent = '';
 
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             const p = document.createElement('p');
             p.className = 'rw-vide';
             p.textContent = r.reseau ? L.err_reseau : L.err_charge;
@@ -344,7 +344,7 @@
         const r = await appelle('/graylog/templates');
         liste.textContent = '';
 
-        const gabarits = (r.ok && r.corps && r.corps.success) ? (r.corps.templates || []) : null;
+        const gabarits = (r.ok && r.corps && r.corps.success === true) ? (r.corps.templates || []) : null;
         if (gabarits === null) {
             const p = document.createElement('p');
             p.className = 'rw-vide';
@@ -386,7 +386,7 @@
         const mienne = ++lectureGabarit;
         const r = await appelle('/graylog/templates/' + encodeURIComponent(nom));
         if (mienne !== lectureGabarit) { return; }
-        if (! r.ok || ! r.corps || ! r.corps.success || ! r.corps.template) {
+        if (! r.ok || ! r.corps || r.corps.success !== true || ! r.corps.template) {
             annonce('graylog-gabarit-etat', r.reseau ? L.err_reseau : L.err_charge, 'echec');
 
             return;
@@ -426,7 +426,7 @@
             }),
         });
         bouton.disabled = false;
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             annonce('graylog-gabarit-etat', L.gabarit_enregistre, 'ok');
             chargeGabarits();
 
@@ -483,7 +483,7 @@
         panneau.textContent = '';
         panneau.hidden = true;
 
-        if (r.ok && r.corps && r.corps.success) {
+        if (r.ok && r.corps && r.corps.success === true) {
             videGabarit();
             annonce('graylog-gabarit-etat', L.gabarit_supprime, 'ok');
             chargeGabarits();

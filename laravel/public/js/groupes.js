@@ -1,11 +1,13 @@
 /**
- * groupes.js — groupes de machines, sous-lot R1 : LECTURE SEULE.
+ * groupes.js — groupes de machines.
  *
- * ══ CE QUE CE SCRIPT N'EMET JAMAIS ═══════════════════════════════════════
+ * ══ CE QUE CE SCRIPT ECRIT ═══════════════════════════════════════════════
  *
- * Aucune requete autre que `GET`. Les trois gestes qui ecrivent — creation,
- * suppression, action de masse — ne sont pas portes : leurs boutons ouvrent
- * un panneau qui dit ce qu'ils engagent, puis renvoient vers l'ancien portail.
+ * Trois gestes ecrivent, chacun derriere un panneau qui nomme sa cible et ce
+ * qu'il engage : la creation (`POST /groups`), la suppression
+ * (`DELETE /groups/{id}`) et l'action de masse de derive
+ * (`POST /groups/{id}/run`). Tout le reste est en `GET`. (L'en-tete disait
+ * « lecture seule » : il datait du sous-lot R1, audit n°2, L6-28.)
  *
  * ══ PAS DE `confirm()` ═══════════════════════════════════════════════════
  *
@@ -155,15 +157,12 @@
     }
 
     /*
-     * ══ R2 — LE SEUL APPEL MUTANT DE CE FICHIER ══════════════════════════
+     * ══ R2 — L'ECRITURE EN POST ══════════════════════════════════════════
      *
-     * `POST /groups` ecrit `machine_groups` et `machine_group_members`. Il ne
-     * joint AUCUNE machine : c'est ce qui le rend portable sans arbitrage,
-     * contrairement aux deux actions de masse.
-     *
-     * Pas de jeton CSRF a poser : `PreventRequestForgery` du cadre accepte une
-     * requete de MEME ORIGINE, et c'en est une. En ajouter un donnerait
-     * l'illusion d'un controle qui vit ailleurs.
+     * `POST /groups` ecrit `machine_groups` et `machine_group_members` ; il ne
+     * joint AUCUNE machine. Le jeton CSRF est pose par `socle.js` sur toute
+     * ecriture (audit n°2, L6-18) : la seule origine ne suffit pas en HTTP, ou
+     * le navigateur n'envoie pas `Sec-Fetch-Site`.
      */
     function ecris(chemin, corps) {
         return fetch(PASSERELLE + chemin, {
@@ -329,7 +328,25 @@
             if (champNom) { champNom.focus(); }
             return;
         }
-        enCours = { nom: nom };
+        /*
+         * ══ CE QUI PART EST CE QUE LE PANNEAU A ANNONCE (audit n°2, L6-10) ══
+         *
+         * `enregistre()` relisait le formulaire AU CLIC : un nom, un type, des
+         * filtres modifies panneau ouvert partaient sans avoir ete annonces —
+         * dont un groupe SANS critere, c'est-a-dire le parc entier, le cas
+         * meme que ce panneau existe pour annoncer. Le corps est desormais
+         * FIGE ici, avec l'annonce, et c'est lui qui part.
+         */
+        enCours = {
+            nom: nom,
+            corps: {
+                name: nom,
+                description: (champDesc && champDesc.value || ''),
+                group_type: typeChoisi(),
+                filters: typeChoisi() === 'dynamic' ? filtresCoches() : {},
+                member_ids: typeChoisi() === 'static' ? membresCoches() : [],
+            },
+        };
         ouvrePanneau(t('form_titre'), nom, porteeAnnoncee());
         gesteConfirme = enregistre;
         if (panneauConfirmer) {
@@ -345,17 +362,19 @@
         if (panneauLegacy) { panneauLegacy.hidden = true; }
     }
 
+    var enregistrementEnVol = false;
     function enregistre() {
-        var corps = {
-            name: (champNom && champNom.value || '').trim(),
-            description: (champDesc && champDesc.value || ''),
-            group_type: typeChoisi(),
-            filters: typeChoisi() === 'dynamic' ? filtresCoches() : {},
-            member_ids: typeChoisi() === 'static' ? membresCoches() : [],
-        };
+        // UN SEUL ENVOI (L6-19) : un double clic envoyait deux POST, le second
+        // echouait sur l'index UNIQUE du nom et affichait une erreur apres la
+        // reussite.
+        if (! enCours || ! enCours.corps || enregistrementEnVol) { return; }
+        var corps = enCours.corps;
+        enregistrementEnVol = true;
+        if (panneauConfirmer) { panneauConfirmer.disabled = true; }
         ecris('/groups', corps).then(function (r) {
+            enregistrementEnVol = false;
             fermePanneau();
-            if (! r.ok || ! r.corps || ! r.corps.success) {
+            if (! r.ok || ! r.corps || r.corps.success !== true) {
                 if (msgForm) { msgForm.textContent = (r.corps && r.corps.message) || t('err_creation'); }
                 return;
             }
@@ -442,11 +461,17 @@
      * `success` annoncerait une suppression sur un groupe deja disparu.
      * *Le marqueur n'est pas le verdict.*
      */
+    // Un geste en vol ne repart pas (audit n°2, L6-19) : le seul `disabled`
+    // du bouton est un etat du DOM, pas une garde.
+    var suppressionEnVol = false;
     function lanceSuppression(groupe) {
+        if (suppressionEnVol) { return; }
+        suppressionEnVol = true;
         if (panneauConfirmer) { panneauConfirmer.disabled = true; }
         var nom = groupe.name == null ? '' : String(groupe.name);
 
         supprime('/groups/' + encodeURIComponent(groupe.id)).then(function (r) {
+            suppressionEnVol = false;
             fermePanneau();
             if (! r.ok || ! r.corps || r.corps.success !== true) {
                 annonceGeste(t('supprimer_echec', {
@@ -497,7 +522,7 @@
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
             // Un autre panneau a ete ouvert, ou celui-ci ferme : on ne rouvre rien.
             if (mienne !== generationPanneau) { return; }
-            var membres = (r.ok && r.corps && r.corps.success && Array.isArray(r.corps.members))
+            var membres = (r.ok && r.corps && r.corps.success === true && Array.isArray(r.corps.members))
                 ? r.corps.members
                 : null;
 
@@ -597,7 +622,7 @@
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
             // Un autre panneau a ete ouvert, ou celui-ci ferme : on ne rouvre rien.
             if (mienne !== generationPanneau) { return; }
-            var membres = (r.ok && r.corps && r.corps.success && Array.isArray(r.corps.members))
+            var membres = (r.ok && r.corps && r.corps.success === true && Array.isArray(r.corps.members))
                 ? r.corps.members : null;
 
             if (membres === null) {
@@ -641,7 +666,7 @@
         boite.textContent = t('chargement');
 
         lis('/groups/' + encodeURIComponent(groupe.id) + '/members').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) {
+            if (! r.ok || ! r.corps || r.corps.success !== true) {
                 boite.textContent = t('membres_err');
                 return;
             }
@@ -795,7 +820,7 @@
 
     function charge() {
         lis('/groups').then(function (r) {
-            if (! r.ok || ! r.corps || ! r.corps.success) { rendErreur(); return; }
+            if (! r.ok || ! r.corps || r.corps.success !== true) { rendErreur(); return; }
 
             var groupes = Array.isArray(r.corps.groups) ? r.corps.groups : [];
             if (! groupes.length) { rendVide(); return; }

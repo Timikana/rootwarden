@@ -96,7 +96,7 @@
 
             return;
         }
-        if (! r.ok || ! r.corps.success) {
+        if (! r.ok || r.corps.success !== true) {
             dis(r.corps.message || L.err_reseau.replace(':statut', r.statut), 'echec');
 
             return;

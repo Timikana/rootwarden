@@ -1311,7 +1311,7 @@
                 return reponse.json();
             }).then(function (donnees) {
                 if (! donnees) { return; }
-                if (! donnees.success) {
+                if (donnees.success !== true) {
                     messageSauver.className = 'rw-annonce rw-annonce--echec';
                     messageSauver.textContent = libelles.editeur_sauver_echec;
 
@@ -1400,7 +1400,7 @@
                 return reponse.json();
             }).then(function (donnees) {
                 if (! donnees) { return; }
-                if (! donnees.success) {
+                if (donnees.success !== true) {
                     messageRestaurer.className = 'rw-annonce rw-annonce--echec';
                     messageRestaurer.textContent = libelles.restaurer_echec;
 

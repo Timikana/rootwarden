@@ -55,10 +55,16 @@
             let json = null;
             try { json = await r.json(); } catch (e) { /* reponse non JSON */ }
 
-            return { ok: r.ok, statut: r.status, corps: json };
+            // Un corps illisible devient {} : `r.corps.message` ne leve plus.
+            return { ok: r.ok, statut: r.status, corps: json && typeof json === 'object' ? json : {} };
         } catch (e) {
             return { ok: false, statut: 0, corps: null };
         }
+    }
+
+    /** Le message du serveur, ou a defaut l'echec de transport avec son statut. */
+    function messageDe(r) {
+        return (r.corps && r.corps.message) || garnis(L.err_reseau || '', { statut: r.statut });
     }
 
     function montreLeSecret(valeur) {
@@ -88,16 +94,16 @@
 
             return;
         }
-        if (! r.ok || ! r.corps.success) {
+        if (! r.ok || r.corps.success !== true) {
             // Le refus de la politique arrive ici, avec son motif. Le legacy,
             // lui, accepte (E-112).
-            dis(r.corps.message, 'echec');
+            dis(messageDe(r), 'echec');
 
             return;
         }
         if (champ) champ.value = '';
         if (r.corps.genere) montreLeSecret(r.corps.genere);
-        dis(r.corps.message, 'ok');
+        dis(messageDe(r), 'ok');
     }
 
     /* ── Lien d'acces par courriel ────────────────────────────────────────────
@@ -115,8 +121,8 @@
 
             return;
         }
-        if (! r.ok || ! r.corps.success) { dis(r.corps.message, 'echec'); return; }
-        dis(r.corps.message, r.corps.envoye === false ? 'attention' : 'ok');
+        if (! r.ok || r.corps.success !== true) { dis(messageDe(r), 'echec'); return; }
+        dis(messageDe(r), r.corps.envoye === false ? 'attention' : 'ok');
     }
 
     /* ── Second facteur : decision EN PAGE ────────────────────────────────── */
@@ -137,8 +143,8 @@
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Deverrouillage ───────────────────────────────────────────────────── */
@@ -152,8 +158,8 @@
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Suspension / activation ─────────────────────────────────────────────
@@ -179,8 +185,8 @@
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Sudo global ─────────────────────────────────────────────────────────
@@ -200,8 +206,8 @@
 
             return;
         }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     /* ── Role ────────────────────────────────────────────────────────────────
@@ -219,9 +225,9 @@
         el.disabled = true;
         const r = await appelle(`/comptes/${el.dataset.id}/role`, { role: el.value });
         el.disabled = false;
-        if (r.corps && r.corps.success) {
+        if (r.corps && r.corps.success === true) {
             el.dataset.precedent = el.value;
-            dis(r.corps.message, 'ok');
+            dis(messageDe(r), 'ok');
         } else {
             el.value = precedent;
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
@@ -265,7 +271,7 @@
             { action: enAttente.action, code: champ.value.trim() });
         bouton.disabled = false;
 
-        if (! r.corps || ! r.ok || ! r.corps.success) {
+        if (! r.corps || ! r.ok || r.corps.success !== true) {
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
@@ -286,7 +292,7 @@
         bouton.disabled = true;
         const r = await appelle(`/comptes/${id}/etat-suppression`, null, 'GET');
         bouton.disabled = false;
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
 
             return;
@@ -327,8 +333,8 @@
         }
         fermeLesPanneaux();
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     async function anonymise(id, nom) {
@@ -338,8 +344,8 @@
         }
         fermeLesPanneaux();
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
-        dis(r.corps.message, r.ok && r.corps.success ? 'ok' : 'echec');
-        if (r.ok && r.corps.success) setTimeout(() => location.reload(), 1200);
+        dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
+        if (r.ok && r.corps.success === true) setTimeout(() => location.reload(), 1200);
     }
 
     if (panneauSuppr) {
@@ -374,9 +380,9 @@
         el.disabled = true;
         const r = await appelle(`/comptes/${el.dataset.id}/expiration`, { override: el.value });
         el.disabled = false;
-        if (r.corps && r.corps.success) {
+        if (r.corps && r.corps.success === true) {
             el.dataset.precedent = el.value;
-            dis(r.corps.message, 'ok');
+            dis(messageDe(r), 'ok');
         } else {
             el.value = precedent;
             // `L` et `garnis`, comme partout dans ce fichier — `t()` n'existe
