@@ -279,11 +279,30 @@ class ConnexionController extends Controller
             app(\App\Services\JetonMemorisation::class)->revoque($idSortant);
         }
 
-        $requete->session()->flush();
-        $requete->session()->regenerate();
+        /*
+         * `invalidate()` ET NON `flush()` + `regenerate()` — audit n°2, L4-03.
+         *
+         * `regenerate()` sans argument change l'identifiant SANS detruire
+         * l'ancien enregistrement : il gardait en base sa derniere charge,
+         * `utilisateur_id` compris, et seule la ligne `active_sessions` retiree
+         * ci-dessus empechait le rejeu de l'ancien cookie — une garde qui ouvre
+         * quand la base ne repond pas. `invalidate()` vide la session ET detruit
+         * l'ancien enregistrement : le cookie rejoue ne designe plus rien.
+         * Le jeton CSRF change avec.
+         */
+        $requete->session()->invalidate();
+        $requete->session()->regenerateToken();
 
+        /*
+         * `Clear-Site-Data: "cache"` (L4-10, partie portail) : les pages
+         * authentifiees deja en cache du navigateur ne se relisent plus apres la
+         * sortie. Ni `"cookies"` (il effacerait aussi le cookie de la NOUVELLE
+         * session, celle qui porte le jeton de la page de connexion) ni
+         * `"storage"` (il n'y vit que le theme d'affichage).
+         */
         return redirect()->route('connexion')
-            ->withoutCookie(\App\Services\JetonMemorisation::COOKIE);
+            ->withoutCookie(\App\Services\JetonMemorisation::COOKIE)
+            ->header('Clear-Site-Data', '"cache"');
     }
 
     /**
