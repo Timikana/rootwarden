@@ -35,9 +35,8 @@
     }
 
     function garnis(modele, valeurs) {
-        return Object.keys(valeurs).reduce(
-            (t, c) => t.split(':' + c).join(String(valeurs[c])), String(modele)
-        );
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return window.RW.remplit(modele, valeurs);
     }
 
     /** TOUT echec rend un objet, jamais une exception : un bouton doit revenir. */

@@ -823,13 +823,10 @@ window.RW_FAIL2BAN = true;
         journalGestes.scrollIntoView({ block: 'nearest' });
     }
 
+    // L'utilitaire commun (socle.js) : le nom ENTIER du parametre est lu, un
+    // `:n` ne mange plus un `:noms` (audit n°2, L6-05).
     function remplit(modele, valeurs) {
-        var t = textes[modele] || '';
-        Object.keys(valeurs).forEach(function (c) {
-            t = t.split(':' + c).join(String(valeurs[c]));
-        });
-
-        return t;
+        return window.RW.remplit(textes[modele] || '', valeurs);
     }
 
     function rendConfigJail(cfg) {

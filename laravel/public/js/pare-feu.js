@@ -117,12 +117,8 @@
 
     function t(cle, remplacements) {
         var s = textes[cle] || cle;
-        if (remplacements) {
-            Object.keys(remplacements).forEach(function (k) {
-                s = s.split(':' + k).join(String(remplacements[k]));
-            });
-        }
-        return s;
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return remplacements ? window.RW.remplit(s, remplacements) : s;
     }
 
     /**

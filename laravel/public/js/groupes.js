@@ -33,12 +33,8 @@
     function t(cle, subst) {
         var s = libelles[cle];
         if (typeof s !== 'string') { return cle; }
-        if (subst) {
-            Object.keys(subst).forEach(function (k) {
-                s = s.split(':' + k).join(String(subst[k]));
-            });
-        }
-        return s;
+        // Utilitaire commun (socle.js) : nom ENTIER du parametre, `:n` ne mange pas `:noms` (audit n°2, L6-05).
+        return subst ? window.RW.remplit(s, subst) : s;
     }
 
     var liste = document.querySelector('[data-rw="groupes-liste"]');

@@ -177,9 +177,14 @@
 
     async function charge() {
         const r = await appelle('/docker/results');
-        if (! r.ok || ! r.corps || ! r.corps.success) {
+        if (! r.ok || ! r.corps || r.corps.success !== true) {
             annonce(r.reseau ? L.err_reseau : L.err_load, 'echec');
-            rend([]);
+            // UN ECHEC DE LECTURE N'EST PAS UN ETAT VIDE (audit n°2, L6-23) :
+            // « Aucun conteneur connu » affirmerait ce qu'on n'a pas lu. Le
+            // tableau ET les tuiles de synthese se vident ; seule l'annonce
+            // d'echec parle.
+            corps.textContent = '';
+            synthese.textContent = '';
 
             return;
         }
@@ -368,9 +373,9 @@
             const zone = document.createElement('p');
             zone.className = 'rw-aide';
             zone.setAttribute('data-rw', 'docker-scan-echecs');
-            zone.textContent = String(L.scan_all_echecs)
-                .split(':n').join(String(echecs.length))
-                .split(':noms').join(echecs.join(', '));
+            // `:n` est un PREFIXE de `:noms` : remplace d'abord, il rendait
+            // « 2 serveur(s) en echec : 2oms » (audit n°2, L6-05).
+            zone.textContent = window.RW.remplit(L.scan_all_echecs, { n: echecs.length, noms: echecs.join(', ') });
             message.parentNode.insertBefore(zone, message.nextSibling);
         }
 
