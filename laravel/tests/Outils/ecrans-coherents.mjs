@@ -1694,6 +1694,91 @@ scenario('JS-10', 'recherche du menu : les resultats d\'un terme abandonne ne s\
     verifie('la consigne du champ vide reste affichee', etat === 'hint_min', etat);
 });
 
+/* ── L6-14 et L6-27 : la page /recherche, et le re-enracinement des liens ── */
+
+const TABLE_LIENS = { base_legacy: 'https://legacy.example', remplacements: { '/adm/audit_log.php/': '/journal-audit' } };
+
+function pageRecherche(valeur, table) {
+    return page(`
+        ${ilot('search-libelles', libellesDe('recherche.js'))}
+        ${ilot('search-liens', table === undefined ? TABLE_LIENS : table)}
+        <input id="search-input" value="${valeur || ''}"><p id="search-meta"></p><div id="search-results"></div>`,
+        ['liens-legacy.js', 'recherche.js']);
+}
+
+const attendsLaFrappe = () => new Promise((r) => setTimeout(r, 330));
+const UN_RESULTAT = (label, link) => ({ success: true, total: 1,
+    results: { machines: [{ label: label, link: link }] } });
+
+scenario('L6-14', 'recherche : la reponse d\'un terme abandonne sous le seuil ne s\'affiche pas', async () => {
+    const p = pageRecherche('');
+    p.saisit(p.q('#search-input'), 'ab');
+    await attendsLaFrappe();
+    const ancienne = p.dernier('/search?q=ab');
+    verifie('temoin : la recherche « ab » est partie', !! ancienne);
+    if (! ancienne) { return; }
+    p.saisit(p.q('#search-input'), 'a');
+    await attendsLaFrappe();
+    ancienne.repond(reponse(200, UN_RESULTAT('srv-a', '/serveurs')));
+    await laisse();
+    const meta = p.q('#search-meta').textContent;
+    verifie('la consigne reste affichee', meta === 'hint_min', meta);
+    verifie('aucune carte n\'est rendue', p.q('#search-results').children.length === 0);
+});
+
+scenario('L6-14', 'recherche : temoin — la reponse du terme courant s\'affiche', async () => {
+    const p = pageRecherche('');
+    p.saisit(p.q('#search-input'), 'ab');
+    await attendsLaFrappe();
+    p.dernier('/search?q=ab').repond(reponse(200, UN_RESULTAT('srv-a', '/serveurs')));
+    await laisse();
+    verifie('une carte est rendue', p.q('#search-results').children.length === 1);
+    verifie('le compte est dit', p.q('#search-meta').textContent.startsWith('1 '), p.q('#search-meta').textContent);
+});
+
+scenario('L6-23', 'recherche : un 200 sans success === true est un echec, pas une liste', async () => {
+    const p = pageRecherche('srv');
+    p.dernier('/search?q=srv').repond(reponse(200, { success: 'oui', total: 1,
+        results: { machines: [{ label: 'srv-a', link: '/serveurs' }] } }));
+    await laisse();
+    verifie('l\'echec est dit', p.q('#search-meta').textContent === 'err', p.q('#search-meta').textContent);
+    verifie('aucune carte', p.q('#search-results').children.length === 0);
+});
+
+scenario('L6-27', 'recherche : un libelle hostile est du TEXTE', async () => {
+    const p = pageRecherche('srv');
+    p.dernier('/search?q=srv').repond(reponse(200, UN_RESULTAT('<img src=x onerror=alert(1)>', '/serveurs')));
+    await laisse();
+    const zone = p.q('#search-results');
+    verifie('aucun element img n\'est cree', zone.querySelectorAll('img').length === 0);
+    verifie('le libelle est lu tel quel', zone.textContent.includes('<img src=x onerror=alert(1)>'), zone.textContent);
+});
+
+const HOSTILES = ['//evil.example/x', '////evil.example/x', '\\evil.example/x', '/\\evil.example/x',
+    '\t//evil.example/x', '/\n/evil.example/x', 'https://evil.example/x', 'javascript:alert(1)'];
+
+scenario('L6-27', 'liens : tout chemin hostile reste sous la base de l\'ancien portail', async () => {
+    const p = pageRecherche('');
+    const R = p.fenetre.RwLiens;
+    verifie('temoin : un chemin connu va au portage', R.resout('/adm/audit_log.php', TABLE_LIENS).url === '/journal-audit');
+    for (const h of HOSTILES) {
+        const c = R.resout(h, TABLE_LIENS);
+        const u = new URL(c.url, 'https://portail.example/');
+        verifie('reste sur l\'hote connu : ' + JSON.stringify(h), u.host === 'legacy.example'
+            && c.url.startsWith('https://legacy.example/') && ! /^https:\/\/legacy\.example\/[\/\\]/.test(c.url), c.url);
+    }
+});
+
+scenario('L6-27', 'liens : sans base de l\'ancien portail, aucun lien n\'est fabrique', async () => {
+    const p = pageRecherche('');
+    const R = p.fenetre.RwLiens;
+    const sansBase = { base_legacy: '', remplacements: {} };
+    for (const h of ['\\evil.example/x', '/\t/evil.example/x', '/adm/inconnu.php']) {
+        const c = R.resout(h, sansBase);
+        verifie('aucune URL pour ' + JSON.stringify(h), c === null, JSON.stringify(c));
+    }
+});
+
 function pageGraylog() {
     return page(`
         ${ilot('graylog-libelles', libellesDe('graylog.js'))}
