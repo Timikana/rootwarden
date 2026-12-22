@@ -69,6 +69,9 @@ class ComptesRenduSignauxTest extends TestCase
             $table->tinyInteger('force_password_change')->default(0);
             $table->dateTime('created_at')->nullable();
             $table->dateTime('password_updated_at')->nullable();
+            // La liste en deduit `a_totp` (audit n°2, L4-17). Sans la colonne,
+            // SQLite lisait `"totp_secret"` comme une CHAINE et la page passait.
+            $table->string('totp_secret', 255)->nullable();
         });
         /*
          * L'AUTEUR EXISTE EN BASE, ACTIF, AVEC LE ROLE DE SA SESSION : depuis

@@ -123,7 +123,11 @@ class Comptes
                 // Plus `ssh_key` : les cles vivent dans `user_ssh_keys` (migration 067).
                 DB::raw('(SELECT COUNT(*) FROM user_ssh_keys k WHERE k.user_id = users.id) AS nb_cles'),
                 'failed_attempts', 'locked_until',
-                'totp_secret', 'force_password_change', 'password_updated_at',
+                // La PRESENCE d'un second facteur, pas le secret (chiffre) :
+                // la page n'a besoin que de ce booleen (audit n°2, L4-17).
+                // `''` et NULL valent « sans second facteur », comme `empty()`.
+                DB::raw("CASE WHEN totp_secret IS NULL OR totp_secret = '' THEN 0 ELSE 1 END AS a_totp"),
+                'force_password_change', 'password_updated_at',
                 // L'exemption d'expiration : la vue la RESTITUE dans son
                 // selecteur, sinon rouvrir la page reproposerait « suivre la
                 // regle globale » a un compte qu'on vient d'exempter.
