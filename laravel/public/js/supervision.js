@@ -2,10 +2,13 @@
  * supervision.js - Module `supervision/`, sous-lot V1 : les onglets, le choix de
  * plateforme, et le garde de l'editeur.
  *
- * CE SCRIPT NE PARLE A PERSONNE. Pas un `fetch`, pas un `EventSource`, aucune
- * adresse. Tout ce qu'il montre est deja dans la page, rendu cote serveur
- * (decision S3/S4). C'est la difference mesuree avec le legacy, qui emet deux
- * requetes backend au chargement et les rejoue a CHAQUE bascule d'onglet.
+ * AU CHARGEMENT, CE SCRIPT NE PARLE A PERSONNE : ce qu'il montre d'abord est
+ * deja dans la page, rendu cote serveur (decision S3/S4). C'est la difference
+ * mesuree avec le legacy, qui emet deux requetes backend au chargement et les
+ * rejoue a CHAQUE bascule d'onglet. Les GESTES des sous-lots suivants, eux,
+ * appellent le serveur (lecture et ecriture de configuration, sauvegardes,
+ * deploiements, version) — l'en-tete d'origine disait « pas un `fetch` », ce
+ * qui n'est plus vrai depuis (audit n°2, L6-28).
  *
  * Les libelles viennent du MEME catalogue que la page, poses en donnees. Cote
  * legacy le JS lit un second catalogue ou onze cles du module manquent, et

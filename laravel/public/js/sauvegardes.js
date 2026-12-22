@@ -113,7 +113,7 @@
         // ecrase `display: table-cell` : la cellule sort du modele de tableau et
         // son `colspan` est IGNORE — le panneau s'arrete a la largeur de la
         // premiere colonne, le reste de la ligne restant blanc. Aucune
-        // assertion DOM ne l'attrape : `colSpan` vaut bien 6, c'est le RENDU
+        // assertion DOM ne l'attrape : `colSpan` porte bien sa valeur, c'est le RENDU
         // qui ment. Vu a l'image sur un portage voisin le 2026-08-26.
         //
         // Le conteneur flex va donc DANS la cellule, jamais sur elle.

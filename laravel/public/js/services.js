@@ -1,9 +1,11 @@
 /**
  * services.js - Gestion des services systemd, sous-lot S1.
  *
- * S1 ne porte que la PAGE : le choix d'une machine, l'etat des filtres, et
- * l'avertissement quand la machine choisie est en production. **Ce fichier
- * n'emet aucune requete** — les lectures sont S2, les ecritures S3.
+ * S1 portait la PAGE : le choix d'une machine, l'etat des filtres, et
+ * l'avertissement quand la machine choisie est en production. Les lectures
+ * (S2) et les ecritures (S3) ont ete ajoutees depuis : ce fichier EMET des
+ * requetes vers la passerelle (`lit`, `agit`) — l'en-tete disait le contraire
+ * (audit n°2, L6-28).
  *
  * DEUX CORRECTIONS DE PRESENTATION, toutes deux mesurees par S1 sur le legacy.
  *
