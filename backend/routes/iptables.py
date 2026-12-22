@@ -20,13 +20,14 @@ from routes.helpers import resolve_ssh_creds as _resolve_ssh_creds, erreur_inter
 from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, check_machine_access, get_current_user, threaded_route, get_db_connection, server_decrypt_password, logger
 from ssh_utils import db_config, ssh_session, execute_as_root, execute_as_root_stream
 from iptables_manager import get_iptables_rules, apply_iptables_rules
+from iptables_garde_ssh import laisse_le_ssh_ouvert
 
 bp = Blueprint('iptables', __name__)
 
 
 def _archive_puis_applique(client, root_password, data, mid,
                            rules_v4=None, rules_v6=None,
-                           message="Regles appliquees.", motif=None):
+                           message="Regles appliquees.", motif=None, port_ssh=None):
     """Archive l'etat courant PUIS applique les regles. Le SEUL chemin d'application.
 
     ══ POURQUOI CETTE FONCTION EXISTE ═══════════════════════════════════════
@@ -91,6 +92,35 @@ def _archive_puis_applique(client, root_password, data, mid,
     # repeter, et on ne repete pas ce qu'on ne voit pas.**
     if not (rules_v4 or '').strip():
         return jsonify({"success": False, "message": "Regles IPv4 manquantes."}), 400
+
+    # ══ Audit 2026-11-24 : LA GARDE ANTI-COUPURE SSH, ICI ET PAS SEULEMENT A L'ECRAN ══
+    #
+    # Q2 (« ce jeu laisse-t-il SSH ouvert ? ») n'existait que dans le navigateur
+    # (`laravel/public/js/pare-feu-ssh-ouvert.js`) : une requete forgee, une cle
+    # d'API ou un futur client l'evitaient. Un jeu qui coupe SSH coupe aussi
+    # `/iptables-rollback` : la reprise exige une console physique.
+    #
+    # Meme verdict a trois valeurs que le JS (voir `iptables_garde_ssh.py`), meme
+    # regle : seul « ouvert, prouve » passe ; « coupe » et « indecidable » sont
+    # refuses. Pas de forcage : l'ecran n'en offre pas. Pose dans le SEUL chemin
+    # d'application, donc devant les quatre portes, AVANT l'archivage et
+    # l'application. `port_ssh` est le port de la machine EN BASE, celui sur
+    # lequel RootWarden la joint.
+    # Un port lu en base peut arriver en chaine selon le pilote : un entier ou rien.
+    port_ssh = int(port_ssh) if str(port_ssh or '').isdigit() else None
+    ouvert = laisse_le_ssh_ouvert(rules_v4, port_ssh)
+    if ouvert is not True:
+        logger.warning("[iptables:apply] machine_id=%s : jeu refuse, SSH port %s %s",
+                       mid, port_ssh, 'coupe' if ouvert is False else 'indecidable')
+        message_refus = (
+            "Refuse : ces regles fermeraient le port SSH %s. RootWarden ne pourrait plus "
+            "joindre la machine, ni revenir en arriere." % port_ssh
+            if ouvert is False else
+            "Refuse : impossible de prouver que ces regles laissent le port SSH %s ouvert "
+            "(regle -I, chaine inconnue, ACCEPT limite a une source ou une interface, "
+            "port nomme inconnu). Ajoutez un ACCEPT explicite sur ce port." % port_ssh
+        )
+        return jsonify({"success": False, "ssh_ouvert": ouvert, "message": message_refus}), 409
 
     # Save history before apply
     # ⚠ CE QUE LA REPONSE DOIT DIRE, ET NE DISAIT PAS.
@@ -206,7 +236,8 @@ def manage_iptables():
                 # archiver ; elle passe desormais par le SEUL chemin
                 # d'application. Voir `_archive_puis_applique` pour ce que le
                 # trou d'archive coutait au rollback.
-                return _archive_puis_applique(client, root_password, data, mid)
+                return _archive_puis_applique(client, root_password, data, mid,
+                                              port_ssh=server_port)
             else:
                 return jsonify({"success": False, "message": "Action non reconnue."}), 400
     except Exception as e:
@@ -287,7 +318,8 @@ def manage_iptables_apply():
                 # La validation des regles vit dans le helper, pas ici : une
                 # seconde copie du controle « rules_v4 manquantes » divergerait
                 # comme le reste.
-                return _archive_puis_applique(client, root_password, data, mid)
+                return _archive_puis_applique(client, root_password, data, mid,
+                                              port_ssh=server_port)
             else:
                 return jsonify({"success": False, "message": "Action non reconnue."}), 400
     except Exception as e:
@@ -332,6 +364,7 @@ def manage_iptables_restore():
                 rules_v4=rules.get('rules_v4', ''), rules_v6=rules.get('rules_v6', ''),
                 message="Regles restaurees.",
                 motif="etat quitte avant restauration depuis la copie enregistree",
+                port_ssh=server_port,
             )
     except Exception as e:
         logger.error("[iptables-restore] %s", e)
@@ -429,6 +462,7 @@ def iptables_rollback():
                 rules_v4=row['rules_v4'], rules_v6=row['rules_v6'],
                 message="Regles restaurees",
                 motif="etat quitte avant rollback vers la version #%s" % history_id,
+                port_ssh=row['port'],
             )
     except Exception as e:
         logger.error("[iptables-rollback] %s", e)
