@@ -730,10 +730,6 @@ class PortailController extends Controller
     }
 
     /**
-     * Libelle du role. Les identifiants numeriques (1, 2, 3) sont ceux du
-     * legacy : ils ne se traduisent pas, ils s'affichent.
-     */
-    /**
      * Ferme UNE session du compte — E-203.
      *
      * Vise une EMPREINTE, jamais un identifiant : c'est ce qui permet a

@@ -377,10 +377,9 @@ class SecondFacteurController extends Controller
     /**
      * Le cookie du jeton — TOUS ses attributs explicites.
      *
-     * ⚠ AUCUN TEST FEATURE NE VOIT UN ATTRIBUT DE COOKIE, et un test de
-     * navigateur exige le banc. **La parite avec le legacy se verifie donc par
-     * LECTURE**, et voici la table de correspondance
-     * (`legacy/auth/login.php:206-211`) :
+     * Les attributs sont verifies sur la reponse par
+     * `MemorisationEmiseTest::test_le_cookie_porte_ses_attributs_de_securite`.
+     * Table de correspondance avec le legacy (`legacy/auth/login.php:206-211`) :
      *
      *     expires   time() + 2592000        ->  30 jours (JetonMemorisation::JOURS)
      *     path      '/'                     ->  '/'
@@ -437,7 +436,6 @@ class SecondFacteurController extends Controller
         return redirect()->route('connexion');
     }
 
-    /** Compteur d'echecs par IP sur 10 minutes, partage avec le legacy. */
     /**
      * Les echecs du second facteur pour CE COMPTE, toutes IP confondues —
      * audit du 2026-10-13, B-7.
@@ -468,6 +466,7 @@ class SecondFacteurController extends Controller
         }
     }
 
+    /** Compteur d'echecs par IP sur 10 minutes, partage avec le legacy. */
     private function ipBloquee(Request $requete): bool
     {
         try {

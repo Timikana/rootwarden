@@ -60,12 +60,11 @@ use Symfony\Component\HttpFoundation\Response;
  * `session.authentifiee` (middleware `[web]` seul, mesure). Elle tombe donc
  * hors de portee de ce garde **par construction**.
  *
- * ⚠ ET C'EST CE QUI EVITE UN PIEGE : `GET /deconnexion` **n'a aucun nom de
- * route** (`web.php:71`). Une exemption par NOM qui aurait inclus
- * `'deconnexion'` aurait couvert le POST et **manque le GET** — un compte
- * marque, cliquant un lien de deconnexion, aurait ete renvoye vers son profil
- * au lieu de sortir. *Une liste d'exemptions qui depend d'un nom depend de ce
- * que quelqu'un a pense a nommer.*
+ * Cela evitait aussi un piege, du temps ou un `GET /deconnexion` sans nom de
+ * route existait a cote du POST (il a ete retire : une page tierce pouvait
+ * deconnecter son lecteur). Une exemption par NOM aurait couvert le POST et
+ * manque le GET. *Une liste d'exemptions qui depend d'un nom depend de ce que
+ * quelqu'un a pense a nommer.*
  *
  * Le selecteur de langue ne demande rien non plus : il conserve la page courante
  * et n'ajoute que `?lang=`, donc il reste sur l'ecran exempte.
