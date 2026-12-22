@@ -37,10 +37,10 @@ namespace Tests\Support;
  *     ComptesController:720      compte_supprimer
  *     ComptesController:745      compte_anonymiser
  *     ComptesController:774      compte_second_facteur   (audit n°2, L4-04)
- *     PermissionsController:179  permission_definir
- *     PermissionsController:240  acces_sudo              (audit n°2, prereglage != none)
- *     PermissionsController:312  cle_ssh_basculer        (audit n°2, a la pose)
- *     PermissionsController:357  cle_ssh_poser
+ *     PermissionsController:184  permission_definir
+ *     PermissionsController:245  acces_sudo              (audit n°2, prereglage != none)
+ *     PermissionsController:317  cle_ssh_basculer        (audit n°2, a la pose)
+ *     PermissionsController:362  cle_ssh_poser
  *     PortailController:191      profil_cle_ssh          (audit n°2, L4-05)
  *     PortailController:314      profil_effacement      (E-449)
  *     PasserelleController:114   generique, action DERIVEE du chemin

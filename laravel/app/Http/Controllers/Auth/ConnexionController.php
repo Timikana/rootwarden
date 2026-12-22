@@ -335,6 +335,14 @@ class ConnexionController extends Controller
         if ($echecs >= self::ECHECS_AVANT_VERROU) {
             DB::table('users')->where('id', $compte->id)
                 ->update(['locked_until' => date('Y-m-d H:i:s', time() + self::VERROU_SECONDES)]);
+            // Audit n°2, L4-11 : le passage a l'etat VERROUILLE avait pour
+            // seule trace la colonne elle-meme, ecrasee au verrou suivant.
+            // Best-effort : la trace ne doit jamais empecher le verrou.
+            try {
+                app(\App\Services\JournalAudit::class)->ajoute((int) $compte->id,
+                    "Compte verrouille apres {$echecs} echecs de mot de passe (" . intdiv(self::VERROU_SECONDES, 60) . ' min)');
+            } catch (\Throwable) {
+            }
         }
     }
 

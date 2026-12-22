@@ -132,14 +132,19 @@ class PermissionsController extends Controller
      * consequence que l'accorder. La route de cette page exige de toute facon
      * `role:3` — le partage est releve, pas exerce.
      */
-    public function revoquerTemporaire(int $id): RedirectResponse
+    public function revoquerTemporaire(Request $requete, int $id): RedirectResponse
     {
         // Le libelle se lit AVANT : apres, il n'y a plus rien a nommer.
         $libelle = $this->permissions->libelleTemporaire($id);
 
-        return $this->permissions->revoqueTemporaire($id)
-            ? redirect()->route('permissions')->with('succes', __('perms.temp_revoque', ['quoi' => (string) $libelle]))
-            : redirect()->route('permissions')->with('erreur', __('perms.temp_err_revocation'));
+        if (! $this->permissions->revoqueTemporaire($id)) {
+            return redirect()->route('permissions')->with('erreur', __('perms.temp_err_revocation'));
+        }
+        // Audit n°2, L4-11 : la revocation n'etait pas journalisee, l'octroi si.
+        [$auteur] = $this->qui($requete);
+        $this->journalise($auteur, "Revocation de l'acces temporaire #{$id} (" . (string) $libelle . ')');
+
+        return redirect()->route('permissions')->with('succes', __('perms.temp_revoque', ['quoi' => (string) $libelle]));
     }
 
     /** Le refus commun : soi-meme, et le rang. Repris du legacy. */

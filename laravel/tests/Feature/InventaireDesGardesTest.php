@@ -383,14 +383,14 @@ class InventaireDesGardesTest extends TestCase
             //    ajoute en tete (BUG-PHP-11). RELUS : le step-up y est inchange.
             // ⚠ 182 -> 179 le 2026-12-22 : lecture groupee des comptes
             //    (BUG-PHP-17), plus haut. RELU.
-            'PermissionsController.php:179',  // permission_definir
+            'PermissionsController.php:184',  // permission_definir
             // AJOUTE le 2026-11-19 : poser une cle dans le compte d'autrui.
             // ⚠ 318 -> 330 le 2026-12-17 : garde de rang ajoutee a `cle()`
             //    (audit AUTH-9), puis 330 -> 327 (BUG-PHP-17). RELU.
             // ⚠ AUDIT N°2 (L4-04) : deux sites AJOUTES, et 327 -> 357. RELU.
-            'PermissionsController.php:240',  // acces_sudo        (audit n°2, prereglage != none)
-            'PermissionsController.php:312',  // cle_ssh_basculer  (audit n°2, a la pose)
-            'PermissionsController.php:357',  // cle_ssh_poser
+            'PermissionsController.php:245',  // acces_sudo        (audit n°2, prereglage != none)
+            'PermissionsController.php:317',  // cle_ssh_basculer  (audit n°2, a la pose)
+            'PermissionsController.php:362',  // cle_ssh_poser
             // ⚠ 196 -> 208 le 2026-11-02 : `ajouterCleSsh` / `retirerCleSsh`
             //    remplacent `definirCleSsh` plus haut (plusieurs cles, migration
             //    067). Site RELU : le step-up de l'effacement y est inchange.
