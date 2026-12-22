@@ -1760,9 +1760,12 @@ def test_platform_key():
             return jsonify({'success': False, 'auth_method': 'none', 'message': 'Keypair non generee'})
 
         client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(politique_cle_hote())
-        client.connect(hostname=m['ip'], port=m['port'], username=m['user'], pkey=pkey, look_for_keys=False, allow_agent=False, timeout=10)
-        client.close()
+        try:
+            client.set_missing_host_key_policy(politique_cle_hote())
+            client.connect(hostname=m['ip'], port=m['port'], username=m['user'], pkey=pkey,
+                           look_for_keys=False, allow_agent=False, timeout=10)
+        finally:
+            _sonde_ferme(client)   # audit n°2, L1-20 : ferme aussi sur refus
         return jsonify({'success': True, 'auth_method': 'keypair', 'message': f"Connexion keypair OK sur {label}"})
     except paramiko.AuthenticationException:
         return jsonify({

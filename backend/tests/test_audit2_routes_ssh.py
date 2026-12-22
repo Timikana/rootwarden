@@ -655,3 +655,14 @@ def test_en_root_le_fichier_est_lu_avec_les_droits_du_compte(tmp_path):
     assert ok
     assert cles.get('daemon', []) == [], 'lu avec les droits de root a travers un lien'
     assert len(cles.get('nobody', [])) == 1
+
+
+def test_test_platform_key_ferme_son_client_sur_refus(client, admin_headers, mock_db):
+    sondes = []
+    cur = _Curseur(reponses_one={'from machines': dict(MACHINE, platform_key_deployed=1)})
+    with patch.object(rs, 'get_db_connection', return_value=_Cnx(cur)), \
+         patch.object(rs, '_is_safe_ssh_host', return_value=True), \
+         patch.object(rs.paramiko, 'SSHClient', lambda: sondes.append(_TestRefuse()) or sondes[-1]):
+        r = client.post('/test_platform_key', headers=admin_headers, json={'machine_id': 7})
+    assert r.get_json()['success'] is False
+    assert sondes and all(getattr(s, 'ferme', False) for s in sondes)
