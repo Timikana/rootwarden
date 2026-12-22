@@ -59,10 +59,10 @@ class ClientVu:
 # L2-02 : la garde anti-coupure
 # ═════════════════════════════════════════════════════════════════════════════
 
-VU = ClientVu(ssh_connection='198.51.100.7 51234 192.0.2.10 22', socket_local='172.18.0.5')
+VU = ClientVu(ssh_connection='198.51.100.7 51234 192.0.2.10 22', socket_local='203.0.113.50')
 
 
-@pytest.mark.parametrize('adresse', ['198.51.100.7', '::ffff:198.51.100.7', '172.18.0.5',
+@pytest.mark.parametrize('adresse', ['198.51.100.7', '::ffff:198.51.100.7', '203.0.113.50',
                                      '127.0.0.1', '::1', '0.0.0.0'])
 def test_bannir_l_adresse_de_rootwarden_est_refuse(adresse):
     assert f2b.motif_refus_ban(VU, adresse)
