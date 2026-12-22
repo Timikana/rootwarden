@@ -60,6 +60,16 @@ def test_temoin_une_adresse_du_parc_reste_admise(hote):
     assert su._is_safe_ssh_host(hote) is True, hote
 
 
+@pytest.mark.parametrize('hote', ['2130706433', '0177.0.0.1', '::ffff:127.0.0.1'])
+def test_connect_ssh_refuse_avant_toute_connexion(hote, monkeypatch):
+    """L8-17 (P18) : retirer l'appel a `_is_safe_ssh_host` de `connect_ssh` survivait."""
+    construits = []
+    monkeypatch.setattr(su.paramiko, 'SSHClient', lambda: construits.append(1) or pytest.fail('connexion tentee'))
+    with pytest.raises(ValueError):
+        su.connect_ssh(hote, 'admin', 'x', port=22)
+    assert construits == []
+
+
 def test_un_nom_juge_sur_l_adresse_qu_il_designe(monkeypatch):
     table = {'srv-prod': '192.0.2.10', 'piege.example': '127.0.0.1',
              'piege6.example': '::1'}
