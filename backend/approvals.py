@@ -16,8 +16,11 @@ cle (action, machine, cible, demandeur) : voir `empreinte_contenu`.
 
 Regle 4-eyes : approved_by != requested_by (impose cote route d'approbation).
 
-Opt-in : desactive par defaut (APPROVAL_ENABLED=false) pour ne pas bloquer les
-deploiements mono-admin. La liste des actions concernees est configurable.
+Interrupteur : `APPROVAL_ENABLED`. Son defaut est celui de `config.py`
+(active, `'true'`) ; `srv-docker.env.example` le pose a false pour un
+deploiement neuf mono-administrateur. Ce module ne suppose ni l'un ni l'autre :
+il lit `Config.APPROVAL_ENABLED`. La liste des actions concernees est
+configurable (`APPROVAL_ACTIONS`).
 Echec FERME : toute erreur BDD leve, et l'appelant REFUSE l'action (audit
 2026-11-24, FRT-11). Voir le bloc « LE REPLI » ci-dessous.
 """
@@ -32,6 +35,8 @@ from config import Config
 _log = logging.getLogger(__name__)
 
 ROLE_SUPERADMIN = 3
+# Role minimal de la route d'approbation (`routes/approvals.py` : `@require_role(2)`).
+ROLE_APPROBATEUR_MIN = 2
 
 # ══ DEUX ACTIONS NE SE CONTOURNENT PAS ET NE SE REPLIENT PAS ════════════════
 #
@@ -205,12 +210,22 @@ def _compte_approbateurs_eligibles(cur, requested_by):
     (`routes/approvals.py:72`), et il faut la refleter ici — sinon un
     administrateur seul se compterait lui-meme et le blocage redeviendrait muet.
     """
+    # Audit n°2, L2-19. Le critere comptait `role_id >= 3 OR can_admin_portal`
+    # SANS exiger le role 2 : un role 1 porteur de la permission etait compte,
+    # alors que `@require_role(2)` lui ferme l'approbation. Et un octroi
+    # TEMPORAIRE de la permission, que `require_permission` accepte, etait
+    # ignore. C'est la regle EXACTE de la route d'approbation qui est comptee :
+    # role >= 2 ET (role >= 3 OU permission permanente OU temporaire non
+    # expiree). L'echeance est comparee a l'horloge de la BASE, comme dans
+    # `get_current_user` : la meme borne, evaluee au meme endroit.
     cur.execute(
         "SELECT COUNT(*) AS n FROM users u "
         "LEFT JOIN permissions p ON p.user_id = u.id "
-        "WHERE u.active = 1 AND u.id <> %s "
-        "AND (u.role_id >= %s OR COALESCE(p.can_admin_portal, 0) = 1)",
-        (requested_by, ROLE_SUPERADMIN))
+        "WHERE u.active = 1 AND u.id <> %s AND u.role_id >= %s "
+        "AND (u.role_id >= %s OR COALESCE(p.can_admin_portal, 0) = 1 "
+        "OR EXISTS (SELECT 1 FROM temporary_permissions t WHERE t.user_id = u.id "
+        "AND t.permission = 'can_admin_portal' AND t.expires_at > NOW()))",
+        (requested_by, ROLE_APPROBATEUR_MIN, ROLE_SUPERADMIN))
     ligne = cur.fetchone()
     if ligne is None:
         raise RuntimeError("comptage des approbateurs : aucune ligne rendue")
@@ -262,19 +277,44 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
             # Purge defensive des demandes expirees : en attente OU approuvees
             # au-dela du TTL (SEC-PY-13 — une approbation non consommee perime
             # aussi). `find_request` re-verifie l'echeance de chaque candidat.
+            #
+            # Audit n°2, L2-31 : l'echeance est comparee a l'horloge du
+            # CONTENEUR (`datetime.now()`), celle qui l'a ECRITE et celle
+            # qu'emploie `est_expiree`. `NOW()` (horloge MySQL) decalait la
+            # purge d'autant que l'ecart de fuseau entre les deux.
             cur.execute(
                 "UPDATE approval_requests SET status='expired' "
                 "WHERE status IN ('pending','approved') AND expires_at IS NOT NULL "
-                "AND expires_at < NOW()")
+                "AND expires_at < %s", (datetime.now(),))
 
             # 1) Une approbation valide existe-t-elle ? -> consomme et autorise
             appr = find_request(cur, action_type, machine_id, target, requested_by, 'approved',
                                 empreinte)
             if appr:
-                cur.execute("UPDATE approval_requests SET status='executed' WHERE id=%s", (appr['id'],))
+                # ══ UNE APPROBATION NE SERT QU'UNE FOIS — audit n°2, L2-04 ══
+                #
+                # La consommation etait `UPDATE ... WHERE id=%s`, sans condition
+                # de statut ni lecture de `rowcount`. Deux appels concurrents de
+                # la meme action lisaient tous deux la ligne `approved`, la
+                # marquaient tous deux `executed`, et rendaient tous deux None :
+                # UNE approbation autorisait DEUX reboots ou deux suppressions.
+                #
+                # La condition `AND status='approved'` fait de l'UPDATE un
+                # verrou : la base n'en laisse passer qu'UN. Le perdant lit
+                # `rowcount == 0` et n'est PAS autorise : sa tentative retombe
+                # dans le cas ordinaire (demande en attente, ou nouvelle
+                # demande) — le second geste exige une seconde approbation.
+                cur.execute("UPDATE approval_requests SET status='executed' "
+                            "WHERE id=%s AND status='approved'", (appr['id'],))
+                consommee = getattr(cur, 'rowcount', 0) == 1
                 conn.commit()
-                _log.info("Approbation 4-eyes consommee (req #%s, action=%s)", appr['id'], action_type)
-                return None
+                if consommee:
+                    _log.info("Approbation 4-eyes consommee (req #%s, action=%s)",
+                              appr['id'], action_type)
+                    return None
+                _log.warning("Approbation 4-eyes #%s deja consommee par un appel "
+                             "concurrent (action=%s) : geste NON autorise",
+                             appr['id'], action_type)
 
             # 2) Une demande est-elle deja en attente ? -> on ne duplique pas
             pend = find_request(cur, action_type, machine_id, target, requested_by, 'pending',

@@ -224,9 +224,10 @@ def dispatch(text, chat_user_id, platform='slack', identite_prouvee=False):
     """
     Execute une commande chat et retourne le texte de reponse.
 
-    Resout l'utilisateur via le mapping. Les commandes en lecture (status,
-    approvals, help) sont permises a tout utilisateur mappe ; approve/reject
-    exigent aussi un mapping (l'identite RootWarden = l'auteur de la decision).
+    Resout l'utilisateur via le mapping. `help` est libre ; `status` exige le
+    role 2 et `approvals` la regle de la route web (role 2 + `can_admin_portal`,
+    ou role 3) — audit n°2, L2-20 ; approve/reject exigent en plus une identite
+    prouvee (l'identite RootWarden = l'auteur de la decision).
 
     `identite_prouvee` : True SEULEMENT quand l'auteur est garanti par la
     requete elle-meme — la signature Slack couvre le corps, donc son `user_id`.
@@ -236,8 +237,8 @@ def dispatch(text, chat_user_id, platform='slack', identite_prouvee=False):
     mappe, et approuve ainsi sa PROPRE demande sous le nom d'un autre — le
     quatre-yeux contourne. Une decision dont l'autorisation depend de l'auteur
     n'est donc pas prise sans preuve d'identite : elle est REFUSEE, avec la
-    marche a suivre. Les lectures restent permises : elles ne decident rien, et
-    le jeton suffit a les justifier. Le defaut est False : un nouvel appelant
+    marche a suivre. Les lectures (pour les comptes qui y ont droit) restent
+    permises avec le jeton : elles ne decident rien. Le defaut est False : un nouvel appelant
     qui oublie le parametre tombe du cote du refus.
     """
     parts = (text or '').strip().split()
@@ -251,9 +252,23 @@ def dispatch(text, chat_user_id, platform='slack', identite_prouvee=False):
         return (":lock: Votre compte chat n'est pas associe a un utilisateur RootWarden. "
                 "Demandez a un admin de vous mapper (page ChatOps).")
 
+    # ══ LES LECTURES SUIVENT L'ACL WEB — audit n°2, L2-20 ═══════════════════
+    #
+    # Elles etaient ouvertes a TOUT compte mappe, role 1 compris : la liste des
+    # demandes en attente (cibles, demandeurs) et l'etat de tout le parc. Or la
+    # route web `GET /approvals` exige role 2 + `can_admin_portal`, et un role 1
+    # ne voit a l'ecran que SES machines. Le chat ne peut pas montrer plus que
+    # l'ecran : `approvals` exige la regle de la decision (`peut_decider`, la
+    # meme que la route web), `status` — un etat de PARC — exige le role 2.
     if cmd == 'status':
+        if int(role_id or 0) < 2:
+            return (":no_entry: L'etat du parc est reserve aux administrateurs "
+                    "(droits insuffisants).")
         return _fleet_status()
     if cmd in ('approvals', 'pending'):
+        if not peut_decider(user_id, role_id):
+            return (":no_entry: La liste des demandes est reservee aux administrateurs "
+                    "portant la permission d'administration du portail (droits insuffisants).")
         return _list_pending()
     if cmd in ('approve', 'reject'):
         # A01 : aligner l'ACL chat sur l'UI web (approve/reject = role >= 2 ET
