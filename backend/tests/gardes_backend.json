@@ -1,0 +1,3853 @@
+[
+ {
+  "route": "admin.list_backups",
+  "regles": [
+   [
+    "/admin/backups",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.create_backup",
+  "regles": [
+   [
+    "/admin/backups",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.etat_backups",
+  "regles": [
+   [
+    "/admin/backups/etat",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.verify_backup_route",
+  "regles": [
+   [
+    "/admin/backups/verify",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.restore_backup_route",
+  "regles": [
+   [
+    "/admin/backups/restore",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "admin.update_server_lifecycle",
+  "regles": [
+   [
+    "/server_lifecycle",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.exclude_user",
+  "regles": [
+   [
+    "/exclude_user",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.list_temp_permissions",
+  "regles": [
+   [
+    "/admin/temp_permissions",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "admin.grant_temp_permission",
+  "regles": [
+   [
+    "/admin/temp_permissions",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "admin.revoke_temp_permission",
+  "regles": [
+   [
+    "/admin/temp_permissions/<int:perm_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "admin.list_notification_prefs",
+  "regles": [
+   [
+    "/admin/notification_prefs",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "admin.toggle_notification_pref",
+  "regles": [
+   [
+    "/admin/notification_prefs",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "admin.classify_inventory_user",
+  "regles": [
+   [
+    "/admin/user_inventory/classify",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": false
+ },
+ {
+  "route": "admin.classify_inventory_bulk",
+  "regles": [
+   [
+    "/admin/user_inventory/classify_bulk",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": false
+ },
+ {
+  "route": "approvals.list_approvals",
+  "regles": [
+   [
+    "/approvals",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "approvals.approve",
+  "regles": [
+   [
+    "/approvals/<int:request_id>/approve",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "approvals.reject",
+  "regles": [
+   [
+    "/approvals/<int:request_id>/reject",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "approvals.stats",
+  "regles": [
+   [
+    "/approvals/stats",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "bashrc.list_users",
+  "regles": [
+   [
+    "/bashrc/users",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": true
+ },
+ {
+  "route": "bashrc.install_prerequisites",
+  "regles": [
+   [
+    "/bashrc/prerequisites",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": true
+ },
+ {
+  "route": "bashrc.preview",
+  "regles": [
+   [
+    "/bashrc/preview",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": true
+ },
+ {
+  "route": "bashrc.deploy",
+  "regles": [
+   [
+    "/bashrc/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": true
+ },
+ {
+  "route": "bashrc.restore",
+  "regles": [
+   [
+    "/bashrc/restore",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": true
+ },
+ {
+  "route": "bashrc.get_template",
+  "regles": [
+   [
+    "/bashrc/template",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": false
+ },
+ {
+  "route": "bashrc.save_template",
+  "regles": [
+   [
+    "/bashrc/template",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": false
+ },
+ {
+  "route": "bashrc.list_backups",
+  "regles": [
+   [
+    "/bashrc/backups",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_bashrc"
+  ],
+  "machine": true
+ },
+ {
+  "route": "chatops.chatops_command",
+  "regles": [
+   [
+    "/chatops/command",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": false,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "chatops.list_chatops_users",
+  "regles": [
+   [
+    "/chatops/users",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "chatops.add_chatops_user",
+  "regles": [
+   [
+    "/chatops/users",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "chatops.delete_chatops_user",
+  "regles": [
+   [
+    "/chatops/users/<platform>/<chat_user_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "commandlog.list_command_log",
+  "regles": [
+   [
+    "/command_log",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "commandlog.list_contexts",
+  "regles": [
+   [
+    "/command_log/contexts",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.cve_scan",
+  "regles": [
+   [
+    "/cve_scan",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": true
+ },
+ {
+  "route": "cve.cve_scan_all",
+  "regles": [
+   [
+    "/cve_scan_all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.cve_results",
+  "regles": [
+   [
+    "/cve_results",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": true
+ },
+ {
+  "route": "cve.cve_reprioritize",
+  "regles": [
+   [
+    "/cve_reprioritize",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": true
+ },
+ {
+  "route": "cve.cve_history",
+  "regles": [
+   [
+    "/cve_history",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": true
+ },
+ {
+  "route": "cve.cve_compare",
+  "regles": [
+   [
+    "/cve_compare",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": true
+ },
+ {
+  "route": "cve.cve_test_connection",
+  "regles": [
+   [
+    "/cve_test_connection",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.list_cve_schedules",
+  "regles": [
+   [
+    "/cve_schedules",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.cron_preview",
+  "regles": [
+   [
+    "/cron_preview",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.create_cve_schedule",
+  "regles": [
+   [
+    "/cve_schedules",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.update_cve_schedule",
+  "regles": [
+   [
+    "/cve_schedules/<int:schedule_id>",
+    [
+     "PUT"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.delete_cve_schedule",
+  "regles": [
+   [
+    "/cve_schedules/<int:schedule_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.list_cve_whitelist",
+  "regles": [
+   [
+    "/cve_whitelist",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.add_cve_whitelist",
+  "regles": [
+   [
+    "/cve_whitelist",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.delete_cve_whitelist",
+  "regles": [
+   [
+    "/cve_whitelist/<int:whitelist_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.list_cve_remediation",
+  "regles": [
+   [
+    "/cve_remediation",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.upsert_cve_remediation",
+  "regles": [
+   [
+    "/cve_remediation",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "cve.cve_remediation_stats",
+  "regles": [
+   [
+    "/cve_remediation/stats",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_scan_cve"
+  ],
+  "machine": false
+ },
+ {
+  "route": "docker.docker_scan",
+  "regles": [
+   [
+    "/docker/scan",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "docker.docker_scan_all",
+  "regles": [
+   [
+    "/docker/scan_all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "docker.docker_results",
+  "regles": [
+   [
+    "/docker/results",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "drift.drift_scan",
+  "regles": [
+   [
+    "/drift/scan",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_view_compliance"
+  ],
+  "machine": false
+ },
+ {
+  "route": "drift.drift_scan_all",
+  "regles": [
+   [
+    "/drift/scan_all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_view_compliance"
+  ],
+  "machine": false
+ },
+ {
+  "route": "drift.drift_results",
+  "regles": [
+   [
+    "/drift/results",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_view_compliance"
+  ],
+  "machine": false
+ },
+ {
+  "route": "fail2ban.fail2ban_status",
+  "regles": [
+   [
+    "/fail2ban/status",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_jail",
+  "regles": [
+   [
+    "/fail2ban/jail",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_install_route",
+  "regles": [
+   [
+    "/fail2ban/install",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_ban",
+  "regles": [
+   [
+    "/fail2ban/ban",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_unban",
+  "regles": [
+   [
+    "/fail2ban/unban",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_restart",
+  "regles": [
+   [
+    "/fail2ban/restart",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_config",
+  "regles": [
+   [
+    "/fail2ban/config",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_history",
+  "regles": [
+   [
+    "/fail2ban/history",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_services",
+  "regles": [
+   [
+    "/fail2ban/services",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_enable_jail",
+  "regles": [
+   [
+    "/fail2ban/enable_jail",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_disable_jail",
+  "regles": [
+   [
+    "/fail2ban/disable_jail",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_whitelist",
+  "regles": [
+   [
+    "/fail2ban/whitelist",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_unban_all",
+  "regles": [
+   [
+    "/fail2ban/unban_all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_ban_all_servers",
+  "regles": [
+   [
+    "/fail2ban/ban_all_servers",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": false
+ },
+ {
+  "route": "fail2ban.fail2ban_templates",
+  "regles": [
+   [
+    "/fail2ban/templates",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": false
+ },
+ {
+  "route": "fail2ban.fail2ban_logs",
+  "regles": [
+   [
+    "/fail2ban/logs",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_stats",
+  "regles": [
+   [
+    "/fail2ban/stats",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": true
+ },
+ {
+  "route": "fail2ban.fail2ban_install_all",
+  "regles": [
+   [
+    "/fail2ban/install_all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": false
+ },
+ {
+  "route": "fail2ban.fail2ban_geoip",
+  "regles": [
+   [
+    "/fail2ban/geoip",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_fail2ban"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.get_config",
+  "regles": [
+   [
+    "/graylog/config",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.save_config",
+  "regles": [
+   [
+    "/graylog/config",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.list_servers",
+  "regles": [
+   [
+    "/graylog/servers",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.deploy",
+  "regles": [
+   [
+    "/graylog/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": true
+ },
+ {
+  "route": "graylog.test_forward",
+  "regles": [
+   [
+    "/graylog/test",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": true
+ },
+ {
+  "route": "graylog.uninstall",
+  "regles": [
+   [
+    "/graylog/uninstall",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": true
+ },
+ {
+  "route": "graylog.list_templates",
+  "regles": [
+   [
+    "/graylog/templates",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.get_template",
+  "regles": [
+   [
+    "/graylog/templates/<name>",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.save_template",
+  "regles": [
+   [
+    "/graylog/templates",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "graylog.delete_template",
+  "regles": [
+   [
+    "/graylog/templates/<name>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_graylog"
+  ],
+  "machine": false
+ },
+ {
+  "route": "groups.list_groups",
+  "regles": [
+   [
+    "/groups",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "groups.create_group",
+  "regles": [
+   [
+    "/groups",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "groups.update_group",
+  "regles": [
+   [
+    "/groups/<int:group_id>",
+    [
+     "PUT"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "groups.delete_group",
+  "regles": [
+   [
+    "/groups/<int:group_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "groups.group_members",
+  "regles": [
+   [
+    "/groups/<int:group_id>/members",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "groups.run_group_action",
+  "regles": [
+   [
+    "/groups/<int:group_id>/run",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "iptables.manage_iptables",
+  "regles": [
+   [
+    "/iptables",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": true
+ },
+ {
+  "route": "iptables.validate_iptables",
+  "regles": [
+   [
+    "/iptables-validate",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": true
+ },
+ {
+  "route": "iptables.manage_iptables_apply",
+  "regles": [
+   [
+    "/iptables-apply",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": true
+ },
+ {
+  "route": "iptables.manage_iptables_restore",
+  "regles": [
+   [
+    "/iptables-restore",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": true
+ },
+ {
+  "route": "iptables.iptables_history",
+  "regles": [
+   [
+    "/iptables-history",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": true
+ },
+ {
+  "route": "iptables.iptables_rollback",
+  "regles": [
+   [
+    "/iptables-rollback",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": false
+ },
+ {
+  "route": "iptables.iptables_logs",
+  "regles": [
+   [
+    "/iptables-logs",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_iptables"
+  ],
+  "machine": false
+ },
+ {
+  "route": "maintenance.list_windows",
+  "regles": [
+   [
+    "/maintenance/windows",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "maintenance.create_window",
+  "regles": [
+   [
+    "/maintenance/windows",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "maintenance.update_window",
+  "regles": [
+   [
+    "/maintenance/windows/<int:window_id>",
+    [
+     "PUT"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "maintenance.delete_window",
+  "regles": [
+   [
+    "/maintenance/windows/<int:window_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "maintenance.check_window",
+  "regles": [
+   [
+    "/maintenance/check",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "monitoring.test",
+  "regles": [
+   [
+    "/test",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": false,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "monitoring.list_machines",
+  "regles": [
+   [
+    "/list_machines",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "monitoring.server_status",
+  "regles": [
+   [
+    "/server_status",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal",
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "monitoring.check_linux_version",
+  "regles": [
+   [
+    "/linux_version",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "monitoring.last_reboot",
+  "regles": [
+   [
+    "/last_reboot",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "monitoring.reboot_server",
+  "regles": [
+   [
+    "/reboot_server",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "monitoring.filter_servers_route",
+  "regles": [
+   [
+    "/filter_servers",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "monitoring.cve_trends",
+  "regles": [
+   [
+    "/cve_trends",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "policies.sudo_deploy",
+  "regles": [
+   [
+    "/policy/sudo/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.sudo_audit",
+  "regles": [
+   [
+    "/policy/sudo/audit",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.sudo_remove",
+  "regles": [
+   [
+    "/policy/sudo/remove",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.sftp_deploy",
+  "regles": [
+   [
+    "/policy/sftp/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.sftp_audit",
+  "regles": [
+   [
+    "/policy/sftp/audit",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.sftp_remove",
+  "regles": [
+   [
+    "/policy/sftp/remove",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.rollback",
+  "regles": [
+   [
+    "/policy/rollback",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "policies.policies_list",
+  "regles": [
+   [
+    "/policy/list",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "search.global_search",
+  "regles": [
+   [
+    "/search",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "services.services_list",
+  "regles": [
+   [
+    "/services/list",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_status",
+  "regles": [
+   [
+    "/services/status",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_start",
+  "regles": [
+   [
+    "/services/start",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_stop",
+  "regles": [
+   [
+    "/services/stop",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_restart",
+  "regles": [
+   [
+    "/services/restart",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_enable",
+  "regles": [
+   [
+    "/services/enable",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_disable",
+  "regles": [
+   [
+    "/services/disable",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "services.services_logs",
+  "regles": [
+   [
+    "/services/logs",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_services"
+  ],
+  "machine": true
+ },
+ {
+  "route": "settings.announceable",
+  "regles": [
+   [
+    "/settings/announceable",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "ssh.deploy",
+  "regles": [
+   [
+    "/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_deploy_keys"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.stream_logs",
+  "regles": [
+   [
+    "/logs",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_deploy_keys"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh.preflight_check",
+  "regles": [
+   [
+    "/preflight_check",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_deploy_keys"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh.get_platform_key",
+  "regles": [
+   [
+    "/platform_key",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "ssh.deploy_platform_key",
+  "regles": [
+   [
+    "/deploy_platform_key",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_platform_key"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.revoke_service_account",
+  "regles": [
+   [
+    "/revoke_service_account",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "ssh.deploy_service_account",
+  "regles": [
+   [
+    "/deploy_service_account",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_platform_key"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.test_platform_key",
+  "regles": [
+   [
+    "/test_platform_key",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_platform_key"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.remove_ssh_password",
+  "regles": [
+   [
+    "/remove_ssh_password",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_platform_key"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.reenter_ssh_password",
+  "regles": [
+   [
+    "/reenter_ssh_password",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_platform_key"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.regenerate_platform_key_route",
+  "regles": [
+   [
+    "/regenerate_platform_key",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 3,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "ssh.server_users_inventory",
+  "regles": [
+   [
+    "/server_users_inventory",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.scan_server_users",
+  "regles": [
+   [
+    "/scan_server_users",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.sshd_allow_user",
+  "regles": [
+   [
+    "/sshd_allow_user",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.server_user_keys",
+  "regles": [
+   [
+    "/server_user_keys",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.server_user_remove_key",
+  "regles": [
+   [
+    "/server_user_remove_key",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.remove_user_keys",
+  "regles": [
+   [
+    "/remove_user_keys",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.delete_remote_user",
+  "regles": [
+   [
+    "/delete_remote_user",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_remote_users"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh.machines_credential_status",
+  "regles": [
+   [
+    "/machines/credential-status",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_manage_platform_key"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.ssh_audit_scan",
+  "regles": [
+   [
+    "/ssh-audit/scan",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_scan_all",
+  "regles": [
+   [
+    "/ssh-audit/scan-all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.ssh_audit_fleet",
+  "regles": [
+   [
+    "/ssh-audit/fleet",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.ssh_audit_results",
+  "regles": [
+   [
+    "/ssh-audit/results",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_config",
+  "regles": [
+   [
+    "/ssh-audit/config",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_fix",
+  "regles": [
+   [
+    "/ssh-audit/fix",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_policies_get",
+  "regles": [
+   [
+    "/ssh-audit/policies",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_policies_set",
+  "regles": [
+   [
+    "/ssh-audit/policies",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_save_config",
+  "regles": [
+   [
+    "/ssh-audit/save-config",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_toggle",
+  "regles": [
+   [
+    "/ssh-audit/toggle",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_backups",
+  "regles": [
+   [
+    "/ssh-audit/backups",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_restore",
+  "regles": [
+   [
+    "/ssh-audit/restore",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.ssh_audit_reload",
+  "regles": [
+   [
+    "/ssh-audit/reload",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "ssh_audit.list_ssh_schedules",
+  "regles": [
+   [
+    "/ssh-audit/schedules",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.create_ssh_schedule",
+  "regles": [
+   [
+    "/ssh-audit/schedules",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.delete_ssh_schedule",
+  "regles": [
+   [
+    "/ssh-audit/schedules/<int:schedule_id>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.toggle_ssh_schedule",
+  "regles": [
+   [
+    "/ssh-audit/schedules/<int:schedule_id>/toggle",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "ssh_audit.ssh_audit_trends",
+  "regles": [
+   [
+    "/ssh-audit/trends",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_audit_ssh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.get_config",
+  "regles": [
+   [
+    "/supervision/config",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.save_config",
+  "regles": [
+   [
+    "/supervision/config",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.zabbix_deploy",
+  "regles": [
+   [
+    "/supervision/zabbix/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_version",
+  "regles": [
+   [
+    "/supervision/zabbix/version",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_uninstall",
+  "regles": [
+   [
+    "/supervision/zabbix/uninstall",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_reconfigure",
+  "regles": [
+   [
+    "/supervision/zabbix/reconfigure",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_config_read",
+  "regles": [
+   [
+    "/supervision/zabbix/config/read",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_config_save",
+  "regles": [
+   [
+    "/supervision/zabbix/config/save",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_list_backups",
+  "regles": [
+   [
+    "/supervision/zabbix/backups",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.zabbix_restore_backup",
+  "regles": [
+   [
+    "/supervision/zabbix/restore",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.get_overrides",
+  "regles": [
+   [
+    "/supervision/overrides/<int:machine_id>",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.save_overrides",
+  "regles": [
+   [
+    "/supervision/overrides/<int:machine_id>",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.list_machines",
+  "regles": [
+   [
+    "/supervision/machines",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.get_all_agents",
+  "regles": [
+   [
+    "/supervision/agents",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.get_machine_agents_route",
+  "regles": [
+   [
+    "/supervision/agents/<int:machine_id>",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.supervision_scan_all",
+  "regles": [
+   [
+    "/supervision/scan-all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_deploy",
+  "regles": [
+   [
+    "/supervision/<platform>/deploy",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_version",
+  "regles": [
+   [
+    "/supervision/<platform>/version",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_uninstall",
+  "regles": [
+   [
+    "/supervision/<platform>/uninstall",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_reconfigure",
+  "regles": [
+   [
+    "/supervision/<platform>/reconfigure",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_config_read",
+  "regles": [
+   [
+    "/supervision/<platform>/config/read",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_config_save",
+  "regles": [
+   [
+    "/supervision/<platform>/config/save",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_backups",
+  "regles": [
+   [
+    "/supervision/<platform>/backups",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.generic_restore",
+  "regles": [
+   [
+    "/supervision/<platform>/restore",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "supervision.get_platform_config",
+  "regles": [
+   [
+    "/supervision/config/<platform>",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.save_platform_config",
+  "regles": [
+   [
+    "/supervision/config/<platform>",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.list_profiles",
+  "regles": [
+   [
+    "/supervision/profiles",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.upsert_profile",
+  "regles": [
+   [
+    "/supervision/profiles",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.delete_profile",
+  "regles": [
+   [
+    "/supervision/profiles/<int:pid>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.profile_assignments",
+  "regles": [
+   [
+    "/supervision/profiles/assignments",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": false
+ },
+ {
+  "route": "supervision.machine_profile",
+  "regles": [
+   [
+    "/supervision/machines/<int:mid>/profile",
+    [
+     "DELETE",
+     "GET",
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_supervision"
+  ],
+  "machine": true
+ },
+ {
+  "route": "tasks.tasks_list",
+  "regles": [
+   [
+    "/tasks/list",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "tasks.tasks_stats",
+  "regles": [
+   [
+    "/tasks/stats",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "tickets.list_tickets",
+  "regles": [
+   [
+    "/tickets",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "tickets.create_ticket_route",
+  "regles": [
+   [
+    "/tickets",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_admin_portal"
+  ],
+  "machine": false
+ },
+ {
+  "route": "updates.apt_check_lock",
+  "regles": [
+   [
+    "/apt_check_lock",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.dpkg_repair",
+  "regles": [
+   [
+    "/dpkg_repair",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.update_zabbix",
+  "regles": [
+   [
+    "/update_zabbix",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": null,
+  "machine": true
+ },
+ {
+  "route": "updates.update_server",
+  "regles": [
+   [
+    "/update",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.apply_security_updates",
+  "regles": [
+   [
+    "/security_updates",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.apt_update",
+  "regles": [
+   [
+    "/apt_update",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.custom_update",
+  "regles": [
+   [
+    "/custom_update",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.schedule_advanced_security_update",
+  "regles": [
+   [
+    "/schedule_advanced_security_update",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.scheduled_updates",
+  "regles": [
+   [
+    "/scheduled_updates",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.scheduled_updates_remove",
+  "regles": [
+   [
+    "/scheduled_updates/remove",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.update_security_exec",
+  "regles": [
+   [
+    "/update_security_exec",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": false,
+  "role": null,
+  "permissions": null,
+  "machine": false
+ },
+ {
+  "route": "updates.stream_update_logs",
+  "regles": [
+   [
+    "/update-logs",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": false
+ },
+ {
+  "route": "updates.dry_run_update",
+  "regles": [
+   [
+    "/dry_run_update",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "updates.pending_packages",
+  "regles": [
+   [
+    "/pending_packages",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": null,
+  "permissions": [
+   "can_update_linux"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.get_config",
+  "regles": [
+   [
+    "/wazuh/config",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.save_config",
+  "regles": [
+   [
+    "/wazuh/config",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.list_servers",
+  "regles": [
+   [
+    "/wazuh/servers",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.install",
+  "regles": [
+   [
+    "/wazuh/install",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.install_all",
+  "regles": [
+   [
+    "/wazuh/install_all",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.detect",
+  "regles": [
+   [
+    "/wazuh/detect",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.uninstall",
+  "regles": [
+   [
+    "/wazuh/uninstall",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.restart_agent",
+  "regles": [
+   [
+    "/wazuh/restart",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.set_group",
+  "regles": [
+   [
+    "/wazuh/group",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.get_options",
+  "regles": [
+   [
+    "/wazuh/options",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.save_options",
+  "regles": [
+   [
+    "/wazuh/options",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": true
+ },
+ {
+  "route": "wazuh.list_rules",
+  "regles": [
+   [
+    "/wazuh/rules",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.get_rule",
+  "regles": [
+   [
+    "/wazuh/rules/<name>",
+    [
+     "GET"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.save_rule",
+  "regles": [
+   [
+    "/wazuh/rules",
+    [
+     "POST"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ },
+ {
+  "route": "wazuh.delete_rule",
+  "regles": [
+   [
+    "/wazuh/rules/<name>",
+    [
+     "DELETE"
+    ]
+   ]
+  ],
+  "cle_api": true,
+  "role": 2,
+  "permissions": [
+   "can_manage_wazuh"
+  ],
+  "machine": false
+ }
+]
