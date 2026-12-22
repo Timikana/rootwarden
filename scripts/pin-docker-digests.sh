@@ -22,6 +22,14 @@
 
 set -euo pipefail
 
+# Une option inconnue arrete le script AVANT tout geste (audit n°2, L7-01) :
+# `--aply` tirait les images et reecrivait .docker-digests sans rien dire.
+case "${1:-}" in
+    ""|--lister|--apply) ;;
+    *) echo "[pin-digests] option inconnue : '${1}' (attendu : --lister | --apply). Rien n'a ete fait." >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "[pin-digests] un seul argument attendu. Rien n'a ete fait." >&2; exit 2; }
+
 RACINE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$RACINE"
 
