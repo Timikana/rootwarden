@@ -1459,6 +1459,41 @@ scenario('L6-19', 'comptes : un double clic sur « supprimer » n\'envoie qu\'un
     verifie('un seul DELETE', del.length === 1, del.length);
 });
 
+/* ── L6-20 et L6-23 : maintenance — la bascule nomme sa fenetre, un echec de lecture n'est pas une liste vide ── */
+
+function pageMaintenance() {
+    return page(`
+        ${ilot('maint-libelles', libellesDe('maintenance.js'))}
+        ${fixtureParAncres('maintenance.js', { 'maint-portee': '<select data-rw="maint-portee"><option value="global">g</option><option value="machine">m</option></select>',
+            'maint-activee': '<input type="checkbox" data-rw="maint-activee">' })}`, 'maintenance.js');
+}
+
+const FENETRE = { id: 3, name: 'nuit-du-mardi', scope: 'global', days: [1], start_time: '02:00', end_time: '04:00', enabled: true };
+
+scenario('L6-20', 'maintenance : couper une fenetre demande une confirmation qui la nomme', async () => {
+    const p = pageMaintenance();
+    p.dernier('/maintenance/windows').repond(reponse(200, { success: true, windows: [FENETRE] }));
+    await laisse();
+    const bouton = p.rw('maint-basculer');
+    verifie('temoin : le bouton de bascule est rendu', !! bouton);
+    if (! bouton) { return; }
+    p.reponseConfirm = false;
+    bouton.click();
+    await laisse();
+    const q = p.confirmations[0] || '';
+    verifie('la question nomme la fenetre et le geste', q.includes('nuit-du-mardi') && q.includes('disable'), q);
+    verifie('refusee, rien ne part', p.appels.filter((a) => a.methode === 'PUT').length === 0);
+});
+
+scenario('L6-23', 'maintenance : un echec de lecture ne s\'affiche pas comme « aucune fenetre »', async () => {
+    const p = pageMaintenance();
+    p.dernier('/maintenance/windows').repond(reponse(500, { success: false }));
+    await laisse();
+    const t = p.rw('maint-corps').textContent;
+    verifie('le tableau ne dit pas « vide »', ! t.includes('empty'), t);
+    verifie('il dit l\'echec de lecture', t.includes('err_load'), t);
+});
+
 /* ── L6-20 : journal d'audit — « taper le nombre exact » ne se contourne pas ── */
 
 function pageJournalAudit() {

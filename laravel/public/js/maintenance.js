@@ -216,7 +216,15 @@
         const r = await appelle('/maintenance/windows');
         if (! r.ok || ! r.corps || r.corps.success !== true) {
             annonce(r.reseau ? L.err_reseau : L.err_load, 'echec');
-            rend([]);
+            // Audit n°2 (L6-23) : un echec de lecture n'est pas une liste VIDE.
+            // `rend([])` ecrivait « aucune fenetre » : un etat certain, faux.
+            corps.textContent = '';
+            const tr = document.createElement('tr');
+            const td = cellule(L.err_load);
+            td.colSpan = 6;
+            td.className = 'rw-vide';
+            tr.appendChild(td);
+            corps.appendChild(tr);
 
             return;
         }
@@ -347,6 +355,9 @@
     }
 
     async function bascule(f, bouton) {
+        // Audit n°2 (L6-20) : activer ou couper une fenetre change ce que le
+        // parc AUTORISE ; la question nomme la fenetre et le geste.
+        if (! window.confirm(`${f.name || ''}\n${(bouton.textContent || '').trim()}`)) return;
         bouton.disabled = true;
         const r = await appelle('/maintenance/windows/' + encodeURIComponent(f.id), {
             method: 'PUT',
