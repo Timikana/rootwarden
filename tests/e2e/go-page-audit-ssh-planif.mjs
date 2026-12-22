@@ -57,9 +57,10 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { mkdirSync } from 'fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -108,7 +109,7 @@ const CIBLE = (() => {
 const PAGE = CIBLE === 'laravel' ? '/audit-ssh' : '/ssh-audit/';
 
 /* Secret RELEVE dans les suites existantes (61 fichiers au 2026-09-04). */
-const COMPTE = { nom: 'rw-test-super', secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW' };
+const COMPTE = { nom: 'rw-test-super', secret: secretDe('rw-test-super') };
 
 /* La liste fermee attendue. `all` n'en fait PAS partie, et c'est le sujet. */
 const PORTEES_ATTENDUES = ['environment', 'tag', 'machines'];

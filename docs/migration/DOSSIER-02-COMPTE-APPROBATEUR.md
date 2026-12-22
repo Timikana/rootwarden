@@ -173,7 +173,7 @@ deviennent mesurables — `can_manage_iptables`, `can_manage_fail2ban`, `can_man
 
 ## ⚠ La réserve, et elle est réelle
 
-**Un compte de rôle 2 atteint TOUTES les machines, `srv-zabbix` comprise** — `check_machine_access`
+**Un compte de rôle 2 atteint TOUTES les machines, `srv-prod` comprise** — `check_machine_access`
 rend `True` sans condition dès `role_id >= 2`. C'est déjà vrai de `rw-test-admin` (E-174 le mesure), et
 un quatrième compte ajoute **une quatrième identité qui atteint la production**.
 

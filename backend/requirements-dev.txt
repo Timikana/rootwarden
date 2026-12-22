@@ -1,0 +1,18 @@
+# requirements-dev.txt - Outils de TEST et de lint du backend.
+#
+# Ils n'entrent PAS dans l'image de production (audit 2026-11-24, INF-14) :
+# pytest et pytest-cov etaient dans requirements.txt, donc installes dans
+# chaque image deployee, sans y servir.
+#
+# Qui les installe :
+#   - la CI (jobs lint-python et test-python) ;
+#   - l'image de DEVELOPPEMENT, construite avec OUTILS_TEST=1 (srv-docker.env,
+#     ou `docker compose build --build-arg OUTILS_TEST=1 python`) : c'est ce
+#     qui permet `docker exec rootwarden_python python -m pytest` sur un poste
+#     de travail (pas de venv sur l'hote).
+#
+# Versions FIXEES, comme requirements.txt. ruff sert aussi a
+# tests/test_patchs_geles.py.
+pytest==9.0.3
+pytest-cov==7.1.0
+ruff==0.17.5

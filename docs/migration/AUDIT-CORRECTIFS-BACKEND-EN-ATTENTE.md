@@ -116,7 +116,7 @@ rouvre aucun trou.
 ### Occupation
 
 **Réelle, et chaînée à E-149.** Les huit routes de `services.py` n'ont ni rôle ni permission (§4) ;
-`opsuser` (rôle 1, actif) détient `srv-zabbix` et peut donc atteindre `/services/stop` sur elle.
+`opsuser` (rôle 1, actif) détient `srv-prod` et peut donc atteindre `/services/stop` sur elle.
 `ssh.socket` passe `_check_protected`. Réserve constante : `opsuser` n'a pas de second facteur et
 devrait s'enrôler d'abord — une marche, pas un verrou.
 
@@ -372,7 +372,7 @@ cassé aujourd'hui. Cette réserve reste vraie en droit et sans porteur en fait 
 
 ### Occupation
 
-**Réelle. `opsuser` (rôle 1, actif, aucune permission) détient `srv-zabbix` et peut arrêter des
+**Réelle. `opsuser` (rôle 1, actif, aucune permission) détient `srv-prod` et peut arrêter des
 services sur la production**, alors que les deux pages le refusent. Combiné à E-150, cela inclut
 `ssh.socket`.
 

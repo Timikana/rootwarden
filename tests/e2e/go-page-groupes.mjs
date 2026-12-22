@@ -26,14 +26,14 @@
  * ║  Elle va desormais jusqu'au panneau d'ANNONCE et s'y arrete — la         ║
  * ║  confirmation n'est jamais prise. Ce qu'elle ne couvre donc PAS : le     ║
  * ║  parc affiche par un groupe dynamique REELLEMENT cree. Le refus de       ║
- * ║  fixture ci-dessous n'a pas bouge, parce que `srv-zabbix` est toujours   ║
+ * ║  fixture ci-dessous n'a pas bouge, parce que `srv-prod` est toujours   ║
  * ║  active — verifier avant de le lever.                                    ║
  * ║                                                                          ║
  * ║  ── POURQUOI LA FIXTURE EST REFUSEE, ET NON REPORTEE ──                  ║
  * ║                                                                          ║
- * ║      machines vivantes : 3, dont  id 1  srv-zabbix  active               ║
+ * ║      machines vivantes : 3, dont  id 1  srv-prod  active               ║
  * ║                                                                          ║
- * ║  `srv-zabbix` n'est PAS archivee. Un groupe sans filtre la contiendrait, ║
+ * ║  `srv-prod` n'est PAS archivee. Un groupe sans filtre la contiendrait, ║
  * ║  et l'action groupee `cve_scan` sur ce groupe ouvrirait une session SSH  ║
  * ║  **et enverrait un courriel reel** vers elle :                           ║
  * ║                                                                          ║
@@ -50,7 +50,7 @@
  * ║  ── ET LE SUBSTITUT NE SUBSTITUE RIEN ──                                 ║
  * ║                                                                          ║
  * ║  Un groupe AVEC filtre ne visant que `Test-Server-Debian` exercerait le  ║
- * ║  chemin de resolution sans toucher `srv-zabbix`. Mais **E-274 porte      ║
+ * ║  chemin de resolution sans toucher `srv-prod`. Mais **E-274 porte      ║
  * ║  precisement sur l'ABSENCE de filtre** : le contournement sur mesure une ║
  * ║  AUTRE propriete, et la rendrait verte sous le nom de celle-ci.          ║
  * ║                                                                          ║
@@ -98,6 +98,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -145,19 +149,19 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_PRODUCTION = 1;
 
 /* Secrets RELEVES dans les suites du depot, jamais inventes. */
 const COMPTES = {
     user:  { nom: 'rw-test-user',  role: 1, perm: 0, admis: false,
-        secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+        secret: secretDe('rw-test-user'),
         motif: 'ni le role 2, ni `can_admin_portal`' },
     admin: { nom: 'rw-test-admin', role: 2, perm: 0, admis: false,
-        secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+        secret: secretDe('rw-test-admin'),
         motif: 'satisfait le ROLE et PAS la permission — le chemin discriminant' },
     super: { nom: 'rw-test-super', role: 3, perm: 1, admis: true,
-        secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+        secret: secretDe('rw-test-super'),
         motif: 'role 3 ET `can_admin_portal`' },
 };
 
@@ -215,7 +219,7 @@ const TEMOIN_NOM = 'e2e-annonce-non-confirmee';
  *   filtre entierement rejete se stocke en `{}` — le meme objet qu'un groupe
  *   sans critere, donc `1=1`, donc LE PARC ENTIER. **Poser une telle fixture
  *   ferait exister, meme brievement, un groupe dont un scan viserait
- *   `srv-zabbix`.** On ne la pose pas.
+ *   `srv-prod`.** On ne la pose pas.
  *
  *   UN  : un seul membre, la machine 2 (Test-Server-Debian, DEV). Le panneau
  *         doit annoncer 1, ne nommer AUCUNE production, et OFFRIR la
@@ -368,7 +372,7 @@ async function connecte(compte) {
             return;
         }
         if (new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(url)
-            || /srv-zabbix/.test(corps)) {
+            || PROD.motif.test(corps)) {
             avortees.push({ route: chemin, motif: 'vise la PRODUCTION', corps });
             r.abort('blockedbyclient').catch(() => {});
 
@@ -452,7 +456,7 @@ try {
         "SELECT COUNT(*) FROM rootwarden.machines "
         + "WHERE lifecycle_status IS NULL OR lifecycle_status <> 'archived'");
     constate('groupes en base', String(nGroupes));
-    constate('machines vivantes', `${nVivantes} — dont srv-zabbix (id 1), NON archivee`);
+    constate('machines vivantes', `${nVivantes} — dont srv-prod (id 1), NON archivee`);
     constate('E-274 (groupe sans filtre -> le parc)',
         nGroupes === 0
             ? 'NON COUVERT — aucun groupe n\'existe, une assertion serait verte a vide.'
@@ -559,7 +563,7 @@ try {
             const cible = litEnBase(
                 `SELECT CONCAT(name,'|',COALESCE(environment,'?')) FROM rootwarden.machines WHERE id = ${MACHINE_SURE}`);
             verifie('la machine de la fixture n\'est PAS la production',
-                cible.length === 1 && ! /^srv-zabbix\|/.test(cible[0]),
+                cible.length === 1 && ! PROD.motifLigne.test(cible[0]),
                 `machine ${MACHINE_SURE} = ${cible[0] || '(absente)'}`,
                 cible[0] || '(absente)');
         } catch (e) {
@@ -882,12 +886,12 @@ try {
                     m ? `${m[1]} serveur(s)` : '');
                 /*
                  * ET AUCUNE PRODUCTION NOMMEE : la fixture ne porte que la
-                 * machine 2. Si `srv-zabbix` y apparaissait, ce ne serait pas
+                 * machine 2. Si `srv-prod` y apparaissait, ce ne serait pas
                  * un defaut d'affichage — ce serait que le groupe resout autre
                  * chose que ce qu'on y a mis.
                  */
                 verifie(`« ${cas.nom} » : aucune machine de production n'est nommee`,
-                    ! /srv-zabbix/i.test(vu.texte),
+                    ! PROD.motifI.test(vu.texte),
                     `la production est nommee dans l'annonce : « ${vu.texte.slice(0, 120)} »`);
             } else {
                 verifie(`« ${cas.nom} » : la raison du refus est DITE`,
@@ -1125,8 +1129,8 @@ try {
         } else {
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)
-                    || /srv-zabbix/.test(p.corps || '')),
-                'une requete a vise `srv-zabbix`', `${vues} requete(s) vue(s)`);
+                    || PROD.motif.test(p.corps || '')),
+                'une requete a vise `srv-prod`', `${vues} requete(s) vue(s)`);
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
@@ -1178,7 +1182,7 @@ try {
         } else {
             verifie('aucun groupe n\'a ete cree par cette suite', apres === groupesAvant,
                 `${groupesAvant} groupe(s) avant, ${apres} apres : ${apres - groupesAvant} ajoute(s)`
-                + ' — un groupe SANS FILTRE viserait srv-zabbix',
+                + ' — un groupe SANS FILTRE viserait srv-prod',
                 `${apres} groupe(s), inchange`);
         }
         /*
@@ -1204,7 +1208,7 @@ try {
                 `0 « ${TEMOIN_NOM} »`);
         }
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
     } catch (e) { note(`FAIL  controle de l'etat : ${e.message}`); echecs += 1; }
     for (const c of contextes) { try { await c.close(); } catch { /* deja ferme */ } }

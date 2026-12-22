@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Conformite;
+use App\Support\Csv;
 use Illuminate\Http\Response;
 
 /**
@@ -27,9 +28,8 @@ use Illuminate\Http\Response;
  * moitie. Ici rien ne part avant que tout soit ecrit, donc aucun avertissement,
  * quelle qu'en soit la cause future, ne peut s'y glisser.
  *
- * `$escape` est passe EXPLICITEMENT, a sa valeur historique : la depreciation
- * porte sur l'ABSENCE de l'argument, pas sur sa valeur. Le passer tait
- * l'avertissement sans changer un octet de la sortie.
+ * `$escape` est passe EXPLICITEMENT, a sa valeur historique, par `Csv::ligne` :
+ * la depreciation porte sur l'ABSENCE de l'argument, pas sur sa valeur.
  *
  * DEUX POPULATIONS DIFFERENTES, REPRISES TELLES QUELLES. Le CSV liste TOUS les
  * comptes ; le tableau de la page saute les inactifs. Deux vues du meme rapport,
@@ -64,8 +64,12 @@ class ExportConformiteController extends Controller
         // construction.
         fwrite($flux, "\xEF\xBB\xBF");
 
+        // `Csv::ligne` neutralise chaque cellule (INJ-2) : les noms de compte et
+        // de serveur sont recopies tels qu'ils sont en base. Les marqueurs de
+        // section `=== … ===` y passent aussi — ils commencent par `=`, et un
+        // tableur les lisait comme une formule invalide.
         $ligne = static function (array $cellules) use ($flux): void {
-            fputcsv($flux, $cellules, ',', '"', '\\');
+            Csv::ligne($flux, $cellules);
         };
         $section = static function (string $titre) use ($ligne): void {
             $ligne([]);

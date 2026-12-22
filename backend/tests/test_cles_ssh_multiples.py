@@ -12,6 +12,7 @@ import re
 
 import configure_servers as cs
 from tests.test_revocation_acces import CanalFactice, _branche
+from tests.test_ecritures_sous_identite import deballe
 
 PERSO = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDF3OcRPzDUQ29GJoN0OUlbkiu5jhEWwwQiqZwklL46Y perso'
 DEDIEE_WEB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILxHVQBWaEPwMqxOnxfmFPiwS1zez/97krpH4/2gQYzw automate-web01'
@@ -33,15 +34,19 @@ def test_une_ligne_avec_option_n_est_jamais_retenue():
 
 
 def _ecrit(compte, machine):
+    """Les scripts executes SOUS L'IDENTITE du compte (SEC-PY-1 : plus rien en root)."""
     canal = CanalFactice()
     with _branche(canal):
         cs.deploy_user_config(object(), compte, logger=logging.getLogger('epreuve.cles'), machine_id=machine)
-    return canal.commandes
+    scripts = [deballe(c) for c in canal.commandes]
+    assert all(cs_ and cs_[0] == 'alice' for cs_ in scripts), canal.commandes
+    return [script for _compte, script in scripts]
 
 
 def _contenu_ecrit(commandes):
     for c in commandes:
-        m = re.search(r"printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > /home/alice/\.ssh/authorized_keys", c)
+        m = re.search(r'printf %s ([A-Za-z0-9+/=]+) \| base64 -d > "\$t" .* '
+                      r'mv -f "\$t" /home/alice/\.ssh/authorized_keys$', c)
         if m:
             return base64.b64decode(m.group(1)).decode()
     return None

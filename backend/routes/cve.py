@@ -2,6 +2,7 @@ import json
 import time
 import threading
 from datetime import datetime
+from urllib.parse import urlsplit
 from flask import Blueprint, jsonify, request, Response
 from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user
 from ssh_utils import ssh_session, validate_machine_id
@@ -119,6 +120,7 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
 
 @bp.route('/cve_scan', methods=['POST'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_scan():
@@ -182,6 +184,7 @@ def cve_scan():
 @bp.route('/cve_scan_all', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def cve_scan_all():
     """
@@ -211,6 +214,7 @@ def cve_scan_all():
 
 @bp.route('/cve_results', methods=['GET'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_results():
@@ -238,15 +242,15 @@ def cve_results():
 # qui porte son bouton exige `can_scan_cve` depuis toujours
 # (`legacy/security/index.php:38`). La garde protegeait la page, pas la requete.
 #
-# POURQUOI SEULEMENT CELLE-CI. Les autres routes CVE ne peuvent pas recevoir ce
-# decorateur sans casser des appels legitimes : `cve_results`, `cve_history` et
-# `cve_trends` figurent dans les scopes `readonly` et `monitoring` des cles d'API
-# (`legacy/adm/api_keys.php:362,405`), et un appel par cle n'a pas de session —
-# `get_current_user()` rend (0,0), donc `require_permission` refuserait. Aucune
-# route du depot ne combine aujourd'hui un scope de cle et une permission : le
-# motif n'existe pas, et l'inventer ici casserait la tuile CVE du tableau de bord
-# (`legacy/index.php:305`) ainsi que `adm/health_check.php`. C'est une decision de
-# conception, pas un correctif — elle est signalee, pas prise.
+# CE QUI SUIT ETAIT VRAI ET NE L'EST PLUS (audit 2026-11-24, FRT-4). On jugeait
+# que les autres routes CVE ne pouvaient pas recevoir ce decorateur, parce qu'un
+# appel par cle d'API n'avait pas d'identite (`get_current_user()` rendait (0,0)).
+# Depuis B-1 (audit 2026-10-13), une cle agit au nom de son CREATEUR : elle porte
+# les permissions de ce compte, et le motif « scope de cle + permission » existe.
+# Les appelants cites (tuile CVE de `legacy/index.php`, `adm/health_check.php`)
+# n'existent plus dans le depot. `cve_scan`, `cve_results`, `cve_history` et `cve_compare`
+# exigent donc `can_scan_cve` ; `cve_trends` est borne aux machines de
+# l'appelant (FRT-5, `routes/monitoring.py`).
 @require_permission('can_scan_cve')
 @require_machine_access
 @threaded_route
@@ -339,6 +343,7 @@ def cve_reprioritize():
 
 @bp.route('/cve_history', methods=['GET'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_history():
@@ -358,6 +363,7 @@ def cve_history():
 
 @bp.route('/cve_compare', methods=['GET'])
 @require_api_key
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def cve_compare():
@@ -438,19 +444,47 @@ def cve_compare():
         conn.close()
 
 
+def _masque_adresse_opencve(message, url):
+    """Retire d'un message l'adresse de l'instance OpenCVE (URL, hote:port, hote).
+
+    Le message vient du client OpenCVE ou d'une exception de `requests`, qui
+    citent l'adresse sous l'une de ces trois formes. Les remplacer de la plus
+    longue a la plus courte evite de laisser un morceau d'URL derriere un hote.
+    """
+    if not isinstance(message, str) or not isinstance(url, str) or not url.strip():
+        return message
+    morceaux = {url.strip(), url.strip().rstrip('/')}
+    try:
+        decoupe = urlsplit(url.strip())
+        morceaux |= {decoupe.netloc, decoupe.hostname or ''}
+    except ValueError:
+        pass
+    for morceau in sorted((m for m in morceaux if m), key=len, reverse=True):
+        message = message.replace(morceau, '<OpenCVE>')
+    return message
+
+
 @bp.route('/cve_test_connection', methods=['GET'])
 @require_api_key
+# ══ Audit 2026-11-24, FRT-5 ═════════════════════════════════════════════════
+# La route n'avait que `@require_api_key` et rendait `Config.OPENCVE_URL` : tout
+# compte connecte apprenait l'adresse INTERNE d'OpenCVE et pouvait faire emettre
+# au backend une requete authentifiee vers elle. Elle exige desormais le role 2
+# et `can_scan_cve`, et ne rend plus l'adresse — ni en champ, ni dans le message.
+@require_role(2)
+@require_permission('can_scan_cve')
 @threaded_route
 def cve_test_connection():
     """Teste la connectivité avec l'instance OpenCVE configurée."""
     ok, msg = get_opencve_client().test_connection()
-    return jsonify({'success': ok, 'message': msg,
-                    'url': Config.OPENCVE_URL})
+    msg = _masque_adresse_opencve(msg, getattr(Config, 'OPENCVE_URL', ''))
+    return jsonify({'success': ok, 'message': msg})
 
 
 @bp.route('/cve_schedules', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_cve_schedules():
     """Liste toutes les planifications de scans CVE."""
@@ -471,6 +505,7 @@ def list_cve_schedules():
 @bp.route('/cron_preview', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 def cron_preview():
     """Previsualise les N prochains declenchements d'une expression cron.
 
@@ -584,6 +619,7 @@ PORTEES = ('tag', 'machines')
 @bp.route('/cve_schedules', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def create_cve_schedule():
     """Cree une planification de scan CVE."""
@@ -653,6 +689,7 @@ def create_cve_schedule():
 @bp.route('/cve_schedules/<int:schedule_id>', methods=['PUT'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def update_cve_schedule(schedule_id):
     """Met a jour une planification existante."""
@@ -722,6 +759,7 @@ def update_cve_schedule(schedule_id):
 @bp.route('/cve_schedules/<int:schedule_id>', methods=['DELETE'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def delete_cve_schedule(schedule_id):
     """Supprime une planification."""
@@ -738,6 +776,7 @@ def delete_cve_schedule(schedule_id):
 @bp.route('/cve_whitelist', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_cve_whitelist():
     """Liste les CVE en whitelist."""
@@ -762,6 +801,7 @@ def list_cve_whitelist():
 @bp.route('/cve_whitelist', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def add_cve_whitelist():
     """Ajoute une CVE en whitelist (faux positif accepte)."""
@@ -814,6 +854,7 @@ def add_cve_whitelist():
 @bp.route('/cve_whitelist/<int:whitelist_id>', methods=['DELETE'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def delete_cve_whitelist(whitelist_id):
     """Supprime une entree de la whitelist CVE."""
@@ -830,6 +871,7 @@ def delete_cve_whitelist(whitelist_id):
 @bp.route('/cve_remediation', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_cve_remediation():
     """Liste les remediations filtrees par statut."""
@@ -865,6 +907,7 @@ def list_cve_remediation():
 @bp.route('/cve_remediation', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def upsert_cve_remediation():
     """Cree ou met a jour une remediation CVE."""
@@ -904,6 +947,7 @@ def upsert_cve_remediation():
 @bp.route('/cve_remediation/stats', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_scan_cve')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def cve_remediation_stats():
     """Compteurs de remediation par statut."""

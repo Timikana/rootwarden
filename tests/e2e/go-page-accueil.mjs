@@ -69,6 +69,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -116,17 +120,17 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_PRODUCTION = 1;
 
 /* Secrets RELEVES dans les suites du depot, jamais inventes. */
 const COMPTES = {
     user:  { nom: 'rw-test-user',  role: 1,
-        secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW' },
+        secret: secretDe('rw-test-user') },
     admin: { nom: 'rw-test-admin', role: 2,
-        secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX' },
+        secret: secretDe('rw-test-admin') },
     super: { nom: 'rw-test-super', role: 3,
-        secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW' },
+        secret: secretDe('rw-test-super') },
 };
 
 /*
@@ -544,12 +548,12 @@ try {
                 `${vues} requete(s) vue(s)`);
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)),
-                'une requete a vise `srv-zabbix`');
+                'une requete a vise `srv-prod`');
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
     } catch (e) { note(`FAIL  controle de l'etat : ${e.message}`); echecs += 1; }
     for (const c of contextes) { try { await c.close(); } catch { /* deja ferme */ } }

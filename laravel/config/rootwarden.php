@@ -61,6 +61,11 @@ return [
         // Audit 2026-10-13, B-7 : echecs du second facteur par COMPTE, toutes IP
         // confondues, sur dix minutes.
         'max_echecs_compte' => 10,
+        // Audit 2026-11-24, AUTH-5 : echecs de MOT DE PASSE par IP sur dix
+        // minutes, tous comptes confondus. Plus large que celui du second
+        // facteur : un bureau derriere un NAT partage une adresse, et une faute
+        // de frappe au mot de passe est plus banale qu'un code faux.
+        'max_echecs_ip_mot_de_passe' => 20,
     ],
 
     /*
@@ -68,12 +73,22 @@ return [
      * par action. Identique au legacy.
      */
     'step_up_ttl' => 900,
+
     /*
-     * Tentatives de re-authentification tolerees par minute et PAR COMPTE. Le
-     * legacy en tolere cinq par SESSION et ne remet pas le compteur a zero sur
-     * succes : cinq step-up legitimes en une minute rendent 429.
+     * Les comptes `rw-test-*` (leurs deux facteurs sont publies dans le depot)
+     * ne se connectent que si ce drapeau vaut 1, et jamais en production.
+     * Audit du 2026-11-24, INF-1 : le refus dependait du seul `APP_ENV`.
+     * Ferme par defaut ; le banc E2E le pose.
      */
-    'step_up_tentatives' => (int) env('STEP_UP_TENTATIVES', 5),
+    'comptes_de_banc' => (bool) env('RW_COMPTES_DE_BANC', false),
+    /*
+     * Tentatives de re-authentification tolerees sur DIX MINUTES et PAR COMPTE,
+     * remises a zero sur succes. Le legacy en tolere cinq par SESSION et ne remet
+     * pas le compteur a zero : cinq step-up legitimes en une minute rendent 429.
+     * Audit du 2026-11-24, AUTH-3 : la fenetre etait d'une minute, soit 7 200
+     * essais par jour et par compte.
+     */
+    'step_up_tentatives' => (int) env('STEP_UP_TENTATIVES', 10),
 
     /*
      * Drapeaux de fonctionnalite, releves du legacy (feature_enabled()).

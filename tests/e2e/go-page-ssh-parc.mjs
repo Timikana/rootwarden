@@ -15,7 +15,7 @@
  * `configure_servers.py` sur CHAQUE machine selectionnee, en root, cinq en
  * parallele : il installe `sudo` par `apt-get`, cree des comptes UNIX, ECRASE des
  * `authorized_keys`, installe des politiques sudoers — et **REVOQUE** les cles de
- * tout compte ayant perdu son habilitation. `srv-zabbix` est en PRODUCTION.
+ * tout compte ayant perdu son habilitation. `srv-prod` est en PRODUCTION.
  *
  * Cette suite ne clique donc JAMAIS le bouton de deploiement. Qu'il declenche
  * immediatement se LIT dans son attribut `onclick` : un portail qui agit au clic
@@ -54,9 +54,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -104,8 +105,8 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/cles-ssh' : '/ssh/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
-const SECRET_USER = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_ADMIN = secretDe('rw-test-admin');
+const SECRET_USER = secretDe('rw-test-user');
 
 function b32(s){const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let b='';for(const c of s.toUpperCase().replace(/=+$/,'')){const v=a.indexOf(c);if(v===-1)continue;b+=v.toString(2).padStart(5,'0')}const r=[];for(let i=0;i+8<=b.length;i+=8)r.push(parseInt(b.slice(i,i+8),2));return Buffer.from(r)}
 function totp(s){const k=b32(s);const c=Math.floor(Date.now()/1000/30);const buf=Buffer.alloc(8);buf.writeBigUInt64BE(BigInt(c));const h=createHmac('sha1',k).update(buf).digest();const o=h[h.length-1]&0x0f;return((h.readUInt32BE(o)&0x7fffffff)%1000000).toString().padStart(6,'0')}
@@ -435,7 +436,7 @@ try {
     constate('deploiement declenche',
         'NON, et il ne le sera pas : `configure_servers.py` ecrit sur CHAQUE machine '
         + 'selectionnee, en root — installation de paquet, creation de comptes, '
-        + 'ecrasement ET REVOCATION d\'authorized_keys. srv-zabbix est en PRODUCTION.');
+        + 'ecrasement ET REVOCATION d\'authorized_keys. srv-prod est en PRODUCTION.');
     verifiePortage('le deploiement est precede d\'une decision, pas declenche au clic',
         bouton.present && bouton.panneau,
         `aucun panneau : \`onclick="${bouton.onclick.slice(0, 20)}"\` appelle la cascade `

@@ -16,7 +16,7 @@
  *
  * `ban_all_servers` et `install_all` ne prennent aucun `machine_id` : leurs
  * cibles sont choisies EN BASE par le backend, et elles sont TOUTES jointes,
- * `srv-zabbix` comprise. Rien ici ne calcule cette portee : elle est LUE sur
+ * `srv-prod` comprise. Rien ici ne calcule cette portee : elle est LUE sur
  * la meme base, par `/fail2ban/portee`, avec le SQL des deux routes.
  */
 window.RW_FAIL2BAN = true;

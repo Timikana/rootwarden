@@ -58,7 +58,11 @@ interface DepotJetonsMemorisation
      * pour deux colonnes deja lues serait du zele ; une seconde dependance a
      * doubler serait un verrou plus penible a monter, donc moins probable.*
      *
-     * @return object{active: int, totp_secret: string|null, name: string, role_id: int}|null
+     * ⚠ ET LE HACHE `password`, depuis l'audit du 2026-11-24 (AUTH-7) : la
+     * demi-connexion posee par l'aiguillage porte la meme empreinte de l'etat du
+     * mot de passe qu'apres un mot de passe correct (`EmpreinteMotDePasse`).
+     *
+     * @return object{active: int, totp_secret: string|null, name: string, role_id: int, password?: string}|null
      */
     public function compte(int $idCompte): ?object;
 }

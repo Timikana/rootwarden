@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Iptables;
+use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -201,8 +202,8 @@ class PareFeuController extends Controller
             ], 400);
         }
 
-        $v4 = (string) ($requete->input('rules_v4') ?? '');
-        $v6 = (string) ($requete->input('rules_v6') ?? '');
+        $v4 = Saisie::texte($requete->input('rules_v4') ?? '');
+        $v6 = Saisie::texte($requete->input('rules_v6') ?? '');
 
         /*
          * UNE COPIE VIDE N'EST PAS UNE COPIE — et la regle vient d'ailleurs.

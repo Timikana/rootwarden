@@ -12,7 +12,7 @@ return [
     'setup_title'      => 'Configure your messaging platform',
     'setup_url'        => 'Inbound webhook address:',
     'setup_slack'      => 'Slack: create a slash command pointing at this address and set CHATOPS_SLACK_SIGNING_SECRET on the server.',
-    'setup_token'      => 'Teams or generic: set CHATOPS_TOKEN on the server and send it in the X-ChatOps-Token header.',
+    'setup_token'      => 'Teams or generic: set CHATOPS_TOKEN on the server and send it in the X-ChatOps-Token header. This token does not identify the author: approve and reject are refused there, decide from the portal or from Slack.',
     'setup_activer'    => 'Then set CHATOPS_ENABLED=true.',
     'setup_commands'   => 'Recognised commands',
 

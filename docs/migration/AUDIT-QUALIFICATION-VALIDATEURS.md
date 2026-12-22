@@ -147,7 +147,7 @@ pas un motif de correctif à elle seule.
 `services.py` : les huit routes n'ont **ni rôle ni permission**, et `/services/` n'est dans aucune des
 deux listes « admin ». Vérifié aujourd'hui. Un rôle 1 disposant d'une machine peut donc arrêter des
 services sur cette machine — dont, via E-150, `ssh.socket`. **`opsuser` est ce compte, et sa seule
-machine est `srv-zabbix`, la production.** Les deux écarts se lisaient séparément ; ils sont chaînés,
+machine est `srv-prod`, la production.** Les deux écarts se lisaient séparément ; ils sont chaînés,
 comme E-130 et K4.
 
 ---
@@ -181,7 +181,7 @@ convention documentée pour désigner ces unités est d'ailleurs `systemctl stat
   production. **Un défaut irréversible s'établit sans se provoquer** — c'est une règle de ce
   chantier, et c'est exactement le cas.
 
-> **À NE PAS TESTER SUR UNE MACHINE RÉELLE, ni sur `srv-zabbix`, ni sur aucune autre.** Si
+> **À NE PAS TESTER SUR UNE MACHINE RÉELLE, ni sur `srv-prod`, ni sur aucune autre.** Si
 > l'exploitant veut trancher, cela se fait sur une machine jetable dotée de systemd, avec `stop`
 > remplacé par `show` — qui ne fait rien mais révèle si l'unité est **résolue**. C'est la mesure
 > équivalente sans le geste.

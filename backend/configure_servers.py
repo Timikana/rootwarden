@@ -48,6 +48,7 @@ from ssh_utils import (
     load_data_from_db,
     ensure_sudo_installed
 )
+from identite_distante import en_tant_que
 
 # Patch A03 (command injection, defense en profondeur) : configure_servers.py
 # etait le SEUL module a interpoler username brut dans des commandes shell root
@@ -614,24 +615,31 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
     authorized_keys_path = f"/home/{username}/.ssh/authorized_keys"
     lignes = cles_pour_machine(user, machine_id, logger=logger)
     contenu = '\n'.join(lignes) + '\n' if lignes else ''
+    # ══ SOUS L'IDENTITE DU COMPTE, JAMAIS EN ROOT (audit 2026-11-24, SEC-PY-1) ══
+    #
+    # `/home/<compte>/.ssh` appartient au compte. Ecrit, `chown`e ou supprime
+    # EN ROOT, un lien qu'il y pose (`.ssh -> /root/.ssh`) faisait viser a root
+    # les cles de root : `chown <compte>` les lui donnait, `rm -f` les effacait.
+    # Executes avec ses droits, ces gestes ne peuvent atteindre que ce qu'il
+    # pouvait deja modifier : plus de lien a verifier, donc plus de course
+    # entre la verification et l'ecriture. Le fichier est cree par le compte,
+    # le `chown` n'a plus d'objet.
+    ssh_dir = f"/home/{username}/.ssh"
     if user.get('active') and contenu:
         if logger:
             logger.info(f"[{username}] Deploiement de {len(lignes)} cle(s) SSH.")
-        mkdir_command = (
-            f"mkdir -p /home/{username}/.ssh && "
-            f"chown {username}:{username} /home/{username}/.ssh && "
-            f"chmod 700 /home/{username}/.ssh"
-        )
-        execute_command_as_root(channel, mkdir_command, logger=logger)
-
-        # Ecriture via base64 - aucune interpolation shell possible
+        # Ecriture via base64 - aucune interpolation shell possible. Fichier
+        # temporaire PUIS `mv` : le remplacement est atomique, et il aboutit
+        # meme si l'ancien `authorized_keys` appartient a root (seul le
+        # dossier, qui est au compte, est modifie).
         b64_key = _b64.b64encode(contenu.encode()).decode()
         key_command = (
-            f"printf '%s' '{b64_key}' | base64 -d > {authorized_keys_path} && "
-            f"chown {username}:{username} {authorized_keys_path} && "
-            f"chmod 600 {authorized_keys_path}"
+            f"umask 077 && mkdir -p {ssh_dir} && chmod 700 {ssh_dir} && "
+            f"t=$(mktemp {ssh_dir}/.authorized_keys.XXXXXX) && "
+            f"printf %s {b64_key} | base64 -d > \"$t\" && chmod 600 \"$t\" && "
+            f"mv -f \"$t\" {authorized_keys_path}"
         )
-        execute_command_as_root(channel, key_command, logger=logger)
+        execute_command_as_root(channel, en_tant_que(username, key_command), logger=logger)
     else:
         # Branche aussi prise par un compte ACTIF dont aucune cle ne vise cette
         # machine (migration 067) : ses cles y sont retirees, et le preflight
@@ -658,7 +666,8 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
         # n'aurait plus lieu.
         if logger:
             logger.info(f"[{username}] Suppression de la cle SSH.")
-        execute_command_as_root(channel, f"rm -f {authorized_keys_path}", logger=logger)
+        execute_command_as_root(channel, en_tant_que(username, f"rm -f {authorized_keys_path}"),
+                                logger=logger)
     
 def generate_random_password(length: int = 16) -> str:
     """
@@ -894,7 +903,10 @@ class ServerConfigurator:
                         import base64 as _b64
                         random_password = generate_random_password()
                         _payload = _b64.b64encode(f"{username}:{random_password}".encode()).decode()
-                        execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd", logger=self.logger)
+                        # sensible : le base64 de « compte:mot de passe » ne va
+                        # dans aucun journal (SEC-PY-9).
+                        execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd",
+                                                logger=self.logger, sensible=True)
                         self.logger.info(f"[{username}] Mot de passe réinitialisé.")
                         remove_from_sudoers(channel, username, logger=self.logger)
                     except Exception as inner_e:
@@ -980,7 +992,11 @@ class ServerConfigurator:
             self.logger.info(f"[{uname}] Revocation DEMANDEE - retrait cle SSH et sudo (compte conserve).")
             try:
                 ak_path = f"/home/{uname}/.ssh/authorized_keys"
-                execute_command_as_root(channel, f"rm -f {ak_path}", logger=self.logger)
+                # Sous l'identite du compte (SEC-PY-1, voir `deploy_user_config`) :
+                # en root, un `.ssh` lie a `/root/.ssh` faisait effacer les cles
+                # de root. La sonde ci-dessous dit si le retrait a abouti.
+                execute_command_as_root(channel, en_tant_que(uname, f"rm -f {ak_path}"),
+                                        logger=self.logger)
                 remove_from_sudoers(channel, uname, logger=self.logger)
 
                 # Le VERDICT se lit sur l'etat de la machine, pas sur le fait
@@ -1066,7 +1082,10 @@ class ServerConfigurator:
                 import base64 as _b64
                 random_password = generate_random_password()
                 _payload = _b64.b64encode(f"{username}:{random_password}".encode()).decode()
-                execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd", logger=self.logger)
+                # sensible : le base64 de « compte:mot de passe » ne va dans
+                # aucun journal (SEC-PY-9).
+                execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd",
+                                        logger=self.logger, sensible=True)
                 self.logger.info(f"[{username}] Mot de passe réinitialisé pour utilisateur inactif.")
                 remove_from_sudoers(channel, username, logger=self.logger)
         except Exception as e:

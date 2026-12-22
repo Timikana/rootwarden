@@ -52,7 +52,7 @@
  *
  * `deploy` et `remove` ECRIVENT `sshd_config.d/` sur la machine. Interception
  * avec avortement, filet pose avant toute navigation et jamais leve. Seul
- * `audit` aboutit — il LIT. Cible : machine 2, JAMAIS `srv-zabbix`.
+ * `audit` aboutit — il LIT. Cible : machine 2, JAMAIS `srv-prod`.
  *
  * Usage : ./scripts/rejouer-lot.sh --legacy go-adm-sftp
  */
@@ -63,6 +63,10 @@ import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { execFileSync } from 'child_process';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -110,15 +114,15 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 /** Role 2 : la page est reservee au role 3, il doit etre refuse. */
 const COMPTE_ROLE = 'rw-test-admin';
-const SECRET_ROLE = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ROLE = secretDe('rw-test-admin');
 
-/** `test-server`. JAMAIS `srv-zabbix` (id 1, PRODUCTION). */
+/** `test-server`. JAMAIS `srv-prod` (id 1, PRODUCTION). */
 const MACHINE_ID = 2;
 
 /**
@@ -585,9 +589,9 @@ try {
     } catch (e) { note(`FAIL  controle final : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

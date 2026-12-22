@@ -90,9 +90,9 @@ arrangement serait le défaut.*
     tests/e2e/go-policies.mjs:138   xhr.send(JSON.stringify({ machine_id: 1, ... }))
 
     base rootwarden, table `machines` :
-      id=1   srv-zabbix            192.168.0.244    ⛔ PRODUCTION
+      id=1   srv-prod            192.0.2.244    ⛔ PRODUCTION
       id=2   Test-Server-Debian    10.10.10.10
-      id=3   OpenCVE-Test-OnPrem   192.168.0.2
+      id=3   srv-test-3   192.0.2.2
 
 **`go-policies` n'est dans aucun des deux tableaux du runner.** Elle a donc *les deux*
 proprietes de `go-ssh-audit-schedules` : **un geste destructeur sur la production, et

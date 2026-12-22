@@ -42,6 +42,10 @@
  * fois mesurerait deux fois la meme chose.
  */
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 let echecs = 0;
 const lignes = [];
@@ -175,10 +179,10 @@ try {
         "SELECT CONCAT(id,'|',name) FROM rootwarden.machines ORDER BY id");
     constate('parc', parc.join(' · '));
     verifie('la machine 1 est bien la PRODUCTION que les suites evitent',
-        parc.some((m) => m.startsWith('1|srv-zabbix')),
-        `la machine 1 n'est plus \`srv-zabbix\` : ${parc[0] || '(aucune)'} — `
+        parc.some((m) => m.startsWith(`1|${PROD.nom}`)),
+        `la machine 1 n'est plus \`srv-prod\` : ${parc[0] || '(aucune)'} — `
         + 'toutes les suites qui evitent « la machine 1 » evitent autre chose',
-        parc.some((m) => m.startsWith('1|srv-zabbix')) ? (parc[0] || '') : '');
+        parc.some((m) => m.startsWith(`1|${PROD.nom}`)) ? (parc[0] || '') : '');
     verifie('la machine 2 est bien le banc mutable',
         parc.some((m) => m.startsWith('2|Test-Server-Debian')),
         `la machine 2 n'est plus le banc : ${parc[1] || '(aucune)'} — `

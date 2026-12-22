@@ -24,17 +24,15 @@ use Illuminate\Support\Facades\DB;
  * inscrit dans `user_machine_access` est operateur de ses machines »). On le
  * porte donc — mais on l'ECRIT.
  *
- * ══ E-152 : LA PERMISSION N'EXISTE QU'A L'AFFICHAGE ══════════════════════
+ * ══ E-152 : LA PERMISSION N'EXISTAIT QU'A L'AFFICHAGE — CORRIGE ════════════
  *
- * Sur les 23 routes d'`iptables/` et `fail2ban/`, **deux** portent un
- * `@require_permission` — et ce sont les deux gestes les plus faibles.
- * `/fail2ban/ban`, `/enable_jail` et `/whitelist`, qui ecrivent **et redemarrent
- * le service**, n'ont ni role ni permission. Ni le proxy ni la passerelle ne
- * citent `/fail2ban/` dans leurs listes d'administration.
- *
- * **Le portage ne referme pas ce trou** : il faudrait `@require_permission` sur
- * les 21 routes qui en manquent, donc toucher la production. Porte au §7 du
- * plan avec cinq autres correctifs backend de la meme famille.
+ * Au releve d'E-152, sur les 23 routes d'`iptables/` et `fail2ban/`, **deux**
+ * seulement portaient un `@require_permission`. Ce n'est plus vrai : les routes
+ * de `backend/routes/fail2ban.py` portent toutes
+ * `@require_permission('can_manage_fail2ban')` (et le role 2 pour les gestes de
+ * parc), verifie par analyse syntaxique le 2026-12-17 (audit 2026-11-24). Le
+ * backend exige donc la permission de la page, et un appel forge par la
+ * passerelle sans elle est refuse.
  *
  * ══ F1 N'EST PAS UN LOT EN LECTURE SEULE ═════════════════════════════════
  *
@@ -230,7 +228,7 @@ class Fail2ban
      * L'installation retient `f.installed IS NULL OR f.installed = 0`. Une
      * machine JAMAIS relevee n'a pas de ligne dans `fail2ban_status` : le
      * `LEFT JOIN` rend `NULL`, et `NULL` passe le `WHERE`. **Ne l'avoir jamais
-     * regardee suffit a la faire installer** — et c'est ainsi que `srv-zabbix`,
+     * regardee suffit a la faire installer** — et c'est ainsi que `srv-prod`,
      * la machine de production, entre dans la portee.
      *
      * Le ban de parc fait l'inverse (`INNER JOIN ... WHERE f.running = 1`) :

@@ -13,6 +13,10 @@
     par oubli de mise a jour.
 
     On affiche ce qu'on PROPOSE, pas ce qu'on subit : en clair, la lune.
+
+    Le clic est traite par `public/js/socle.js`, charge en tete par le gabarit
+    et qui ecoute le DOCUMENT : la CSP appliquee interdit le script en ligne
+    (audit 2026-11-24, INJ-5). Le bouton n'a besoin que de son `data-rw`.
 --}}
 <button class="rw-theme" type="button" data-rw="theme-bascule"
         title="{{ __('nav.theme_basculer') }}"
@@ -20,26 +24,3 @@
     <span class="rw-theme__soleil" aria-hidden="true"><x-icone nom="sun" /></span>
     <span class="rw-theme__lune" aria-hidden="true"><x-icone nom="moon" /></span>
 </button>
-<script>
-    (function () {
-        var b = document.querySelector('[data-rw="theme-bascule"]');
-        if (!b) { return; }
-        b.addEventListener('click', function () {
-            var r = document.documentElement;
-            /*
-             * ⚠ ON NE LIT PAS L'ATTRIBUT POUR SAVOIR OU L'ON EST.
-             *
-             * Quand rien n'est choisi il est ABSENT, et le theme affiche vient
-             * alors du systeme. Un `getAttribute() === 'dark' ? …` traiterait
-             * ce cas comme « clair » et le premier clic ne ferait RIEN pour un
-             * utilisateur en systeme sombre — la moitie des gens, un bouton mort.
-             *
-             * On demande donc au navigateur ce qui est REELLEMENT applique.
-             */
-            var sombre = getComputedStyle(r).getPropertyValue('--rw-fond').trim() === '#0f1722';
-            var voulu = sombre ? 'light' : 'dark';
-            r.setAttribute('data-theme', voulu);
-            try { localStorage.setItem('rw-theme', voulu); } catch (e) { /* non persiste */ }
-        });
-    })();
-</script>

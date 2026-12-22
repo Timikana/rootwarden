@@ -57,37 +57,40 @@ CLES = ('machine_id', 'server_id', 'machine_ids', 'server_ids')
 # Mesure du releve par arbre syntaxique (`RELEVE-GARDES-BACKEND.md` §3), relue
 # corps par corps. Deux sont DEDOUANEES : leur code borne le perimetre par un
 # autre moyen que le decorateur. La troisieme est un ecart REEL et etroit.
-FACULTATIVES_CONNUES = {
-    # DEDOUANEE : `machine_id` est optionnel, mais le corps borne au perimetre
-    # du compte (`user_machine_access` + `get_current_user`). L'absence de garde
-    # du decorateur ne cree pas de trou.
-    ('docker.py', 'docker_results'),
-    # ── (`updates.py`, `update_zabbix`) EST RETIREE — 2026-09-04 ────────────
-    #
-    # Elle etait DEDOUANEE : redirection 307 vers `/supervision/zabbix/deploy`,
-    # qui porte role(2) + permission + machine_access, et le 307 preserve
-    # methode et corps — les gardes s'appliquaient A L'ARRIVEE.
-    #
-    # `07a530f` (E-389, « 13 routes POST sans role ni permission ») lui a pose
-    # `@require_role(2)`. Elle a donc une autorisation PROPRE et sort de la
-    # classe mesuree ici : la garder ferait rougir le premier test du fichier,
-    # qui asserte que ce releve ne nomme que des routes SANS autorisation.
-    #
-    # Retiree en ECRIVANT LA RAISON, comme le message du troisieme test le
-    # prescrit — c'est la premiere des deux causes qu'il demande de trancher :
-    # la route a ete CORRIGEE, elle n'a pas disparu.
-    # ── E-211 (`ssh_audit.py`, `ssh_audit_policies_get`) EST RETIREE ─────────
-    #
-    # Elle porte desormais `@require_permission('can_audit_ssh')` : la route a
-    # une autorisation PROPRE, donc elle sort de la classe mesuree ici. La garder
-    # « tant que la mesure ne l'a pas confirme EN SERVICE » etait une intention
-    # juste et un mecanisme faux : cette liste ne mesure pas le service, elle
-    # mesure le DISQUE. Une entree qui ne peut plus jamais correspondre est un
-    # residu — et un residu masque une regression du meme nom.
-    #
-    # Ce que le service doit confirmer se mesure ailleurs : au navigateur, ou par
-    # un rejeu apres redemarrage. Pas ici.
-}
+# ── (`docker.py`, `docker_results`) EST RETIREE — audit 2026-11-24, FRT-4 ─
+#
+# Elle etait DEDOUANEE : `machine_id` optionnel, mais le corps borne au
+# perimetre du compte. Elle porte desormais `@require_role(2)`, la garde de
+# la page `docker` qui l'appelle : une autorisation PROPRE, donc elle sort
+# de la classe mesuree ici. La route a ete CORRIGEE, elle n'a pas disparu.
+# ── (`updates.py`, `update_zabbix`) EST RETIREE — 2026-09-04 ────────────
+#
+# Elle etait DEDOUANEE : redirection 307 vers `/supervision/zabbix/deploy`,
+# qui porte role(2) + permission + machine_access, et le 307 preserve
+# methode et corps — les gardes s'appliquaient A L'ARRIVEE.
+#
+# `07a530f` (E-389, « 13 routes POST sans role ni permission ») lui a pose
+# `@require_role(2)`. Elle a donc une autorisation PROPRE et sort de la
+# classe mesuree ici : la garder ferait rougir le premier test du fichier,
+# qui asserte que ce releve ne nomme que des routes SANS autorisation.
+#
+# Retiree en ECRIVANT LA RAISON, comme le message du troisieme test le
+# prescrit — c'est la premiere des deux causes qu'il demande de trancher :
+# la route a ete CORRIGEE, elle n'a pas disparu.
+# ── E-211 (`ssh_audit.py`, `ssh_audit_policies_get`) EST RETIREE ─────────
+#
+# Elle porte desormais `@require_permission('can_audit_ssh')` : la route a
+# une autorisation PROPRE, donc elle sort de la classe mesuree ici. La garder
+# « tant que la mesure ne l'a pas confirme EN SERVICE » etait une intention
+# juste et un mecanisme faux : cette liste ne mesure pas le service, elle
+# mesure le DISQUE. Une entree qui ne peut plus jamais correspondre est un
+# residu — et un residu masque une regression du meme nom.
+#
+# Ce que le service doit confirmer se mesure ailleurs : au navigateur, ou par
+# un rejeu apres redemarrage. Pas ici.
+#
+# LA LISTE EST VIDE depuis FRT-4 : `set()` et non `{}`, qui serait un dict.
+FACULTATIVES_CONNUES = set()
 
 # En dessous de ce seuil, l'analyse n'a rien vu : c'est l'INSTRUMENT qui est
 # casse, pas le code. Une enumeration qui rend le vide satisfait toutes les

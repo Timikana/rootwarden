@@ -16,7 +16,7 @@ Dernière mise à jour : **2026-09-02** (01:50 CEST), version `1.38.133`.
 ## 0. Le brief
 
 > Migration RootWarden vers Laravel. Dépôt `~/Documents/Gestion_SSH_KEY` sur la VM Debian
-> `192.168.0.245`, compte `utilisateur`, sudo sans mot de passe.
+> `192.0.2.245`, compte `utilisateur`, sudo sans mot de passe.
 >
 > **Lire ce document en entier**, puis le `MODULE-*.md` du module en cours. Reprendre le chantier
 > **là où §2 et §4 le laissent** : le prochain geste est celui que §4 marque « en cours », sinon le
@@ -352,7 +352,7 @@ plusieurs heures qui n'a jamais été faite en entier** — l'exploitant a tranc
    **rien changé** : le fichier vivant portait déjà les valeurs perdantes. *Le faux remède se lit comme une
    précaution.*
 3. ⚠ **`LARAVEL_URL` et `LEGACY_URL` avaient DIVERGÉ de l'exemple** : dérivées dans le modèle, **codées en
-   dur** dans le fichier vivant (`https://192.168.0.245:8446` et `:8443`). **L'échange les avait donc
+   dur** dans le fichier vivant (`https://192.0.2.245:8446` et `:8443`). **L'échange les avait donc
    INVERSÉES — chacune pointant sur l'autre portail.** Corrigées ; l'hôte n'a pas été touché, remettre la
    forme dérivée aurait substitué `localhost` et cassé tout lien vu depuis une autre machine.
 
@@ -854,7 +854,7 @@ dépôt.** Il n'y a alors plus de numéro à périmer.
 
 | risque | état |
 |---|---|
-| E-202 — deux chemins de verrouillage sans retour | **MITIGÉ** : les mots de passe de `srv-zabbix` sont remis, mesuré en base (`password` **et** `root_password`). Ce n'est plus un verrouillage, c'est un incident |
+| E-202 — deux chemins de verrouillage sans retour | **MITIGÉ** : les mots de passe de `srv-prod` sont remis, mesuré en base (`password` **et** `root_password`). Ce n'est plus un verrouillage, c'est un incident |
 | E-201 — porte à quatre yeux inerte | correctif écrit, **inerte** jusqu'au prochain redémarrage |
 | approbateur éligible | **AUCUN** — aucun rôle 2 ne porte `can_admin_portal`. Dès que la porte sera en service, les deux gestes de flotte seront **impossibles** jusqu'à la création du compte. C'est **l'épreuve gratuite** du refus explicite |
 | clé de plateforme non sauvegardée | l'archivage est décidé, la purge doit vivre **hors de `LOG_RETENTION_DAYS`** |
@@ -873,10 +873,10 @@ Par taille de code legacy. L'ordre proposé va du plus rentable au plus lourd.
 | 6 | `wazuh/` | 594 | 1 | derrière un drapeau `FEATURE_WAZUH` |
 | 7 | `services/` | 631 (2 fichiers) | 1 | **INVENTORIÉ `v1.37.92` — `MODULE-SERVICES.md`**, trois sous-lots S1 à S3, **MODULE ENTIÈREMENT PORTÉ** — S1 `v1.37.94`, S2 `v1.37.96`, S3 `v1.37.98`. **E-149 et E-150 restent ouverts** (§7). **Le banc est un conteneur SANS systemd** : le rendu d'un tableau peuplé n'est mesuré sur aucune cible. **E-149 : les huit routes n'ont NI rôle NI permission — seule la page est gardée.** Réel dans le code, non exploitable par aucun compte existant : à un `UPDATE` de l'être |
 | 8 | `iptables/` | 870 | 1 | **INVENTORIÉ — `MODULE-FILTRAGE.md`**, cinq sous-lots I1 à I5. **I1 PORTÉ `3c3fe98`** — la consultation ; route `/pare-feu`, garde `role:1` + `perm:can_manage_iptables` (l'en-tête du legacy annonce « superadmin uniquement » et son code ne l'exerce pas). **Fermeture PAR L'ABSENCE** : `POST /iptables` porte `get` ET `apply` sous un seul chemin, la passerelle filtre sur le CHEMIN et ne peut pas les distinguer — l'écran n'offre donc ni champ d'édition ni bouton d'application, la seule forme qu'une requête forgée ne contourne pas. **La zone d'annonce est posée dès I1** : `showNotification` du legacy vise `#notifications`, **absent de toutes les pages du module** (0 occurrence pour 13 points d'appel) — les treize lèvent une `TypeError`, *y compris ceux placés dans un `catch`*, si bien qu'appliquer un jeu de règles RÉUSSIT et que l'écran ne dit rien. **I2 PORTÉ `f183f07`** — la copie en base ; deux gestes qui ne joignent AUCUNE machine. `iptables_rules` n'a **aucune contrainte d'unicité sur `server_id`** : on lit déterministiquement la plus récente ET on dit s'il y en a d'autres. Borne des colonnes contrôlée en **octets** avant l'écriture — `TEXT` tronque en silence en mode permissif. **I3 PORTÉ `ef32870`** — l'historique, chargé au CHOIX de la machine et non après un relevé réussi : le legacy appelle `loadHistory()` dans sa branche de succès, **une machine injoignable masque donc son propre historique**, qui est en base (E-156, déjà refermé sur `fail2ban` par F2). **I4 PORTÉ `c42fe48`** — la validation à blanc, **premier geste du portage qui joint une machine pour y ÉCRIRE** (session SSH, fichier dans `/tmp`, `iptables-restore --test`) ; aucune table du pare-feu modifiée, et l'écran l'annonce AVANT le clic. Elle porte sur **la copie en base**, pas sur le relevé : la chaîne devient I2 enregistre → I4 valide → I5 appliquerait le même objet. **`/iptables-validate` rend `success:false` pour QUATRE situations** — identifiants irrésolus (400), règles vides (400), erreur interne (500), erreur de syntaxe (200) — si bien que `success` seul confond *« vos règles sont invalides »* et *« je n'ai rien pu vérifier »*. Le discriminant retenu est le **statut**, vérifié relayé verbatim par `PasserelleController`. **Et le verdict de 200 lui-même n'est pas sûr** : le backend le calcule par `any('EXIT_CODE=0' in l for l in output_lines)` sur des fragments de 4096 octets — un marqueur à cheval n'est retrouvé dans aucun des deux, et **un jeu de règles VALIDE est alors déclaré invalide**. Le portage ne répare pas le backend : il rend ce cas en `attention` et non en `echec`, avec la sortie brute et la consigne de la lire. **Limite écrite sur la page : `rules_v6` n'est ni envoyé ni lu**, la route ne connaît que l'IPv4. **Relevé au passage, non fermé : `/iptables-` est une entrée à PRÉFIXE de la liste blanche** (dernier caractère `-` ⇒ `str_starts_with`), donc le même préfixe ouvre `/iptables-validate`, `/iptables-apply` et `/iptables-rollback` sans les distinguer — ce qui tient est la garde du backend et l'absence de tout autre appel dans le script. **I5 RESTE FERMÉ.** `fail2ban/` se porte AVANT — **F1 y est porté depuis `v1.38.0`, F2 à F6 restent**. **E-152** ; gestes sur machines, IDOR déjà corrigé |
-| 9 | `fail2ban/` | 872 (2 fichiers) | 1 | **INVENTORIÉ — `MODULE-FILTRAGE.md`**, six sous-lots F1 à F6. **F1 PORTÉ `v1.38.0`** — 20 laravel / 18 legacy, 0 FAIL ; route `/fail2ban`, garde `role:1` + `perm:can_manage_fail2ban`. **F2 PORTÉ `v1.38.2`** — **24 laravel / 14 legacy, 0 FAIL** ; base rouge **12/11** ; **F2 NE MUTE RIEN** : ses deux routes sont des `SELECT` sur `fail2ban_history`, aucun SSH — le découpage annonçait l'inverse, c'est la lecture du code qui a tranché. **Sept écarts REFERMÉS, E-153 à E-159** — dont **E-159, trouvé À L'IMAGE et non par une assertion** : la frise du legacy ne s'affiche pas du tout, `h-32` est purgée et 100 % de zéro fait zéro. **E-160 ouvert et NON corrigé, décision assumée** : la frise annonce 30 jours et ne dessine que les jours actifs, des deux côtés. **F3 PORTÉ `v1.38.4`** — **22 laravel / 16 legacy, 0 FAIL** ; base rouge **6/7** ; **F3 NE MUTE RIEN NON PLUS** : ses trois routes sont des LECTURES distantes. **Quatre écarts REFERMÉS, E-161 à E-164** — dont **E-162, le plus lourd du module** : douze gestes sur treize visaient la machine du DERNIER RELEVÉ, pas celle du sélecteur ; le portage n'a **aucune** variable de machine courante. **E-164 corrigé DANS LE BACKEND** (§3.2 l'autorise) : une valeur non numérique rend 400 au lieu d'un 500 HTML, et les deux portails en profitent. **F4 PORTÉ `v1.38.6`** — **21 laravel / 14 legacy, 0 FAIL** ; base rouge **10/4** ; **premier sous-lot du module qui ÉCRIT**. **Trois écarts refermés** : **E-165 corrigé DANS LE BACKEND** — les trois routes testent enfin `rc`, un échec n'écrit plus de ligne d'audit, et **les deux portails en profitent** ; **E-166**, le geste de parc n'est pas rendu et les couleurs viennent des jetons du socle ; **E-167**, la confirmation nomme l'adresse, la jail et la machine, en page plutôt qu'en boîte native. **F5 PORTÉ `v1.38.8`** — **15 laravel / 9 legacy, 0 FAIL** ; base rouge **5/5**. **Quatre écarts neufs** : **E-168**, la liste blanche affichée est SUPPOSÉE et non lue ; **E-169**, une de ses deux entrées par défaut porte un `×` qui ne peut jamais aboutir ; **E-170**, le seul geste qui confirme est celui qui RENFORCE la protection, et aucun des trois n'annonce que le service redémarre ; **E-171**, l'interpolation brute — **relevée par LECTURE, non mesurée** : la démontrer reviendrait à la commettre, et **le portage ne peut pas la refermer** (la composition vit dans le backend). **Les trois premiers sont REFERMÉS** ; E-168 a demandé un drapeau `lue` au backend, faute de quoi le portage aurait dû supposer à son tour. **F6 CARACTÉRISÉ `v1.38.9`** — 8 legacy, 0 FAIL, base rouge **9/1**, dont **CINQ passes creuses sur neuf**. **Deux écarts neufs** : **E-172**, la portée d'un geste de parc est décidée par un CACHE et « jamais relevée » y compte comme « fail2ban absent » — mesuré, `srv-zabbix` (PROD) serait installée ; **E-173**, les confirmations ne nomment ni l'adresse, ni le nombre, ni les machines. **Deux correctifs backend au même lot** : la QUATRIÈME occurrence d'E-165 (`ban_all_servers` ne nommait même pas `rc`) et E-164 resté sur `/stats` — **le correctif partiel était le nôtre**. **Le module est CARACTÉRISÉ EN ENTIER ; reste le portage de F6.** **E-152 : sur 23 routes des deux modules, DEUX portent une permission.** **F1 a fait corriger CINQ règles CSS du socle** : `color-mix(couleur X%, transparent)` avec la MÊME couleur en texte ne peut pas atteindre 4,5:1 sur une surface claire — 3,60 à 3,96:1 mesurés, et les cinq passaient en thème sombre (§8). GeoIP en HTTP (ip-api gratuit) |
+| 9 | `fail2ban/` | 872 (2 fichiers) | 1 | **INVENTORIÉ — `MODULE-FILTRAGE.md`**, six sous-lots F1 à F6. **F1 PORTÉ `v1.38.0`** — 20 laravel / 18 legacy, 0 FAIL ; route `/fail2ban`, garde `role:1` + `perm:can_manage_fail2ban`. **F2 PORTÉ `v1.38.2`** — **24 laravel / 14 legacy, 0 FAIL** ; base rouge **12/11** ; **F2 NE MUTE RIEN** : ses deux routes sont des `SELECT` sur `fail2ban_history`, aucun SSH — le découpage annonçait l'inverse, c'est la lecture du code qui a tranché. **Sept écarts REFERMÉS, E-153 à E-159** — dont **E-159, trouvé À L'IMAGE et non par une assertion** : la frise du legacy ne s'affiche pas du tout, `h-32` est purgée et 100 % de zéro fait zéro. **E-160 ouvert et NON corrigé, décision assumée** : la frise annonce 30 jours et ne dessine que les jours actifs, des deux côtés. **F3 PORTÉ `v1.38.4`** — **22 laravel / 16 legacy, 0 FAIL** ; base rouge **6/7** ; **F3 NE MUTE RIEN NON PLUS** : ses trois routes sont des LECTURES distantes. **Quatre écarts REFERMÉS, E-161 à E-164** — dont **E-162, le plus lourd du module** : douze gestes sur treize visaient la machine du DERNIER RELEVÉ, pas celle du sélecteur ; le portage n'a **aucune** variable de machine courante. **E-164 corrigé DANS LE BACKEND** (§3.2 l'autorise) : une valeur non numérique rend 400 au lieu d'un 500 HTML, et les deux portails en profitent. **F4 PORTÉ `v1.38.6`** — **21 laravel / 14 legacy, 0 FAIL** ; base rouge **10/4** ; **premier sous-lot du module qui ÉCRIT**. **Trois écarts refermés** : **E-165 corrigé DANS LE BACKEND** — les trois routes testent enfin `rc`, un échec n'écrit plus de ligne d'audit, et **les deux portails en profitent** ; **E-166**, le geste de parc n'est pas rendu et les couleurs viennent des jetons du socle ; **E-167**, la confirmation nomme l'adresse, la jail et la machine, en page plutôt qu'en boîte native. **F5 PORTÉ `v1.38.8`** — **15 laravel / 9 legacy, 0 FAIL** ; base rouge **5/5**. **Quatre écarts neufs** : **E-168**, la liste blanche affichée est SUPPOSÉE et non lue ; **E-169**, une de ses deux entrées par défaut porte un `×` qui ne peut jamais aboutir ; **E-170**, le seul geste qui confirme est celui qui RENFORCE la protection, et aucun des trois n'annonce que le service redémarre ; **E-171**, l'interpolation brute — **relevée par LECTURE, non mesurée** : la démontrer reviendrait à la commettre, et **le portage ne peut pas la refermer** (la composition vit dans le backend). **Les trois premiers sont REFERMÉS** ; E-168 a demandé un drapeau `lue` au backend, faute de quoi le portage aurait dû supposer à son tour. **F6 CARACTÉRISÉ `v1.38.9`** — 8 legacy, 0 FAIL, base rouge **9/1**, dont **CINQ passes creuses sur neuf**. **Deux écarts neufs** : **E-172**, la portée d'un geste de parc est décidée par un CACHE et « jamais relevée » y compte comme « fail2ban absent » — mesuré, `srv-prod` (PROD) serait installée ; **E-173**, les confirmations ne nomment ni l'adresse, ni le nombre, ni les machines. **Deux correctifs backend au même lot** : la QUATRIÈME occurrence d'E-165 (`ban_all_servers` ne nommait même pas `rc`) et E-164 resté sur `/stats` — **le correctif partiel était le nôtre**. **Le module est CARACTÉRISÉ EN ENTIER ; reste le portage de F6.** **E-152 : sur 23 routes des deux modules, DEUX portent une permission.** **F1 a fait corriger CINQ règles CSS du socle** : `color-mix(couleur X%, transparent)` avec la MÊME couleur en texte ne peut pas atteindre 4,5:1 sur une surface claire — 3,60 à 3,96:1 mesurés, et les cinq passaient en thème sombre (§8). GeoIP en HTTP (ip-api gratuit) |
 | 10 | `bashrc/` | 941 (2 fichiers) | 1 | **INVENTORIÉ `v1.37.81` — `MODULE-BASHRC.md`**, quatre sous-lots B1 à B4. **Le module le mieux construit rencontré jusqu'ici** : gardes complètes sur les 8 routes, contournement rôle 3 cohérent entre PHP et Python, contenu en base64, `_HOME_RE` valide une valeur venant de la MACHINE, tous les gestes destructeurs confirment. **B1, B2 et B3 PORTÉS** (`v1.37.86`, `v1.37.88`, `v1.37.90`). **B4 CARACTÉRISÉ `v1.37.91` mais son PORTAGE est SUSPENDU** — deux arbitrages, §7. **Quatre** points à arbitrer, aucun n'est une faille. **§6 : trois inconnues sur cinq fermées par la LECTURE le 2026-08-26** — dont `root` proposé au déploiement, et « fusionner » qui n'équivaut pas à ce que son libellé laisse entendre |
 | 11 | `ssh-audit/` | 1118 | 1 | **`go-ssh-audit-scanall.mjs` joint la PRODUCTION** — ne pas le lancer |
-| 12 | `adm/` | 8421 (37 fichiers) | **6** | **INVENTORIÉ ; D1 à D6b et D6d PORTÉS (`v1.37.59` à `v1.37.72`), D7, D8 et D9 CLOS (D9a `v1.37.79`, D9b `v1.37.80`), D6c CARACTÉRISÉ — `MODULE-ADM.md`**, quinze sous-lots, **trois restants** — D6c, D10, et l'archivage. **⚠ `/adm/health_check.php` ÉCRIT sur `srv-zabbix` au simple chargement. Lire l'encadré ci-dessous** |
+| 12 | `adm/` | 8421 (37 fichiers) | **6** | **INVENTORIÉ ; D1 à D6b et D6d PORTÉS (`v1.37.59` à `v1.37.72`), D7, D8 et D9 CLOS (D9a `v1.37.79`, D9b `v1.37.80`), D6c CARACTÉRISÉ — `MODULE-ADM.md`**, quinze sous-lots, **trois restants** — D6c, D10, et l'archivage. **⚠ `/adm/health_check.php` ÉCRIT sur `srv-prod` au simple chargement. Lire l'encadré ci-dessous** |
 | 13 | `documentation.php`, `api/docs.php` | — | 2 | |
 
 **⚠ `groups/` : deux boutons lancent un SCAN RÉEL sur TOUTES les machines du groupe.** Relevé en lisant
@@ -924,8 +924,8 @@ dans un test piloté.
 
 **Et le groupe peut être DYNAMIQUE** : `_member_ids` résout alors ses membres **au moment du clic**, par
 filtres (`_resolve_dynamic`). L'ensemble des machines visées n'est donc **pas lisible** dans la ligne du
-groupe, et rien n'empêche `srv-zabbix` (id 1) d'y tomber. État mesuré du parc : `srv-zabbix` (1, **PROD,
-jamais jointe**), `Test-Server-Debian` (2, le banc), `OpenCVE-Test-OnPrem` (3). **Zéro groupe en base**
+groupe, et rien n'empêche `srv-prod` (id 1) d'y tomber. État mesuré du parc : `srv-prod` (1, **PROD,
+jamais jointe**), `Test-Server-Debian` (2, le banc), `srv-test-3` (3). **Zéro groupe en base**
 aujourd'hui : toute suite devra créer le sien.
 
 **Ce qui est décidé pour le sous-lot :**
@@ -961,11 +961,11 @@ et l'enforcement vit dans **d'autres modules** (`backend/routes/updates.py:19`,
 |---|---|---|
 | fenêtre **désactivée** | non — la requête ne compte que `enabled = 1` | **nul** |
 | fenêtre **toujours ouverte** (7 jours, 00:00→23:59) | oui | **faible mais réel** : `start <= t <= end` laisse les 59 dernières secondes de chaque jour **hors** fenêtre, donc un 423 possible et inexplicable |
-| fenêtre **activée, limitée à `srv-zabbix`** | **oui** | **nul** : `is_allowed` filtre `scope = 'global' OR machine_id = ?`, et aucune suite ne mute cette machine — la règle permanente l'interdit |
+| fenêtre **activée, limitée à `srv-prod`** | **oui** | **nul** : `is_allowed` filtre `scope = 'global' OR machine_id = ?`, et aucune suite ne mute cette machine — la règle permanente l'interdit |
 
 **Retenue : la troisième.** Elle exerce le vrai chemin de code et ne peut bloquer que ce qui est **déjà
 interdit** — la fixture rend l'action prohibée encore plus impossible. À préciser dans la suite : créer
-une ligne d'horaire qui *nomme* `srv-zabbix` n'est pas la **joindre** ; aucune session SSH, aucune
+une ligne d'horaire qui *nomme* `srv-prod` n'est pas la **joindre** ; aucune session SSH, aucune
 requête vers elle.
 
 **Relu le 2026-08-25, et la requête le confirme mot pour mot** :
@@ -1031,21 +1031,21 @@ d'audit compris. C'est une décision de flotte, pas un détour de portage de pag
 
 **Le `toggle` ne doit JAMAIS activer une fenêtre globale.** Le script du legacy porte un
 `PUT {enabled}` (`js/main.js:84`) : l'exercer sur une fenêtre `global` désactivée la rendrait
-bloquante. Avec une fenêtre limitée à `srv-zabbix`, les deux sens du basculement sont sans effet sur le
+bloquante. Avec une fenêtre limitée à `srv-prod`, les deux sens du basculement sont sans effet sur le
 reste.
 
-#### ⚠ `adm/health_check.php` MODIFIE `srv-zabbix` au simple chargement de la page
+#### ⚠ `adm/health_check.php` MODIFIE `srv-prod` au simple chargement de la page
 
 Relevé le 2026-08-25 **en lisant, sans ouvrir la page** — et c'est la conclusion.
 
 `health_check.php:49-50` choisit sa machine de test par `SELECT id FROM machines LIMIT 1`, ce qui rend
-**`id = 1`, `srv-zabbix`**, la machine que §6 interdit de joindre. Le fichier déclare **106 routes**
+**`id = 1`, `srv-prod`**, la machine que §6 interdit de joindre. Le fichier déclare **106 routes**
 (la documentation en annonce **11**), toutes tirées au chargement, dont **36 pointées sur cette
 machine**. Le commentaire `:52-58` affirme que les routes mutantes sont neutralisées par
 `$mutId = 0` : c'est vrai pour la famille `update` / `services` / `ssh-audit` / `reboot`, et **faux
 pour la famille SSH** —
 
-| ligne | route | effet sur `srv-zabbix` |
+| ligne | route | effet sur `srv-prod` |
 |---|---|---|
 | `:78` | `/deploy_platform_key` | **écrit** dans `authorized_keys` |
 | `:80` | `/deploy_service_account` | **crée** le compte Unix et son `sudoers.d` |
@@ -1636,7 +1636,8 @@ neuf droits, produirait un vert qui ne mesure rien. Et l'un de ces neuf est
 `can_manage_fail2ban` — l'une des deux permissions que l'interface du legacy ne sait pas reprendre
 (E-118).
 
-Mot de passe `RootWarden@2026-Test!`, codes via `node tests/e2e/code-totp.mjs <compte>`.
+Mot de passe et graines : HORS du dépôt (`tests/e2e/banc.env`, non suivi, ou l'environnement —
+voir `tests/e2e/lib-identifiants.mjs`), codes via `node tests/e2e/code-totp.mjs <compte>`.
 **Ne jamais inventer un secret TOTP.** Sans secret TOTP : `opsuser` (id 2, **vrai compte**) et cinq
 résidus `e2e_test_*`. `superadmin` (id 1) : rôle 3, `force_password_change = 1`, et **son mot de passe
 ne correspond plus** à celui de mes notes.
@@ -1667,13 +1668,13 @@ déclencher un vrai scan. Il manquait ceci : **le déclencheur s'arme par un IMP
 écriture en base.** Une sonde qui veut un client de test déballe les décorateurs sur une `Flask` **nue** et
 n'importe que le module de routes.
 
-**Avant de faire cliquer un test, lire ce que l'action envoie.** **`srv-zabbix` (id 1) : jamais
+**Avant de faire cliquer un test, lire ce que l'action envoie.** **`srv-prod` (id 1) : jamais
 jointe.** **Aucune session de test ni de capture pendant un rejeu** — le garde anti-rejeu TOTP est par
 compte et **en base** ; un compte que le LOT n'utilise pas est libre.
 **Ne jamais demander à l'exploitant de coller un mot de passe, une clé ou un jeton.**
 **`tests/e2e/go-ssh-audit-scanall.mjs` joint la production** — ne pas le lancer.
 **`/adm/health_check.php` aussi, et par le seul fait de s'ouvrir** : la page tire 106 routes au
-chargement, dont quatre qui **écrivent** sur `srv-zabbix` (clé de plateforme, compte de service,
+chargement, dont quatre qui **écrivent** sur `srv-prod` (clé de plateforme, compte de service,
 `sshd_config`, retrait de clé). Ni test, ni capture, ni coup d'œil — voir l'encadré de §4.2.
 
 **Six motifs de test selon le geste** : joint la production par construction → interception +
@@ -1754,7 +1755,7 @@ depuis l'ouverture du chantier.**
 |---|---|---|
 | le volume `platform_ssh` est-il sauvegardé ? | **NON** | la rotation est **définitivement irréversible** — voir ci-dessous |
 | la porte à quatre yeux | **brancher les deux routes** | correctif backend assigné, à verrouiller par un test |
-| `srv-zabbix` sans seconde voie | **il remet les mots de passe lui-même** | le gel reste tant que ce n'est pas confirmé ; **pas** de refus fail-closed |
+| `srv-prod` sans seconde voie | **il remet les mots de passe lui-même** | le gel reste tant que ce n'est pas confirmé ; **pas** de refus fail-closed |
 | `tickets` | **la route reste** | le menu seul est retiré ; rien d'autre à décider |
 
 #### Deux décisions de plus, après qu'une session ait REFUSÉ d'écrire
@@ -1831,7 +1832,7 @@ irréversible.** Trois conséquences à tenir :
    par le volume. C'est une meilleure issue que de bloquer la fonctionnalité — mais elle ne vaut
    **qu'après** son geste.
 
-> **Tant que les mots de passe de `srv-zabbix` ne sont pas remis, les deux chemins de verrouillage sont
+> **Tant que les mots de passe de `srv-prod` ne sont pas remis, les deux chemins de verrouillage sont
 > vivants et le gel tient** : aucune route de `remote_users` ni de `platform_key` n'est exercée, même en
 > refus, par aucune session.
 
@@ -1840,12 +1841,12 @@ la clé écrit `password` ; `root_password` demande **une autre page** (*Comptes
 seule route écrit cette colonne dans tout le backend, **celle qui l'efface**. Un seul clic rend donc **la
 moitié** du filet — et c'est exactement E-202 §« le retour offert est à moitié ».
 
-### ⚠⚠ E-201 / E-202 — DEUX CHEMINS VERROUILLENT ROOTWARDEN HORS DE `srv-zabbix`, EN UN APPEL
+### ⚠⚠ E-201 / E-202 — DEUX CHEMINS VERROUILLENT ROOTWARDEN HORS DE `srv-prod`, EN UN APPEL
 
 **Trouvés le 2026-08-27 par pré-relecture AVANT portage — la première fois du chantier que la sécurité
 passe en amont, et c'est ce qui les a trouvés.** Détail et preuves dans `PARITE.md`.
 
-**L'état du parc, mesuré, est ce qui les rend mortels** : `srv-zabbix` (production) n'a **ni mot de passe
+**L'état du parc, mesuré, est ce qui les rend mortels** : `srv-prod` (production) n'a **ni mot de passe
 ni mot de passe root** connu de RootWarden. Sa **seule** voie est la clé de plateforme. Les machines 2 et
 3 ont un mot de passe ; elle, non.
 
@@ -1872,7 +1873,7 @@ que le code ne consulte pas.**
    elle ne se répond pas depuis le dépôt ;
 2. **la porte à quatre yeux** : la brancher sur les deux routes, ou **retirer les deux noms de la
    configuration**. Ne rien faire est la seule issue qui laisse croire à un garde inexistant ;
-3. **`srv-zabbix` doit-elle rester sans seconde voie d'accès ?** Tant qu'elle l'est, les deux chemins sont
+3. **`srv-prod` doit-elle rester sans seconde voie d'accès ?** Tant qu'elle l'est, les deux chemins sont
    des verrouillages définitifs et non des incidents ;
 4. le correctif *fail-closed* proposé — refuser la rotation tant qu'une machine deviendrait injoignable —
    **rendrait le geste IMPOSSIBLE sur ce parc** jusqu'à ce que (3) soit réglé. C'est un blocage
@@ -1894,7 +1895,7 @@ l'interpréter. Un identifiant de portée IPv6 (`fe80::1%;id;`) traverse le vali
 `str()` le **conserve verbatim**, donc « normaliser » n'aurait rien fermé — il faut refuser le `%`.
 
 **Occupée, pas théorique.** `rw-test-admin` (id 15, rôle 2, actif, **second facteur fonctionnel**)
-atteint les trois machines, `srv-zabbix` comprise — `check_machine_access` rend `True` dès
+atteint les trois machines, `srv-prod` comprise — `check_machine_access` rend `True` dès
 `role_id >= 2`. Aucune attribution de permission, aucun `UPDATE`, aucune étape. Et le pire vecteur est
 `POST /fail2ban/ban_all_servers` : `@require_role(2)`, **aucun** contrôle d'accès machine — un appel,
 le parc entier.
@@ -1914,7 +1915,7 @@ exécution root ouverte le temps d'une clarification de rédaction.**
 
 **Ce qui reste entièrement à vous** : rien de sortant n'a été émis, aucun `push`, aucun `merge`, et
 **aucune décision sur les comptes**. `opsuser` (id 2, rôle 1, actif) a pour **seule** machine autorisée
-`srv-zabbix`, la production ; son enrôlement 2FA est libre, faute de `totp_secret`. Le désactiver, lui
+`srv-prod`, la production ; son enrôlement 2FA est libre, faute de `totp_secret`. Le désactiver, lui
 retirer cet accès, ou ne rien faire, vous appartient.
 
 **Et cela amende E-152** : poser la permission sur les 21 routes **ne ferme pas** E-174. Un porteur
@@ -1968,7 +1969,7 @@ l'état ne ressemble plus à la production. Ce que cela rend : six branches de c
 d'être établies par lecture seule — **et ce sont, sans exception, des branches de la chaîne de K4 ou de la
 révocation d'accès.**
 
-Ce que cela **ne** demande pas : toucher `srv-zabbix`, ni `Test-Server-Debian`, dont l'état normal est
+Ce que cela **ne** demande pas : toucher `srv-prod`, ni `Test-Server-Debian`, dont l'état normal est
 précisément ce qui rend les six inatteignables.
 
 **Effets sortants, à autoriser avant tout test**
@@ -1987,7 +1988,7 @@ précisément ce qui rend les six inatteignables.
   **Trois mesures qui donnent son échelle à la demande**, relevées le 2026-08-27 : le courriel est
   **armé** (`MAIL_ENABLED = True`, `MAIL_TO` et `MAIL_SMTP_HOST` renseignés) ; la seule ligne de
   `cve_scans` de toute l'installation porte **684 paquets et 1458 CVE dont 103 critiques**, sur
-  `srv-zabbix` — un `cve_scan` de masse sur un groupe la contenant **rejouerait ce scan et enverrait
+  `srv-prod` — un `cve_scan` de masse sur un groupe la contenant **rejouerait ce scan et enverrait
   ce rapport** ; et **la machine 1 n'a aucun filet dans le code** : mots de passe vides, mais
   `platform_key_deployed = 1` et `service_account_deployed = 1`, donc le garde
   `if not ssh_pass and not has_keypair` (`cve.py:56-60`) ne l'écarte pas. La règle « jamais jointe »
@@ -2000,7 +2001,7 @@ précisément ce qui rend les six inatteignables.
   `where = (' AND '.join(clauses)) if clauses else '1=1'` (`groups.py:77`) — **zéro critère coché ⇒ le
   parc entier**. Le formulaire naît sur « Dynamique » avec aucune case cochée : saisir un nom et
   cliquer Enregistrer — les deux seuls gestes obligatoires — crée un groupe contenant les **trois**
-  machines, `srv-zabbix` comprise, et la carte n'affiche **rien** qui le distingue d'un groupe voulu.
+  machines, `srv-prod` comprise, et la carte n'affiche **rien** qui le distingue d'un groupe voulu.
   Et la fixture statique n'est plus une précaution, c'est la **seule qui existe** : mesuré combinaison
   par combinaison, **aucun jeu des quatre énumérations ne rend la machine 2 seule** (le seul
   discriminant serait un tag, et `machine_tags` est **vide**).
@@ -2105,7 +2106,7 @@ dépôt.**
   `root` est dans la liste des comptes, et « Tout cocher » le sélectionne. Le portage de B2 l'a
   reproduit **en l'annonçant** ; l'exclure et exiger une coche explicite serait un changement de
   comportement.
-- **`srv-zabbix` doit-elle rester dans les cibles proposées ?** Mesuré par lecture :
+- **`srv-prod` doit-elle rester dans les cibles proposées ?** Mesuré par lecture :
   `_bashrcSelectedMachines()` n'a **aucun filtre**, et le multi-déploiement envoie un
   `/bashrc/deploy` par machine cochée. B1 l'a signalée visuellement ; la retirer de la liste serait
   un changement de comportement.
@@ -2209,7 +2210,7 @@ dépôt.**
   six jours. E-175 n'a donc pas besoin d'un correctif propre : il a le sien, il attend une fusion.
   **`427306c` est occupé** — `POST /cve_reprioritize` porte `@require_api_key` +
   `@require_machine_access` et **ni rôle ni permission**, quand la page exige `can_scan_cve`. Or
-  `opsuser` n'a aucune permission, sa **seule** machine est `srv-zabbix`, et **la totalité des 1458
+  `opsuser` n'a aucune permission, sa **seule** machine est `srv-prod`, et **la totalité des 1458
   findings CVE, dont les 5 drapeaux KEV, est sur cette machine**. Le compte que la page refuse peut
   réécrire exactement les données qui existent.
   **Deux conditions avant, une après.** Avant : votre mot, et la **correction du message de commit** de
@@ -2285,9 +2286,9 @@ dépôt.**
 
   | machine | `managed` par rootwarden | serait révoqué |
   |---|---|---|
-  | **1 `srv-zabbix` — PRODUCTION** | `claude-agent`, **`Timikana`** | **les deux** |
+  | **1 `srv-prod` — PRODUCTION** | `claude-agent`, **`Timikana`** | **les deux** |
   | 2 `Test-Server-Debian` | aucun | rien |
-  | 3 `OpenCVE-Test-OnPrem` | aucun | rien |
+  | 3 `srv-test-3` | aucun | rien |
 
   **Seule la production a quelque chose à révoquer, et ce sont exactement ces deux comptes.**
   `Timikana` est le nom sous lequel tout ce dépôt est committé.
@@ -2309,11 +2310,11 @@ dépôt.**
   (`ssh.py:1779-1784`). **Les deux gestes coexistent dans le même module, et le plus destructeur est
   celui qui part en masse.**
 
-  > **Un déploiement K4 sur `srv-zabbix` supprimerait l'`authorized_keys` du compte de l'exploitant sur
+  > **Un déploiement K4 sur `srv-prod` supprimerait l'`authorized_keys` du compte de l'exploitant sur
   > sa machine de production, et celui de `claude-agent`. Aucun des deux n'a de clé de plateforme :
   > RootWarden ne pourrait pas les rétablir.**
 
-  **Non mesuré, et il faut le dire** : que ces deux comptes existent **réellement** sur `srv-zabbix`.
+  **Non mesuré, et il faut le dire** : que ces deux comptes existent **réellement** sur `srv-prod`.
   C'est l'**inventaire** qui est lu, pas la machine — et E-187 établit précisément que cet inventaire
   peut être faux. `last_seen_at` vaut `2026-08-18 10:40:58` pour les deux, soit le dernier scan de cette
   machine : **la donnée est cohérente, elle n'est pas confirmée.** La confirmer demanderait de joindre la
@@ -2444,7 +2445,7 @@ depuis l'inventaire : les 69 `excluded` sont à 67 des comptes système, et les 
 protégé**. **Facteur 26, dans le sens qui alarme.**
 
 **b) « Aucune machine n'est orpheline, les trois portent `sa=1` »** — écrit sans mesure, **faux** : **seule
-`srv-zabbix` porte `sa=1`**. Corrigé dans le fichier avec la raison — *le drapeau est binaire pour une réalité
+`srv-prod` porte `sa=1`**. Corrigé dans le fichier avec la raison — *le drapeau est binaire pour une réalité
 ternaire, donc la base ne PEUT pas répondre à cette question.*
 
 *Un poste neuf reproduit les fautes du chantier dans son premier tour* — et les déclare, ce qui est la seule
@@ -2734,7 +2735,7 @@ d'infrastructure qui débloquent une session.
 
 Trouvé par la session 3 en portant `platform_key`, et l'inventaire ne l'avait pas vu : le legacy compte
 « mot de passe supprimé » sur le **drapeau** `ssh_password_required`, **pas sur les colonnes**. Mesuré :
-`srv-zabbix` porte le drapeau à 0 alors que ses **deux** mots de passe sont présents. Cause : la page
+`srv-prod` porte le drapeau à 0 alors que ses **deux** mots de passe sont présents. Cause : la page
 Serveurs est le seul chemin qui réécrit `root_password`, et **elle ne touche pas le drapeau**.
 
 Deux conséquences, qui ne vont pas dans le même sens :
@@ -3339,12 +3340,12 @@ non de prudence :
 
 **Aucun `machine_id`, aucun filtre, aucune portée par utilisateur.** Puis `_run_scan_all_background` ouvre
 `ssh_session(...)` **par machine**. Parc mesuré : trois machines, toutes `active` → la requête rend **1, 2,
-3**, dont **`srv-zabbix`** — qui porte `platform_key_deployed = 1` **et** `service_account_deployed = 1` :
+3**, dont **`srv-prod`** — qui porte `platform_key_deployed = 1` **et** `service_account_deployed = 1` :
 **la session aboutirait.**
 
 > **Il n'y a pas de paramètre à restreindre.** Une fixture borne un *argument* ; elle ne borne pas une route
 > dont la portée est « tout le parc ». Même forme que `/regenerate_platform_key`. **La seule sortie
-> technique serait de passer `srv-zabbix` en `lifecycle_status='archived'` — c'est-à-dire modifier l'état
+> technique serait de passer `srv-prod` en `lifecycle_status='archived'` — c'est-à-dire modifier l'état
 > d'une machine de production : pire que le problème.**
 
 **Et le geste est une LECTURE** (`sshd_config` + version). Ce n'est pas ce qui l'interdit : la règle du
@@ -3589,7 +3590,7 @@ vide.
 de deux sources ne se périme jamais.* C'est la généralisation de « une propriété qui tient par l'état du parc
 n'est pas une propriété », appliquée non au produit mais **à la mesure**.
 
-**Et la liste attendue est DÉRIVÉE avec le prédicat du portage, jamais codée** : *coder `srv-zabbix` aurait
+**Et la liste attendue est DÉRIVÉE avec le prédicat du portage, jamais codée** : *coder `srv-prod` aurait
 mesuré le presse-papier de l'auteur, pas le parc.*
 
 ### UN INSTRUMENT QUI TRONQUE SE RELÈVE AVANT DE CONCLURE DE CE QU'IL MONTRE (2026-08-28)
@@ -3618,7 +3619,7 @@ protège que contre les surprises multiples.
 ### ✅ CE QUI PROTÈGE D'UNE VÉRIFICATION AFFIRMÉE ET NON FAITE : CITER LA COMMANDE ET SA SORTIE (2026-08-28)
 
 **La règle du jour était à moitié écrite. La session 2 en donne l'autre moitié, apprise en se faisant corriger
-sur `srv-zabbix` le matin même :**
+sur `srv-prod` le matin même :**
 
 | le défaut | la parade |
 |---|---|
@@ -4993,7 +4994,7 @@ et la session 5 l'a dit elle-même :
 
 **C'est l'exact envers du motif sur lequel ce chantier a buté toute la journée** — *une propriété qui tient
 par l'état du parc n'est pas une propriété* : E-205 sans porteur, les gabarits `--dport 22`, E-218 dont la
-réussite dépend du sudo du compte nominal, l'avertissement `srv-zabbix`.
+réussite dépend du sudo du compte nominal, l'avertissement `srv-prod`.
 
 **Les deux étaient nécessaires, dans cet ordre : une mesure TROUVE, une lecture GÉNÉRALISE.** Et la seconde a
 été obtenue **sans joindre la production**, là où la première avait dû interroger le parc.

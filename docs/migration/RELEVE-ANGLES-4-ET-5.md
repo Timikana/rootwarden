@@ -16,7 +16,7 @@ la session 3**.
 | la garde de la page | `legacy/documentation.php:11` | `checkAuth([ROLE_USER, ROLE_ADMIN, ROLE_SUPERADMIN])` — **tout compte connecté** |
 | l'accès | `legacy/menu.php:161` | la page est une **entrée du menu principal** |
 | l'endpoint | `:1624` | `<input id="api-endpoint">` — champ **libre**, aucune validation |
-| le corps | `:1636` | `<textarea id="api-payload">` pré-rempli `{"machines": [1]}` = **`srv-zabbix`, PRODUCTION** |
+| le corps | `:1636` | `<textarea id="api-payload">` pré-rempli `{"machines": [1]}` = **`srv-prod`, PRODUCTION** |
 | l'envoi | `:1744` | `fetch('/api_proxy.php' + endpoint, options)` — concaténation **brute** |
 
     grep -n "checkAuth" legacy/documentation.php | head -1

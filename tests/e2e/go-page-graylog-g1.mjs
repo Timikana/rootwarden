@@ -24,7 +24,7 @@
  * ══ ⚠ CE QUE G1 NE CLIQUE JAMAIS, ET POURQUOI C'EST ECRIT ICI ══════════════
  *
  * Le tableau de l'onglet « deploy » liste TOUTES les machines non archivees —
- * `srv-zabbix` (id 1, PRODUCTION) comprise — et pose trois boutons par ligne.
+ * `srv-prod` (id 1, PRODUCTION) comprise — et pose trois boutons par ligne.
  * Deux appellent `confirm()` avant d'agir (`glDeploy` js:90, `glUninstall`
  * js:107). **`glTest` (js:100) n'en a AUCUN** : un seul clic ouvre une session
  * SSH sur la machine de la ligne.
@@ -32,7 +32,7 @@
  * Cette suite ouvre donc l'onglet « deploy » — c'est un clic d'onglet, il ne
  * mute rien — mais ne clique AUCUN bouton de ligne. Elle verifie seulement que
  * le tableau se remplit. Un test qui « verrait ce que fait le bouton » sur la
- * ligne de `srv-zabbix` la joindrait pour de vrai.
+ * ligne de `srv-prod` la joindrait pour de vrai.
  *
  * ══ LES DEUX FIXTURES, ET CE QU'ELLES PEUVENT CASSER ═══════════════════════
  *
@@ -51,6 +51,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -98,17 +102,17 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /** Role 3 : il contourne `checkPermission`, donc il atteint la page. */
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 /** Role 2 SANS `can_manage_graylog` — chemin « permission ». */
 const COMPTE_ROLE = 'rw-test-admin';
-const SECRET_ROLE = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ROLE = secretDe('rw-test-admin');
 /** Role 1 — chemin « role ». D-5 : lecture seule. */
 const COMPTE_BAS = 'rw-test-user';
-const SECRET_BAS = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_BAS = secretDe('rw-test-user');
 
 /** Le nom d'epreuve borne le nettoyage. Aucun gabarit reel ne le porte. */
 const GABARIT = 'epreuve-e2e-g1';
@@ -479,7 +483,7 @@ try {
         /*
          * ⚠ On ouvre l'onglet et on lit. On ne clique AUCUN bouton de ligne :
          * `glTest` n'a pas de `confirm()` et ouvrirait une session SSH sur la
-         * machine de la ligne — `srv-zabbix` figure dans ce tableau.
+         * machine de la ligne — `srv-prod` figure dans ce tableau.
          */
         await s.page.click(C.onglet('deploy'));
         const texte = await attendCharge(s.page, C.serveurs);
@@ -488,8 +492,8 @@ try {
             !! texte && /test-server|Test-Server/i.test(texte), (texte || '').slice(0, 120));
         /* La machine de production DOIT y figurer : c'est le legacy tel qu'il
          * est, et c'est justement pourquoi aucun bouton de ligne n'est clique. */
-        constate('srv-zabbix est bien dans le tableau',
-            /srv-zabbix/i.test(texte || '') ? 'oui — aucun bouton de sa ligne n\'est touche' : 'non');
+        constate('srv-prod est bien dans le tableau',
+            PROD.motifI.test(texte || '') ? 'oui — aucun bouton de sa ligne n\'est touche' : 'non');
     });
 
     await etape('ECRITURE DE LA CONFIGURATION : au clavier, puis verifiee EN BASE', async () => {

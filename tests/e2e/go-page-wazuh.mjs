@@ -87,6 +87,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -134,7 +138,7 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_PRODUCTION = 1;
 
 /* Secrets RELEVES dans les suites du depot, jamais inventes : 11 occurrences
@@ -142,13 +146,13 @@ const MACHINE_PRODUCTION = 1;
  * qui debordait sur la ligne du compte suivant). */
 const COMPTES = {
     user:  { nom: 'rw-test-user',  role: 1, perm: 0, admis: false,
-        secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+        secret: secretDe('rw-test-user'),
         motif: 'refuse par le ROLE — role 1, et pas de `can_manage_wazuh`' },
     admin: { nom: 'rw-test-admin', role: 2, perm: 0, admis: false,
-        secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+        secret: secretDe('rw-test-admin'),
         motif: 'refuse par la PERMISSION — le role 2 est satisfait, la permission NON' },
     super: { nom: 'rw-test-super', role: 3, perm: 0, admis: true,
-        secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+        secret: secretDe('rw-test-super'),
         motif: 'admis par le ROLE SEUL, sans detenir la permission' },
 };
 
@@ -286,7 +290,7 @@ async function connecte(compte) {
             return;
         }
         if (new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(url)
-            || /srv-zabbix/.test(corps)) {
+            || PROD.motif.test(corps)) {
             avortees.push({ route: chemin, motif: 'vise la PRODUCTION', corps });
             r.abort('blockedbyclient').catch(() => {});
 
@@ -911,8 +915,8 @@ try {
         } else {
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)
-                    || /srv-zabbix/.test(p.corps || '')),
-                'une requete a vise `srv-zabbix`', `${vues} requete(s) vue(s)`);
+                    || PROD.motif.test(p.corps || '')),
+                'une requete a vise `srv-prod`', `${vues} requete(s) vue(s)`);
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
@@ -944,7 +948,7 @@ try {
                 `${apres} agent(s), inchange`);
         }
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
     } catch (e) { note(`FAIL  controle de l'etat : ${e.message}`); echecs += 1; }
     for (const c of contextes) { try { await c.close(); } catch { /* deja ferme */ } }

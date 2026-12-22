@@ -10,6 +10,9 @@ Authentification (au choix, selon la config) :
   - Slack : signature HMAC-SHA256 `v0=` sur `v0:{ts}:{body}` avec le signing
     secret, + anti-rejeu (timestamp < 5 min). Modele officiel Slack.
   - Generique/Teams : jeton partage constant-time (header X-ChatOps-Token).
+    Le jeton authentifie l'INTEGRATION, pas la personne : l'auteur annonce
+    (`user_id` du corps) n'y est pas prouve. Les commandes de DECISION
+    (approve/reject) y sont donc refusees — voir `dispatch` (SEC-PY-6).
 
 Securite (OWASP) :
   - A01/A07 : aucune commande sans authentification valide ; les actions
@@ -81,6 +84,53 @@ def resolve_user(chat_user_id, platform='slack'):
     return row['user_id'], row['role_id'], row['name']
 
 
+def _a_la_permission_d_approbation(user_id):
+    """True si `user_id` porte `can_admin_portal`, permanente OU temporaire.
+
+    Meme source que `get_current_user` (routes/helpers.py) : la table
+    `permissions`, completee des octrois `temporary_permissions` non expires.
+    Toute erreur de lecture REFUSE : une decision a quatre yeux ne se prend pas
+    sur une permission qu'on n'a pas pu lire.
+    """
+    try:
+        conn = _conn()
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT can_admin_portal FROM permissions WHERE user_id = %s",
+                        (user_id,))
+            ligne = cur.fetchone() or {}
+            if ligne.get('can_admin_portal'):
+                return True
+            cur.execute(
+                "SELECT 1 AS ok FROM temporary_permissions WHERE user_id = %s "
+                "AND permission = 'can_admin_portal' AND expires_at > NOW() LIMIT 1",
+                (user_id,))
+            return cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("chatops : permission d'approbation illisible pour user %s (%s) "
+                     "-> refus", user_id, e)
+        return False
+
+
+def peut_decider(user_id, role_id):
+    """La MEME regle que la route web `/approvals/<id>/approve|reject`.
+
+    Audit 2026-11-24, SEC-PY-5. Le chat ne controlait que `role_id < 2`, alors
+    que la route web porte `@require_role(2)` + `@require_permission(
+    'can_admin_portal')` — et `require_permission` laisse passer le role 3 sans
+    la permission. Un role 2 SANS `can_admin_portal`, refuse a l'ecran, pouvait
+    donc debloquer depuis le chat une action destructive soumise au quatre-yeux.
+    """
+    role = int(role_id or 0)
+    if role < 2:
+        return False
+    if role >= ROLE_SUPERADMIN:
+        return True
+    return _a_la_permission_d_approbation(user_id)
+
+
 def _fleet_status():
     conn = _conn()
     try:
@@ -136,6 +186,14 @@ def _decide(req_id, decision, actor_id, actor_role):
             return f"Demande #{req_id} introuvable."
         if req['status'] != 'pending':
             return f"Demande #{req_id} deja traitee ({req['status']})."
+        # SEC-PY-13 : meme regle que la route web — l'echeance passee, on ne
+        # decide plus.
+        from approvals import est_expiree
+        if est_expiree(req):
+            cur.execute("UPDATE approval_requests SET status='expired' "
+                        "WHERE id=%s AND status='pending'", (req_id,))
+            conn.commit()
+            return f"Demande #{req_id} expiree : le demandeur doit relancer l'action."
         if decision == 'approved' and req.get('requested_by') == actor_id:
             return ":no_entry: Vous ne pouvez pas approuver votre propre demande (regle 4-eyes)."
         cur2 = conn.cursor()
@@ -162,13 +220,25 @@ _HELP = ("*Commandes ChatOps RootWarden* :\n"
          "  • `help` — cette aide")
 
 
-def dispatch(text, chat_user_id, platform='slack'):
+def dispatch(text, chat_user_id, platform='slack', identite_prouvee=False):
     """
     Execute une commande chat et retourne le texte de reponse.
 
     Resout l'utilisateur via le mapping. Les commandes en lecture (status,
     approvals, help) sont permises a tout utilisateur mappe ; approve/reject
     exigent aussi un mapping (l'identite RootWarden = l'auteur de la decision).
+
+    `identite_prouvee` : True SEULEMENT quand l'auteur est garanti par la
+    requete elle-meme — la signature Slack couvre le corps, donc son `user_id`.
+    ══ SEC-PY-6 (audit 2026-11-24) ════════════════════════════════════════
+    Avec le jeton partage, l'auteur est une simple declaration du corps JSON :
+    qui detient le jeton se fait passer pour n'importe quel administrateur
+    mappe, et approuve ainsi sa PROPRE demande sous le nom d'un autre — le
+    quatre-yeux contourne. Une decision dont l'autorisation depend de l'auteur
+    n'est donc pas prise sans preuve d'identite : elle est REFUSEE, avec la
+    marche a suivre. Les lectures restent permises : elles ne decident rien, et
+    le jeton suffit a les justifier. Le defaut est False : un nouvel appelant
+    qui oublie le parametre tombe du cote du refus.
     """
     parts = (text or '').strip().split()
     cmd = parts[0].lower() if parts else 'help'
@@ -186,11 +256,19 @@ def dispatch(text, chat_user_id, platform='slack'):
     if cmd in ('approvals', 'pending'):
         return _list_pending()
     if cmd in ('approve', 'reject'):
-        # A01 : aligner l'ACL chat sur l'UI web (approve/reject = admin role >= 2).
-        # Sans ce controle, un compte mappe en role 1 pouvait debloquer des
-        # actions destructives 4-eyes depuis le chat.
-        if (role_id or 0) < 2:
-            return ":no_entry: Action reservee aux administrateurs (role insuffisant)."
+        # A01 : aligner l'ACL chat sur l'UI web (approve/reject = role >= 2 ET
+        # `can_admin_portal`, ou role 3). Sans ce controle, un compte mappe sans
+        # ces droits pouvait debloquer des actions destructives 4-eyes depuis
+        # le chat (SEC-PY-5 : seul le role etait verifie).
+        if not peut_decider(user_id, role_id):
+            return (":no_entry: Action reservee aux administrateurs portant la "
+                    "permission d'administration du portail (droits insuffisants).")
+        if not identite_prouvee:
+            _log.warning("ChatOps : %s refuse, auteur non prouve (jeton partage) "
+                         "chat_user=%s platform=%s", cmd, chat_user_id, platform)
+            return (":no_entry: Decision refusee : sur cette integration, l'auteur de "
+                    "la commande n'est pas prouve. Approuvez ou rejetez depuis le "
+                    "portail, ou depuis Slack (requete signee).")
         if len(parts) < 2:
             return f"Usage : `{cmd} <id> [motif]`"
         decision = 'approved' if cmd == 'approve' else 'rejected'

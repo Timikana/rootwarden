@@ -155,7 +155,7 @@ et ne sont **dans aucune des deux listes du runner**. La page portée
 
     :95  machine_id: 1, fim_paths: ['/etc; rm -rf /']
 
-`machine_id: 1` est **`srv-zabbix`** — la constante `MACHINE_PRODUCTION` de toutes
+`machine_id: 1` est **`srv-prod`** — la constante `MACHINE_PRODUCTION` de toutes
 les suites de page de ce banc, celle que la consigne permanente interdit de joindre.
 
 > **La charge `'/etc; rm -rf /'` est légitime en soi** : c'est un test défensif qui
@@ -214,7 +214,7 @@ chemins y mènent au parc entier :
     tout autre target_type ('all' compris)    -> le `else` -> SELECT ... FROM machines
 
 > **Un scan CVE ouvre une session SSH PAR MACHINE et envoie un courriel par machine à
-> résultats.** *Sur `all`, `srv-zabbix` — la production — est incluse.*
+> résultats.** *Sur `all`, `srv-prod` — la production — est incluse.*
 
 ⛔ **Ne pas l'enrôler. Ne pas la lancer.** *Même classe que `go-wazuh.mjs` (§4) : un
 artefact qui a l'air inoffensif, hors de tout relevé, et qu'un `node go-security.mjs`

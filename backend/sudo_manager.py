@@ -156,21 +156,55 @@ def render_preset_systemctl_specific(username: str, services: list[str],
     return f"{username} ALL={_runas_spec(runas)} {_tag(nopasswd)}{', '.join(safe_cmds)}"
 
 
+# Ce qu'une ligne « custom » ne peut pas etre : une directive qui sort du
+# perimetre du compte (audit 2026-11-24). `#include` / `#includedir` ressemblent
+# a des commentaires et sont des INCLUSIONS ; `#<chiffres>` en tete de ligne est
+# un UID (`#1001 ALL=(ALL) ALL` vise un AUTRE compte) ; `@include` est la forme
+# moderne de l'inclusion.
+_LIGNE_CUSTOM_INTERDITE_RE = re.compile(r'^(?:[#@]include|#\d)')
+
+
 def render_preset_custom(username: str, custom_rules: str) -> str:
     """Politique brute saisie par l'admin. Pas de templating, mais visudo -cf
     validera quand meme cote serveur. Le username est prefixe automatiquement
-    si la chaine ne commence pas deja par lui."""
+    si la chaine ne commence pas deja par lui.
+
+    Refuse (ValueError), audit 2026-11-24 : les inclusions (`#include`,
+    `#includedir`, `@include...`), une ligne qui commence par un UID (`#1001`),
+    une liste d'utilisateurs (`john ,alice ...`), toute ligne `Defaults` qui
+    n'est pas EXACTEMENT `Defaults:<username>` (un
+    `Defaults` global — `!authenticate`, `env_keep+=LD_PRELOAD` — s'applique a
+    TOUS les comptes de la machine), et une ligne terminee par `\\` (la
+    continuation collerait la ligne suivante a la precedente, avant le prefixe).
+    Ces lignes etaient recopiees telles quelles : `#include` parce qu'il passait
+    pour un commentaire, `Defaults` parce qu'il etait exempte du prefixe."""
     if not custom_rules or not custom_rules.strip():
         raise ValueError("custom_rules vide")
     lines = []
     for line in custom_rules.strip().splitlines():
         line = line.rstrip()
-        if not line or line.lstrip().startswith('#'):
+        nue = line.lstrip()
+        if _LIGNE_CUSTOM_INTERDITE_RE.match(nue):
+            raise ValueError(f"custom_rules : directive refusee : {nue[:40]!r}")
+        if nue.endswith('\\'):
+            raise ValueError("custom_rules : continuation de ligne (\\) refusee")
+        if not line or nue.startswith('#'):
             lines.append(line)
             continue
         # Prefixer le username si la ligne ne commence pas par lui ou %group
         first = line.split(None, 1)[0] if line.split() else ''
-        if first not in (username, f'%{username}') and not first.startswith('Defaults'):
+        # `john ,alice ALL=...` (ligne gardee telle quelle) ou `,alice ALL=...`
+        # (ligne prefixee) : la LISTE d'utilisateurs continue apres le compte et
+        # vise un autre compte.
+        verbatim = first.startswith('Defaults') or first in (username, f'%{username}')
+        suite = nue[len(first):].lstrip() if verbatim else nue
+        if suite.startswith(','):
+            raise ValueError("custom_rules : liste d'utilisateurs refusee (un seul compte)")
+        if first.startswith('Defaults'):
+            if first != f'Defaults:{username}':
+                raise ValueError(
+                    f"custom_rules : seul `Defaults:{username}` est permis, pas {first[:40]!r}")
+        elif first not in (username, f'%{username}'):
             line = f"{username} {line}"
         lines.append(line)
     return '\n'.join(lines)

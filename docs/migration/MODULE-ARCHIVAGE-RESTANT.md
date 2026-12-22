@@ -45,7 +45,7 @@ C'est le gisement que le Lead a mesuré à ~5 545 lignes. Aucun ne demande de po
 | dossier | ce qui retient | nature |
 |---|---|---|
 | `security` | **S7b** — le scan CVE qui aboutit envoie un vrai courriel | **arbitrage exploitant** |
-| `bashrc` | **B4** suspendu — deux arbitrages (`root` proposé, `srv-zabbix` dans les cibles) | **arbitrage** |
+| `bashrc` | **B4** suspendu — deux arbitrages (`root` proposé, `srv-prod` dans les cibles) | **arbitrage** |
 | `fail2ban` | **F7** — quatre capacités non portées | **sous-lot** |
 | `graylog` | **G2** — les trois gestes qui mutent. **Archivage préparé** (`MODULE-GRAYLOG.md` §7, les neuf étapes) | **sous-lot** |
 | `ssh` | **K4** — le déploiement de clés | **arbitrage** |

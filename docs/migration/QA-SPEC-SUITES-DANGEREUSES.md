@@ -121,7 +121,7 @@ argument qui la borne.
 
 `/ssh-audit/scan-all` est la route dont la consigne permanente du chantier dit **« ne
 jamais lancer `go-ssh-audit-scanall.mjs` »** : elle ouvre une session SSH **par machine**,
-`srv-zabbix` comprise, qui porte les deux clés — **la session aboutirait**.
+`srv-prod` comprise, qui porte les deux clés — **la session aboutirait**.
 
 > **Une fixture borne un ARGUMENT ; elle ne borne pas une route dont la portée est le
 > parc.** Pour ces deux-là, il n'existe aucune fixture sûre : la seule mesure possible est

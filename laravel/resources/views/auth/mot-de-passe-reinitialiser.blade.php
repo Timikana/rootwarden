@@ -14,7 +14,7 @@
                  une saisie qui sera refusee ferait choisir un mot de passe, le
                  confirmer, et decouvrir seulement ensuite que le lien etait mort.
                  Le geste offert est celui qui MARCHE : redemander un lien. --}}
-            <p class="rw-erreur rw-prose" data-rw="reinit-jeton-invalide">{{ __('reinit.jeton_invalide') }}</p>
+            <p class="rw-erreur rw-prose" data-rw="reinit-jeton-invalide">{{ ($limite ?? false) ? __('reinit.trop_d_essais') : __('reinit.jeton_invalide') }}</p>
             <div class="rw-actions">
                 <a class="rw-bouton" href="{{ route('reinit.demander') }}"
                    data-rw="reinit-redemander">{{ __('reinit.envoyer') }}</a>

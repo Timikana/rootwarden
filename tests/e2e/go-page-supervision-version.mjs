@@ -18,7 +18,7 @@
  *       || echo 'NOT_INSTALLED'
  *     Rien n'installe, rien n'ecrit, rien ne redemarre. `command -v` evite meme le
  *     « sh: not found » qui polluerait la sortie. La cible **Test-Server-Debian**
- *     (id 2, DEV) est donc sure. `srv-zabbix` (id 1, PRODUCTION) n'est JAMAIS
+ *     (id 2, DEV) est donc sure. `srv-prod` (id 1, PRODUCTION) n'est JAMAIS
  *     jointe : la suite ne coche QUE la machine 2, jamais « tout cocher ».
  *
  *  2. **LA ROUTE EST BIEN GARDEE — et c'est une exoneration.** `zabbix_version`
@@ -66,9 +66,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -116,11 +117,11 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
 /**
  * LA SEULE MACHINE QUE CETTE SUITE JOINT. Test-Server-Debian, id 2, DEV,
- * joignable. `srv-zabbix` (id 1) est en PRODUCTION : ni cochee, ni jointe, et
+ * joignable. `srv-prod` (id 1) est en PRODUCTION : ni cochee, ni jointe, et
  * « tout cocher » est donc BANNI de cette suite.
  */
 const MACHINE_DEV = 2;
@@ -365,12 +366,12 @@ try {
         parc.dev !== null, parc.dev ?? `machine ${MACHINE_DEV} inactionnable`);
     /*
      * ET LE PORTAGE N'OFFRE AUCUNE SELECTION DE MASSE. « Tout cocher » du legacy
-     * embarque `srv-zabbix`, qui est en PRODUCTION : ne pas avoir de case du tout
+     * embarque `srv-prod`, qui est en PRODUCTION : ne pas avoir de case du tout
      * rend l'erreur impossible, au lieu de compter sur la prudence de qui clique.
      */
     verifiePortage('aucune case a cocher : une action de masse est structurellement impossible',
         parc.cases === 0,
-        `${parc.cases} case(s) — « tout cocher » embarquerait srv-zabbix, en PRODUCTION`);
+        `${parc.cases} case(s) — « tout cocher » embarquerait srv-prod, en PRODUCTION`);
 
     // ── LA FIXTURE : une version enregistree, qui doit DISPARAITRE ───────────
     litEnBase(
@@ -421,7 +422,7 @@ try {
         if (! bloc) return null;
         /*
          * ON COCHE UNE SEULE CASE, CELLE DE LA MACHINE DE DEV. « Tout cocher »
-         * embarquerait `srv-zabbix`, qui est en PRODUCTION — c'est pour cela que
+         * embarquerait `srv-prod`, qui est en PRODUCTION — c'est pour cela que
          * cette suite ne l'appelle jamais.
          */
         /*
@@ -437,7 +438,7 @@ try {
         /*
          * LEGACY : cocher UNE SEULE case, celle de la machine de DEV, puis
          * cliquer le bouton de detection. « Tout cocher » embarquerait
-         * `srv-zabbix`, en PRODUCTION — c'est pour cela que cette suite ne
+         * `srv-prod`, en PRODUCTION — c'est pour cela que cette suite ne
          * l'appelle jamais. Le bouton est vise par son CABLAGE et non par son
          * libelle : ses voisins deploient, reconfigurent ou desinstallent.
          */

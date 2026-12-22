@@ -202,6 +202,13 @@
                        value="{{ $compte['email'] ?? '' }}"
                        data-rw="profil-courriel-champ">
             </label>
+            {{-- Audit du 2026-11-24, AUTH-4 : l'adresse recoit le lien de
+                 reinitialisation, la changer exige le mot de passe actuel. --}}
+            <label class="rw-champ">
+                <span>{{ __('profil.mdp_actuel') }}</span>
+                <input type="password" name="courriel_mot_de_passe" autocomplete="current-password" required
+                       data-rw="profil-courriel-mdp">
+            </label>
             <div class="rw-actions">
                 <button type="submit" class="rw-bouton"
                         data-rw="profil-courriel-enregistrer">{{ __('profil.courriel_enregistrer') }}</button>

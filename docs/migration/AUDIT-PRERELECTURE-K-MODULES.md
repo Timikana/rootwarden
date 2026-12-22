@@ -76,11 +76,11 @@ l'ancienne clé publique. **Il ne reste que le mot de passe.**
 
 | machine | mot de passe | compte de service | clé plateforme |
 |---|---|---|---|
-| **1 `srv-zabbix` — PRODUCTION** | **NON** | oui | oui |
+| **1 `srv-prod` — PRODUCTION** | **NON** | oui | oui |
 | 2 `Test-Server-Debian` | oui | non | non |
-| 3 `OpenCVE-Test-OnPrem` | oui | non | non |
+| 3 `srv-test-3` | oui | non | non |
 
-> **`POST /regenerate_platform_key` verrouille RootWarden hors de `srv-zabbix`, définitivement, en un
+> **`POST /regenerate_platform_key` verrouille RootWarden hors de `srv-prod`, définitivement, en un
 > appel, par un compte de rôle 3.** Les trois tentatives d'authentification échouent, il n'y a pas de
 > mot de passe de repli, et l'ancienne clé privée est supprimée. La reprise exige une intervention
 > **sur la machine**, hors RootWarden.
@@ -132,7 +132,7 @@ WHERE (password IS NULL OR password = '')
 
 **Mesurable sans commettre le geste** : la suite lit cette requête **en base**, lit la liste affichée
 par l'écran, et **compare les deux ensembles**. Elle ne recopie rien — c'est la méthode d'E-142, qui
-dérive au lieu de recopier. Aujourd'hui l'ensemble vaut `{srv-zabbix}`, et **la suite ne doit pas
+dérive au lieu de recopier. Aujourd'hui l'ensemble vaut `{srv-prod}`, et **la suite ne doit pas
 coder ce nom** : elle doit le dériver, sinon elle mesurera son propre presse-papier.
 
 ### P2 — le geste ne part pas avant consentement, et cela se mesure au RÉSEAU
@@ -154,7 +154,7 @@ absence de contradiction : c'est le piège de D9a, où une aide vide vérifiait 
 **C'est la contrainte la plus importante de ce module, et elle est inhabituelle.**
 
 > Il n'existe **aucune** cible sûre pour ce geste. Il n'est pas paramétré par une machine : il porte
-> sur la flotte entière, `srv-zabbix` comprise. Le mesurer une fois, sur n'importe quel banc partagé
+> sur la flotte entière, `srv-prod` comprise. Le mesurer une fois, sur n'importe quel banc partagé
 > avec la production, verrouille la production.
 
 Le portage doit donc être conçu pour que **la seule chose mesurable soit le refus** : le geste
@@ -198,11 +198,11 @@ sans garder aucune clé :
 ```
 
 **Ce que (b) casserait** : rien aujourd'hui — personne n'appelle cette route ; la page existe et le
-geste n'a pas de suite. Il **empêcherait** le geste tant que `srv-zabbix` n'a pas de mot de passe
+geste n'a pas de suite. Il **empêcherait** le geste tant que `srv-prod` n'a pas de mot de passe
 stocké ou une seconde voie d'accès, ce qui est précisément l'effet voulu.
 
 **Et une décision qui n'est pas de moi** : si l'exploitant préfère (b) seul, le geste devient
-**impossible** sur ce parc jusqu'à ce que `srv-zabbix` ait une seconde voie. C'est un blocage
+**impossible** sur ce parc jusqu'à ce que `srv-prod` ait une seconde voie. C'est un blocage
 fonctionnel réel, et il vaut mieux qu'un verrouillage.
 
 ---
@@ -238,9 +238,9 @@ La colonne `machines.user` n'est employée que par les tentatives 1 et 2.
 
 | machine | `machines.user` | compte de service déployé | compte de connexion RÉEL |
 |---|---|---|---|
-| **1 `srv-zabbix`** | `'user'` | **oui** | **`rootwarden`** |
+| **1 `srv-prod`** | `'user'` | **oui** | **`rootwarden`** |
 | 2 `Test-Server-Debian` | `'testuser'` | non | `testuser` |
-| 3 `OpenCVE-Test-OnPrem` | `'utilisateur'` | non | `utilisateur` |
+| 3 `srv-test-3` | `'utilisateur'` | non | `utilisateur` |
 
 Donc, pour la machine 1 : `username == m['user']` compare à **`'user'`**, et `rootwarden` **n'est ni
 dans cette comparaison ni dans la liste des comptes système protégés**.
@@ -249,7 +249,7 @@ dans cette comparaison ni dans la liste des comptes système protégés**.
 (uid 999) et **3** (uid 988), statut `excluded`. Il figure donc dans la liste des comptes distants.
 
 > **`POST /delete_remote_user {machine_id: 1, username: "rootwarden"}` supprime, par `userdel`, le
-> compte par lequel RootWarden s'authentifie sur la production.** `srv-zabbix` n'ayant aucun mot de
+> compte par lequel RootWarden s'authentifie sur la production.** `srv-prod` n'ayant aucun mot de
 > passe stocké, c'est le **même verrouillage total** qu'au §1.3 — **atteignable au rôle 2 au lieu du
 > rôle 3**, donc à un privilège plus bas que la régénération de clé.
 
@@ -323,7 +323,7 @@ la suite devra donc en créer un, et le nettoyer dans son `finally`.)*
 SELECT id, name, ip FROM machines WHERE lifecycle_status IS NULL OR lifecycle_status <> 'archived'
 ```
 
-**Toutes les machines non archivées, `srv-zabbix` comprise.** Puis un fil de fond
+**Toutes les machines non archivées, `srv-prod` comprise.** Puis un fil de fond
 (`_spawn_scan_all_thread`) ouvre une session SSH par machine. La réponse est un **accusé de
 réception** (`{queued, task_id, background: True}`), pas un verdict — la forme que
 `AUDIT-GARDES-BACKEND.md` §4 distingue du `@threaded_route` synchrone.
@@ -381,7 +381,7 @@ Après quatre en-têtes menteurs dans les modules voisins, cela mérite d'être 
 | **P6** | pas de bouton de suppression sur ces lignes, et la **raison** est portée | rendu | non |
 | **P7** | classer débloque le préflight | machine 2 | non |
 
-**Aucune des sept ne joint `srv-zabbix`. Aucune ne commet un geste destructeur.** C'est le régime
+**Aucune des sept ne joint `srv-prod`. Aucune ne commet un geste destructeur.** C'est le régime
 demandé : mesurer le refus, jamais l'effet.
 
 # 5. Ce que je n'ai PAS mesuré
@@ -514,7 +514,7 @@ porte de sortie d'un préflight bloqué.
 
 ## 8.1 Le verrouillage n'a plus de porteur — l'ensemble de P1 est VIDE
 
-`srv-zabbix` porte de nouveau **un mot de passe ET un mot de passe root** (mesuré).
+`srv-prod` porte de nouveau **un mot de passe ET un mot de passe root** (mesuré).
 Les trois machines du parc en ont. La requête de P1 rend donc :
 
 ```

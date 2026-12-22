@@ -119,7 +119,7 @@ en porte la responsabilité.
 porteuse — *« `clean_up_users` est du code mort, un déploiement n'exécute aucun `userdel` »* — est
 **remesurée à 13:50Z et elle tient** : aucun appelant, et la docstring qui *invitait* à rétablir l'appel
 a été corrigée. **Une seconde a déjà été retournée par moi le matin même** (« aucune machine n'est
-orpheline » — fausse, seule `srv-zabbix` porte `sa = 1`).
+orpheline » — fausse, seule `srv-prod` porte `sa = 1`).
 
 ---
 
@@ -177,7 +177,7 @@ la table du §10, qui décrit cette branche. **Le Lead assigne**, l'exploitant a
 
 **Et l'inaction a un second coût, qui grandit** : les **29 autres** correctifs de sécurité restent
 dehors, dont deux dont ce chantier a mesuré qu'ils touchent la production — E-227 (ouvrir une page
-d'administration déployait un `NOPASSWD: ALL` sur `srv-zabbix`) et E-191 (`POST /deploy` en root sur le
+d'administration déployait un `NOPASSWD: ALL` sur `srv-prod`) et E-191 (`POST /deploy` en root sur le
 parc avec `@require_api_key` pour seule garde). *Chaque jour ajoute un correctif au lot qui n'atteint pas
 la production, et le lot ne se rétroporte pas plus facilement en grandissant.*
 

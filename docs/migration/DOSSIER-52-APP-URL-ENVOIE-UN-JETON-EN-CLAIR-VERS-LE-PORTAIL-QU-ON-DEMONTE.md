@@ -8,13 +8,13 @@
 ## LA CHAÎNE, MESURÉE BOUT À BOUT
 
 ```
-laravel/.env:18                    APP_URL=http://192.168.0.245:8444
+laravel/.env:18                    APP_URL=http://192.0.2.245:8444
 :8444 est servi par                rootwarden_php   ->  LE LEGACY
 ReinitialisationController.php:69  $lien = route('reinit.formulaire', [...])
                             :94    Mail::raw( ... )
 
 le lien produit, mesure par `artisan tinker` :
-    http://192.168.0.245:8444/reinitialiser?uid=1&jeton=XXX
+    http://192.0.2.245:8444/reinitialiser?uid=1&jeton=XXX
 ```
 
 **Ce lien fait trois choses fausses à la fois :**
@@ -22,9 +22,9 @@ le lien produit, mesure par `artisan tinker` :
 ```
 http://          un JETON DE REINITIALISATION en CLAIR
 :8444            le portail qu'on demonte, pas celui qui sert la page
-301 -> https://192.168.0.245:8444/reinitialiser   port non servi en HTTPS  = CASSE
+301 -> https://192.0.2.245:8444/reinitialiser   port non servi en HTTPS  = CASSE
 
-le lien qui MARCHE : https://192.168.0.245:8443/reinitialiser   200
+le lien qui MARCHE : https://192.0.2.245:8443/reinitialiser   200
 ```
 
 > **Le destinataire fuite son jeton en clair, puis atterrit nulle part.** *Et il ne peut pas
@@ -91,7 +91,7 @@ J'avais écrit que l'étape ⑤ tenait en **une variable** : `MAIL_MAILER=smtp`.
 **L'ordre est donc contraint, et il ne l'était pas dans ce que j'ai écrit :**
 
 ```
-1  corriger APP_URL     ->  https://192.168.0.245:8443
+1  corriger APP_URL     ->  https://192.0.2.245:8443
 2  verifier le lien     ->  `artisan tinker` doit rendre :8443 et https
 3  ALORS armer MAIL_MAILER=smtp
 ```
@@ -115,7 +115,7 @@ aujourd'hui, ce qui simplifie.
 **Ce que je recommande, dans cet ordre :**
 
 ```
-1  APP_URL=https://192.168.0.245:8443    dans laravel/.env
+1  APP_URL=https://192.0.2.245:8443    dans laravel/.env
 2  DECLARER APP_URL dans srv-docker.env.example, pour qu'`env-merge` le propage
    et qu'une garde de l'arbre puisse enfin le lire
 3  etendre `ports-des-deux-portails.mjs` a APP_URL une fois (2) fait
@@ -159,7 +159,7 @@ sont vrais.*
 
 ## ① CE QUE J'AI RECOMMANDÉ ÉTAIT PIRE
 
-J'avais écrit : `APP_URL=https://192.168.0.245:8443`. **Une IP en dur dans un fichier
+J'avais écrit : `APP_URL=https://192.0.2.245:8443`. **Une IP en dur dans un fichier
 d'EXEMPLE que les déploiements copient.** *Fausse partout ailleurs qu'ici, et périssable au
 premier changement de port — **le défaut même qu'on répare.***
 
@@ -181,7 +181,7 @@ dans l'environnement du conteneur, et **l'environnement l'emporte sur `laravel/.
 docker exec -e APP_URL=https://EPREUVE.invalid:9999 …
   config('app.url')  ->  https://EPREUVE.invalid:9999    l'injection l'emporte
 temoin, sans injection
-  config('app.url')  ->  http://192.168.0.245:8444        laravel/.env
+  config('app.url')  ->  http://192.0.2.245:8444        laravel/.env
 ```
 
 *Contre-épreuve refaite de mon côté, identique.* **Je décrivais comme une déclaration ce qui
@@ -211,8 +211,8 @@ dans le fichier vivant.**
 
 ```
                 MODELE (derive)                          VIVANT (en dur)
-LARAVEL_URL     http://${SERVER_NAME}:${LARAVEL_PORT}    https://192.168.0.245:8443
-LEGACY_URL      https://${SERVER_NAME}:${HTTPS_PORT}     https://192.168.0.245:8446
+LARAVEL_URL     http://${SERVER_NAME}:${LARAVEL_PORT}    https://192.0.2.245:8443
+LEGACY_URL      https://${SERVER_NAME}:${HTTPS_PORT}     https://192.0.2.245:8446
 APP_URL         https://${SERVER_NAME}:${LARAVEL_HTTPS_PORT}   ⛔ ABSENT
 ```
 
@@ -230,7 +230,7 @@ vaut `localhost`. *Le remède arrive par le tuyau qui le dénature.*
 
 ```
 1  ⛔ EXPLOITANT — ecrire A LA MAIN dans srv-docker.env :
-       APP_URL=https://192.168.0.245:8443
+       APP_URL=https://192.0.2.245:8443
    (ou le nom d'hote reellement joignable par les destinataires)
 
 2  ALORS env-merge est un no-op sur cette cle : il n'ajoute que ce qui MANQUE,
@@ -271,12 +271,12 @@ opérationnelle — **ne pas armer SMTP** — se renforce ; sa raison change ent
 ## ① CE QUE J'AI ÉCRIT DE FAUX
 
 J'ai annoncé que le courriel de réinitialisation portait
-`http://192.168.0.245:8444/reinitialiser?…` — le legacy, en clair.
+`http://192.0.2.245:8444/reinitialiser?…` — le legacy, en clair.
 
 **Cette valeur vient de `artisan tinker`, c'est-à-dire de HORS REQUÊTE.** Mesuré :
 
 ```
-hors requete (tinker)        route('connexion')  ->  http://192.168.0.245:8444   APP_URL
+hors requete (tinker)        route('connexion')  ->  http://192.0.2.245:8444   APP_URL
 dans une requete             la page emet        ->  https://localhost:8443      HOTE DE LA REQUETE
 « :8444 » dans une page servie                   ->  0 occurrence
 ```
@@ -388,7 +388,7 @@ sinon le défaut qu'on vient de fermer ailleurs.*
 ## ① `TrustHosts` D'ABORD EST REFUSÉ, ET L'ARGUMENT EST DÉCISIF
 
 ```
-hotes declares dans le depot : localhost · 192.168.0.245     et rien d'autre
+hotes declares dans le depot : localhost · 192.0.2.245     et rien d'autre
 le portail est joint par IP ET par nom, depuis plusieurs reseaux
 <VirtualHost> : 2 · ServerAlias : 0   ->  vhost CATCH-ALL, tout `Host:` est servi
 ```
@@ -449,7 +449,7 @@ supposé.*
 
 ## ⑤ ET UNE FAUSSE ALARME QUI M'AURAIT VISÉE
 
-La pré-relecture allait signaler `LARAVEL_URL=https://192.168.0.245:8443` comme pointant
+La pré-relecture allait signaler `LARAVEL_URL=https://192.0.2.245:8443` comme pointant
 vers le legacy. **Sa fiche disait l'inverse — et elle avait raison le jour où elle a été
 écrite.** `8443` est le PORTAGE depuis l'échange.
 

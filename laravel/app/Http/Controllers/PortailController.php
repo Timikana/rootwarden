@@ -13,9 +13,11 @@ use App\Services\Machines;
 use App\Services\MotDePasse;
 use App\Services\StepUp;
 use App\Support\Navigation;
+use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
@@ -58,7 +60,28 @@ class PortailController extends Controller
             return redirect()->route('connexion');
         }
 
-        $err = $this->comptes->changeCourriel($idCompte, (string) ($requete->input('courriel') ?? ''));
+        /*
+         * LE MOT DE PASSE ACTUEL EST EXIGE — audit du 2026-11-24, AUTH-4.
+         *
+         * Cette adresse recoit le lien de reinitialisation : la changer sans
+         * re-authentification permettait a quiconque tient une session ouverte
+         * (poste laisse deverrouille, session derobee) de la detourner, puis de
+         * demander un lien et de prendre le compte DURABLEMENT. Meme exigence,
+         * meme message que `changerMotDePasse`, plutot qu'un step-up TOTP : le
+         * geste est du libre-service, sur la meme page, et le mot de passe est
+         * justement ce que l'adresse permettrait de remplacer.
+         */
+        // Les deux saisies sont validees AVANT toute lecture en base : un
+        // tableau a la place d'une chaine rend 422, jamais une requete inutile.
+        $courriel = Saisie::texte($requete->input('courriel') ?? '');
+        $motDePasse = Saisie::texte($requete->input('courriel_mot_de_passe') ?? '');
+
+        $hache = DB::table('users')->where('id', $idCompte)->value('password');
+        if (! is_string($hache) || ! password_verify($motDePasse, $hache)) {
+            return redirect()->route('profil')->with('courriel_erreur', __('profil.mdp_erreur_actuel'));
+        }
+
+        $err = $this->comptes->changeCourriel($idCompte, $courriel);
         if ($err !== null) {
             return redirect()->route('profil')->with('courriel_erreur', __($err));
         }
@@ -84,8 +107,8 @@ class PortailController extends Controller
         }
 
         $toutes = $requete->input('portee', 'toutes') !== 'machines';
-        $err = $this->cles->ajoute($idCompte, (string) $requete->input('libelle', ''),
-            (string) $requete->input('cle_ssh', ''), $toutes, (array) $requete->input('machines', []));
+        $err = $this->cles->ajoute($idCompte, Saisie::texte($requete->input('libelle', '')),
+            Saisie::texte($requete->input('cle_ssh', '')), $toutes, (array) $requete->input('machines', []));
         if ($err !== null) {
             return redirect()->route('profil')->withInput($requete->only('libelle', 'cle_ssh', 'portee', 'machines'))
                 ->with('cle_erreur', __($err));
@@ -172,7 +195,7 @@ class PortailController extends Controller
          * etre retape : un geste irreversible ne doit pas etre a un clic d'un
          * geste ordinaire.
          */
-        if (trim((string) ($requete->input('confirmation') ?? '')) !== (string) $compte['name']) {
+        if (trim(Saisie::texte($requete->input('confirmation') ?? '')) !== (string) $compte['name']) {
             return redirect()->route('profil')->with('effacement_erreur', __('profil.eff_err_confirmation'));
         }
 
@@ -235,7 +258,7 @@ class PortailController extends Controller
             $verdict = $this->stepUp->verifie(
                 $idCompte,
                 'profil_effacement',
-                (string) ($requete->input('code_2fa') ?? ''),
+                Saisie::texte($requete->input('code_2fa') ?? ''),
             );
             if ($verdict !== StepUp::OK) {
                 return redirect()->route('profil')->with('effacement_erreur', __($verdict));
@@ -526,9 +549,9 @@ class PortailController extends Controller
 
         $cle = $politique->change(
             $idCompte,
-            (string) ($requete->input('current_password') ?? ''),
-            (string) ($requete->input('new_password') ?? ''),
-            (string) ($requete->input('confirm_password') ?? ''),
+            Saisie::texte($requete->input('current_password') ?? ''),
+            Saisie::texte($requete->input('new_password') ?? ''),
+            Saisie::texte($requete->input('confirm_password') ?? ''),
             $requete->session()->getId(),
         );
 
@@ -588,8 +611,8 @@ class PortailController extends Controller
 
         $cle = $stepUp->verifie(
             $idCompte,
-            (string) ($requete->input('action') ?? ''),
-            (string) ($requete->input('totp_code') ?? $requete->input('code') ?? ''),
+            Saisie::texte($requete->input('action') ?? ''),
+            Saisie::texte($requete->input('totp_code') ?? $requete->input('code') ?? ''),
         );
 
         if ($cle !== StepUp::OK) {
@@ -607,7 +630,7 @@ class PortailController extends Controller
         return response()->json([
             'success'      => true,
             'message'      => __('step_up.valide'),
-            'action'       => (string) $requete->input('action'),
+            'action'       => Saisie::texte($requete->input('action')),
             'expire_dans'  => (int) config('rootwarden.step_up_ttl', 900),
         ]);
     }
@@ -665,7 +688,7 @@ class PortailController extends Controller
     public function revoquerSession(Request $requete): RedirectResponse
     {
         $idCompte = (int) $requete->session()->get('utilisateur_id', 0);
-        $empreinte = (string) $requete->input('empreinte', '');
+        $empreinte = Saisie::texte($requete->input('empreinte', ''));
 
         if (hash_equals($this->sessions->empreinte($requete->session()->getId()), $empreinte)) {
             return redirect()->route('profil')->with('message', __('profil.sessions_pas_la_sienne'));

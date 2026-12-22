@@ -75,7 +75,7 @@ sur ses **autres** fondements, qui sont mesurés et intacts :
 
 > *Un interdit qui repose sur quatre fondements dont un est faux se fait démolir sur le faux.* Retirer
 > celui-ci **renforce** l'interdit au lieu de l'affaiblir — c'est exactement ce qui a été fait pour
-> E-216 sur « RootWarden ne peut plus administrer `srv-zabbix` ».
+> E-216 sur « RootWarden ne peut plus administrer `srv-prod` ».
 
 ### Ce que le geste vivant fait, lui
 
@@ -102,11 +102,11 @@ et les deux restants sont `nobody` (UID 65534) sur deux machines, **déjà dans 
 
 | machine | compte | uid | statut | ce qu'un déploiement ferait |
 |---|---|---|---|---|
-| `srv-zabbix` (PROD) | `Timikana` | 1001 | `managed` | **clé retirée** — `rm -f authorized_keys`, non rétablissable |
-| `srv-zabbix` (PROD) | `claude-agent` | 1002 | `managed` | **clé retirée**, idem |
-| `srv-zabbix` (PROD) | `nobody` | 65534 | `excluded` | rien — nom protégé |
+| `srv-prod` (PROD) | `Timikana` | 1001 | `managed` | **clé retirée** — `rm -f authorized_keys`, non rétablissable |
+| `srv-prod` (PROD) | `claude-agent` | 1002 | `managed` | **clé retirée**, idem |
+| `srv-prod` (PROD) | `nobody` | 65534 | `excluded` | rien — nom protégé |
 | `Test-Server-Debian` | `nobody` | 65534 | `excluded` | rien — nom protégé |
-| **`OpenCVE-Test-OnPrem`** | **`Timikana`** | **1001** | **`pending_review`** | **rien aujourd'hui** — et *tout* si `clean_up_users` redevenait appelable |
+| **`srv-test-3`** | **`Timikana`** | **1001** | **`pending_review`** | **rien aujourd'hui** — et *tout* si `clean_up_users` redevenait appelable |
 
 > **Le seul compte que l'unification aurait protégé n'est pas `excluded` : il est `pending_review`.**
 > Unifier les deux magasins ne l'aurait donc pas couvert. *La correction proposée ne rencontrait pas le
@@ -219,7 +219,7 @@ méthode reste sans appelant.*
 
 - **que les comptes de l'inventaire existent réellement sur les machines.** C'est l'inventaire qui est
   lu, pas `/etc/passwd` — et E-187 établit que cet inventaire peut être faux. `last_seen_at` vaut
-  `2026-08-18` pour `srv-zabbix` : la donnée est **cohérente, elle n'est pas confirmée** ;
+  `2026-08-18` pour `srv-prod` : la donnée est **cohérente, elle n'est pas confirmée** ;
 - **le comportement de `configure_users` en exécution.** Établi par lecture ; aucun déploiement n'a été
   lancé ;
 - **si `/exclude_user` est atteignable depuis une page vivante** — la route existe, son interface n'a

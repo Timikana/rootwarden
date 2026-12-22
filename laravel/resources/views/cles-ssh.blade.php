@@ -58,7 +58,7 @@
                             data-rw="ssh-decocher-tout">{{ __('ssh.decocher_tout') }}</button>
                 </div>
 
-                <form id="deploy-form" onsubmit="return false">
+                <form id="deploy-form" data-sans-envoi>
                     <ul class="rw-liste-selection">
                         @foreach ($machines as $m)
                             @php($mesTags = $tagsParMachine[(int) $m->id] ?? [])
@@ -104,7 +104,7 @@
                          cochee et en root : `apt-get install sudo`, `useradd`,
                          l'ECRASEMENT d'`authorized_keys`, l'installation d'une
                          politique sudoers — et la REVOCATION des cles de tout
-                         compte ayant perdu son habilitation. `srv-zabbix` est en
+                         compte ayant perdu son habilitation. `srv-prod` est en
                          PRODUCTION et figure dans la liste. --}}
                     {{-- LE CONSTAT EST SEPARE DU DEPLOIEMENT — c'est tout K2.
                          Cote legacy, `preflight_check` et `deploy` vivent dans la

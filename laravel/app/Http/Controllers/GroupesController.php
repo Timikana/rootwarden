@@ -32,7 +32,7 @@ use Illuminate\View\View;
  *
  * `_resolve_dynamic` (`backend/routes/groups.py:77`) termine par
  * `where = (' AND '.join(clauses)) if clauses else '1=1'` : un groupe
- * dynamique SANS aucun critere contient le parc entier, `srv-zabbix`
+ * dynamique SANS aucun critere contient le parc entier, `srv-prod`
  * comprise. Le legacy affiche ce cas comme une ligne de resume VIDE
  * (`main.js:21-28`, `filtersSummary({})` rend `''`). Ici il est nomme.
  */

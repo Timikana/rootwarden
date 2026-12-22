@@ -79,7 +79,7 @@ désinstallation d'agent.
 > comblé par vraisemblance.
 
 Si une démonstration de bout en bout est voulue, c'est **la machine 3**
-(OpenCVE-Test-OnPrem, 192.168.0.2) et **sur ton mot seul** — jamais celui d'une
+(srv-test-3, 192.0.2.2) et **sur ton mot seul** — jamais celui d'une
 session.
 
 **Une chose reste non mesurée et nommée dans la #70** : `deploy()` porte

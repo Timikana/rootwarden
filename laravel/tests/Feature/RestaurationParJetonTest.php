@@ -189,7 +189,7 @@ class RestaurationParJetonTest extends TestCase
             $this->service()->decide($this->cookieValide(self::AVEC_SECRET)));
     }
 
-    public function test_un_compte_SANS_secret_obtient_l_ENROLEMENT(): void
+    public function test_un_compte_SANS_secret_est_REFUSE(): void
     {
         /*
          * ⚠ LA MOITIE QUI PORTE LE DEFAUT DU LEGACY, et la plus facile a
@@ -198,7 +198,14 @@ class RestaurationParJetonTest extends TestCase
          * SEUL. Une suite qui n'exercerait que le compte enrole laisserait non
          * emprunte LE SEUL CHEMIN QUI CONTOURNE.
          */
-        $this->assertSame(DecisionRestauration::Enrolement,
+        /*
+         * ⛔ ET PAS L'ENROLEMENT — audit du 2026-11-24, AUTH-10. Ce test
+         * exigeait `Enrolement` : le cookie menait a poser un NOUVEAU TOTP sans
+         * mot de passe. Un cookie vole sur un compte dont le second facteur
+         * vient d'etre reinitialise (souvent PARCE QU'il est compromis)
+         * enrolait alors celui de l'attaquant. Enroler exige le mot de passe.
+         */
+        $this->assertSame(DecisionRestauration::Refus,
             $this->service()->decide($this->cookieValide(self::SANS_SECRET)));
     }
 
@@ -281,10 +288,9 @@ class RestaurationParJetonTest extends TestCase
         $this->assertStringContainsString(
             "DecisionRestauration::Defi => \$this->versLeFacteur(\$requete, 'second-facteur')",
             $source, 'le cas `Defi` ne mene plus au defi');
-        $this->assertStringContainsString(
-            "DecisionRestauration::Enrolement => \$this->versLeFacteur(\$requete, 'second-facteur.enrolement')",
-            $source, "le cas `Enrolement` ne mene plus a l'enrolement — C'EST LE "
-            . 'CONTOURNEMENT DU LEGACY');
+        $this->assertStringNotContainsString("'second-facteur.enrolement'", $source,
+            'la restauration mene de nouveau a l\'ENROLEMENT : un cookie suffirait a '
+            . 'poser un second facteur sans mot de passe (AUTH-10)');
         $this->assertStringNotContainsString('default =>', $source,
             'un `default` est apparu dans le `match` : un cas non traite qui '
             . 'laisse passer rouvre le trou que le type ferme');
@@ -295,7 +301,7 @@ class RestaurationParJetonTest extends TestCase
         // La propriete la plus forte du lot, et elle ne se teste qu'une fois :
         // l'acces direct au portail n'est pas « jamais rendu », il est
         // INEXPRIMABLE. Si un cas s'ajoute, ce test le dit.
-        $this->assertSame(['Defi', 'Enrolement', 'Refus'],
+        $this->assertSame(['Defi', 'Refus'],
             array_map(static fn ($c) => $c->name, DecisionRestauration::cases()),
             "un cas s'est ajoute a `DecisionRestauration` : verifier qu'il ne "
             . 'rend pas le portail atteignable depuis un cookie');

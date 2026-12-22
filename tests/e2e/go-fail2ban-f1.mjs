@@ -31,7 +31,7 @@
  *
  * F1 ne touche qu'au statut et aux jails. Toutes les routes qui BANNISSENT,
  * DEBANNISSENT, INSTALLENT, REDEMARRENT ou modifient une jail sont avortees —
- * ce sont F4, F5 et F6. `srv-zabbix` (id 1) n'est jamais choisie.
+ * ce sont F4, F5 et F6. `srv-prod` (id 1) n'est jamais choisie.
  *
  * Usage : ./scripts/rejouer-lot.sh --legacy go-fail2ban-f1
  */
@@ -42,6 +42,10 @@ import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { execFileSync } from 'child_process';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -89,14 +93,14 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTES = [
-    { nom: 'rw-test-user',  role: 1, secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+    { nom: 'rw-test-user',  role: 1, secret: secretDe('rw-test-user'),
       admis: false, motif: 'refuse par la PERMISSION, pas par le role' },
-    { nom: 'rw-test-admin', role: 2, secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+    { nom: 'rw-test-admin', role: 2, secret: secretDe('rw-test-admin'),
       admis: true,  motif: 'il DETIENT `can_manage_fail2ban`' },
-    { nom: 'rw-test-super', role: 3, secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+    { nom: 'rw-test-super', role: 3, secret: secretDe('rw-test-super'),
       admis: true,  motif: 'le role 3 contourne, SANS detenir la permission' },
 ];
 const COMPTE_CAPTURES = 'rw-test-super';
@@ -536,8 +540,8 @@ try {
         verifie('le selecteur de machine est present', vu.serveur);
         verifie('les zones statut et jails existent', vu.statut && vu.jails,
             `statut=${vu.statut} jails=${vu.jails}`);
-        constate('`srv-zabbix` est-elle proposee ?',
-            vu.machines.some((m) => /zabbix/i.test(m)) ? 'OUI' : 'non');
+        constate('`srv-prod` est-elle proposee ?',
+            vu.machines.some((m) => PROD.motifI.test(m)) ? 'OUI' : 'non');
     });
 
     await etape('captures', async () => {
@@ -596,9 +600,9 @@ try {
     } catch (e) { note(`FAIL  controle des requetes : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

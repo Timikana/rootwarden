@@ -6,6 +6,7 @@ use App\Support\RoutesBackend;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 
 /**
  * La re-authentification ponctuelle — le « step-up ».
@@ -50,6 +51,27 @@ use Illuminate\Support\Facades\RateLimiter;
  * depuis ici. Contrepartie assumee, la meme que pour `Totp` : la marque ne
  * survit pas a une purge du cache — ce qui **referme** une autorisation au lieu
  * de l'ouvrir, donc le defaut est du bon cote.
+ *
+ * ══ AUDIT DU 2026-11-24, AUTH-3 ═════════════════════════════════════════════
+ *
+ * **La marque est liee a la SESSION qui l'a obtenue.** Elle etait nommee par le
+ * compte et l'action seulement : un code saisi dans une session ouvrait le geste
+ * a TOUTES les sessions du compte pendant quinze minutes — une session derobee
+ * profitait de la re-authentification consentie ailleurs par son titulaire. La
+ * cle porte desormais un PORTEUR aleatoire range dans la session
+ * (`step_up_porteur`) ; une session qui ne le porte pas ne voit aucune marque.
+ *
+ * **Le quota est de dix tentatives sur DIX minutes** (`step_up_tentatives`),
+ * et non plus cinq par minute indefiniment renouvelees — soit 7 200 essais par
+ * jour. Remis a zero sur succes, comme avant.
+ *
+ * **Chaque echec est journalise** dans le journal d'audit : une recherche du
+ * code par essais successifs ne passait jusque-la par aucune trace.
+ *
+ * **`revoque()` ne depend plus d'un index relu puis reecrit** (deux succes
+ * concurrents pouvaient en perdre une entree, et la marque correspondante
+ * survivait a la revocation) : il change le porteur de la session, ce qui rend
+ * TOUTES ses marques inatteignables d'un coup, index ou pas.
  */
 class StepUp
 {
@@ -141,14 +163,19 @@ class StepUp
             || in_array($action, self::ACTIONS_PORTAGE, true);
     }
 
-    /** Une marque fraiche existe-t-elle pour ce compte et cette action ? */
+    /** Une marque fraiche existe-t-elle pour ce compte, cette action et CETTE session ? */
     public function valide(int $idCompte, string $action): bool
     {
         if (! $this->actionConnue($action)) {
             return false;
         }
 
-        return Cache::get($this->cleMarque($idCompte, $action)) !== null;
+        $porteur = $this->porteur(false);
+        if ($porteur === null) {
+            return false;
+        }
+
+        return Cache::get($this->cleMarque($idCompte, $porteur, $action)) !== null;
     }
 
     /**
@@ -181,12 +208,20 @@ class StepUp
             return 'step_up.code_invalide';
         }
 
+        /*
+         * DIX TENTATIVES SUR DIX MINUTES (AUTH-3). La tentative est comptee
+         * AVANT la verification puis effacee sur succes : des requetes
+         * paralleles ne peuvent pas passer toutes sous le seuil avant que le
+         * premier echec soit inscrit.
+         */
         $cleQuota = 'step_up:quota:' . $idCompte;
-        $maximum  = (int) config('rootwarden.step_up_tentatives', 5);
+        $maximum  = (int) config('rootwarden.step_up_tentatives', 10);
         if (RateLimiter::tooManyAttempts($cleQuota, $maximum)) {
+            $this->journaliseEchec($idCompte, $action, 'quota atteint');
+
             return 'step_up.trop_de_tentatives';
         }
-        RateLimiter::hit($cleQuota, 60);
+        RateLimiter::hit($cleQuota, self::FENETRE_QUOTA);
 
         $secret = DB::table('users')->where('id', $idCompte)->value('totp_secret');
         if (empty($secret)) {
@@ -195,9 +230,13 @@ class StepUp
 
         $verdict = $this->totp->verifie($idCompte, $secret, $code);
         if ($verdict === 'rejeu') {
+            $this->journaliseEchec($idCompte, $action, 'code deja utilise');
+
             return 'step_up.code_deja_utilise';
         }
         if ($verdict !== 'ok') {
+            $this->journaliseEchec($idCompte, $action, 'code faux');
+
             return 'step_up.code_invalide';
         }
 
@@ -208,18 +247,18 @@ class StepUp
          */
         RateLimiter::clear($cleQuota);
         $duree = (int) config('rootwarden.step_up_ttl', 900);
-        Cache::put($this->cleMarque($idCompte, $action), time(), $duree);
+        Cache::put($this->cleMarque($idCompte, (string) $this->porteur(true), $action), time(), $duree);
 
         /*
-         * L'INDEX DES ACTIONS MARQUEES. Le pilote fichier du cache ne sait pas
-         * effacer par motif : sans cet index, `revoque()` n'aurait aucun moyen
-         * de retrouver ce qu'il doit effacer.
+         * LES ACTIONS MARQUEES, DANS LA SESSION. Elles ne servent qu'a compter
+         * et a nettoyer le cache dans `revoque()` : la revocation elle-meme
+         * tient au changement de porteur, pas a cette liste.
          */
-        $index = Cache::get($this->cleIndex($idCompte), []);
-        if (! in_array($action, $index, true)) {
-            $index[] = $action;
+        $marquees = (array) session()->get(self::CLE_ACTIONS, []);
+        if (! in_array($action, $marquees, true)) {
+            $marquees[] = $action;
         }
-        Cache::put($this->cleIndex($idCompte), $index, $duree);
+        session()->put(self::CLE_ACTIONS, $marquees);
 
         return self::OK;
     }
@@ -237,12 +276,17 @@ class StepUp
     public function revoque(int $idCompte): int
     {
         $efacees = 0;
-        foreach (Cache::get($this->cleIndex($idCompte), []) as $action) {
-            if (Cache::forget($this->cleMarque($idCompte, (string) $action))) {
-                $efacees++;
+        $porteur = $this->porteur(false);
+        if ($porteur !== null) {
+            foreach ((array) session()->get(self::CLE_ACTIONS, []) as $action) {
+                if (Cache::forget($this->cleMarque($idCompte, $porteur, (string) $action))) {
+                    $efacees++;
+                }
             }
         }
-        Cache::forget($this->cleIndex($idCompte));
+        // Le porteur change : toute marque oubliee par la liste ci-dessus
+        // devient inatteignable quand meme.
+        session()->forget([self::CLE_PORTEUR, self::CLE_ACTIONS]);
 
         return $efacees;
     }
@@ -251,14 +295,50 @@ class StepUp
     {
     }
 
-    /** La marque est nommee par le COMPTE et par l'ACTION, jamais par la session. */
-    private function cleMarque(int $idCompte, string $action): string
+    /** Fenetre du quota de tentatives, en secondes (AUTH-3). */
+    private const FENETRE_QUOTA = 600;
+
+    /** Le porteur aleatoire des marques de CETTE session. */
+    private const CLE_PORTEUR = 'step_up_porteur';
+
+    private const CLE_ACTIONS = 'step_up_actions';
+
+    /**
+     * La marque est nommee par le COMPTE, la SESSION (son porteur) et l'ACTION.
+     * Depuis l'audit du 2026-11-24 (AUTH-3) : sans la session, une marque
+     * valait pour toutes les sessions du compte.
+     */
+    private function cleMarque(int $idCompte, string $porteur, string $action): string
     {
-        return 'step_up:marque:' . $idCompte . ':' . $action;
+        return 'step_up:marque:' . $idCompte . ':' . $porteur . ':' . $action;
     }
 
-    private function cleIndex(int $idCompte): string
+    /**
+     * Le porteur de la session courante ; cree a la demande quand `$creer`.
+     * Aleatoire plutot que l'identifiant de session : celui-ci change a chaque
+     * regeneration, et le porteur doit pouvoir etre change SEUL (`revoque`).
+     */
+    private function porteur(bool $creer): ?string
     {
-        return 'step_up:actions:' . $idCompte;
+        $porteur = session()->get(self::CLE_PORTEUR);
+        if (is_string($porteur) && $porteur !== '') {
+            return $porteur;
+        }
+        if (! $creer) {
+            return null;
+        }
+        $porteur = Str::random(40);
+        session()->put(self::CLE_PORTEUR, $porteur);
+
+        return $porteur;
+    }
+
+    /**
+     * Un echec de re-authentification laisse une trace (AUTH-3). Le journal
+     * d'audit est deja best-effort : un echec d'ecriture n'empeche pas le refus.
+     */
+    private function journaliseEchec(int $idCompte, string $action, string $motif): void
+    {
+        app(JournalAudit::class)->ajoute($idCompte, "step-up: echec ({$action}, {$motif})");
     }
 }

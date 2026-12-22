@@ -35,7 +35,7 @@ use Tests\TestCase;
  *
  * `Http::fake()` intercepte tout : aucun backend n'est joint, aucune machine
  * n'est touchée. Les chemins employés sont volontairement inoffensifs, et
- * `srv-zabbix` n'est nommée nulle part — une ligne de fixture qui nomme la
+ * `srv-prod` n'est nommée nulle part — une ligne de fixture qui nomme la
  * production finit par être recopiée dans un test qui, lui, joindrait quelque
  * chose.
  */
@@ -126,6 +126,66 @@ class PasserelleTest extends TestCase
      * retire un jour en la prenant pour du code mort : elle protégerait encore
      * un appelant qui n'est pas un navigateur.
      */
+    /**
+     * AUDIT 2026-11-24, FRT-3 — LE CHEMIN DÉCODÉ PORTE DES CARACTÈRES QUE LE
+     * BACKEND LIT AUTREMENT.
+     *
+     * Le cadre DÉCODE le segment : `/policy/sudo/deploy%3F` arrive au contrôleur
+     * en `/policy/sudo/deploy?`. Le motif ancré du step-up ne correspond plus,
+     * la liste blanche (`/policy/` est un espace de noms) laisse passer, et
+     * l'URL relayée `$base . $chemin` est lue par le client HTTP comme
+     * `/policy/sudo/deploy` + une chaîne de requête vide : un déploiement sudo
+     * sans re-authentification. Même famille pour `#` (fragment, tronque la
+     * suite), `%` (double décodage), `..` encodé et les caractères de contrôle.
+     *
+     * Le refus est par LISTE BLANCHE de caractères, pas par énumération des
+     * mauvais : un caractère oublié reste refusé.
+     */
+    #[Test]
+    #[DataProvider('cheminsEncodes')]
+    public function un_caractere_hors_liste_dans_le_chemin_decode_est_refuse_sans_rien_emettre(string $uri): void
+    {
+        $reponse = $this->connecte(3)->call('POST', '/api/gateway' . $uri);
+
+        $reponse->assertStatus(400);
+        Http::assertNothingSent();
+    }
+
+    public static function cheminsEncodes(): iterable
+    {
+        yield 'step-up contourne par %3F'  => ['/policy/sudo/deploy%3F'];
+        yield 'step-up contourne par %23'  => ['/policy/sudo/deploy%23x'];
+        yield '%3F au milieu'              => ['/list_machines%3Fa=1'];
+        yield '%25 (double decodage)'      => ['/list_machines%252e%252e'];
+        yield '%2e%2e (remontee encodee)'  => ['/fail2ban/%2e%2e/admin/backups'];
+        yield 'saut de ligne'              => ['/list_machines%0A'];
+        yield 'octet nul'                  => ['/list_machines%00'];
+        yield 'tabulation'                 => ['/fail2ban/status%09'];
+        yield 'espace'                     => ['/fail2ban/status%20x'];
+        yield 'anti-slash encode'          => ['/fail2ban%5Cstatus'];
+    }
+
+    /**
+     * L'AUTRE MOITIÉ : la liste de caractères ne ferme pas un chemin légitime.
+     * Les segments dynamiques réellement émis par le portage — identifiant
+     * numérique, nom de modèle, identifiant de messagerie (`29:…` chez Teams).
+     */
+    #[Test]
+    #[DataProvider('cheminsLegitimes')]
+    public function un_chemin_legitime_reste_relaye(string $uri, string $attendu): void
+    {
+        $this->connecte(3)->call('DELETE', '/api/gateway' . $uri)->assertOk();
+
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), $attendu));
+    }
+
+    public static function cheminsLegitimes(): iterable
+    {
+        yield 'identifiant numerique' => ['/groups/12', '/groups/12'];
+        yield 'nom avec tiret et point' => ['/graylog/templates/mon-modele_v2.1', '/graylog/templates/mon-modele_v2.1'];
+        yield 'identifiant Teams'     => ['/chatops/users/teams/29%3Aabc', '/chatops/users/teams/29:abc'];
+    }
+
     #[Test]
     public function la_double_barre_est_normalisee_par_le_CADRE_avant_le_controleur(): void
     {
@@ -181,6 +241,38 @@ class PasserelleTest extends TestCase
             $reponse->assertStatus(403);
             Http::assertNothingSent();
         }
+    }
+
+    /**
+     * AUDIT 2026-11-24, FRT-2 — `/deploy` NE PASSE PLUS PAR LA PASSERELLE.
+     *
+     * Le portage le joint par `POST /cles-ssh/deployer`, qui exige un preflight
+     * concluant avant de relayer. Relaye ici, le geste partait SANS ce garde.
+     * Mesure au réseau : rien ne sort. Les voisins dont le nom commence par
+     * `/deploy` restent relayés — la comparaison est par segment.
+     */
+    #[Test]
+    #[DataProvider('cheminsDuDeploiement')]
+    public function le_deploiement_des_cles_ne_passe_plus_par_la_passerelle(string $chemin, bool $relaye): void
+    {
+        $reponse = $this->connecte(3)->appelle($chemin, 'POST', ['machines' => [4242]]);
+
+        if ($relaye) {
+            $reponse->assertOk();
+            Http::assertSentCount(1);
+        } else {
+            $reponse->assertStatus(403);
+            Http::assertNothingSent();
+        }
+    }
+
+    public static function cheminsDuDeploiement(): iterable
+    {
+        yield '/deploy REFUSE'         => ['/deploy', false];
+        yield '/deploy/x REFUSE'       => ['/deploy/x', false];
+        yield '/preflight_check'       => ['/preflight_check', true];
+        yield '/deploy_platform_key'   => ['/deploy_platform_key', true];
+        yield '/deploy_service_account' => ['/deploy_service_account', true];
     }
 
     public static function cheminsVoisins(): iterable

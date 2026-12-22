@@ -14,7 +14,7 @@ s'authentifie auprès de **toutes** les machines du parc. Il porte aussi la migr
 > 2. **Le garde à quatre yeux était ACTIVÉ sur cette installation et nommait cette action — et la
 >    route ne le lui demandait jamais.** §5. **CORRIGÉ le même jour.**
 > 3. ~~**Une machine du parc est déjà dans la position sans retour, et c'est la production.**~~ §4.4 —
->    **PÉRIMÉ le 2026-08-27 au soir** : l'exploitant a ressaisi les deux mots de passe de `srv-zabbix`,
+>    **PÉRIMÉ le 2026-08-27 au soir** : l'exploitant a ressaisi les deux mots de passe de `srv-prod`,
 >    remesuré par déchiffrement (13/13 caractères). **Les trois constats de ce document sont donc
 >    refermés ou périmés** ; ce qui reste ouvert est listé au §9.
 
@@ -297,7 +297,7 @@ le réécrit est `legacy/adm/includes/manage_servers.php:136,182`, c'est-à-dire
 
 ### 4.4 L'état RÉEL du parc
 
-> ### ⚠ PÉRIMÉ — remesuré le 2026-08-27 au soir. **`srv-zabbix` n'est plus dans la position sans retour.**
+> ### ⚠ PÉRIMÉ — remesuré le 2026-08-27 au soir. **`srv-prod` n'est plus dans la position sans retour.**
 >
 > Ce paragraphe affirmait que la machine de production n'avait **ni mot de passe SSH ni mot de passe
 > root** connus de RootWarden. **C'était vrai à l'heure de la mesure ; l'exploitant les a ressaisis
@@ -305,16 +305,16 @@ le réécrit est `legacy/adm/includes/manage_servers.php:136,182`, c'est-à-dire
 >
 > | machine | chiffré | **déchiffré** | verdict |
 > |---|---|---|---|
-> | 1 `srv-zabbix` | 79 / 79 | **13 / 13 caractères** | **secret réel** |
+> | 1 `srv-prod` | 79 / 79 | **13 / 13 caractères** | **secret réel** |
 > | 2 `Test-Server-Debian` | 87 / 87 | 20 / 20 | secret réel |
-> | 3 `OpenCVE-Test-OnPrem` | 71 / 71 | 8 / 8 | secret réel |
+> | 3 `srv-test-3` | 71 / 71 | 8 / 8 | secret réel |
 >
 > **La longueur du chiffré ne suffisait pas à trancher** — PHP chiffre la chaîne vide en un blob de
 > même forme, et un test SQL `<> ''` mesure des **octets**, pas la présence d'un secret. C'est le
 > déchiffrement qui décide, et c'est lui qui a été fait.
 >
 > **Ce que ça change, et ce que ça ne change pas.** La phrase *« RootWarden ne peut plus administrer
-> `srv-zabbix` »* **sort du vocabulaire** : elle est fausse aujourd'hui. L'interdiction du sous-lot P4
+> `srv-prod` »* **sort du vocabulaire** : elle est fausse aujourd'hui. L'interdiction du sous-lot P4
 > tient sur ses **autres** fondements — `UPDATE` sans `WHERE` à l'échelle du parc, volume non
 > sauvegardé, archive dans le **même** volume que la clé courante. *Un interdit qui repose sur quatre
 > fondements dont un est faux se fait démolir sur le faux.*
@@ -325,7 +325,7 @@ le réécrit est `legacy/adm/includes/manage_servers.php:136,182`, c'est-à-dire
 > se remesurent à chaque emploi, exactement comme les comptes de commits.
 >
 > **Un fait NEUF, sorti de cette remesure** : `ssh_password_required` vaut toujours **0** sur
-> `srv-zabbix`, alors que les deux colonnes portent des secrets réels. **Le drapeau et la donnée se
+> `srv-prod`, alors que les deux colonnes portent des secrets réels. **Le drapeau et la donnée se
 > contredisent.** Or la page lit le drapeau (`platform_keys.php:180`, `$pwRequired`) : elle affiche
 > donc « mot de passe **supprimé** » pour une machine qui en a un. Famille *« un champ qui décrit le
 > backend n'est pas un état d'interface »*. Le seul écrivain de ce drapeau est
@@ -342,12 +342,12 @@ SELECT id,name,environment,(password<>'') AS a_mdp,(root_password<>'') AS a_root
 
 | id | nom | env | mdp | mdp root | clé déployée | compte de service |
 |---|---|---|---|---|---|---|
-| **1** | **`srv-zabbix`** | **PROD** | **non** | **non** | **oui** | **oui** |
+| **1** | **`srv-prod`** | **PROD** | **non** | **non** | **oui** | **oui** |
 | 2 | `Test-Server-Debian` | DEV | oui | oui | non | non |
-| 3 | `OpenCVE-Test-OnPrem` | DEV | oui | oui | non | non |
+| 3 | `srv-test-3` | DEV | oui | oui | non | non |
 
 > **Une machine du parc est déjà dans la position sans retour, et c'est la seule machine de
-> production.** `srv-zabbix` n'a plus ni mot de passe SSH ni mot de passe root connus de RootWarden :
+> production.** `srv-prod` n'a plus ni mot de passe SSH ni mot de passe root connus de RootWarden :
 > son unique voie d'accès est la clé de plateforme. Un clic sur « Régénérer » et RootWarden ne peut
 > plus l'administrer — et l'ancienne clé n'existe plus pour revenir en arrière.
 
@@ -581,7 +581,7 @@ La lettre est à confirmer par le Lead. Je propose **`P1`…`P4`**.
 mesurée et n'admet pas d'aménagement :
 
 > Le geste est **global** — pas de `machine_id`, un `UPDATE` sans `WHERE`. Il n'existe **aucune fixture
-> qui le borne à la machine du banc.** Le déclencher détruirait la clé qui donne accès à `srv-zabbix`,
+> qui le borne à la machine du banc.** Le déclencher détruirait la clé qui donne accès à `srv-prod`,
 > production, déjà sans mot de passe (§4.4). Ce n'est pas « risqué » : c'est **irréversible et à
 > l'échelle du parc**.
 
@@ -618,7 +618,7 @@ compte root permanent sur le banc. *Une fixture, c'est aussi ce que le test ACCO
    perte du volume emporte toujours les deux. Sauvegarder ce volume reste une décision
    d'infrastructure que le produit ne peut pas prendre à la place de l'exploitant.
 2. **Le déclenchement réel de `/regenerate_platform_key`** — jamais sans son mot, et **jamais sur ce
-   banc** tant que `srv-zabbix` est dans l'état du §4.4.
+   banc** tant que `srv-prod` est dans l'état du §4.4.
 3. ~~**Le garde à quatre yeux (§5).**~~ **FAIT, et pour les DEUX routes** (`01c04b2`) — remesuré :
    `ssh.py:1294` et `ssh.py:934`. Les quatre actions configurées interrogent la porte. Énoncé
    d'origine : `APPROVAL_ENABLED=true` et la liste nomme deux actions que le code

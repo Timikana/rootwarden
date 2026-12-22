@@ -63,6 +63,7 @@ return [
     'enregistrement_fait' => ':plateforme configuration saved.',
     'enregistrement_champ_exige' => 'The ":champ" field is required.',
     'enregistrement_plateforme_inconnue' => 'Unknown platform: nothing was saved.',
+    'enregistrement_valeurs_invalides' => 'Invalid value for: :champs. A value fits on a single line, and a server is a comma-separated list of hosts or addresses. Nothing was saved.',
 
     // ── Profiles ─────────────────────────────────────────────────────────
     'profils_titre' => 'Monitoring profiles',

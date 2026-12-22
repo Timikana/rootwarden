@@ -54,10 +54,10 @@ return [
 
     // Erreurs
     'erreur_identifiants'        => 'Identifiant ou mot de passe incorrect.',
-    'erreur_verrouille'          => 'Compte temporairement verrouillé. Réessayez plus tard.',
     'erreur_code_invalide'       => 'Code TOTP invalide. Veuillez réessayer.',
     'erreur_code_deja_utilise'   => 'Ce code a déjà été utilisé. Attendez le prochain code.',
     'erreur_trop_de_tentatives'  => 'Trop de tentatives. Patientez une minute.',
+    'erreur_trop_d_echecs'       => 'Trop d’échecs depuis cette adresse. Réessayez dans quelques minutes.',
     'erreur_sans_secret'         => 'Aucun second facteur n\'est configuré sur ce compte.',
     /*
      * ⚠ CE BANDEAU ENVOYAIT AILLEURS, 48 LIGNES AU-DESSUS DU FORMULAIRE.

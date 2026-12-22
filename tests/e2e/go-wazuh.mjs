@@ -9,7 +9,7 @@ import fs from 'fs';
 import path from 'path';
 
 /*
- * La machine d'essai, par son id. `1` est `srv-zabbix` (192.168.0.244), la
+ * La machine d'essai, par son id. `1` est `srv-prod` (192.0.2.244), la
  * PRODUCTION : elle ne doit apparaitre dans aucun corps de requete de cette
  * suite.
  */
@@ -102,8 +102,8 @@ try {
     const bp = await call(page, '/api_proxy.php/wazuh/options', {
         method: 'POST', body: JSON.stringify({
             /*
-             * ⚠ CETTE LIGNE VISAIT `machine_id: 1` — `srv-zabbix`,
-             * 192.168.0.244, la PRODUCTION.
+             * ⚠ CETTE LIGNE VISAIT `machine_id: 1` — `srv-prod`,
+             * 192.0.2.244, la PRODUCTION.
              *
              * L'assertion qui suit exige `success === false` : le test verifie
              * que le backend REFUSE un chemin FIM portant des metacaracteres de

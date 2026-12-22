@@ -17,7 +17,8 @@
 
 drapeaux_compose_durci() {
     local env_file="$1" dir="${2:-.}" valeur
-    valeur=$(grep -E '^COMPOSE_DURCI=' "$env_file" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' | tr '[:upper:]' '[:lower:]')
+    # `|| true` : option absente = chaine vide, y compris sous `pipefail`.
+    valeur=$(grep -E '^COMPOSE_DURCI=' "$env_file" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' | tr '[:upper:]' '[:lower:]' || true)
     [ "$valeur" = "true" ] || return 0
     local f="-f ${dir}/docker-compose.yml"
     [ -f "${dir}/docker-compose.override.yml" ] && f="$f -f ${dir}/docker-compose.override.yml"

@@ -19,7 +19,7 @@ use Illuminate\View\View;
  * sortir la MACHINE sur le reseau. Et `backend/docker_registry.py` interroge le
  * registre distant pour comparer les empreintes.
  *
- * Surtout, **`/docker/scan_all` frappe TOUTES les machines**, `srv-zabbix`
+ * Surtout, **`/docker/scan_all` frappe TOUTES les machines**, `srv-prod`
  * (production) comprise. La page le dit desormais dans son encart de guidage :
  * le legacy laissait croire a un geste anodin.
  *

@@ -19,6 +19,9 @@
 # =============================================================================
 
 set -euo pipefail
+# Le dump de sauvegarde contient toute la base (hashes, secrets chiffres) : il
+# etait cree en 0644, lisible par tout compte de l'hote (audit 2026-11-24, INF-4).
+umask 077
 
 # ── Configuration ────────────────────────────────────────────────────────────
 CONTAINER="rootwarden_db"
@@ -29,6 +32,7 @@ NEW_USER="rootwarden_user"
 BACKUP_DIR="./backups"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="${BACKUP_DIR}/pre_rename_${TIMESTAMP}.sql.gz"
+ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/srv-docker.env"
 
 # ── Couleurs ─────────────────────────────────────────────────────────────────
 RED='\033[0;31m'
@@ -70,13 +74,41 @@ else
     echo ""
 fi
 
-# Fonction helper pour executer du SQL
+# Fonctions helper pour executer du SQL.
+#
+# Audit 2026-11-24, INF-3 : le mot de passe passait en `-p"…"` sur la ligne de
+# commande de l'hote (visible dans `ps` pendant toute la migration, dump
+# compris). Il voyage desormais dans l'ENVIRONNEMENT du client docker
+# (`-e MYSQL_PWD` sans valeur : docker la reprend dans l'environnement du
+# client), jamais dans argv, et sans aucune couche de citation a casser. Le
+# SQL passe par l'entree standard.
+docker_mysql() {
+    MYSQL_PWD="${ROOT_PASS}" docker exec -i -e MYSQL_PWD "$CONTAINER" "$@"
+}
+
 mysql_exec() {
-    docker exec -i "$CONTAINER" mysql -u root -p"${ROOT_PASS}" -e "$1" 2>/dev/null
+    printf '%s\n' "$1" | docker_mysql mysql -u root 2>/dev/null
 }
 
 mysql_exec_db() {
-    docker exec -i "$CONTAINER" mysql -u root -p"${ROOT_PASS}" "$1" -e "$2" 2>/dev/null
+    printf '%s\n' "$2" | docker_mysql mysql -u root "$1" 2>/dev/null
+}
+
+# Une seule valeur, sans en-tete.
+mysql_val() {
+    printf '%s\n' "$1" | docker_mysql mysql -u root -N -B 2>/dev/null
+}
+
+# Nombre de lignes EXACT de chaque table d'une base : « table<TAB>lignes ».
+# information_schema.TABLES.TABLE_ROWS n'est qu'une estimation sous InnoDB :
+# on compte vraiment, table par table.
+comptes_par_table() {
+    local base="$1" t
+    mysql_val "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='${OLD_DB}' AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME;" \
+        | while IFS= read -r t; do
+            [ -n "$t" ] || continue
+            printf '%s\t%s\n' "$t" "$(mysql_val "SELECT COUNT(*) FROM \`${base}\`.\`${t//\`/\`\`}\`;")"
+        done
 }
 
 # ── Detection de l'etat actuel ───────────────────────────────────────────────
@@ -101,6 +133,25 @@ fi
 
 info "Base '${OLD_DB}' detectee - migration necessaire."
 
+# ── Mot de passe du compte applicatif, AVANT tout geste ──────────────────────
+# Audit 2026-11-24, INF-4 : sans ancien compte a renommer, le script CREAIT
+# '${NEW_USER}' avec `${DB_PASSWORD:-rootwarden_password}` — un mot de passe
+# PUBLIE dans ce depot des que la variable n'etait pas exportee (et elle ne
+# l'est jamais : srv-docker.env n'etait pas lu). On le lit desormais dans
+# l'environnement OU dans srv-docker.env, sans valeur par defaut, et on refuse
+# AVANT d'avoir touche a quoi que ce soit.
+HAS_OLD_USER=$(mysql_exec "SELECT User FROM mysql.user WHERE User='${OLD_USER}';" | grep -c "${OLD_USER}" || true)
+if [ "$HAS_OLD_USER" -eq 0 ]; then
+    DB_PASS="${DB_PASSWORD:-}"
+    if [ -z "$DB_PASS" ] && [ -f "$ENV_FILE" ]; then
+        DB_PASS=$(grep -m1 '^DB_PASSWORD=' "$ENV_FILE" | cut -d= -f2- || true)
+    fi
+    case "$DB_PASS" in
+        ""|rootwarden_password|CHANGEZ_MOI*)
+            error "L'utilisateur '${OLD_USER}' est absent : '${NEW_USER}' doit etre CREE, et aucun mot de passe sur n'est disponible. Renseignez DB_PASSWORD (environnement ou ${ENV_FILE}) avec la valeur de srv-docker.env, puis relancez. Rien n'a ete modifie." ;;
+    esac
+fi
+
 # ── Confirmation ─────────────────────────────────────────────────────────────
 echo ""
 warn "Cette operation va :"
@@ -120,7 +171,14 @@ fi
 # ── Etape 1 : Backup ────────────────────────────────────────────────────────
 info "Etape 1/5 - Sauvegarde de ${OLD_DB}..."
 mkdir -p "$BACKUP_DIR"
-docker exec "$CONTAINER" mysqldump -u root -p"${ROOT_PASS}" --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null | gzip > "${BACKUP_FILE}"
+docker_mysql mysqldump -u root --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null </dev/null | gzip > "${BACKUP_FILE}"
+# VERIFIER le dump, pas croire la commande : c'est la seule voie de retour une
+# fois l'ancienne base supprimee. (`grep -c` lit tout : un `grep -q` en fin de
+# tube ferait echouer zcat par SIGPIPE sous pipefail.)
+if ! gzip -t "${BACKUP_FILE}" 2>/dev/null \
+   || [ "$(zcat "${BACKUP_FILE}" | grep -c 'CREATE TABLE' || true)" -eq 0 ]; then
+    error "Sauvegarde ${BACKUP_FILE} INVALIDE (archive illisible ou sans table) - arret, rien n'a ete modifie."
+fi
 BACKUP_SIZE=$(du -h "${BACKUP_FILE}" | cut -f1)
 info "Backup cree : ${BACKUP_FILE} (${BACKUP_SIZE})"
 
@@ -130,8 +188,8 @@ mysql_exec "CREATE DATABASE ${NEW_DB} CHARACTER SET utf8mb4 COLLATE utf8mb4_unic
 
 # ── Etape 3 : Copier les tables ─────────────────────────────────────────────
 info "Etape 3/5 - Copie des tables de ${OLD_DB} vers ${NEW_DB}..."
-docker exec "$CONTAINER" mysqldump -u root -p"${ROOT_PASS}" --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null \
-    | docker exec -i "$CONTAINER" mysql -u root -p"${ROOT_PASS}" "${NEW_DB}" 2>/dev/null
+docker_mysql mysqldump -u root --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null </dev/null \
+    | docker_mysql mysql -u root "${NEW_DB}" 2>/dev/null
 
 # Verifier le nombre de tables
 OLD_COUNT=$(mysql_exec_db "${OLD_DB}" "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${OLD_DB}';" | tail -1)
@@ -145,9 +203,7 @@ fi
 # ── Etape 4 : Renommer l'utilisateur MySQL ──────────────────────────────────
 info "Etape 4/5 - Renommage utilisateur ${OLD_USER} → ${NEW_USER}..."
 
-# Verifier si l'ancien user existe
-HAS_OLD_USER=$(mysql_exec "SELECT User FROM mysql.user WHERE User='${OLD_USER}';" | grep -c "${OLD_USER}" || true)
-
+# L'existence de l'ancien compte a ete lue AVANT la confirmation (HAS_OLD_USER).
 if [ "$HAS_OLD_USER" -gt 0 ]; then
     mysql_exec "RENAME USER '${OLD_USER}'@'%' TO '${NEW_USER}'@'%';"
     mysql_exec "REVOKE ALL PRIVILEGES ON ${OLD_DB}.* FROM '${NEW_USER}'@'%';" 2>/dev/null || true
@@ -156,18 +212,41 @@ if [ "$HAS_OLD_USER" -gt 0 ]; then
     info "Utilisateur renomme et privileges mis a jour."
 else
     warn "Utilisateur '${OLD_USER}' non trouve - creation de '${NEW_USER}'..."
-    # Lire le mot de passe depuis l'env si disponible
-    DB_PASS="${DB_PASSWORD:-rootwarden_password}"
-    mysql_exec "CREATE USER '${NEW_USER}'@'%' IDENTIFIED BY '${DB_PASS}';"
+    # DB_PASS a ete lu et refuse s'il manquait, AVANT la confirmation. Il est
+    # echappe pour un litteral SQL entre apostrophes (\ puis ').
+    DB_PASS_SQL="${DB_PASS//\\/\\\\}"
+    DB_PASS_SQL="${DB_PASS_SQL//\'/\'\'}"
+    mysql_exec "CREATE USER '${NEW_USER}'@'%' IDENTIFIED BY '${DB_PASS_SQL}';"
     mysql_exec "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE ON ${NEW_DB}.* TO '${NEW_USER}'@'%';"
     mysql_exec "FLUSH PRIVILEGES;"
     info "Utilisateur '${NEW_USER}' cree."
 fi
 
 # ── Etape 5 : Supprimer l'ancienne base ─────────────────────────────────────
-info "Etape 5/5 - Suppression de l'ancienne base ${OLD_DB}..."
-mysql_exec "DROP DATABASE ${OLD_DB};"
-info "Base '${OLD_DB}' supprimee."
+# Audit 2026-11-24, INF-4 : le DROP n'etait precede que d'une comparaison du
+# NOMBRE de tables. Une copie tronquee (import interrompu, table vide) le
+# passait. On compare desormais le nombre de lignes EXACT de chaque table, puis
+# l'exploitant doit retaper le nom de la base. Tout ecart : l'ancienne base est
+# CONSERVEE.
+info "Etape 5/5 - Verification table par table avant suppression de ${OLD_DB}..."
+comptes_par_table "${OLD_DB}" > "${BACKUP_DIR}/.comptes_${OLD_DB}_${TIMESTAMP}"
+comptes_par_table "${NEW_DB}" > "${BACKUP_DIR}/.comptes_${NEW_DB}_${TIMESTAMP}"
+ECARTS=$(diff "${BACKUP_DIR}/.comptes_${OLD_DB}_${TIMESTAMP}" "${BACKUP_DIR}/.comptes_${NEW_DB}_${TIMESTAMP}" || true)
+N_TABLES_COMPTEES=$(grep -c . "${BACKUP_DIR}/.comptes_${OLD_DB}_${TIMESTAMP}" || true)
+rm -f -- "${BACKUP_DIR}/.comptes_${OLD_DB}_${TIMESTAMP}" "${BACKUP_DIR}/.comptes_${NEW_DB}_${TIMESTAMP}"
+if [ -n "$ECARTS" ] || [ "${N_TABLES_COMPTEES:-0}" != "$OLD_COUNT" ]; then
+    echo "$ECARTS"
+    error "Les nombres de lignes different entre ${OLD_DB} et ${NEW_DB} (ou des tables n'ont pas pu etre comptees). ${OLD_DB} est CONSERVEE. L'application ecrivait-elle pendant la copie ? Arretez laravel et python, supprimez ${NEW_DB} et relancez. Sauvegarde : ${BACKUP_FILE}"
+fi
+info "${N_TABLES_COMPTEES} table(s), nombres de lignes identiques."
+echo -n "Pour SUPPRIMER definitivement ${OLD_DB}, tapez son nom : "
+read -r CONFIRM_DROP
+if [ "$CONFIRM_DROP" != "${OLD_DB}" ]; then
+    warn "Saisie differente : ${OLD_DB} est CONSERVEE. A supprimer plus tard a la main si besoin."
+else
+    mysql_exec "DROP DATABASE \`${OLD_DB}\`;"
+    info "Base '${OLD_DB}' supprimee."
+fi
 
 # ── Resume ───────────────────────────────────────────────────────────────────
 echo ""

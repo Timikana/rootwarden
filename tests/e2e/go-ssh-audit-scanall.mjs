@@ -1,5 +1,5 @@
 /**
- * HORS-LOT: JOINT LA PRODUCTION. « Tout scanner » porte sur le parc entier ; `srv-zabbix` (machine 1) est jointe par SSH a chaque execution. Un LOT la rejouerait a chaque passage.
+ * HORS-LOT: JOINT LA PRODUCTION. « Tout scanner » porte sur le parc entier ; `srv-prod` (machine 1) est jointe par SSH a chaque execution. Un LOT la rejouerait a chaque passage.
  * go-ssh-audit-scanall.mjs - Regression v1.37.13 : "Tout scanner" (SSH Audit)
  * doit repondre IMMEDIATEMENT (tache de fond + centre de taches) au lieu de
  * garder la requete HTTP ouverte pendant tout le scan du parc (504 des proxys,
@@ -11,7 +11,7 @@
  * ╔══════════════════════════════════════════════════════════════════════════╗
  * ║  ⚠ NE PAS AJOUTER AU LOT. Cette suite JOINT LA PRODUCTION.               ║
  * ║                                                                          ║
- * ║  « Tout scanner » porte sur LE PARC ENTIER : `srv-zabbix` (machine 1,    ║
+ * ║  « Tout scanner » porte sur LE PARC ENTIER : `srv-prod` (machine 1,    ║
  * ║  production) est jointe par SSH a chaque execution.                      ║
  * ║                                                                          ║
  * ║  La phrase ci-dessus — « aucune action mutante » — est VRAIE et ne suffit ║
@@ -31,6 +31,7 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { mkdirSync } from 'fs';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 /*
  * ══ LA BASE NE PEUT PLUS ETRE DEVINEE — ELLE SE DECLARE ═══════════════════
@@ -71,7 +72,7 @@ const BASE = (() => {
     return declaree;
 })();
 const USER = process.env.E2E_USER || 'superadmin';
-const PASS = process.env.E2E_PASS || 'RootWarden@2026-Sec!';
+const PASS = valeurDeBanc('E2E_PASS');
 const SECRET = process.env.E2E_TOTP_SECRET || ''; // secret 2FA via env (audit v1.23)
 const SHOTS = './screenshots/ssh-audit-scanall';
 mkdirSync(SHOTS, { recursive: true });

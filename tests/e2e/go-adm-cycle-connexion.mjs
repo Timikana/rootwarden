@@ -47,7 +47,7 @@
  *
  * ══ SURETE ════════════════════════════════════════════════════════════════
  *
- *   - la machine visee est `Test-Server-Debian` (id 2), jamais `srv-zabbix` ;
+ *   - la machine visee est `Test-Server-Debian` (id 2), jamais `srv-prod` ;
  *   - `online_status`, `lifecycle_status` et `retire_date` sont RELEVES a
  *     l'entree et RESTAURES a la sortie, quoi qu'il arrive ;
  *   - le cycle de vie ne passe jamais par `archived` : cette valeur retire la
@@ -63,6 +63,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -110,12 +114,12 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 
-/** Machine d'essai du parc — jamais `srv-zabbix` (id 1, PRODUCTION). */
+/** Machine d'essai du parc — jamais `srv-prod` (id 1, PRODUCTION). */
 const MACHINE_ID = 2;
 const MACHINE_NOM = 'Test-Server-Debian';
 
@@ -600,9 +604,9 @@ try {
     try {
         const zabbix = litEnBase(
             "SELECT CONCAT(name,'|',ip,'|',IFNULL(online_status,''),'|',IFNULL(lifecycle_status,'')) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && zabbix[0] === 'srv-zabbix|192.168.0.244|ONLINE|active',
+        verifie('srv-prod est intacte', zabbix.length === 1 && zabbix[0] === `${PROD.nom}|${PROD.ip}|ONLINE|active`,
             zabbix[0] || '(absente)');
-    } catch (e) { note(`FAIL  controle de srv-zabbix : ${e.message}`); echecs += 1; }
+    } catch (e) { note(`FAIL  controle de srv-prod : ${e.message}`); echecs += 1; }
     try { for (const c of contextes) await c.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
     try { await navigateur.close(); } catch (e) { note(`INFO  fermeture : ${e.message}`); }
 }

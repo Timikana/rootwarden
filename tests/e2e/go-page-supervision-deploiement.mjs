@@ -9,7 +9,7 @@
  * == POURQUOI CETTE SUITE PEUT CLIQUER LE GESTE QUI INSTALLE ==================
  *
  * Le geste porte sur UNE machine, celle de la ligne : **Test-Server-Debian
- * (id 2, DEV)**. `srv-zabbix` (id 1, PROD) n'est jamais visee — et la suite
+ * (id 2, DEV)**. `srv-prod` (id 1, PROD) n'est jamais visee — et la suite
  * OUVRE pourtant le panneau sur sa ligne, pour mesurer que la production est
  * NOMMEE. Ouvrir n'envoie rien : la propriete est mesuree AU RESEAU, en
  * comptant les requetes vers `/deploy`, pas en regardant le DOM.
@@ -62,9 +62,13 @@ import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { execFileSync } from 'child_process';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -112,7 +116,7 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
 const MACHINE_DEV = 2;
 const MACHINE_PROD = 1;
@@ -357,7 +361,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais deployee`);
+    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais deployee`);
     constate('etat a l\'entree', nettoie());
     /*
      * LE PERIMETRE, MESURE AVANT D'ETRE PAYE. Un chemin destructeur se simule
@@ -475,7 +479,7 @@ try {
         return { porte: true, texte };
     }, MACHINE_PROD);
     verifiePortage('le panneau NOMME la production quand la ligne en est une',
-        surProd.porte && /srv-zabbix/i.test(surProd.texte) && /production/i.test(surProd.texte),
+        surProd.porte && PROD.motifI.test(surProd.texte) && /production/i.test(surProd.texte),
         surProd.porte ? (surProd.texte || 'aucun avertissement') : 'pas de bouton par ligne');
     verifie('ouvrir un panneau n\'envoie AUCUNE requete de deploiement',
         requetesDeploy === requetesAvant,

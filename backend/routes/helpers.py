@@ -60,9 +60,14 @@ def _validate_api_key_from_db(raw_key: str, route_path: str):
             if (cur.fetchone() or {}).get('cnt', 0) == 0:
                 return None, None  # table vide = fallback autorise
             key_hash = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+            # Audit 2026-11-24, FRT-9 : `key_hash` n'est pas UNIQUE. Sans ORDER BY,
+            # deux lignes de meme hachage (une revoquee, une reinseree) rendaient
+            # un verdict laisse au plan d'execution. La REVOCATION l'emporte :
+            # une valeur de cle revoquee une fois est morte, quelle que soit la
+            # ligne qui la porte.
             cur.execute(
                 "SELECT id, name, scope_json, revoked_at, created_by, auto_generated FROM api_keys "
-                "WHERE key_hash = %s LIMIT 1",
+                "WHERE key_hash = %s ORDER BY (revoked_at IS NULL) ASC, id DESC LIMIT 1",
                 (key_hash,)
             )
             row = cur.fetchone()
@@ -167,12 +172,33 @@ def require_api_key(func):
     return decorated
 
 
+# L'IDENTITE RESOLUE TRAVERSE LE THREAD — audit 2026-11-24, FRT-8.
+#
+# `copy_current_request_context` recopie la REQUETE, pas le contexte
+# d'application : le thread recoit un `g` NEUF. Or `require_api_key` y avait
+# depose `_rw_cle_api` (qui fait agir une cle d'ecran au nom de son createur,
+# audit 2026-10-13 B-1). Dans le corps d'une route `@threaded_route`,
+# `get_current_user` ne le trouvait plus et retombait sur l'en-tete
+# `X-User-ID` : les gardes de role (executees AVANT le thread) voyaient le
+# createur, et l'attribution des gestes — `reviewed_by`, `requested_by` d'une
+# approbation, la regle « on n'approuve pas sa propre demande » — voyait
+# l'identite ANNONCEE. Mesure par test_attribution_identite_resolue.py.
+_IDENTITE_DE_REQUETE = ('_rw_cle_api', '_rw_user_cache', '_rw_user_perms',
+                        '_rw_user_perms_temp')
+
+
 def threaded_route(func):
     """Execute la route dans un thread separe (ThreadPoolExecutor)."""
     @wraps(func)
     def wrapper(*args, **kwargs):
+        from flask import g
+        identite = {k: getattr(g, k) for k in _IDENTITE_DE_REQUETE if hasattr(g, k)}
+
         @copy_current_request_context
         def run():
+            for cle, valeur in identite.items():
+                if not hasattr(g, cle):
+                    setattr(g, cle, valeur)
             return func(*args, **kwargs)
         future = executor.submit(run)
         return future.result()
@@ -380,10 +406,17 @@ def get_user_permissions():
     return getattr(g, '_rw_user_perms', {}) or {}
 
 
-def require_permission(permission):
+def require_permission(*permissions):
     """Decorateur : verifie que l'utilisateur possede la permission specifique.
 
     Superadmin (role_id >= 3) court-circuite la verification.
+
+    PLUSIEURS NOMS = IL SUFFIT D'EN PORTER UN. Audit 2026-11-24, FRT-1 : une
+    route appelee par DEUX pages gardees par deux permissions differentes
+    (`/server_status` : serveurs -> `can_admin_portal`, mises a jour ->
+    `can_update_linux`) ne peut pas exiger l'une sans fermer l'autre page a ses
+    comptes legitimes. Le backend exige alors « au moins ce qu'exige l'une des
+    pages appelantes », jamais moins. Un seul nom garde le comportement d'avant.
 
     ⚠ La phrase precedente disait « les permissions sont transmises par le proxy
     PHP via X-User-Permissions (JSON) ». C'ETAIT PERIME, et cette docstring
@@ -393,6 +426,10 @@ def require_permission(permission):
 
     La verification couvre les permissions PERMANENTES et les TEMPORAIRES non
     expirees, comme les deux portails (`get_current_user`)."""
+    # Fail-closed a la DECLARATION : un decorateur sans nom n'exigerait rien.
+    if not permissions or not all(isinstance(p, str) and p for p in permissions):
+        raise ValueError('require_permission : au moins un nom de permission requis')
+
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -401,19 +438,22 @@ def require_permission(permission):
             if role_id >= 3:
                 return func(*args, **kwargs)
             perms = get_user_permissions()
-            if not perms.get(permission):
+            accordees = [p for p in permissions if perms.get(p)]
+            if not accordees:
                 logger.warning(
                     "Permission refusee (%s) pour user_id=%d role=%d sur %s depuis %s",
-                    permission, user_id, role_id, request.path, request.remote_addr
+                    ' | '.join(permissions), user_id, role_id, request.path, request.remote_addr
                 )
                 return jsonify({'success': False, 'message': 'Permission insuffisante'}), 403
             # Un droit accorde par un octroi TEMPORAIRE se trace : c'est une
             # elevation bornee dans le temps, et la seule facon de savoir apres
             # coup qu'un geste l'a employee est de le dire au moment ou il passe.
             from flask import g as _g
-            if permission in (getattr(_g, '_rw_user_perms_temp', None) or set()):
+            temporaires = getattr(_g, '_rw_user_perms_temp', None) or set()
+            employees = [p for p in accordees if p in temporaires]
+            if employees:
                 logger.info("Permission TEMPORAIRE employee (%s) par user_id=%d "
-                            "role=%d sur %s", permission, user_id, role_id, request.path)
+                            "role=%d sur %s", ', '.join(employees), user_id, role_id, request.path)
             return func(*args, **kwargs)
         return wrapper
     return decorator

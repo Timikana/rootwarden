@@ -26,6 +26,8 @@ return [
 
     'trop_de_demandes' => "Trop de demandes depuis cette adresse. Réessayez dans une heure.",
 
+    'trop_d_essais' => "Trop d'essais de lien. Réessayez dans quelques minutes.",
+
     'jeton_invalide' => "Ce lien n'est plus valable : il a expiré, il a déjà servi, ou il a été remplacé par une demande plus récente. Demandez-en un nouveau.",
 
     'reinit_titre'      => 'Choisir un nouveau mot de passe',

@@ -27,7 +27,7 @@
  *   - fenetre **toujours ouverte** (7 jours, 00:00->23:59) : `start <= t <= end`
  *     laisse les **59 dernieres secondes de chaque jour** hors fenetre — un 423
  *     possible, rare et inexplicable. Ecartee ;
- *   - **retenue** : fenetre **activee, de portee `machine`, sur `srv-zabbix`**.
+ *   - **retenue** : fenetre **activee, de portee `machine`, sur `srv-prod`**.
  *     `is_allowed` filtre `scope = 'global' OR machine_id = ?`, et **aucune suite
  *     ne mute cette machine** — la regle permanente l'interdit. La fixture ne
  *     peut donc bloquer que ce qui est **deja interdit**.
@@ -49,6 +49,7 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { execFileSync } from 'node:child_process';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -96,17 +97,17 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 /** Role 3 AVEC `can_admin_portal` : le seul qui atteint la page. */
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 /** Role 2 SANS la permission — chemin « permission » de la garde. */
 const COMPTE_ROLE = 'rw-test-admin';
-const SECRET_ROLE = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ROLE = secretDe('rw-test-admin');
 /** Role 1 — chemin « role ». D-5 : lecture seule. */
 const COMPTE_BAS = 'rw-test-user';
-const SECRET_BAS = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
+const SECRET_BAS = secretDe('rw-test-user');
 
 /** Le nom d'epreuve borne le nettoyage. Aucune fenetre reelle ne le porte. */
 const NOM = 'fenetre-epreuve-e2e';

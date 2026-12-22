@@ -519,7 +519,7 @@ class Supervision
      * que le tableau : le nombre de machines, le nombre de plateformes, le nombre
      * de sessions SSH, et **le nom des machines de production qui seront
      * jointes**. Nommer la production plutot que la compter est le point : « 3
-     * machines » ne previent personne, « dont srv-zabbix (PROD) » previent.
+     * machines » ne previent personne, « dont srv-prod (PROD) » previent.
      *
      * @return array{machines: int, plateformes: int, sessions: int, production: list<string>}
      */

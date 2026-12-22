@@ -8,13 +8,14 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { mkdirSync } from 'fs';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 // Credentials via env UNIQUEMENT (pas de secret en dur - cf audit v1.23.0).
 //   E2E_USER (defaut superadmin), E2E_PASS, E2E_TOTP_SECRET
 // Ex: E2E_PASS='...' E2E_TOTP_SECRET='...' node go-sec-v1.23.mjs
 const BASE = process.env.E2E_URL || 'https://localhost:8443';
 const USER = process.env.E2E_USER || 'superadmin';
-const PASS = process.env.E2E_PASS || 'superadmin';
+const PASS = valeurDeBanc('E2E_PASS');
 const SECRET = process.env.E2E_TOTP_SECRET || '';
 const SHOT = 'screenshots/v1.23';
 if (!SECRET) console.warn('[warn] E2E_TOTP_SECRET non defini : le 2FA echouera. Exportez-le avant de lancer.');

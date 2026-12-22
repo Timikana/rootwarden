@@ -34,14 +34,15 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { mkdirSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const SECRET = secretDe('rw-test-super');
+const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/fail2ban';
 
-/** Machine 2 = `Test-Server-Debian`, le banc. Jamais la 1 (`srv-zabbix`, PROD). */
+/** Machine 2 = `Test-Server-Debian`, le banc. Jamais la 1 (`srv-prod`, PROD). */
 const MACHINE_BANC = 2;
 const MACHINE_SENSIBLE = 1;
 

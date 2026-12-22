@@ -53,9 +53,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -103,9 +104,9 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
-/** La seule machine reglee ici. `srv-zabbix` (id 1) n'est jamais visee. */
+/** La seule machine reglee ici. `srv-prod` (id 1) n'est jamais visee. */
 const MACHINE_DEV = 2;
 /** Les huit noms que le backend traite PAR LEUR NOM. Il ne doit pas y en avoir neuf. */
 const HUIT = ['Hostname', 'Server', 'ServerActive', 'HostMetadata', 'ListenPort',
@@ -314,7 +315,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine reglee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais visee`);
+    constate('machine reglee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais visee`);
     constate('reglages en base a l\'entree', nettoie());
 
     const { ctx, page } = await connecte('fr');

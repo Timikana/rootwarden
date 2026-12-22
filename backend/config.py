@@ -56,7 +56,7 @@ class Config:
     # Il vivait en TROIS endroits : `ssh_utils` (le seul qui AUTHENTIFIE
     # reellement), `configure_servers._RESERVED_SA_USER`, et `routes/ssh.py`.
     # Trois copies d'une valeur dont depend l'acces a toute machine sans mot de
-    # passe stocke — `srv-zabbix` en est une.
+    # passe stocke — `srv-prod` en est une.
     #
     # IL VIT ICI ET PAS DANS `ssh_utils`, ET C'EST UNE MESURE :
     # `backend/tests/conftest.py:74` remplace `ssh_utils` par un `MagicMock`.
@@ -151,14 +151,28 @@ class Config:
     # avait pas. Pour un outil auto-heberge en environnement clos, « aucun trafic
     # sortant » n'etait donc pas exprimable sur ce geste, sauf a ne pas s'en servir.
     #
-    # Defaut `'true'` : ISO-COMPORTEMENT. On ne change pas le produit sous les
-    # pieds de qui met a jour. (Les drapeaux a `'false'` — CHATOPS, TICKETING,
-    # MAIL — le sont parce qu'ils exigent une configuration pour fonctionner ;
-    # la geolocalisation, elle, marche sans reglage.)
-    GEOIP_ENABLED = os.getenv('GEOIP_ENABLED', 'true').lower() == 'true'
+    # Defaut `'false'` (SEC-PY-15, audit 2026-11-24). Le defaut etait `'true'`
+    # par iso-comportement ; or ce geste envoie a un tiers, EN CLAIR, des
+    # adresses IP — une donnee personnelle — sans que personne ne l'ait
+    # decide. Un appel sortant de cette nature s'ALLUME, il ne s'eteint pas.
+    # Rallumer : `GEOIP_ENABLED=true` dans srv-docker.env (documente la-bas) ;
+    # la fonction elle-meme est inchangee. Eteinte, l'ecran affiche
+    # « desactivee » (code `OFF`), distinct d'une panne du service (`??`).
+    GEOIP_ENABLED = os.getenv('GEOIP_ENABLED', 'false').lower() == 'true'
 
     # Clé d'API pour authentifier les requêtes du frontend - obligatoire
     API_KEY = _require_env('API_KEY')
+
+    # Audit 2026-11-24, FRT-6 : la valeur d'EXEMPLE de `srv-docker.env.example`
+    # (prefixe CHANGEZ_MOI) est publique, dans le depot. Elle etait acceptee
+    # parce que `_require_env` n'exige que le non-vide — alors que le mot de
+    # passe de base par defaut, lui, est refuse ci-dessus. Meme regle, meme
+    # condition : hors mode debug, on ne demarre pas avec une cle connue de tous.
+    if not DEBUG and API_KEY.strip().upper().startswith('CHANGEZ_MOI'):
+        raise RuntimeError(
+            "API_KEY porte la valeur d'exemple (CHANGEZ_MOI...) en mode non-debug. "
+            "Generez-la (openssl rand -hex 32) dans srv-docker.env avant de demarrer."
+        )
 
     # ── OpenCVE ─────────────────────────────────────────────────────────────
     # Supporte opencve.io (cloud) et les instances on-prem.

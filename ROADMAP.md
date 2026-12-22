@@ -331,6 +331,8 @@ tail -3 /tmp/lot.out                         # conclure sur le JOURNAL, jamais s
 until ! pgrep -f "[r]ejouer-lot" | grep -vqx "$$"; do sleep 20; done
 
 # tests backend (pytest vit DANS le conteneur, il n'y a pas de venv sur l'hote)
+# ⚠ seulement si l'image est construite avec OUTILS_TEST=1 (srv-docker.env) :
+#   l'image de production ne porte plus pytest (audit 2026-11-24, INF-14)
 sudo -n docker exec rootwarden_python sh -c "cd /app && python -m pytest -q"
 
 # ecarts de parite

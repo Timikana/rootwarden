@@ -19,7 +19,7 @@ from flask import Blueprint, jsonify, request
 from routes.helpers import resolve_ssh_creds as _resolve_ssh_creds, erreur_interne
 from routes.helpers import (
     require_api_key, require_role, require_permission, require_machine_access, threaded_route,
-    get_db_connection, server_decrypt_password, logger,
+    get_db_connection, server_decrypt_password, logger, get_current_user,
 )
 from ssh_utils import ssh_session
 from fail2ban_manager import (
@@ -64,6 +64,17 @@ def _update_status_cache(machine_id: int, status: dict):
         conn.close()
     except Exception as e:
         logger.debug("fail2ban status cache update failed: %s", e)
+
+
+def _auteur():
+    """Qui agit, pour l'historique : l'identite RESOLUE par `get_current_user`.
+
+    Audit 2026-11-24, FRT-8 : l'en-tete brut `X-User-ID` etait recopie tel
+    quel, alors qu'une cle d'API d'ecran agit au nom de son CREATEUR — l'auteur
+    journalise pouvait donc etre choisi par l'appelant.
+    """
+    uid, _ = get_current_user()
+    return str(uid) if uid else 'admin'
 
 
 def _log_ban_action(machine_id: int, jail: str, ip: str, action: str, user: str = 'admin'):
@@ -201,7 +212,7 @@ def fail2ban_ban():
                     'exit_code': rc,
                 })
             _log_ban_action(mid, jail, target_ip, 'ban',
-                            request.headers.get('X-User-ID', 'admin'))
+                            _auteur())
             return jsonify({'success': True, 'message': f'{target_ip} banni dans {jail}', 'output': out})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
@@ -239,7 +250,7 @@ def fail2ban_unban():
                     'exit_code': rc,
                 })
             _log_ban_action(mid, jail, target_ip, 'unban',
-                            request.headers.get('X-User-ID', 'admin'))
+                            _auteur())
             return jsonify({'success': True, 'message': f'{target_ip} debanni de {jail}', 'output': out})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
@@ -485,7 +496,7 @@ def fail2ban_unban_all():
                     'exit_code': rc,
                 })
             _log_ban_action(mid, jail, '*', 'unban',
-                            request.headers.get('X-User-ID', 'admin'))
+                            _auteur())
             return jsonify({'success': True, 'message': f'Toutes les IPs debannies de {jail}', 'output': out})
     except Exception as e:
         logger.error("[fail2ban/unban_all] %s", e)
@@ -551,7 +562,7 @@ def fail2ban_ban_all_servers():
                                     'exit_code': rc})
                     continue
                 _log_ban_action(m['id'], jail, target_ip, 'ban',
-                                request.headers.get('X-User-ID', 'admin'))
+                                _auteur())
                 results.append({'server': m['name'], 'success': True})
         except Exception as e:
             results.append({'server': m['name'], 'success': False, 'error': str(e)[:100]})
