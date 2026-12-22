@@ -3361,6 +3361,18 @@ h1, h2, h3, h4, strong, b { font-weight: 600; }
 * + :is(.rw-carte, .rw-encart, .rw-tableau-cadre) { margin-top: 16px; }
 
 /*
+ * CLASSES POSEES PAR LES SCRIPTS (audit n°2, L6-25). Quatre classes etaient
+ * posees par le JS sans AUCUNE regle : un echec de deploiement du .bashrc
+ * s'affichait dans le ton d'un succes, une cle retiree ou une notification
+ * lue ne changeaient pas d'aspect. Le banc `ecrans-coherents.mjs` verifie
+ * desormais que toute classe `rw-*` posee par un script a sa regle ici.
+ */
+.rw-aide--alerte { color: var(--rw-danger); font-weight: 500; }
+.rw-ligne--retiree td { color: var(--rw-texte-discret); text-decoration: line-through; }
+.rw-notif--non-lue { border-left: 3px solid var(--rw-accent); font-weight: 600; }
+.rw-texte--attenue { color: var(--rw-texte-discret); }
+
+/*
  * MOUVEMENT REDUIT. Deux transitions DEPLACENT quelque chose : le chevron d'un
  * bloc repliable qui tourne, et la jauge qui s'etire. Elles s'arretent quand
  * le systeme demande moins de mouvement ; l'etat final s'affiche d'un coup.

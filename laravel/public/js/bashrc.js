@@ -108,6 +108,27 @@
     var contenuApercu = document.querySelector('[data-rw="bashrc-apercu-contenu"]');
     if (! etatComptes || ! blocComptes) { return; }
 
+    /*
+     * Le NOM de la machine cochee, pour les confirmations (audit n°2, L6-20) :
+     * « cette machine » ne nommait rien, et la production se confondait avec
+     * la machine d'essai. Le nom est celui de l'etiquette de la case, rendu
+     * par le serveur.
+     */
+    function nomMachineUnique() {
+        var choisies = cases.filter(function (c) { return c.checked; });
+        if (choisies.length !== 1) { return ''; }
+        var etiquette = choisies[0].closest ? choisies[0].closest('label') : null;
+
+        return etiquette ? etiquette.textContent.trim() : String(choisies[0].value);
+    }
+
+    /** Une confirmation qui NOMME la machine visee, en tete de la question. */
+    function demandeSur(question) {
+        var nom = nomMachineUnique();
+
+        return window.confirm(nom ? nom + ' — ' + question : question);
+    }
+
     /** La machine cochee, s'il n'y en a QU'UNE. Sinon `null`. */
     function machineUnique() {
         var choisies = cases.filter(function (c) { return c.checked; });
@@ -242,6 +263,11 @@
         etatComptes.textContent = textes.chargement || '';
         blocComptes.hidden = true;
         panneauApercu.hidden = true;
+        // LE TABLEAU SE VIDE PENDANT LA LECTURE (audit n°2, L6-22) : cache mais
+        // plein, il gardait des comptes COCHES pendant la relecture. Defense en
+        // profondeur : aujourd'hui, changer de machine passe par un etat a zero
+        // ou deux cases, qui vide deja le tableau (`videComptes`).
+        corpsComptes.innerHTML = '';
 
         lit('/bashrc/users?machine_id=' + mid).then(function (d) {
             if (mien !== lectureComptes) { return; }
@@ -282,7 +308,7 @@
         boutonFiglet.addEventListener('click', function () {
             var mid = machineUnique();
             if (mid === null) { return; }
-            if (! window.confirm(textes.figlet_confirme || '')) { return; }
+            if (! demandeSur(textes.figlet_confirme || '')) { return; }
 
             boutonFiglet.disabled = true;
             annonce(etatComptes, textes.figlet_en_cours || '', false);
@@ -334,10 +360,9 @@
      * aucune bascule. Meme forme que `force` sur le retrait de cle SSH — rendre
      * inexprimable plutot que surveiller.
      *
-     * ⚠ `/bashrc/prerequisites` N'EST PAS PORTE, sur decision de l'exploitant.
-     * Il lance `apt-get update && apt-get install figlet` en root sur la machine
-     * choisie. Ce qu'on perd est cosmetique — figlet ne change que la banniere —
-     * et la page AVERTIT desormais de son absence (voir `figlet_present`).
+     * `/bashrc/prerequisites` EST porte (voir plus haut, `figlet`) : il lance
+     * `apt-get install figlet` en root, derriere une confirmation qui nomme la
+     * machine. (Ce bloc disait « non porte » : perime, audit n°2, L6-28.)
      */
     /* Le backend rend `mtime` en SECONDES (`ls --time-style=+%s`) ; `Date` attend
      * des MILLISECONDES. Multiplier est indispensable — sans quoi toute date
@@ -361,6 +386,9 @@
             .map(function (b) { return b.value; });
     }
 
+    // Un deploiement root en vol ne repart pas (audit n°2, L6-19).
+    var deploiementEnVol = false;
+
     if (boutonDeployer) {
         boutonDeployer.addEventListener('click', function () {
             var mid = machineUnique();
@@ -375,8 +403,10 @@
             var question = (textes.deploy_confirme || '')
                 .replace(':comptes', comptes.join(', '))
                 .replace(':nombre', String(comptes.length));
-            if (! window.confirm(question)) { return; }
+            if (deploiementEnVol) { return; }
+            if (! demandeSur(question)) { return; }
 
+            deploiementEnVol = true;
             boutonDeployer.disabled = true;
             annonce(etatEcriture, textes.deploy_en_cours || '', false);
             lit('/bashrc/deploy', {
@@ -384,9 +414,29 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ machine_id: mid, users: comptes, mode: 'merge' }),
             }).then(function (d) {
+                deploiementEnVol = false;
                 boutonDeployer.disabled = false;
                 if (! d) { annonce(etatEcriture, textes.deploy_echec || '', true); return; }
-                annonce(etatEcriture, textes.deploy_fait || '', false);
+                /*
+                 * ⚠ `success: true` DIT QUE LA ROUTE A TOURNE, PAS QUE LES COMPTES
+                 * ONT ETE ECRITS (audit n°2, L6-11). `/bashrc/deploy` rend
+                 * `success: True` meme quand TOUS les comptes ont echoue ; le
+                 * verdict est PAR COMPTE, dans `results[].ok`. « Deploiement
+                 * termine » ne s'annonce que si chaque compte demande a reussi,
+                 * et les echecs sont NOMMES avec leur raison.
+                 */
+                var resultats = Array.isArray(d.results) ? d.results : null;
+                var echecs = resultats === null ? null : resultats.filter(function (r) { return ! r || r.ok !== true; });
+                if (echecs === null || resultats.length < comptes.length) {
+                    annonce(etatEcriture, textes.deploy_echec || '', true);
+                } else if (echecs.length > 0) {
+                    annonce(etatEcriture, (textes.deploy_echec || '') + ' — ' + echecs.map(function (r) {
+                        var raison = r && (r.error || r.message);
+                        return String((r && r.user) || '') + (raison ? ' (' + String(raison) + ')' : '');
+                    }).join(', '), true);
+                } else {
+                    annonce(etatEcriture, textes.deploy_fait || '', false);
+                }
                 chargeComptes();
             });
         });
@@ -447,7 +497,7 @@
                 .replace(':date', horodate(recente.mtime))
                 .replace(':taille', String(recente.size || 0))
                 .replace(':nombre', String(liste.backups.length));
-            if (! window.confirm(question)) { bouton.disabled = false; return ARRET; }
+            if (! demandeSur(question)) { bouton.disabled = false; return ARRET; }
 
             annonce(etatEcriture, (textes.restore_en_cours || '').replace(':compte', nom), false);
 
