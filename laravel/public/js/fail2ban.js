@@ -1073,14 +1073,13 @@ window.RW_FAIL2BAN = true;
     /*
      * ══ F8 — INTERROGER UN TIERS SUR UNE ADRESSE ════════════════════════
      *
-     * ⚠ C'EST UN APPEL SORTANT VERS UN SERVICE TIERS.
+     * ⚠ C'EST UN APPEL SORTANT, EN CLAIR, VERS UN SERVICE TIERS.
      *
-     *     fail2ban_manager.geoip_lookup   https://ipwho.is/<ip>   (audit n°2 :
-     *     etait http://ip-api.com ; desactive par defaut, GEOIP_ENABLED)
+     *     fail2ban_manager.py:397   http://ip-api.com/json/<ip>   HTTP, pas HTTPS
      *
-     * Le panneau NOMME le tiers : « un service tiers » laisse croire a une
-     * relation contractuelle, « ipwho.is » dit ce qui se passe, et le texte dit
-     * qu'une adresse IP est une donnee personnelle. Il porte AUSSI le fait rassurant — les
+     * Le panneau NOMME le tiers et l'absence de chiffrement : « un service
+     * tiers » laisse croire a une relation contractuelle, « ip-api.com, en
+     * clair » dit ce qui se passe. Il porte AUSSI le fait rassurant — les
      * adresses privees, de bouclage et reservees ne partent pas, elles sont
      * resolues localement.
      *
@@ -1098,8 +1097,8 @@ window.RW_FAIL2BAN = true;
     /*
      * ══ ON LIT LE DRAPEAU AVANT D'OUVRIR LE PANNEAU ═══════════════════════════
      *
-     * `geo_conf_texte` annonce que l'adresse « sera envoyée à ipwho.is ».
-     * Interrupteur eteint, cette phrase est FAUSSE. **Eteint, il n'y a pas
+     * `geo_conf_texte` annonce que l'adresse « sera transmise a ip-api.com EN
+     * CLAIR ». Interrupteur eteint, cette phrase est FAUSSE. **Eteint, il n'y a pas
      * de consentement a demander : il y a un etat a annoncer.**
      *
      * ⚠ LA SOURCE EST `/settings/announceable`, PAS `env()`. Le conteneur du

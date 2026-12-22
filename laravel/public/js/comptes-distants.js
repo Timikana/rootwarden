@@ -118,8 +118,7 @@
      * persiste ou expose sur un chemin de lecture. Dit au Lead, pas devine ici.
      *
      * LE MOTIF EST UN CODE, DONC IL SE TRADUIT. Le backend rend `vide`,
-     * `trop_long`, `composant_de_chemin`, `caracteres_interdits`, `nom_reserve`
-     * (un nom en majuscules : un alias sudoers, audit n°2) — sans espace,
+     * `trop_long`, `composant_de_chemin`, `caracteres_interdits` — sans espace,
      * une cause par code. Un code inconnu se DIT inconnu plutot que de
      * s'afficher tel quel : ce serait un identifiant a l'ecran.
      */
@@ -129,7 +128,6 @@
             trop_long: libelles.motif_trop_long,
             composant_de_chemin: libelles.motif_composant_de_chemin,
             caracteres_interdits: libelles.motif_caracteres_interdits,
-            nom_reserve: libelles.motif_nom_reserve,
         };
 
         return connus[code] || libelles.motif_inconnu || '';
