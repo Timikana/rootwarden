@@ -5,6 +5,11 @@ La recherche traverse users + audit -> reservee admin (role 2 + can_admin_portal
 Terme < 2 caracteres => resultats vides (anti-scan). LIKE 100% parametre (pas
 d'injection possible via q).
 """
+import pytest
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_admin_portal` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_admin_portal')
 
 
 class TestSearchGating:

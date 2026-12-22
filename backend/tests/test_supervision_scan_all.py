@@ -34,6 +34,11 @@ declencher sans joindre la production.
 from unittest.mock import MagicMock
 
 import routes.supervision as sup
+import pytest
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_supervision` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_supervision')
 
 
 PARC = [

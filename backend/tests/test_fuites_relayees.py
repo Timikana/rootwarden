@@ -9,6 +9,7 @@ Trois formes de fuite vers le navigateur :
     base mise a jour depuis l'ancien schema (migration 033 : les colonnes
     `server_url` / `api_token` restent en place).
 """
+import re
 import sqlite3
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ def _base_en_panne():
     raise RuntimeError(SECRET)
 
 
+@pytest.mark.accorde('can_manage_graylog')
 @pytest.mark.parametrize('methode, url, corps', [
     ('post', '/graylog/config', {'server_host': 'graylog.example.com', 'server_port': 514,
                                  'protocol': 'udp'}),
@@ -45,6 +47,7 @@ def appli_bashrc():
     return a.test_client()
 
 
+@pytest.mark.accorde('can_manage_bashrc')
 def test_bashrc_ne_relaie_pas_l_exception(appli_bashrc, admin_headers, mock_db):
     with patch('routes.bashrc._load_template', side_effect=RuntimeError(SECRET)):
         reponse = appli_bashrc.get('/bashrc/template', headers=admin_headers)
@@ -53,6 +56,7 @@ def test_bashrc_ne_relaie_pas_l_exception(appli_bashrc, admin_headers, mock_db):
     assert 'Access denied' not in reponse.get_data(as_text=True)
 
 
+@pytest.mark.accorde('can_manage_bashrc')
 def test_bashrc_enregistrement_ne_relaie_pas_l_exception(appli_bashrc, admin_headers, mock_db):
     with patch('routes.bashrc.get_db_connection', _base_en_panne), \
             patch('routes.bashrc._validate_bash_syntax', return_value=(True, '')):
@@ -62,6 +66,7 @@ def test_bashrc_enregistrement_ne_relaie_pas_l_exception(appli_bashrc, admin_hea
     assert 'Access denied' not in reponse.get_data(as_text=True)
 
 
+@pytest.mark.accorde('can_manage_graylog')
 def test_graylog_config_ne_selectionne_pas_le_jeton(client, admin_headers, mock_db):
     """La requete RELEVEE est executee sur une table a l'ancien ET au nouveau
     schema : le jeton ne doit pas en sortir."""
@@ -100,9 +105,11 @@ def test_graylog_config_ne_selectionne_pas_le_jeton(client, admin_headers, mock_
     assert ligne['server_host'] == 'g'     # temoin : la configuration utile sort
 
 
+@pytest.mark.accorde('can_admin_portal')
 def test_la_sauvegarde_rend_un_nom_pas_un_chemin(client, admin_headers, mock_db):
     reponse = client.post('/admin/backups', headers=admin_headers)
 
     corps = reponse.get_json()
-    assert corps['filename'] == 'test.sql.gz'
+    # Vrai db_backup : vraie sauvegarde, ecrite dans le dossier du test.
+    assert re.fullmatch(r'rootwarden_backup_\d{8}_\d{6}\.sql\.gz', corps['filename'])
     assert '/backups' not in reponse.get_data(as_text=True)

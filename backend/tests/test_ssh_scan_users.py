@@ -41,6 +41,10 @@ from unittest.mock import patch
 
 import pytest
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_remote_users` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_remote_users')
+
 
 MACHINE = {
     'id': 4000, 'name': 'machine-factice', 'ip': '192.0.2.20', 'port': 22,

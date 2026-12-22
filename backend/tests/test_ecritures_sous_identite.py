@@ -212,6 +212,7 @@ def test_le_depot_de_bashrc_ne_touche_le_home_que_sous_l_identite_du_compte(monk
         assert 'chown' not in c
 
 
+@pytest.mark.accorde('can_manage_bashrc')
 def test_la_restauration_est_sous_l_identite_du_compte(monkeypatch, mock_db, admin_headers):
     from flask import Flask
     import routes.bashrc as rb

@@ -6,6 +6,10 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_update_linux` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_update_linux')
+
 
 class TestHealthCheck:
     """GET /test - health check basique."""

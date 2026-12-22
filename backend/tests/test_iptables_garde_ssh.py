@@ -22,6 +22,10 @@ import pytest
 
 from iptables_garde_ssh import laisse_le_ssh_ouvert
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_iptables` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_iptables')
+
 
 def _jeu(*regles, politique='DROP', chaines=()):
     lignes = ['*filter', f':INPUT {politique} [0:0]', ':FORWARD DROP [0:0]', ':OUTPUT ACCEPT [0:0]']

@@ -112,13 +112,15 @@ class InventaireIntercepte:
 
 
 @pytest.fixture
-def banc(monkeypatch):
+def banc(monkeypatch, accorde):
     """Isole les quatre routes de tout ce qui n'est pas leur composition de verdict.
 
     Tout ce qui touche la machine est remplace ; ce qui reste sous mesure est
     exactement ce qu'E-90 accusait : la collecte des codes et la condition de
-    l'ecriture.
+    l'ecriture. Le compte admin porte `can_manage_supervision`, que les quatre
+    routes exigent (le banc partage refuse par defaut).
     """
+    accorde('can_manage_supervision')
     scripte = GestesDistantsScriptes()
     inventaire = InventaireIntercepte()
 
@@ -158,7 +160,7 @@ def banc(monkeypatch):
 
     # ══ SANS CECI, LES TESTS D'ECHEC PASSAIENT POUR LA MAUVAISE RAISON ═══════
     #
-    # `conftest` remplace `packaging` par un `MagicMock`. `zabbix_deploy` fait
+    # `conftest` remplacait `packaging` par un `MagicMock`. `zabbix_deploy` fait
     # `pkg_version.parse(agent_version) >= pkg_version.parse('7.2')` pour choisir
     # le segment d'URL du depot : entre deux `MagicMock`, `>=` LEVE. La route
     # sortait donc par `ERROR_MACHINE::…::Exception:` — donc sans
@@ -168,11 +170,8 @@ def banc(monkeypatch):
     # C'est le defaut d'E-224 a l'identique : un refus obtenu pour une AUTRE
     # raison n'est pas le refus qu'on teste. Ce qui l'a dit n'est pas moi, c'est
     # le CONTRE-CAS — « tout a zero doit encore aboutir » — et c'est sa seule
-    # raison d'exister.
-    import sys
-    monkeypatch.setattr(sys.modules['packaging'].version, 'parse',
-                        lambda texte: tuple(int(p) for p in str(texte).split('.')),
-                        raising=False)
+    # raison d'exister. Depuis la refonte du banc, `packaging` est le VRAI
+    # module : la comparaison de versions est celle de la production.
 
     banc_etat['scripte'] = scripte
     banc_etat['inventaire'] = inventaire

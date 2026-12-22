@@ -31,6 +31,10 @@ passerelle, qui ne coche aucune case et ne declenche aucun `required`.
 """
 import pytest
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_audit_ssh` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_audit_ssh')
+
 
 CRON_VALIDE = '0 3 * * *'          # 3 h du matin, au-dessus du plancher de 10 min
 # ⚠ `'all'` N'EST PLUS DANS LA LISTE — decision du 2026-09-04 (`1d99a23`).

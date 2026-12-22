@@ -1,6 +1,11 @@
 """
 test_commandlog.py - Journal des commandes / bastion (v1.31), lecture seule.
 """
+import pytest
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_admin_portal` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_admin_portal')
 
 
 class TestCommandLogGating:

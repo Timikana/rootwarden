@@ -11,6 +11,8 @@ Verifie que :
 import pytest
 from unittest.mock import patch, MagicMock
 
+from tests.conftest import UTILISATEUR_ID
+
 
 # ── Routes qui EXIGENT @require_api_key ──────────────────────────────────────
 PROTECTED_GET_ROUTES = [
@@ -91,29 +93,35 @@ class TestCheckMachineAccess:
         with app.test_request_context(headers={'X-User-ID': '1', 'X-User-Role': '2'}):
             assert check_machine_access(1) is True
 
-    def test_user_without_access(self, app):
-        from routes.helpers import check_machine_access
+    # Les trois cas suivants portent sur le MEME compte role 1 (actif, trouve en
+    # base) et la MEME machine 1 : seule l'attribution change. L'ancienne version
+    # du cas « sans acces » rendait `None` a TOUTES les requetes, si bien que le
+    # compte etait introuvable et refuse pour cette raison-la, pas pour l'absence
+    # de la machine.
+    @pytest.mark.accorde(a=UTILISATEUR_ID, machines=[2])
+    def test_user_without_access(self, app, mock_db):
+        from routes.helpers import check_machine_access, get_current_user
         with app.test_request_context(headers={'X-User-ID': '10', 'X-User-Role': '1'}):
-            mock_conn = MagicMock()
-            mock_cur = MagicMock()
-            mock_cur.fetchone.return_value = None
-            mock_conn.cursor.return_value = mock_cur
-            with patch('mysql.connector.connect', return_value=mock_conn):
-                assert check_machine_access(1) is False
+            assert get_current_user() == (UTILISATEUR_ID, 1)
+            assert check_machine_access(1) is False
 
-    def test_user_with_access(self, app, mock_cursor):
-        # user role=1 (X-User-ID=10) : get_current_user reconnait le SELECT users,
-        # puis check_machine_access interroge user_machine_access -> _results[0] present
-        # (curseur simple, fetchone() is not None => True).
+    @pytest.mark.accorde(a=UTILISATEUR_ID, machines=[1])
+    def test_user_with_access(self, app, mock_db):
         from routes.helpers import check_machine_access
-        mock_cursor._results = [(1,)]
         with app.test_request_context(headers={'X-User-ID': '10', 'X-User-Role': '1'}):
             assert check_machine_access(1) is True
+
+    @pytest.mark.accorde(a=UTILISATEUR_ID, machines=[1], actif=False)
+    def test_un_compte_inactif_n_a_plus_ses_machines(self, app, mock_db):
+        from routes.helpers import check_machine_access
+        with app.test_request_context(headers={'X-User-ID': '10', 'X-User-Role': '1'}):
+            assert check_machine_access(1) is False
 
 
 class TestRequireRole:
     """Verifie que require_role bloque les roles insuffisants."""
 
+    @pytest.mark.accorde('can_admin_portal')
     def test_require_role_admin_ok(self, client, admin_headers, mock_db):
         """Un admin (role 2) peut acceder aux routes admin."""
         resp = client.get('/admin/backups', headers=admin_headers)

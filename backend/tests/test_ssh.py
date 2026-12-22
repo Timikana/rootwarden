@@ -12,22 +12,23 @@ from unittest.mock import patch, MagicMock
 class TestPlatformKey:
     """GET /platform_key - cle publique plateforme."""
 
-    def test_platform_key_success(self, client, admin_headers):
+    def test_platform_key_success(self, client, admin_headers, cle_plateforme):
         resp = client.get('/platform_key', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
         assert data['success'] is True
-        assert 'public_key' in data
+        # La vraie cle Ed25519 du banc, lue par le vrai ssh_key_manager.
+        assert data['public_key'] == cle_plateforme
+        assert cle_plateforme.startswith('ssh-ed25519 ')
 
     def test_platform_key_not_generated(self, client, admin_headers):
+        # Le vrai ssh_key_manager lit le dossier du test : on y retire la cle.
         import ssh_key_manager
-        ssh_key_manager.get_platform_public_key.return_value = None
+        ssh_key_manager.PUBLIC_KEY_PATH.unlink()
         resp = client.get('/platform_key', headers=admin_headers)
         assert resp.status_code == 404
         data = resp.get_json()
         assert data['success'] is False
-        # Restore
-        ssh_key_manager.get_platform_public_key.return_value = 'ssh-ed25519 AAAA_test_key'
 
     def test_platform_key_no_api_key(self, client):
         resp = client.get('/platform_key')
@@ -82,6 +83,10 @@ class TestApprobationSelonLeDrapeau:
         yield pose
         Config.APPROVAL_ENABLED = ancien
 
+    # Le second administrateur EXISTE : le compte admin du banc porte
+    # `can_admin_portal`, il peut donc approuver (sans lui, aucun approbateur et
+    # la porte refuse autrement — cas mesure dans test_approbation_quatre_yeux.py).
+    @pytest.mark.accorde('can_admin_portal')
     def test_approbation_ACTIVE_la_rotation_attend_un_second_administrateur(
             self, client, superadmin_headers, mock_db, drapeau):
         drapeau(True)
@@ -110,6 +115,7 @@ class TestApprobationSelonLeDrapeau:
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_deploy_keys')
 class TestDeploy:
     """POST /deploy - deploiement des cles SSH."""
 
@@ -141,6 +147,7 @@ class TestDeploy:
 
 # ── Preflight Check ──────────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_deploy_keys')
 class TestPreflight:
     """POST /preflight_check - verification connectivite SSH."""
 
@@ -159,6 +166,7 @@ class TestPreflight:
 
 # ── Deploy Platform Key ──────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_manage_platform_key')
 class TestDeployPlatformKey:
     """POST /deploy_platform_key - deploie la pubkey sur les serveurs."""
 
@@ -173,6 +181,7 @@ class TestDeployPlatformKey:
 
 # ── Test Platform Key ────────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_manage_platform_key')
 class TestTestPlatformKey:
     """POST /test_platform_key - teste la connexion keypair."""
 
@@ -192,6 +201,7 @@ class TestTestPlatformKey:
 
 # ── Remove / Reenter SSH Password ────────────────────────────────────────────
 
+@pytest.mark.accorde('can_manage_platform_key')
 class TestRemoveSshPassword:
     """POST /remove_ssh_password - suppression du password SSH."""
 
@@ -214,6 +224,7 @@ class TestRemoveSshPassword:
         assert resp.status_code == 400
 
 
+@pytest.mark.accorde('can_manage_platform_key')
 class TestReenterSshPassword:
     """POST /reenter_ssh_password - re-saisie du password SSH."""
 
@@ -236,6 +247,7 @@ class TestReenterSshPassword:
 
 # ── Scan Server Users ────────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_manage_remote_users')
 class TestScanServerUsers:
     """POST /scan_server_users - scan des utilisateurs distants."""
 
@@ -255,6 +267,7 @@ class TestScanServerUsers:
 
 # ── Remove User Keys ─────────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_manage_remote_users')
 class TestRemoveUserKeys:
     """POST /remove_user_keys - suppression des cles SSH d'un user distant."""
 
@@ -276,6 +289,7 @@ class TestRemoveUserKeys:
 
 # ── Delete Remote User ───────────────────────────────────────────────────────
 
+@pytest.mark.accorde('can_manage_remote_users')
 class TestDeleteRemoteUser:
     """POST /delete_remote_user - suppression d'un utilisateur Linux."""
 

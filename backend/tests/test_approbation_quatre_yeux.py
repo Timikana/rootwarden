@@ -630,6 +630,7 @@ def _demande_en_attente(echeance):
             'expires_at': echeance}
 
 
+@pytest.mark.accorde('can_admin_portal')
 class TestUneApprobationPerime:
 
     def test_une_approbation_PERIMEE_ne_se_consomme_pas(self, approbation_active,
@@ -699,6 +700,7 @@ def _gate_en_panne(*args, **kwargs):
     raise RuntimeError('base injoignable')
 
 
+@pytest.mark.accorde('can_update_linux', 'can_manage_remote_users')
 class TestLesRoutesEchouentFermees:
     """La propriete se mesure par l'EFFET : aucune session SSH ne part."""
 

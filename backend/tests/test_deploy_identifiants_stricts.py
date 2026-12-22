@@ -21,6 +21,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_deploy_keys` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_deploy_keys')
+
 
 def _sans(mock_db, permission):
     """Le compte garde son role, et perd UNE permission."""

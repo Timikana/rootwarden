@@ -12,6 +12,10 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_supervision` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_supervision')
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Auth : toutes les routes requierent API key + role + permission

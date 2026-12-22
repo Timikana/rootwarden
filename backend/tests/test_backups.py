@@ -32,6 +32,7 @@ class TestBackupRouteGating:
                           json={'filename': 'rootwarden_backup_20260101_120000.sql.gz'})
         assert resp.status_code == 403, 'un user (role 1) ne doit pas pouvoir verifier'
 
+    @pytest.mark.accorde('can_admin_portal')
     def test_verify_ok_pour_admin(self, client, admin_headers, mock_db):
         sys.modules['db_backup'].verify_backup.return_value = {'valid': True, 'tables': 10}
         resp = client.post('/admin/backups/verify', headers=admin_headers,

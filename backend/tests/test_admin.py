@@ -3,10 +3,12 @@ test_admin.py - Tests des routes d'administration (backups, lifecycle, temp_perm
 """
 
 import json
+import re
 import pytest
 from unittest.mock import patch, MagicMock
 
 
+@pytest.mark.accorde('can_admin_portal')
 class TestBackups:
     """GET/POST /admin/backups."""
 
@@ -18,12 +20,16 @@ class TestBackups:
         assert isinstance(data['backups'], list)
 
     def test_create_backup(self, client, admin_headers, mock_db):
+        # Le VRAI db_backup ecrit une vraie sauvegarde (base simulee vide) dans le
+        # dossier du test (`db_backup.BACKUP_DIR`, pointe par le banc).
+        import db_backup
         resp = client.post('/admin/backups', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
         assert data['success'] is True
         # FRT-10 : le nom de fichier, jamais le chemin interne du conteneur.
-        assert data['filename'] == 'test.sql.gz'
+        assert re.fullmatch(r'rootwarden_backup_\d{8}_\d{6}\.sql\.gz', data['filename'])
+        assert (db_backup.BACKUP_DIR / data['filename']).is_file()
         assert 'path' not in data
         assert '/' not in str(data)
 
@@ -32,6 +38,7 @@ class TestBackups:
         assert resp.status_code == 401
 
 
+@pytest.mark.accorde('can_admin_portal')
 class TestServerLifecycle:
     """POST /server_lifecycle - mise a jour du statut lifecycle."""
 
@@ -68,6 +75,7 @@ class TestServerLifecycle:
         assert resp.status_code == 400
 
 
+@pytest.mark.accorde('can_manage_remote_users')
 class TestExcludeUser:
     """POST /exclude_user - exclusion d'un user de la synchro SSH."""
 
