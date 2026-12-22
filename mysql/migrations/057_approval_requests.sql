@@ -4,7 +4,7 @@
 -- ============================================================
 -- Les actions les plus destructives (suppression d'utilisateur distant, reboot,
 -- revocation de compte de service...) peuvent exiger l'approbation d'un SECOND
--- administrateur avant execution. Une demande est creee a la 1re tentative ;
+-- administrateur avant execution. Une demande est creee a la 1re tentative,
 -- une fois approuvee par un autre admin, le demandeur peut rejouer l'action.
 --
 -- status : pending puis approved/rejected, enfin executed quand l'action passe.

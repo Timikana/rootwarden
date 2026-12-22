@@ -63,9 +63,10 @@ Tout est automatisé en 5 étapes :
 
 | Étape | Action | Patch sécu associé |
 |---|---|---|
-| 1 | `git pull --ff-only` + verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01 |
+| 1 | avance (`merge --ff-only`) jusqu'à la dernière étiquette `vX.Y.Z` posée par la CI (`auto-tag`), refuse un commit sans étiquette ; verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01, INF-2 |
 | 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto | A02-NEW-03 |
-| 3 | `docker compose build` + entrypoint PHP fait `composer install` si vendor manquant | composer.lock |
+| 2b | `srv-docker.env` remis en 600 ; les secrets restés à leur valeur d'exemple sont signalés (sans bloquer, comme le fait `start.sh` qui, lui, demande confirmation) | INF-17 |
+| 3 | `docker compose build` (outils de test du backend seulement si `OUTILS_TEST=1`) + entrypoint PHP fait `composer install` si vendor manquant — `--no-dev` en production (`laravel/options-composer.sh`, partagé avec l'étape 5a) | composer.lock, INF-14 |
 | 4 | `db_migrate.py` joue les migrations en attente | migration runner |
 | 5 | `docker compose up -d --force-recreate` + clear OPcache | UX |
 
@@ -75,12 +76,19 @@ Tout est automatisé en 5 étapes :
 **beta** (branche `beta`, nouveautés en avant-première). Choix mémorisé dans
 `.update_channel`.
 
+**Seul un commit étiqueté par la CI est déployé** (audit 2026-11-24, INF-2). Le job `auto-tag`
+pose `vX.Y.Z` sur `main` après toutes les portes ; `maj.sh` avance jusqu'à la dernière de ces
+étiquettes et refuse de construire un commit qui n'en porte pas. La CI tourne aussi sur `beta`,
+mais `auto-tag` ne l'étiquette pas : suivre le canal beta demande `--sans-etiquette`
+(ou `MAJ_SANS_ETIQUETTE=1`).
+
 ```bash
 ./maj.sh                                # mode normal (propose le canal si interactif)
 ./maj.sh --beta                         # force le canal beta (branche beta)
 ./maj.sh --release                      # force le canal release (branche main)
-./maj.sh --no-pull                      # skip git pull (deploy local)
+./maj.sh --no-pull                      # skip git pull (deploy local, HEAD doit etre etiquete)
 ./maj.sh --dry-run                      # affiche sans exécuter
+./maj.sh --sans-etiquette               # deploie la TETE de la branche, validee par la CI ou non
 MAJ_REQUIRE_SIGNED=1 ./maj.sh           # strict : refuse les commits non-signés GPG
 ```
 
@@ -130,14 +138,22 @@ Apporte (vs dev) :
 
 ## 4. Digest pinning des images Docker (recommandé prod)
 
-Optionnel mais protège contre re-push registry malicieux.
+Optionnel : protège contre un re-push du registre, **au prix des correctifs** —
+par défaut les images de base suivent leur étiquette et `maj.sh` les retélécharge
+(`build --pull`) ; un digest les fige jusqu'au prochain épinglage. C'est un
+arbitrage de l'exploitant, pas le réglage par défaut.
 
 ```bash
-./scripts/pin-docker-digests.sh         # juste afficher
-./scripts/pin-docker-digests.sh --apply  # patche les Dockerfiles
+./scripts/pin-docker-digests.sh --lister # images utilisées, sans réseau
+./scripts/pin-docker-digests.sh          # télécharge et écrit .docker-digests
+./scripts/pin-docker-digests.sh --apply  # patche aussi les FROM des Dockerfiles
 ```
 
-À ré-exécuter tous les 1-3 mois pour bénéficier des patches upstream (après test de regression).
+La liste des images est **dérivée** des `FROM` des Dockerfiles suivis et des
+`image:` de `docker-compose.yml` (elle était écrite à la main, et citait encore
+`mysql:9.2.0` après le passage à 9.7). Les `image:` du compose sont relevées
+dans `.docker-digests` mais pas réécrites. À ré-exécuter à chaque correctif amont
+(après test de régression).
 
 ---
 
@@ -249,8 +265,9 @@ Centraliser hors container vers Graylog :
 GRAYLOG_HOST=graylog.lan
 GRAYLOG_PORT=12201
 
-# Et installer graypy dans le backend (déjà dans requirements.in) :
-pip install graypy
+# graypy n'est PAS dans l'image (pip non plus : retiré du runtime) :
+# l'ajouter à backend/requirements.txt, en version fixe, puis
+./maj.sh                       # reconstruit l'image du backend
 ```
 
 ---

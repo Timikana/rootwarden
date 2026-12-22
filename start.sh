@@ -13,7 +13,11 @@
 #   ./start.sh logs     → afficher les logs
 # =============================================================================
 
-set -e
+# `-u` : une variable non definie est une faute, pas une chaine vide.
+# `pipefail` : un tube echoue si l'un de ses membres echoue — chaque tube dont
+# l'echec est ATTENDU (grep sans correspondance) porte donc son `|| true`.
+# (audit 2026-11-24, INF-17)
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/srv-docker.env"
@@ -82,35 +86,27 @@ if [ -d "${SCRIPT_DIR}/certs" ]; then
 fi
 
 # ── Verification des valeurs par defaut dangereuses ──────────────────────────
-check_default() {
-    local key="$1"
-    local dangerous="$2"
-    local value
-    value=$(grep "^${key}=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    if [ "${value}" = "${dangerous}" ]; then
-        echo -e "  ${RED}✗ DANGER${NC} : ${key} utilise la valeur par defaut '${dangerous}'"
-        echo -e "    → Generez une cle unique : ${YELLOW}openssl rand -hex 32${NC}"
-        return 1
-    fi
-    return 0
-}
-
-WARNINGS=0
+# La liste vit dans scripts/secrets-par-defaut.sh, partagee avec maj.sh.
+source "${SCRIPT_DIR}/scripts/secrets-par-defaut.sh"
 echo -e "${GREEN}[RootWarden]${NC} Verification des secrets..."
-
-check_default "SECRET_KEY" "CHANGEZ_MOI_openssl_rand_hex_32" || WARNINGS=$((WARNINGS + 1))
-check_default "API_KEY" "CHANGEZ_MOI_openssl_rand_hex_32" || WARNINGS=$((WARNINGS + 1))
-check_default "DB_PASSWORD" "CHANGEZ_MOI_mot_de_passe_bdd" || WARNINGS=$((WARNINGS + 1))
-check_default "MYSQL_ROOT_PASSWORD" "CHANGEZ_MOI_mot_de_passe_root_mysql" || WARNINGS=$((WARNINGS + 1))
+DEFAUTS=$(secrets_par_defaut "${ENV_FILE}")
+WARNINGS=0
+for cle in ${DEFAUTS}; do
+    echo -e "  ${RED}✗ DANGER${NC} : ${cle} utilise la valeur par defaut de srv-docker.env.example"
+    echo -e "    → Generez une valeur unique : ${YELLOW}openssl rand -hex 32${NC}"
+    WARNINGS=$((WARNINGS + 1))
+done
 
 if [ "$WARNINGS" -gt 0 ]; then
     echo ""
     echo -e "${RED}[SECURITE]${NC} ${WARNINGS} secret(s) utilisent les valeurs par defaut !"
     echo -e "  Modifiez ${YELLOW}srv-docker.env${NC} avant de deployer en production."
     echo ""
-    read -p "Continuer quand meme ? (o/N) " -n 1 -r
+    # Entree fermee (cron, tube) : `read` echoue -> REPLY vide -> annule.
+    REPLY=""
+    read -p "Continuer quand meme ? (o/N) " -n 1 -r || true
     echo
-    if [[ ! $REPLY =~ ^[OoYy]$ ]]; then
+    if [[ ! ${REPLY:-} =~ ^[OoYy]$ ]]; then
         echo -e "${RED}[RootWarden]${NC} Demarrage annule. Corrigez les secrets et relancez."
         exit 1
     fi
@@ -120,7 +116,7 @@ fi
 # Si DEBUG_MODE=true dans srv-docker.env, active le profile preprod
 # (mock-opencve + test-server) automatiquement.
 PROFILE_FLAG=""
-DEBUG_MODE=$(grep "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
+DEBUG_MODE=$(grep -m1 "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
 if [ "${DEBUG_MODE}" = "true" ]; then
     PROFILE_FLAG="--profile preprod"
     echo -e "${YELLOW}[RootWarden]${NC} Mode DEBUG actif → mock-opencve + test-server actives"

@@ -4,7 +4,7 @@
 # =============================================================================
 #
 # Pipeline standard pour appliquer les nouveautes du repo amont :
-#   1. git pull origin main
+#   1. avance jusqu'a la derniere ETIQUETTE posee par la CI (job auto-tag)
 #   2. env-merge.sh    : ajoute les nouvelles cles a srv-docker.env
 #   3. docker compose build (si Dockerfile modifie)
 #   4. db_migrate.py   : applique les migrations en attente
@@ -17,6 +17,17 @@
 #   ./maj.sh --no-pull   # skip git pull (deja fait)
 #   ./maj.sh --no-build  # skip docker build
 #   ./maj.sh --check     # dry-run : verifie sans rien executer
+#   ./maj.sh --sans-etiquette   # deploie la TETE de la branche, validee ou non
+#                               # (aussi : MAJ_SANS_ETIQUETTE=1)
+#
+# Ce qui est deploye (audit 2026-11-24, INF-2) :
+#   Par defaut, la derniere etiquette `vX.Y.Z` contenue dans origin/<branche> —
+#   celles que le job `auto-tag` de la CI pose APRES toutes les portes (tests,
+#   SAST, SCA, Trivy, chart). La tete de la branche n'est PAS tiree tant que la
+#   CI ne l'a pas etiquetee, et maj.sh REFUSE de continuer si le commit en place
+#   ne porte aucune etiquette (en avance sur la derniere version validee).
+#   `--sans-etiquette` leve ce controle, sciemment : c'est le seul moyen de
+#   suivre le canal beta, qu'auto-tag n'etiquette pas.
 #
 # Canal de mise a jour :
 #   - release (main) : version stable.
@@ -27,7 +38,12 @@
 # Idempotent : peut etre rejoue sans casse.
 # =============================================================================
 
-set -e
+# `-u` : une variable non definie est une faute, pas une chaine vide.
+# `pipefail` : un tube echoue si l'un de ses membres echoue. Chaque tube dont
+# l'echec est ATTENDU (grep sans correspondance) porte son `|| true`, et aucun
+# `cmd | grep -q` ne subsiste : grep -q qui s'arrete tot tue l'ecrivain
+# (SIGPIPE) et ferait echouer le tube a tort (audit 2026-11-24, INF-17).
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/srv-docker.env"
@@ -47,6 +63,8 @@ ECHECS_MAJ=()
 DO_PULL=1
 DO_BUILD=1
 DRY_RUN=0
+SANS_ETIQUETTE=0
+[ "${MAJ_SANS_ETIQUETTE:-0}" = "1" ] && SANS_ETIQUETTE=1
 CHANNEL_ARG=""        # vide = a determiner (env / fichier / prompt)
 CHANNEL_FILE="${SCRIPT_DIR}/.update_channel"
 for arg in "$@"; do
@@ -54,6 +72,7 @@ for arg in "$@"; do
         --no-pull) DO_PULL=0 ;;
         --no-build) DO_BUILD=0 ;;
         --check|--dry-run) DRY_RUN=1 ;;
+        --sans-etiquette) SANS_ETIQUETTE=1 ;;
         --beta) CHANNEL_ARG="beta" ;;
         --release|--main|--stable) CHANNEL_ARG="release" ;;
         --channel=*) CHANNEL_ARG="${arg#*=}" ;;
@@ -121,6 +140,14 @@ if [ -n "$_DURCI" ]; then
     echo -e "${GREEN}[maj]${NC} Durcissement des conteneurs ACTIF (docker-compose.prod.yml)"
 fi
 
+# conteneur_en_marche NOM : le releve de `docker ps` est lu EN ENTIER avant
+# d'etre filtre (voir l'en-tete : pas de `docker ps | grep -q` sous pipefail).
+conteneur_en_marche() {
+    local noms
+    noms=$(docker ps --format '{{.Names}}' 2>/dev/null) || return 1
+    grep -qx -- "$1" <<< "$noms"
+}
+
 run() {
     if [ "$DRY_RUN" -eq 1 ]; then
         echo -e "${CYAN}  [dry-run]${NC} $*"
@@ -134,7 +161,8 @@ run() {
 if [ "$DO_PULL" -eq 1 ]; then
     echo -e "${GREEN}[maj 1/5]${NC} git pull (canal ${CHANNEL} -> ${TARGET_BRANCH})..."
     current=$(git rev-parse --abbrev-ref HEAD)
-    run git fetch origin "${TARGET_BRANCH}"
+    # `--tags` : les etiquettes de la CI decident de ce qui est deploye.
+    run git fetch --tags origin "${TARGET_BRANCH}"
     # Bascule sur la branche du canal choisi si on n'y est pas deja.
     if [ "$current" != "$TARGET_BRANCH" ]; then
         echo -e "  ${YELLOW}!${NC} Bascule ${current} -> ${TARGET_BRANCH}"
@@ -153,7 +181,24 @@ if [ "$DO_PULL" -eq 1 ]; then
         fi
     fi
     SELF_AVANT=$(sha256sum "${SCRIPT_DIR}/maj.sh" | cut -d' ' -f1)
-    run git pull --ff-only origin "${TARGET_BRANCH}"
+    if [ "$SANS_ETIQUETTE" -eq 1 ]; then
+        echo -e "  ${YELLOW}!${NC} --sans-etiquette : la TETE de ${TARGET_BRANCH} est tiree, que la CI l'ait validee ou non"
+        run git pull --ff-only origin "${TARGET_BRANCH}"
+    else
+        # ⚠ CE PAS TIRAIT LA TETE DE LA BRANCHE, VALIDEE OU NON (audit 2026-11-24,
+        # INF-2). Un commit pousse dont la CI etait rouge — ou pas encore finie —
+        # partait en production au `maj.sh` suivant. On avance desormais jusqu'a
+        # la derniere etiquette que `auto-tag` a posee, et seulement elle.
+        ETIQUETTE=$(git for-each-ref --merged "origin/${TARGET_BRANCH}" --sort=-v:refname \
+                        --count=1 --format='%(refname:short)' 'refs/tags/v[0-9]*' 2>/dev/null || true)
+        if [ -z "$ETIQUETTE" ]; then
+            echo -e "${RED}[maj]${NC} aucune etiquette vX.Y.Z de la CI dans origin/${TARGET_BRANCH} : rien de valide a deployer." >&2
+            echo -e "  La CI n'etiquette que main (job auto-tag). Pour deployer quand meme la tete : --sans-etiquette." >&2
+            exit 1
+        fi
+        echo -e "  derniere version validee par la CI : ${CYAN}${ETIQUETTE}${NC}"
+        run git merge --ff-only "${ETIQUETTE}^{commit}"
+    fi
 
     # Patch A08-NEW-01 (OWASP A08 Data Integrity) : verification signature GPG
     # du commit HEAD apres git pull. Empeche le deploiement de code non signe
@@ -194,6 +239,23 @@ else
     echo -e "${GREEN}[maj 1/5]${NC} git pull SKIP (--no-pull)"
 fi
 
+# ── Le commit EN PLACE porte-t-il une etiquette de la CI ? ──────────────────
+# VERIFIER apres le geste, pas croire la commande : un `merge --ff-only` vers
+# une etiquette ANTERIEURE ne recule pas, il laisse HEAD ou il etait — par
+# exemple sur une tete tiree avant ce controle, ou sur des commits locaux. Et
+# `--no-pull` deploie HEAD tel quel. Dans les deux cas, on ne construit ni ne
+# redemarre un commit que la CI n'a pas valide.
+if [ "$SANS_ETIQUETTE" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    ETIQUETTE_HEAD=$(git tag --points-at HEAD --list 'v[0-9]*' 2>/dev/null || true)
+    if [ -z "$ETIQUETTE_HEAD" ]; then
+        echo -e "${RED}[maj]${NC} le commit en place ($(git rev-parse --short HEAD)) ne porte AUCUNE etiquette de la CI." >&2
+        echo -e "  Il n'a pas (encore) passe toutes les portes, ou il est en avance sur la derniere version validee." >&2
+        echo -e "  Rien n'a ete construit ni redemarre. Pour le deployer sciemment : ./maj.sh --sans-etiquette" >&2
+        exit 1
+    fi
+    echo -e "  ${GREEN}OK${NC} commit en place etiquete par la CI : $(echo "$ETIQUETTE_HEAD" | tr '\n' ' ')"
+fi
+
 # ── Etape 2 : env-merge ──────────────────────────────────────────────────────
 echo -e "${GREEN}[maj 2/5]${NC} Sync srv-docker.env vs example..."
 if [ ! -f "${ENV_FILE}" ]; then
@@ -207,6 +269,27 @@ if [ "$DRY_RUN" -eq 1 ]; then
     run bash "${SCRIPT_DIR}/scripts/env-merge.sh" --dry-run
 else
     bash "${SCRIPT_DIR}/scripts/env-merge.sh"
+fi
+
+# ── Etape 2b : le fichier des secrets, comme start.sh le laisse ──────────────
+# (audit 2026-11-24, INF-17) start.sh remettait srv-docker.env en 600 et
+# signalait les secrets laisses a leur valeur d'exemple ; maj.sh — le geste de
+# toutes les mises a jour — ne faisait ni l'un ni l'autre. Un fichier recopie
+# ou restaure en 644 le restait. Les secrets par defaut sont SIGNALES sans
+# bloquer : maj.sh tourne sans terminal, et refuser ici laisserait une mise a
+# jour a moitie faite.
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo -e "${CYAN}  [dry-run]${NC} chmod 600 ${ENV_FILE}"
+elif chmod 600 "${ENV_FILE}" 2>/dev/null; then
+    echo -e "  ${GREEN}OK${NC} srv-docker.env -> chmod 600 (proprietaire uniquement)"
+else
+    echo -e "  ${YELLOW}!${NC} srv-docker.env -> chmod 600 impossible (systeme de fichiers ?)"
+fi
+source "${SCRIPT_DIR}/scripts/secrets-par-defaut.sh"
+SECRETS_DEFAUT=$(secrets_par_defaut "${ENV_FILE}")
+if [ -n "$SECRETS_DEFAUT" ]; then
+    echo -e "  ${RED}✗ DANGER${NC} secrets encore a leur valeur d'exemple : ${SECRETS_DEFAUT//$'\n'/ }"
+    echo -e "    → les remplacer dans ${YELLOW}srv-docker.env${NC} (openssl rand -hex 32), puis relancer ./maj.sh"
 fi
 
 # ── Etape 3 : rebuild Docker ─────────────────────────────────────────────────
@@ -231,7 +314,7 @@ fi
 # puis, si elle differe de celle en service, on fait un dump COMPLET et on le
 # verifie. S'il echoue, la mise a jour S'ARRETE ici, avant que la base ne change.
 echo -e "${GREEN}[maj 3b]${NC} Image de la base de donnees..."
-IMG_DB=$(grep -E '^[[:space:]]+image:[[:space:]]*mysql:' "${SCRIPT_DIR}/docker-compose.yml" | head -1 | awk '{print $2}')
+IMG_DB=$(grep -m1 -E '^[[:space:]]+image:[[:space:]]*mysql:' "${SCRIPT_DIR}/docker-compose.yml" | awk '{print $2}' || true)
 if [ -z "$IMG_DB" ]; then
     echo -e "${RED}[maj]${NC} image de la base introuvable dans docker-compose.yml : arret par precaution." >&2
     exit 1
@@ -248,7 +331,7 @@ fi
 echo -e "${GREEN}[maj 4/5]${NC} Migrations DB..."
 # Si le container python tourne deja, on lance le script dedans. Sinon il
 # tournera au prochain demarrage via l'entrypoint.
-if docker ps --format '{{.Names}}' | grep -q '^rootwarden_python$'; then
+if conteneur_en_marche rootwarden_python; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo -e "${CYAN}  [dry-run]${NC} docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py'"
     else
@@ -263,7 +346,7 @@ fi
 # ── Etape 5 : up -d (recree avec nouveau code/env/migrations) ────────────────
 echo -e "${GREEN}[maj 5/5]${NC} docker compose up -d..."
 PROFILE_FLAG=""
-DEBUG_MODE=$(grep "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
+DEBUG_MODE=$(grep -m1 "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
 if [ "${DEBUG_MODE}" = "true" ]; then
     PROFILE_FLAG="--profile preprod"
     echo -e "  ${YELLOW}DEBUG_MODE=true${NC} -> profile preprod active"
@@ -295,9 +378,20 @@ run ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} up -d
 # remet storage/ et bootstrap/cache/ a www-data. Sans lui, les fichiers que
 # `composer` vient d'ecrire en root (package:discover) resteraient en root.
 source "${SCRIPT_DIR}/scripts/compte-operations-composer.sh"
-if docker ps --format '{{.Names}}' | grep -q '^rootwarden_laravel$'; then
+if conteneur_en_marche rootwarden_laravel; then
     echo -e "${GREEN}[maj 5a]${NC} Paquets PHP (composer.lock)..."
-    COMPOSER_OPTS="--no-interaction --prefer-dist --no-progress"
+    # Les options viennent de laravel/options-composer.sh, execute DANS le
+    # conteneur (son APP_ENV, son .env) : le meme predicat que l'entrypoint.
+    # `--no-dev` en production (audit 2026-11-24, INF-14). Le script est lu
+    # sur l'HOTE et passe par l'entree standard : il marche aussi avec un
+    # conteneur demarre avant son arrivee.
+    COMPOSER_OPTS=$(docker exec -i -w /var/www/html rootwarden_laravel sh -s \
+                        < "${SCRIPT_DIR}/laravel/options-composer.sh" 2>/dev/null || true)
+    if [ -z "$COMPOSER_OPTS" ]; then
+        COMPOSER_OPTS="--no-interaction --prefer-dist --no-progress"
+        echo -e "  ${YELLOW}!${NC} options composer illisibles dans le conteneur : options par defaut"
+    fi
+    echo -e "  options : ${COMPOSER_OPTS}"
     PREVU=$(docker exec -w /var/www/html rootwarden_laravel \
                 composer install --dry-run ${COMPOSER_OPTS} 2>&1 || true)
     N_OPS=$(compte_operations_composer "$PREVU")
@@ -391,19 +485,36 @@ fi
 # 'proxy-internal-legacy' (ex: ancienne legacy revoquee laissee pour audit),
 # on suffixe le nom avec la date du bootstrap : 'proxy-internal-legacy-bootstrap-YYYYMMDD'.
 # (cf. CONTRIBUTING-SECURITY.md A07).
-if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
-    DB_NAME=$(grep "^MYSQL_DATABASE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    DB_PASS=$(grep "^MYSQL_ROOT_PASSWORD=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    API_KEY_ENV=$(grep "^API_KEY=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    if [ -n "$DB_NAME" ] && [ -n "$DB_PASS" ] && [ -n "$API_KEY_ENV" ]; then
+#
+# ⚠ LE MOT DE PASSE ROOT NE PASSE PLUS PAR L'HOTE (audit 2026-11-24, INF-3/INF-11).
+# Il etait lu dans srv-docker.env puis recopie dans un `sh -c "MYSQL_PWD='…'"` :
+# visible dans `ps` pendant toute la requete, et une apostrophe dans le mot de
+# passe cassait la citation — ce qui suivait etait INTERPRETE par le shell du
+# conteneur. `mysql_racine` lit le mot de passe ET le nom de la base dans
+# l'environnement DU CONTENEUR, entre apostrophes simples (meme modele que
+# scripts/sauvegarde-avant-changement-db.sh), et la requete passe par l'entree
+# standard.
+mysql_racine() {
+    docker exec -i rootwarden_db sh -c \
+        'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$@" "$MYSQL_DATABASE"' mysql_racine "$@"
+}
+if [ "$DRY_RUN" -eq 0 ] && conteneur_en_marche rootwarden_db; then
+    API_KEY_ENV=$(grep -m1 "^API_KEY=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
+    if [ -n "$API_KEY_ENV" ]; then
         # SHA256 de la cle env : sert au test ET a l'insertion
         LEGACY_HASH=$(printf '%s' "$API_KEY_ENV" | sha256sum | awk '{print $1}')
         # Verifie si une cle ACTIVE matche deja le hash de l'env API_KEY
-        AK_MATCH=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e \"SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;\" 2>/dev/null" || true)
+        AK_MATCH=$(mysql_racine -N -B 2>/dev/null <<SQL || true
+SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NULL;
+SQL
+        )
         # Audit 2026-11-24, FRT-9 : une cle d'environnement REVOQUEE ne se
         # reinsere pas (meme regle que backend/bootstrap_api_key.py). Lecture
         # en echec = on ne reinsere pas non plus.
-        AK_REVOQUEE=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e \"SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NOT NULL;\" 2>/dev/null" || true)
+        AK_REVOQUEE=$(mysql_racine -N -B 2>/dev/null <<SQL || true
+SELECT COUNT(*) FROM api_keys WHERE key_hash='${LEGACY_HASH}' AND revoked_at IS NOT NULL;
+SQL
+        )
         if [ "${AK_MATCH:-NULL}" = "0" ] && [ "${AK_REVOQUEE:-NULL}" != "0" ]; then
             echo -e "${YELLOW}[maj 5c]${NC} La cle API_KEY de srv-docker.env a ete REVOQUEE : elle n'est pas reinseree."
             echo -e "  Generez une nouvelle API_KEY (openssl rand -hex 32) puis redemarrez les conteneurs."
@@ -414,10 +525,10 @@ if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarde
             BOOTSTRAP_DATE=$(date -u +%Y%m%d)
             LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}"
             # Compte les lignes existantes pour info (rappel rotation)
-            AK_TOTAL=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' -e 'SELECT COUNT(*) FROM api_keys;' 2>/dev/null" || true)
+            AK_TOTAL=$(echo 'SELECT COUNT(*) FROM api_keys;' | mysql_racine -N -B 2>/dev/null || true)
             echo -e "${GREEN}[maj 5c]${NC} Aucune cle active ne matche l'env API_KEY (${AK_TOTAL:-?} ligne(s) en base) -> bootstrap ${LEGACY_NAME}..."
             # INSERT IGNORE protege contre le cas (rare) ou le meme bootstrap a deja tourne aujourd'hui
-            docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -B '${DB_NAME}'" <<SQL
+            mysql_racine -B <<SQL
 INSERT IGNORE INTO api_keys (name, key_prefix, key_hash, scope_json, created_by, auto_generated)
 VALUES ('${LEGACY_NAME}', '${LEGACY_PREFIX}', '${LEGACY_HASH}', NULL, NULL, 1);
 SQL
@@ -433,12 +544,9 @@ fi
 # cles API non-auto-generees datent depuis longtemps. Seuils : 90j (warning),
 # 180j (alerte). Base sur created_at, pas last_used_at - une cle compromise
 # reste compromise meme si elle est utilisee tous les jours.
-if [ "$DRY_RUN" -eq 0 ] && docker ps --format '{{.Names}}' | grep -q '^rootwarden_db$'; then
-    DB_NAME=$(grep "^MYSQL_DATABASE=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    DB_PASS=$(grep "^MYSQL_ROOT_PASSWORD=" "${ENV_FILE}" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    if [ -n "$DB_NAME" ] && [ -n "$DB_PASS" ]; then
-        # silent on errors : si la table/colonne n'existe pas (boot initial), skip
-        AGE_REPORT=$(docker exec -i rootwarden_db sh -c "MYSQL_PWD='${DB_PASS}' mysql -uroot -N -B '${DB_NAME}' 2>/dev/null" <<'SQL' || true
+if [ "$DRY_RUN" -eq 0 ] && conteneur_en_marche rootwarden_db; then
+    # silent on errors : si la table/colonne n'existe pas (boot initial), skip
+    AGE_REPORT=$(mysql_racine -N -B 2>/dev/null <<'SQL' || true
 SELECT
   SUM(CASE WHEN DATEDIFF(NOW(), created_at) >= 180 THEN 1 ELSE 0 END) AS critical,
   SUM(CASE WHEN DATEDIFF(NOW(), created_at) BETWEEN 90 AND 179 THEN 1 ELSE 0 END) AS warning
@@ -446,19 +554,18 @@ FROM api_keys
 WHERE revoked_at IS NULL
   AND COALESCE(auto_generated, 0) = 0;
 SQL
-        )
-        if [ -n "$AGE_REPORT" ]; then
-            CRIT=$(echo "$AGE_REPORT" | awk '{print $1}')
-            WARN=$(echo "$AGE_REPORT" | awk '{print $2}')
-            if [ "${CRIT:-0}" != "0" ] && [ "${CRIT:-NULL}" != "NULL" ]; then
-                echo ""
-                echo -e "${RED}[maj]${NC} ${CRIT} cle(s) API actives > 180 jours - rotation recommandee."
-                echo -e "  Aller dans /cles-api > Revoquer puis ${CYAN}↻ Renouveler${NC}."
-            elif [ "${WARN:-0}" != "0" ] && [ "${WARN:-NULL}" != "NULL" ]; then
-                echo ""
-                echo -e "${YELLOW}[maj]${NC} ${WARN} cle(s) API actives entre 90 et 180 jours - pense a les rotater."
-                echo -e "  Voir /cles-api."
-            fi
+    )
+    if [ -n "$AGE_REPORT" ]; then
+        CRIT=$(echo "$AGE_REPORT" | awk '{print $1}')
+        WARN=$(echo "$AGE_REPORT" | awk '{print $2}')
+        if [ "${CRIT:-0}" != "0" ] && [ "${CRIT:-NULL}" != "NULL" ]; then
+            echo ""
+            echo -e "${RED}[maj]${NC} ${CRIT} cle(s) API actives > 180 jours - rotation recommandee."
+            echo -e "  Aller dans /cles-api > Revoquer puis ${CYAN}↻ Renouveler${NC}."
+        elif [ "${WARN:-0}" != "0" ] && [ "${WARN:-NULL}" != "NULL" ]; then
+            echo ""
+            echo -e "${YELLOW}[maj]${NC} ${WARN} cle(s) API actives entre 90 et 180 jours - pense a les rotater."
+            echo -e "  Voir /cles-api."
         fi
     fi
 fi

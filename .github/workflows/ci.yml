@@ -1,17 +1,21 @@
 # ================================================================
 # RootWarden CI/CD Pipeline
 # ================================================================
-# Declencheurs : push sur main, pull requests vers main
+# Declencheurs : push sur main et beta, pull requests vers main et beta
 # Etapes : lint Python + PHP, tests pytest, build Docker images
 # ================================================================
 
 name: RootWarden CI
 
+# `beta` ajoutee (audit 2026-11-24, INF-2) : maj.sh propose ce canal, et rien
+# n'y faisait tourner la moindre porte. auto-tag reste reserve a main : une
+# etiquette vX.Y.Z est une version publiable, et maj.sh n'en deploie pas d'autre
+# sans `--sans-etiquette`.
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
   pull_request:
-    branches: [main]
+    branches: [main, beta]
 
 # Patch A08 : least-privilege par defaut pour GITHUB_TOKEN. Sans bloc global,
 # le token herite des permissions par defaut du repo (potentiellement write) ->
@@ -38,7 +42,10 @@ jobs:
           python-version: "3.13"
 
       - name: Install ruff
-        run: pip install ruff
+        # Version FIXEE (audit 2026-11-24, INF-9) : un nouveau ruff ajoute des
+        # regles, et la CI rougissait sans qu'une ligne du depot ait change.
+        # La version vit dans backend/requirements-dev.txt (INF-14), seul endroit.
+        run: pip install -r backend/requirements-dev.txt
 
       - name: Ruff check
         working-directory: backend
@@ -140,8 +147,9 @@ jobs:
       - name: Install dependencies
         working-directory: backend
         run: |
-          pip install -r requirements.txt
-          pip install pytest pytest-cov ruff
+          # requirements-dev.txt : pytest, pytest-cov, ruff — versions fixees,
+          # hors de l'image de production (INF-9, INF-14).
+          pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run tests
         working-directory: backend
@@ -430,7 +438,9 @@ jobs:
         # qui flag des patterns Dockerfile intentionnels (USER root pour Apache:80).
         # Exclusions : 5 regles validees comme FP par audit v1.17.0
         #   - dockerfile missing-user : Apache/sshd ont besoin de root, gosu drop
-        #     les privileges au runtime ; Trivy couvre les vraies regressions.
+        #     les privileges au runtime. Trivy le RAPPORTE (misconfig, job
+        #     trivy-fs) sans bloquer : sa porte ne retient que les failles
+        #     CRITICAL corrigeables (INF-9). Ce n'est donc pas une couverture.
         #   - mode-without-authentication : encryption.py utilise libsodium
         #     SecretBox en preference, AES-CBC est fallback documente.
         #   - tainted-sql-string : `fmt = ','.join(['%s']*len(ids))` est le
@@ -449,17 +459,20 @@ jobs:
             --error --metrics=off --severity=ERROR .
 
   # ─────────────────────────────────────────────────────────────
-  # Job 4.2b : regles custom RootWarden (.semgrep/) - ADVISORY (non bloquant)
+  # Job 4.2b : regles custom RootWarden (.semgrep/) - CLIQUET BLOQUANT
   # Introduites en non bloquant car jamais executees en CI auparavant : plusieurs
-  # regles ERROR matchent des patterns LEGITIMES (f-string SQL + placeholders,
-  # execute_as_root + shlex.quote, /chatops/command authentifie par signature sans
-  # api_key) et necessitent un tri (# nosemgrep) avant de pouvoir bloquer.
-  # Ce job surface les findings sans casser le pipeline ; a passer bloquant une
-  # fois les faux positifs annotes.
+  # regles ERROR matchaient des patterns LEGITIMES, a trier (# nosemgrep) avant
+  # de pouvoir bloquer. Le tri est FAIT : la reference est a 0 depuis le
+  # 2026-09-09 (.semgrep/reference-trouvailles.txt).
+  #
+  # ⛔ LE JOB PORTAIT POURTANT `continue-on-error: true` (audit 2026-11-24,
+  # INF-9) : le cliquet « echoue si le compte croit » echouait EN SILENCE, et
+  # `auto-tag` ne l'attendait pas. Retire, et le job rejoint les `needs` de
+  # `auto-tag` : une trouvaille de plus (injection shell en root, XSS, route sans
+  # cle d'API) n'est plus etiquetee, donc plus deployee par maj.sh.
   sast-semgrep-custom:
-    name: SAST regles custom RootWarden (semgrep, advisory)
+    name: SAST regles custom RootWarden (semgrep, cliquet)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5 (epingle par SHA, audit 2026-10-13 B-4)
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6 (epingle par SHA, audit 2026-10-13 B-4)
@@ -561,8 +574,8 @@ jobs:
   # refuser tout, et le vert des refus ne le montrerait pas.
   #
   # ⛔ IL EST BLOQUANT, ET C'EST POUR CA QU'IL EST UN JOB A PART : le
-  # `continue-on-error` de `sast-custom` est au niveau du JOB, donc un pas ajoute
-  # la-bas serait muet lui aussi.
+  # `continue-on-error` de `sast-custom` etait au niveau du JOB, donc un pas
+  # ajoute la-bas aurait ete muet lui aussi (retire depuis, INF-9).
   # ─────────────────────────────────────────────────────────────
   sast-custom-temoin:
     name: Les regles custom MORDENT (temoin forge)
@@ -854,7 +867,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5 (epingle par SHA, audit 2026-10-13 B-4)
-      - name: Trivy fs (requirements + composer + misconfig IaC)
+      - name: Trivy fs — RAPPORT (requirements + composer + misconfig IaC)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           scan-type: fs
@@ -865,6 +878,22 @@ jobs:
           ignore-unfixed: true
           # Scanne : requirements.txt, composer.lock, Dockerfiles, docker-compose.yml
           scanners: vuln,secret,misconfig
+      # ⛔ LE PAS CI-DESSUS NE BLOQUAIT RIEN (`exit-code: 0`), et `auto-tag` en
+      # depend : un job vert sans porte n'est pas une garde. Audit 2026-11-24,
+      # INF-9 : la PORTE est un pas distinct, CRITICAL et CORRIGEABLE seulement
+      # (`ignore-unfixed`) — une faille sans correctif publie ne se corrige pas en
+      # rougissant. Limitee aux vulnerabilites : les constats de configuration
+      # (Dockerfile en root pour Apache:80, voulu) et de secrets restent au rapport.
+      - name: Trivy fs — PORTE (CRITICAL corrigeable)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          exit-code: 1
+          severity: CRITICAL
+          ignore-unfixed: true
+          scanners: vuln
 
   # ─────────────────────────────────────────────────────────────
   # Job 5 : Scan securite images Docker (Trivy)
@@ -900,7 +929,7 @@ jobs:
           tags: rootwarden-python:scan
           cache-from: type=gha
 
-      - name: Scan Laravel image
+      - name: Scan Laravel image — RAPPORT
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           image-ref: rootwarden-laravel:scan
@@ -908,8 +937,18 @@ jobs:
           exit-code: 0
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          scanners: vuln,secret
+      - name: Scan Laravel image — PORTE (CRITICAL corrigeable, INF-9)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: rootwarden-laravel:scan
+          format: table
+          exit-code: 1
+          severity: CRITICAL
+          ignore-unfixed: true
+          scanners: vuln
 
-      - name: Scan Python image
+      - name: Scan Python image — RAPPORT
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           image-ref: rootwarden-python:scan
@@ -917,6 +956,16 @@ jobs:
           exit-code: 0
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          scanners: vuln,secret
+      - name: Scan Python image — PORTE (CRITICAL corrigeable, INF-9)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: rootwarden-python:scan
+          format: table
+          exit-code: 1
+          severity: CRITICAL
+          ignore-unfixed: true
+          scanners: vuln
 
   # ─────────────────────────────────────────────────────────────
   # Job 5.1 : Chart Helm (deploy/kubernetes) — lint et rendu valide
@@ -949,7 +998,8 @@ jobs:
           helm template rw "$C" --set imageTag=ci \
             | kubeconform -strict -summary -kubernetes-version 1.33.0 -
           helm template rw "$C" --set imageTag=ci --set ingress.enabled=true \
-              --set ingress.host=rw.example.com --set networkPolicy.enabled=true \
+              --set ingress.host=rw.example.com --set ingress.tlsSecret=rw-tls \
+              --set networkPolicy.enabled=true \
             | kubeconform -strict -summary -kubernetes-version 1.33.0 -
           helm template rw "$C" --set imageTag=ci --set laravel.sslMode=custom \
               --set laravel.tlsSecret=rw-tls --set laravel.replicas=2 \
@@ -966,21 +1016,57 @@ jobs:
           fi
 
   # ─────────────────────────────────────────────────────────────
+  # Job 5.2 : Epreuves d'infrastructure (tests/infra/) — BLOQUANT
+  # ─────────────────────────────────────────────────────────────
+  # Les scripts d'exploitation (maj.sh, start.sh, scripts/*.sh), docker-compose.yml,
+  # le chart et ce fichier n'etaient eprouves par AUCUN job : un `docker exec` qui
+  # recopiait le mot de passe root sur la ligne de commande (audit 2026-11-24,
+  # INF-3) passait toutes les portes. Les epreuves n'approchent aucun conteneur en
+  # service : `docker` y est un faux, sauf `compose config` et `build` vers un
+  # dossier local. Helm installe comme dans `helm-chart`, empreinte verifiee.
+  infra:
+    name: Epreuves d'infrastructure (tests/infra)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5 (epingle par SHA, audit 2026-10-13 B-4)
+        with:
+          fetch-depth: 0
+      - name: Installer helm v4.3.2 (empreinte verifiee)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm-v4.3.2-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf helm-v4.3.2-linux-amd64.tar.gz linux-amd64/helm
+          install -m 0755 linux-amd64/helm /usr/local/bin/
+      - name: Installer js-yaml 4.1.0 (lecture de ci.yml par les epreuves)
+        run: |
+          set -euo pipefail
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/js" js-yaml@4.1.0
+          echo "NODE_PATH=$RUNNER_TEMP/js/node_modules" >> "$GITHUB_ENV"
+      - name: tests/infra/lancer.sh
+        run: bash tests/infra/lancer.sh
+
+  # ─────────────────────────────────────────────────────────────
   # Job 6 : Tag version automatique (depuis version.txt)
   # ─────────────────────────────────────────────────────────────
   auto-tag:
     name: Auto tag version
     runs-on: ubuntu-latest
     # ⚠ `test-php` et `test-python` ajoutes le 2026-09-04 (E-381). Sans eux, un ROUGE des
-    # suites de tests N'EMPECHAIT RIEN : ce job pose une etiquette (`contents: write`), et
-    # `maj.sh` TIRE une etiquette -> une compilation cassee devenait publiable en production.
+    # suites de tests N'EMPECHAIT RIEN : ce job pose une etiquette (`contents: write`).
+    # ⚠ La suite de ce commentaire disait « `maj.sh` TIRE une etiquette » : c'etait FAUX
+    # jusqu'au 2026-12-17 (audit 2026-11-24, INF-2), maj.sh tirait la TETE de la branche,
+    # etiquetee ou non. C'est vrai depuis : maj.sh avance jusqu'a la derniere etiquette
+    # posee ici et refuse un commit sans etiquette (sauf `--sans-etiquette`) -> ce job est
+    # bien la porte de la production.
     # C'est le seul point de passage AUTOMATIQUE vers la prod, et rien ne le gardait.
     # Mesure : run 33792110538 a conclu SUCCESS sur ce job alors que « Tests PHPUnit » etait
     # rouge. Un job vert de plus n'est pas une garde de plus ; ici c'est un ROUGE qui bloque
     # de plus. ⚠ Ne couvre PAS le code qui compile et qui casse (E-388, E-389, DOSSIER-25 :
     # trois defauts destructeurs qui auraient passe cette CI).
     needs: [build-docker, helm-chart, security-scan, secrets-scan, sast-python, sast-semgrep, sca-python, sca-php, trivy-fs,
-            test-php, test-python]
+            test-php, test-python, infra, sast-semgrep-custom, sast-custom-temoin]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: write
