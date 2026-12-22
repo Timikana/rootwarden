@@ -72,10 +72,17 @@ const D = 'tests/e2e';
  */
 const LECTURE_SEULE = [
     ['jetons-interdits',          'un jeton retire par decision ne reapparait pas'],
-    ['liens-morts-legacy',        'aucun fichier legacy servi ne pointe vers une cible archivee'],
-    ['inventaire-hors-lot',       'toute suite hors lot porte une raison declaree'],
+    ['liens-morts-legacy',        'aucun fichier legacy servi ne pointe vers une cible archivee',
+        { sansObjet: () => (aDesPhp('legacy') ? null
+            : 'aucun .php sous legacy/ : l\'ancien portail est retire du depot, il n\'y a rien a lier') }],
+    // `--raisons` : le mode qui mesure EXACTEMENT la garde ecrite ici. Sans lui
+    // l'inventaire sort 1 aussi pour une suite DECLAREE qui porte un geste
+    // non-GET — un motif de relecture qu'il imprime, pas une raison absente.
+    ['inventaire-hors-lot',       'toute suite hors lot porte une raison declaree', { args: ['--raisons'] }],
     ['releve-chemins-passerelle', 'quels chemins de passerelle sont reellement appeles'],
-    ['vues-compilees-en-root',    'aucune vue compilee en root n\'arme un 500'],
+    ['vues-compilees-en-root',    'aucune vue compilee en root n\'arme un 500',
+        { sansObjet: () => (aDesPhp('laravel/storage/framework/views', false) ? null
+            : 'aucun compile dans laravel/storage/framework/views : pile jamais demarree ici (clone)') }],
     ['sca-couvre-le-servi',       'tout repertoire PHP servi est scanne par sca-php'],
     ['go-cron-validation-forgee', 'la validation cron.d refuse le forge et accepte le nominal'],
 ];
@@ -100,7 +107,54 @@ const JAMAIS = [
     ['go-page-notifications-portee', 'suite de page, navigateur'],
     ['go-page-profil-rgpd',        'suite de page, navigateur'],
     ['go',                         'balayage legacy, navigateur ; objet archive'],
+    // Audit n°2 : les vingt suites hors lot qui n'avaient pas de `HORS-LOT:` le
+    // portent desormais (motif repris de REGISTRE-HORS-LOT.md) ; aucune n'est
+    // un controle en lecture seule.
+    ['go-access-sudo-visual',      'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-access-toggle-refresh',   'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-admin-full',              'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-bashrc',                  'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-func-v1.23',              'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-policies-visual',         'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-quick',                   'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-sec-v1.23',               'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-security-fixes',          'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-ssh-keys-inventory',      'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-supervision-profile-assign', 'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-supervision-profiles',    'suite legacy, navigateur ; `superadmin` redirige (REGISTRE §2)'],
+    ['go-captures-enrolement',     'captures a regarder, navigateur, sans assertion'],
+    ['go-captures-fail2ban',       'captures a regarder, navigateur, sans assertion'],
+    ['go-captures-graylog',        'captures a regarder, navigateur, sans assertion'],
+    ['go-captures-maintenance',    'captures a regarder, navigateur, sans assertion'],
+    ['go-captures-socle',          'captures a regarder, navigateur, sans assertion'],
+    ['go-graylog',                 'suite legacy anterieure a la migration, navigateur'],
+    ['go-wazuh-toggle',            'suite legacy anterieure a la migration, navigateur'],
+    ['go-adm-import-csv',          'ECRIT users.sudo = 1 (E-130) ; attend un arbitrage'],
 ];
+
+/*
+ * Audit n°2 — « SANS OBJET » N'EST PAS UNE ABSTENTION. Un controle qui mesure
+ * un objet ABSENT de cette copie (l'ancien portail retire du depot, le cache
+ * des vues d'une pile jamais demarree) s'abstient a juste titre, et le lanceur
+ * sortait 2 sur tout clone. Le lanceur constate ici l'absence de l'OBJET, le
+ * dit, et ne joue pas le controle. Si l'objet est la et que le controle
+ * s'abstient quand meme, c'est une abstention, et elle compte.
+ */
+function aDesPhp(relatif, recursif = true) {
+    const racine = `${RACINE}/${relatif}`;
+    if (! existsSync(racine)) return false;
+    const pile = [racine];
+    while (pile.length) {
+        const d = pile.pop();
+        let entrees;
+        try { entrees = readdirSync(d, { withFileTypes: true }); } catch { continue; }
+        for (const e of entrees) {
+            if (e.isFile() && e.name.endsWith('.php')) return true;
+            if (recursif && e.isDirectory() && e.name !== 'node_modules' && e.name !== 'vendor') pile.push(`${d}/${e.name}`);
+        }
+    }
+    return false;
+}
 
 /* ── ① LA PARTITION COUVRE-T-ELLE TOUS LES `HORS-LOT:` ? ─────────────────── */
 
@@ -152,10 +206,19 @@ if (fantomes.length) {
 
 console.log('');
 const resultats = [];
-for (const [nom, garde] of LECTURE_SEULE) {
+const sansObjets = [];
+for (const [nom, garde, options = {}] of LECTURE_SEULE) {
+    const absent = options.sansObjet ? options.sansObjet() : null;
+    if (absent) {
+        sansObjets.push({ nom, garde, absent });
+        console.log(`  ${'SANS'.padEnd(6)}[-] ${nom}`);
+        console.log(`         garde : ${garde}`);
+        console.log(`         non joue — ${absent}`);
+        continue;
+    }
     let code, sortie = '';
     try {
-        sortie = execFileSync('node', [`${D}/${nom}.mjs`],
+        sortie = execFileSync('node', [`${D}/${nom}.mjs`, ...(options.args || [])],
             { cwd: RACINE, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
         code = 0;
     } catch (e) {
@@ -176,10 +239,12 @@ const abstenus = resultats.filter((r) => r.code === 2);
 
 console.log('');
 console.log(`${resultats.length} controle(s) joues — ${resultats.length - echoues.length - abstenus.length} OK,`
-    + ` ${echoues.length} en echec, ${abstenus.length} abstention(s).`);
+    + ` ${echoues.length} en echec, ${abstenus.length} abstention(s).`
+    + (sansObjets.length ? ` ${sansObjets.length} sans objet sur cette copie (non joues, nommes plus haut).` : ''));
 console.log('');
 console.log('DOMAINE DE CE LANCEUR — ce qu\'il ne dit PAS :');
 console.log('  · rien sur les suites a navigateur, qui ne sont pas jouees ici ;');
+console.log('  · rien sur un controle SANS OBJET ici : il se rejoue la ou l\'objet existe ;');
 console.log('  · rien sur la JUSTESSE de chaque controle — il rapporte leur verdict,');
 console.log('    il ne le verifie pas ; un controle vert a tort reste vert ici ;');
 console.log('  · la liste LECTURE_SEULE est ECRITE, pas derivee — voir l\'en-tete :');

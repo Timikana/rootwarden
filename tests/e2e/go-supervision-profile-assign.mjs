@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-supervision-profile-assign.mjs - Regression v1.37.14 : les profils de
  * supervision doivent etre ASSIGNABLES aux machines depuis le tableau de
  * deploiement (dropdown "Profil" par serveur). Avant : CRUD des profils OK

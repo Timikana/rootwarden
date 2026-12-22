@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au chantier de migration, jamais rejouee par un lot (REGISTRE-HORS-LOT.md).
  * go-graylog.mjs - Tests E2E module Graylog.
  * Flux : login, config save, list servers, collectors CRUD.
  */

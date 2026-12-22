@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-func-v1.23.mjs - Test fonctionnel des handlers onclick modifies (escJsAttr).
  * Login + 2FA, puis sur le serveur de test : charge services/fail2ban/ssh-audit,
  * verifie que les boutons d'action sont rendus et que cliquer un bouton READ-ONLY

@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au chantier de migration, jamais rejouee par un lot (REGISTRE-HORS-LOT.md).
  * go-wazuh-toggle.mjs - Verifie le feature flag WAZUH_ENABLED.
  *
  * Test "vivant" qui s'execute UNIQUEMENT sur l'etat actuel des containers

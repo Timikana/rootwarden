@@ -1,4 +1,5 @@
 /**
+ * HORS-LOT: suite legacy anterieure au portage ; elle se connecte en `superadmin`, que le portail redirige vers le changement de mot de passe exige (REGISTRE-HORS-LOT.md §2).
  * go-policies-visual.mjs - Variante visuelle de go-policies.mjs avec screenshots.
  * Navigateur visible, screenshots a chaque etape, reste ouvert a la fin.
  */
