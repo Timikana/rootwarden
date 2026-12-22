@@ -97,8 +97,10 @@ def restore_backup_route():
     from db_backup import restore_backup as _restore
     data = request.get_json(silent=True) or {}
     filename = data.get('filename', '')
+    # Restaurer sans sauvegarde de securite exige un booleen EXPLICITE (BUG-PY-12).
+    sans_filet = data.get('sans_sauvegarde_securite') is True
     try:
-        res = _restore(filename)
+        res = _restore(filename, sans_sauvegarde_securite=sans_filet)
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     # Journal des commandes (trail bastion) : la restauration est une operation majeure

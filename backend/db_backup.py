@@ -64,13 +64,48 @@ def _sha256_file(path):
 _SPECIAUX_SQL = re.compile(r"[';\\]")
 
 
+# Dans une ligne : ce qui ouvre/ferme une chaine ou echappe le caractere suivant.
+_SPECIAUX_CHAINE = re.compile(r"['\\]")
+
+
 def _nettoie_statement(brut):
-    """Retire les lignes de commentaire pures ; rend None si rien ne reste."""
+    """Retire les lignes de commentaire pures ; rend None si rien ne reste.
+
+    Audit 2026-11-24, BUG-PY-1 : une ligne n'est un commentaire que si elle
+    COMMENCE HORS d'une chaine. L'ancien nettoyage retirait toute ligne dont le
+    texte commencait par `--`, y compris au milieu d'une valeur entre
+    apostrophes (les dumps d'avant le correctif y ecrivent les retours a la
+    ligne BRUTS) : une note « Note\\n---\\nfin » perdait sa ligne, ou l'INSERT
+    devenait invalide et la restauration s'arretait au milieu. Il recoupait aussi
+    par `splitlines()`, qui coupe sur \\r, \\x0b, \\u2028... et les rendait en
+    \\n : une valeur « a\\r\\nb » revenait « a\\nb ». On ne coupe plus que sur
+    \\n, et le reste du texte est rendu octet pour octet.
+    """
     stmt = brut.strip()
     if not stmt:
         return None
-    lines = [ln for ln in stmt.splitlines() if not ln.strip().startswith('--')]
-    return '\n'.join(lines).strip() or None
+    if '--' not in stmt:
+        # Le cas de presque toutes les lignes d'un dump : rien a retirer.
+        return stmt
+    gardees, in_str = [], False
+    for ligne in stmt.split('\n'):
+        if not in_str and ligne.lstrip().startswith('--'):
+            continue   # commentaire : ses apostrophes ne comptent pas
+        gardees.append(ligne)
+        echappe = -1
+        for m in _SPECIAUX_CHAINE.finditer(ligne):
+            i, ch = m.start(), m.group()
+            if in_str:
+                if i == echappe:
+                    continue
+                if ch == '\\':
+                    # Un antislash en fin de ligne echappe le \\n lui-meme.
+                    echappe = i + 1
+                else:
+                    in_str = False
+            elif ch == "'":
+                in_str = True
+    return '\n'.join(gardees).strip() or None
 
 
 def _iter_sql(morceaux):
@@ -160,12 +195,13 @@ def verify_backup(filename):
     return result
 
 
-def restore_backup(filename):
+def restore_backup(filename, sans_sauvegarde_securite=False):
     """Restaure la base depuis un backup. DESTRUCTIF (DROP TABLE).
 
     Securite :
       - nom valide (anti path-traversal), sha256 verifie avant application ;
-      - un backup de securite PRE-restauration est cree automatiquement ;
+      - un backup de securite PRE-restauration est cree automatiquement ; s'il
+        echoue, la restauration est abandonnee (sauf `sans_sauvegarde_securite`) ;
       - FOREIGN_KEY_CHECKS desactive pendant l'application puis reactive.
 
     Retourne {success, statements, safety_backup, error}."""
@@ -177,13 +213,24 @@ def restore_backup(filename):
         return {'success': False, 'error': chk.get('error') or 'backup invalide',
                 'statements': 0, 'safety_backup': None}
 
-    # Backup de securite avant ecrasement (best-effort mais loggue)
+    # Backup de securite avant ecrasement. Audit 2026-11-24, BUG-PY-12 : son
+    # echec etait journalise puis la restauration DROPait quand meme — une
+    # restauration ratee laissait alors une base a moitie restauree sans aucun
+    # retour possible. Sans sauvegarde de securite, on n'ecrase rien, sauf
+    # demande EXPLICITE (`sans_sauvegarde_securite`).
     safety = None
     try:
         safety = os.path.basename(create_backup())
         _log.info("Backup de securite pre-restauration cree: %s", safety)
     except Exception as e:
-        _log.warning("Backup de securite pre-restauration echoue: %s", e)
+        if not sans_sauvegarde_securite:
+            _log.error("Restauration abandonnee : backup de securite pre-restauration "
+                       "echoue (%s). Rien n'a ete modifie.", e)
+            return {'success': False, 'statements': 0, 'safety_backup': None,
+                    'error': ("Sauvegarde de securite impossible, restauration abandonnee "
+                              f"(rien n'a ete modifie) : {str(e)[:200]}")}
+        _log.warning("Backup de securite pre-restauration echoue (%s) : restauration "
+                     "poursuivie SANS filet, a la demande explicite de l'appelant", e)
 
     import mysql.connector
 
@@ -230,6 +277,20 @@ def _ferme_les_droits():
                 os.chmod(f, 0o600)
         except OSError as e:
             _log.warning("Droits de %s non resserres : %s", f.name, e)
+
+
+# Audit 2026-11-24, BUG-PY-1 : les retours a la ligne d'une valeur partaient
+# BRUTS dans le dump. Une ligne de valeur commencant par `--` ressemblait alors a
+# un commentaire. Echappes, ils ne peuvent plus ouvrir une ligne du dump :
+# chaque INSERT tient sur UNE ligne, quelle que soit la donnee.
+_ECHAPPEMENTS_SQL = str.maketrans({
+    '\\': '\\\\', "'": "\\'", '\n': '\\n', '\r': '\\r', '\0': '\\0', '\x1a': '\\Z',
+})
+
+
+def _litteral_sql(v):
+    """Une valeur texte en litteral MySQL entre apostrophes, sur une seule ligne."""
+    return "'" + str(v).translate(_ECHAPPEMENTS_SQL) + "'"
 
 
 def _ouvre_prive(chemin, mode_texte):
@@ -323,8 +384,7 @@ def create_backup() -> str:
                             elif isinstance(v, bytes):
                                 vals.append(f"X'{v.hex()}'")
                             else:
-                                escaped = str(v).replace("\\", "\\\\").replace("'", "\\'")
-                                vals.append(f"'{escaped}'")
+                                vals.append(_litteral_sql(v))
                         f.write(f"INSERT INTO `{table}` ({col_names}) VALUES ({', '.join(vals)});\n")
 
             f.write(f"\n-- End of backup {timestamp}\n")

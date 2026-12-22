@@ -36,6 +36,8 @@ import json
 import ipaddress
 import socket
 import logging
+import threading
+from collections import OrderedDict
 from urllib.parse import urlparse
 
 import mysql.connector
@@ -139,6 +141,13 @@ def _safe_get(url: str, max_redirects: int = 5, **kwargs):
 SEVERITY_ORDER = {'CRITICAL': 0, 'HIGH': 1, 'MEDIUM': 2, 'LOW': 3, 'NONE': 4}
 
 
+class SourceCveIndisponible(Exception):
+    """Une source CVE (OpenCVE, NVD) n'a pas repondu pour un composant.
+
+    Le composant n'a PAS ete verifie : ce n'est pas « aucune CVE ».
+    """
+
+
 def cvss_to_severity(score: float) -> str:
     """
     Convertit un score CVSS numérique en niveau de sévérité textuel.
@@ -194,6 +203,65 @@ def best_cvss(cvss_dict: dict) -> float:
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# Cache memoire borne
+# ────────────────────────────────────────────────────────────────────────────
+
+class _CacheBorne:
+    """Dictionnaire LRU de taille maximale, sur pour plusieurs threads.
+
+    Audit 2026-11-24, BUG-PY-21 : les caches OpenCVE et NVD etaient des dict
+    sans borne. Le TTL ne purge rien (une entree expiree n'est remplacee qu'a sa
+    prochaine lecture) : sur un worker qui vit des semaines, le cache NVD
+    (7 jours de TTL, une entree par CVE) et celui d'OpenCVE (une page JSON
+    entiere par entree) ne faisaient que croitre. Au-dela de `maximum`, la
+    moins recemment utilisee est retiree.
+    """
+
+    def __init__(self, maximum: int):
+        self.maximum = max(1, int(maximum))
+        self._d: OrderedDict = OrderedDict()
+        self._verrou = threading.Lock()
+
+    def get(self, cle, defaut=None):
+        with self._verrou:
+            if cle not in self._d:
+                return defaut
+            self._d.move_to_end(cle)
+            return self._d[cle]
+
+    def __contains__(self, cle):
+        with self._verrou:
+            return cle in self._d
+
+    def __getitem__(self, cle):
+        valeur = self.get(cle, _ABSENT)
+        if valeur is _ABSENT:
+            raise KeyError(cle)
+        return valeur
+
+    def __setitem__(self, cle, valeur):
+        with self._verrou:
+            self._d[cle] = valeur
+            self._d.move_to_end(cle)
+            while len(self._d) > self.maximum:
+                self._d.popitem(last=False)
+
+    def __len__(self):
+        with self._verrou:
+            return len(self._d)
+
+
+_ABSENT = object()
+
+# Une entree OpenCVE est une PAGE de resultats (jusqu'a CVE_PAGE_LIMIT CVE) :
+# 2 000 pages couvrent largement un scan de parc dans le TTL d'une heure.
+_CACHE_OPENCVE_MAX = 2000
+# Une entree NVD est la liste des configurations CPE d'UNE CVE : 50 000 couvrent
+# les CVE du noyau (plusieurs milliers) et celles des paquets du parc.
+_CACHE_NVD_MAX = 50000
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # Client OpenCVE
 # ────────────────────────────────────────────────────────────────────────────
 
@@ -217,7 +285,7 @@ class OpenCVEClient:
         self.base_url = Config.OPENCVE_URL.rstrip('/')
         self.token = Config.OPENCVE_TOKEN
         self.auth = (Config.OPENCVE_USERNAME, Config.OPENCVE_PASSWORD) if not self.token else None
-        self._cache: dict[str, tuple[float, dict]] = {}
+        self._cache = _CacheBorne(_CACHE_OPENCVE_MAX)   # cle -> (ts, dict)
         self.cache_ttl: int = Config.CVE_CACHE_TTL
         self._auth_mode = 'bearer' if self.token else 'basic'
 
@@ -243,8 +311,9 @@ class OpenCVEClient:
         """
         cache_key = f"{path}#{json.dumps(sorted((params or {}).items()))}"
         now = time.time()
-        if cache_key in self._cache:
-            ts, data = self._cache[cache_key]
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            ts, data = cached
             if now - ts < self.cache_ttl:
                 return data
 
@@ -338,11 +407,15 @@ class OpenCVEClient:
                         use_search = True
                         continue
                     break
-                _log.debug("OpenCVE HTTP error (%s / %s): %s", vendor, package, e)
-                break
+                # Audit 2026-11-24, BUG-PY-3 : on faisait `break` puis
+                # `return results` — une panne d'OpenCVE rendait « 0 CVE » pour
+                # le paquet, indiscernable d'un paquet sain. L'erreur remonte :
+                # c'est le scan qui la compte et se declare incomplet.
+                raise SourceCveIndisponible(
+                    f"OpenCVE {package} : {e}") from e
             except Exception as e:
-                _log.debug("OpenCVE error (%s / %s): %s", vendor, package, e)
-                break
+                raise SourceCveIndisponible(
+                    f"OpenCVE {package} : {e}") from e
         return results
 
 
@@ -488,7 +561,7 @@ class NVDClient:
         self.url = Config.NVD_API_URL
         self.api_key = Config.NVD_API_KEY
         self.cache_ttl = Config.NVD_CACHE_TTL
-        self._cache: dict[str, tuple[float, list[dict]]] = {}
+        self._cache = _CacheBorne(_CACHE_NVD_MAX)   # cve_id -> (ts, list[dict])
         self._last_call = 0.0
         # Rate-limit : on espace au minimum 6s (sans cle) ou 0.6s (avec cle)
         self._min_interval = 0.6 if self.api_key else 6.0
@@ -585,7 +658,10 @@ def scan_component_via_nvd(component_name: str, version: str,
 
     Returns:
         Liste de CVE au format OpenCVE-compatible (id, summary, cvss dict).
-        Liste vide si NVD indispo ou pas de mapping CPE pour ce composant.
+        Liste vide s'il n'y a pas de mapping CPE pour ce composant.
+
+    Raises:
+        SourceCveIndisponible : NVD injoignable, en erreur, ou URL refusee.
     """
     cpe_tuple = _CPE_BY_COMPONENT.get(component_name)
     if not cpe_tuple:
@@ -602,7 +678,7 @@ def scan_component_via_nvd(component_name: str, version: str,
     # Patch A10-SSRF-N1 : check URL avant pagination
     if not _url_is_safe_external(nvd.url):
         _log.warning("NVD URL refusee (SSRF guard) : %s", nvd.url)
-        return []
+        raise SourceCveIndisponible(f"NVD {component_name} : URL refusee (SSRF guard)")
 
     for page in range(max_pages):
         # Rate limiting via le client
@@ -625,9 +701,10 @@ def scan_component_via_nvd(component_name: str, version: str,
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
-            _log.debug("NVD cpeName scan failed page=%d for %s %s : %s",
-                       page, component_name, version, e)
-            break
+            # BUG-PY-3 : `break` rendait les pages deja lues (ou rien) comme un
+            # resultat complet. Le composant n'est pas verifie : on le dit.
+            raise SourceCveIndisponible(
+                f"NVD {component_name} {version} (page {page}) : {e}") from e
 
         vulns = data.get('vulnerabilities', [])
         if not vulns:
@@ -729,10 +806,19 @@ def get_installed_packages(ssh_client) -> list[dict]:
     Retourne [{name, version, clean_version}] dédupliqués par nom.
     """
     stdin, stdout, stderr = ssh_client.exec_command(
-        "dpkg-query -W -f='${Package}\\t${Version}\\n' 2>/dev/null",
+        "dpkg-query -W -f='${Package}\\t${Version}\\n'",
         timeout=30,
     )
     output = stdout.read().decode('utf-8', errors='replace')
+    # Audit 2026-11-24, BUG-PY-3 : le code de sortie etait ignore (et stderr
+    # jete par 2>/dev/null). Un dpkg-query en echec rendait « 0 paquet », donc
+    # un scan « complet » sans aucun paquet — et l'auto-resolution de toutes
+    # les remediations. Un echec ici fait echouer le scan.
+    code = stdout.channel.recv_exit_status()
+    if code != 0 or not output.strip():
+        detail = stderr.read().decode('utf-8', errors='replace').strip()[:200]
+        raise RuntimeError(
+            f"dpkg-query a echoue (code {code}) : {detail or 'aucun paquet liste'}")
     seen = {}  # Déduplique par nom (ex: libc6:amd64 et libc6:i386 → un seul libc6)
     for line in output.strip().splitlines():
         parts = line.split('\t', 1)
@@ -904,6 +990,12 @@ def get_system_components(ssh_client) -> list[dict]:
 
 SCAN_SOURCES = ('fast', 'hybrid', 'precise')
 
+# Audit 2026-11-24, BUG-PY-3 : une source CVE muette (15 s de delai par appel)
+# sur ~1 500 paquets bloquait le scheduler pres de 6 h, pour enregistrer un scan
+# « complet » a 0 CVE. Apres ce nombre d'echecs CONSECUTIFS, la source est
+# tenue pour indisponible : le scan s'arrete, incomplet.
+_ERREURS_SOURCE_CONSECUTIVES_MAX = 5
+
 
 def scan_server(ssh_client, machine_id: int, machine_name: str,
                 min_cvss: float = 0.0, scan_source: str = 'hybrid'):
@@ -970,7 +1062,24 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         queried = 0
         skipped = 0
         total_cve_found = 0
+        # BUG-PY-3 : un composant que la source n'a pas pu verifier est COMPTE.
+        # Un scan qui en a un seul est INCOMPLET : il est enregistre 'failed'
+        # (il ne devient pas « le dernier scan », cf. ScansCve::dernierScanComplet)
+        # et ne resout AUCUNE remediation.
+        erreurs_source = 0
+        consecutives = 0
+        abandon = None
+        plafond = Config.CVE_SCAN_MAX_SECONDS
+        echeance = (time.monotonic() + plafond) if plafond > 0 else None
+
+        def _hors_delai():
+            return echeance is not None and time.monotonic() > echeance
+
         for i, pkg in enumerate(all_items):
+            if _hors_delai():
+                abandon = (f"plafond de duree atteint ({plafond} s) apres {i} "
+                           f"composant(s) sur {total}")
+                break
             pct = round(((i + 1) / total) * 100) if total > 0 else 0
             comp_type = pkg.get('component_type', 'package')
             label = f"[{comp_type.upper()}] {pkg['name']}" if comp_type != 'package' else pkg['name']
@@ -1001,13 +1110,27 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                 else:
                     cves = opencve.get_cves_for_package(pkg['name'], pkg_vendor)
                 queried += 1
+                consecutives = 0
             except Exception as pkg_err:
-                _log.debug("Skipped %s: %s", pkg['name'], pkg_err)
+                _log.warning("Scan CVE %s : %s non verifie : %s",
+                             machine_name, pkg['name'], pkg_err)
                 skipped += 1
+                erreurs_source += 1
+                consecutives += 1
+                if consecutives >= _ERREURS_SOURCE_CONSECUTIVES_MAX:
+                    abandon = (f"{consecutives} erreurs consecutives de la source CVE "
+                               f"(derniere : {pkg_err})")
+                    break
                 continue
             pkg_cve_count = 0
             filtered_by_version = 0
             for cve in cves:
+                if _hors_delai():
+                    # Le filtre de version (NVD, 6 s par appel sans cle) peut a
+                    # lui seul depasser le plafond sur un gros composant.
+                    abandon = (f"plafond de duree atteint ({plafond} s) pendant "
+                               f"{pkg['name']}")
+                    break
                 score = best_cvss(cve.get('cvss') or cve.get('metrics') or {})
                 if score < min_cvss:
                     continue
@@ -1049,6 +1172,14 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                        'package': pkg['name'], 'cve_count': 0, 'step': 'scan',
                        'total_cve_found': total_cve_found}
 
+        incomplet = bool(erreurs_source or abandon)
+        if incomplet:
+            raison = abandon or f"{erreurs_source} composant(s) non verifie(s)"
+            _log.warning("Scan CVE %s INCOMPLET : %s", machine_name, raison)
+            yield {'type': 'progress', 'machine_id': machine_id, 'step': 'scan',
+                   'message': (f"Scan INCOMPLET ({raison}) : enregistre en echec, "
+                               "aucune remediation ne sera resolue")}
+
         # LISTE BLANCHE. Les CVE blanchies restent ENREGISTREES (tracabilite, et la
         # remediation ne doit pas les croire corrigees), mais ne comptent plus :
         # ni dans les compteurs du scan, ni dans la notification, ni pour un
@@ -1070,6 +1201,15 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                        'message': 'Enrichissement EPSS / CISA KEV...'}
                 from cve_enrich import enrich_findings
                 stats = enrich_findings(findings)
+                if stats.get('kev_echoue') or stats.get('epss_echoue'):
+                    # BUG-PY-2 : l'echec est desormais signale ; le dire au lieu
+                    # de laisser croire qu'aucune CVE n'est exploitee.
+                    sources = [n for n, k in (('CISA KEV', 'kev_echoue'), ('EPSS', 'epss_echoue'))
+                               if stats.get(k)]
+                    yield {'type': 'progress', 'machine_id': machine_id,
+                           'step': 'enrich',
+                           'message': 'Enrichissement incomplet (' + ', '.join(sources)
+                                      + ' indisponible) : priorites calculees sans ce signal'}
                 if stats.get('kev'):
                     yield {'type': 'progress', 'machine_id': machine_id,
                            'step': 'enrich',
@@ -1101,46 +1241,74 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         ))
 
         # Persistance en base
-        scan_id = _save_scan(machine_id, findings, total, min_cvss)
+        scan_id = _save_scan(machine_id, findings, total, min_cvss,
+                             status='failed' if incomplet else 'completed')
 
-        # Notification webhook
-        try:
-            from webhooks import notify_cve_scan
-            counts = {s: 0 for s in ('CRITICAL', 'HIGH', 'MEDIUM')}
-            comptes = actifs(findings)
-            for f in comptes:
-                if f.get('severity') in counts:
-                    counts[f['severity']] += 1
-            notify_cve_scan(machine_name, len(comptes), counts['CRITICAL'], counts['HIGH'], counts['MEDIUM'], total)
-        except Exception as wh_err:
-            _log.debug("Webhook notification skipped: %s", wh_err)
+        # Notification webhook — pas pour un scan incomplet : ses compteurs sont
+        # partiels, et « 0 CVE » pendant une panne rassurerait a tort.
+        if not incomplet:
+            try:
+                from webhooks import notify_cve_scan
+                counts = {s: 0 for s in ('CRITICAL', 'HIGH', 'MEDIUM')}
+                comptes = actifs(findings)
+                for f in comptes:
+                    if f.get('severity') in counts:
+                        counts[f['severity']] += 1
+                notify_cve_scan(machine_name, len(comptes), counts['CRITICAL'], counts['HIGH'], counts['MEDIUM'], total)
+            except Exception as wh_err:
+                _log.debug("Webhook notification skipped: %s", wh_err)
 
         # Auto-resolution des remediations : les CVE non detectees passent en 'resolved'
-        try:
-            found_cve_ids = {f['cve_id'] for f in findings}
-            conn_rem = mysql.connector.connect(**Config.DB_CONFIG)
-            cur_rem = conn_rem.cursor(dictionary=True)
-            cur_rem.execute(
-                "SELECT id, cve_id FROM cve_remediation WHERE machine_id = %s AND status IN ('open','in_progress')",
-                (machine_id,)
-            )
-            open_remediations = cur_rem.fetchall()
-            auto_resolved = 0
-            for rem in open_remediations:
-                if rem['cve_id'] not in found_cve_ids:
+        #
+        # BUG-PY-3 : seulement si le scan est COMPLET, et seulement pour une CVE
+        # que CE scan pouvait voir. Avant, une panne d'OpenCVE (0 CVE partout)
+        # resolvait toutes les remediations du parc ; et une remediation ouverte
+        # a un seuil 4.0 etait resolue par un scan planifie a 7.0 qui ne pouvait
+        # pas la voir. Le CVSS d'une CVE est pris dans les findings deja
+        # enregistres pour la machine ; une CVE dont on ne connait aucun score
+        # n'est pas resolue (on ne sait pas si ce scan pouvait la voir).
+        if not incomplet:
+            try:
+                found_cve_ids = {f['cve_id'] for f in findings}
+                conn_rem = mysql.connector.connect(**Config.DB_CONFIG)
+                cur_rem = conn_rem.cursor(dictionary=True)
+                cur_rem.execute(
+                    "SELECT id, cve_id FROM cve_remediation WHERE machine_id = %s AND status IN ('open','in_progress')",
+                    (machine_id,)
+                )
+                open_remediations = cur_rem.fetchall()
+                absentes = sorted({r['cve_id'] for r in open_remediations
+                                   if r['cve_id'] not in found_cve_ids})
+                scores = {}
+                if absentes:
+                    fmt = ','.join(['%s'] * len(absentes))
+                    # `fmt` ne contient que des placeholders `%s` : les valeurs
+                    # passent toutes en parametres.
+                    # nosemgrep: rw-sql-fstring-execute
                     cur_rem.execute(
-                        "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
-                        "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
-                        "WHERE id = %s",
-                        (rem['id'],)
+                        "SELECT cve_id, MAX(cvss_score) AS cvss FROM cve_findings "
+                        f"WHERE machine_id = %s AND cve_id IN ({fmt}) GROUP BY cve_id",
+                        (machine_id, *absentes)
                     )
-                    auto_resolved += 1
-            if auto_resolved > 0:
-                conn_rem.commit()
-                _log.info("Auto-resolved %d CVE remediations for %s", auto_resolved, machine_name)
-            conn_rem.close()
-        except Exception as rem_err:
-            _log.debug("CVE auto-resolution skipped: %s", rem_err)
+                    scores = {r['cve_id']: r['cvss'] for r in cur_rem.fetchall()}
+                auto_resolved = 0
+                for rem in open_remediations:
+                    cvss = scores.get(rem['cve_id'])
+                    visible = cvss is not None and float(cvss) >= float(min_cvss)
+                    if rem['cve_id'] not in found_cve_ids and visible:
+                        cur_rem.execute(
+                            "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
+                            "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                            "WHERE id = %s",
+                            (rem['id'],)
+                        )
+                        auto_resolved += 1
+                if auto_resolved > 0:
+                    conn_rem.commit()
+                    _log.info("Auto-resolved %d CVE remediations for %s", auto_resolved, machine_name)
+                conn_rem.close()
+            except Exception as rem_err:
+                _log.info("CVE auto-resolution skipped (%s): %s", machine_name, rem_err)
 
         yield {
             'type':             'done',
@@ -1151,6 +1319,9 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             'packages_queried': queried,
             'packages_skipped': skipped,
             'vendor':           vendor,
+            'status':           'failed' if incomplet else 'completed',
+            'incomplete':       incomplet,
+            'source_errors':    erreurs_source,
         }
 
     except Exception as e:
@@ -1163,11 +1334,12 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
 # ────────────────────────────────────────────────────────────────────────────
 
 def _save_scan(machine_id: int, findings: list[dict],
-               packages_scanned: int, min_cvss: float) -> int:
+               packages_scanned: int, min_cvss: float,
+               status: str = 'completed') -> int:
     """
     Persiste un scan CVE et ses findings dans la base de données MySQL.
 
-    Insère une ligne dans ``cve_scans`` (compteurs par sévérité, statut 'completed')
+    Insère une ligne dans ``cve_scans`` (compteurs par sévérité, statut 'completed' ou 'failed')
     puis insère tous les findings dans ``cve_findings`` via executemany.
     Les deux insertions sont commitées dans la même transaction.
 
@@ -1177,6 +1349,10 @@ def _save_scan(machine_id: int, findings: list[dict],
                                  cvss, severity, summary).
         packages_scanned (int) : Nombre total de packages analysés.
         min_cvss         (float): Seuil CVSS utilisé lors du scan.
+        status           (str)  : 'completed', ou 'failed' pour un scan
+                                  INCOMPLET (source CVE en erreur, plafond de
+                                  duree) : ses findings sont gardes, mais il ne
+                                  devient pas « le dernier scan » de la machine.
 
     Returns:
         scan_id (int): Identifiant auto-incrémenté du scan inséré.
@@ -1202,10 +1378,10 @@ def _save_scan(machine_id: int, findings: list[dict],
                 (machine_id, packages_scanned, cve_count,
                  critical_count, high_count, medium_count, low_count,
                  min_cvss, status)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'completed')
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """, (machine_id, packages_scanned, len(comptes),
               counts['CRITICAL'], counts['HIGH'], counts['MEDIUM'], counts['LOW'],
-              min_cvss))
+              min_cvss, 'failed' if status == 'failed' else 'completed'))
         scan_id = cur.lastrowid
 
         if findings:

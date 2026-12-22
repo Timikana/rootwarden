@@ -167,37 +167,142 @@ def _security_exec_token(machine_id) -> str:
 # Helper : détection apt/dpkg lock + réparation
 # ─────────────────────────────────────────────────────────────────────────────
 
+# ══ Audit 2026-11-24, BUG-PY-9 : LE VERROU APT SE LIT, S'ATTEND, ET NE SE FORCE
+# QUE SUR DEMANDE ═════════════════════════════════════════════════════════════
+#
+# Avant : `fuser ... && echo LOCKED || echo FREE` puis `'LOCKED' in out`. En mode
+# legacy (`su` sur PTY), la sortie contient l'ECHO de la commande, donc le mot
+# LOCKED : le verrou etait vu tenu en permanence. Et un verrou vu tenu
+# declenchait, dans les deux flux de mise a jour, `killall -9 apt apt-get dpkg`
+# puis la suppression des verrous, SANS attendre : une mise a jour automatique
+# (unattended-upgrades) en plein dpkg etait tuee net.
+#
+# Ensuite `dpkg --configure -a -o Dpkg::Options::=...` : `-o` est une option
+# d'apt, pas de dpkg, qui refuse la ligne. La reparation echouait toujours, et
+# seule la sortie standard etait rendue : l'erreur n'atteignait personne.
+#
+# Ce que fait ce module desormais :
+# - la sonde rend un MARQUEUR assemble par concatenation et lu LIGNE PAR LIGNE :
+#   l'echo de la commande ne peut pas l'imiter. Sans marqueur, l'etat est
+#   « inconnu » et rien n'est lance (fail-closed) ;
+# - un verrou tenu s'ATTEND, borne, en le disant toutes les `_PAS_VERROU_S` ;
+# - les flux de mise a jour ne tuent PLUS rien : verrou toujours tenu apres
+#   l'attente, ils s'arretent en renvoyant vers « Reparation dpkg » ;
+# - `/dpkg_repair`, geste explicite, attend lui aussi, puis seulement arrete de
+#   force ce qui tient encore le verrou, en nommant les processus arretes ;
+# - `dpkg --configure -a --force-confold --force-confdef` (forme de
+#   routes/supervision.py), code et erreur rendus.
+_VERROUS_APT = (
+    "/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock "
+    "/var/lib/apt/lists/lock /var/cache/apt/archives/lock"
+)
+_MARQUE_VERROU_TENU = '__RW_VERROU_TENU__'
+_MARQUE_VERROU_LIBRE = '__RW_VERROU_LIBRE__'
+# `fuser` (psmisc) n'est pas installe partout : repli sur les NOMS de processus
+# par `pgrep -x` (procps). Les marqueurs sont coupes en deux chaines shell : la
+# ligne d'echo porte `"__RW_VERROU""_TENU__"`, jamais `__RW_VERROU_TENU__`.
+_SONDE_VERROU = (
+    "if command -v fuser >/dev/null 2>&1; then "
+    "if fuser " + _VERROUS_APT + " >/dev/null 2>&1; "
+    "then echo \"__RW_VERROU\"\"_TENU__\"; else echo \"__RW_VERROU\"\"_LIBRE__\"; fi; "
+    "elif command -v pgrep >/dev/null 2>&1; then "
+    "if pgrep -x 'apt|apt-get|aptitude|dpkg|unattended-upgr' >/dev/null 2>&1; "
+    "then echo \"__RW_VERROU\"\"_TENU__\"; else echo \"__RW_VERROU\"\"_LIBRE__\"; fi; "
+    "fi"
+)
+_DETAIL_VERROU = "ps -eo pid,etime,args | grep -E '[a]pt|[d]pkg|[u]nattended' || true"
+_ARRET_FORCE_APT = "killall -9 apt apt-get aptitude dpkg unattended-upgr 2>/dev/null || true"
+_RETRAIT_VERROUS_APT = "rm -f " + _VERROUS_APT
+_DPKG_CONFIGURE = (
+    "export DEBIAN_FRONTEND=noninteractive && "
+    "dpkg --configure -a --force-confold --force-confdef"
+)
+# Attente bornee : une mise a jour attend plus longtemps qu'une reparation, que
+# l'on ne lance que lorsqu'on croit le verrou abandonne.
+_ATTENTE_VERROU_MAJ_S = 120
+_ATTENTE_VERROU_REPARATION_S = 30
+_PAS_VERROU_S = 10
+# Indirection pour que les tests n'attendent pas reellement.
+_dors = time.sleep
+
+
 def _check_apt_lock(client, root_password):
     """
-    Vérifie si apt ou dpkg est déjà en cours d'exécution.
-    Retourne (is_locked: bool, details: str).
+    Etat du verrou apt/dpkg : ('tenu' | 'libre' | 'inconnu', details).
+
+    `details` liste les processus apt/dpkg quand le verrou est tenu. « inconnu »
+    veut dire qu'aucun marqueur n'est revenu (elevation en echec, ni `fuser` ni
+    `pgrep`) : l'appelant ne doit RIEN lancer sur cette base.
     """
-    check_cmd = (
-        "fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-        "/var/cache/apt/archives/lock 2>/dev/null && echo LOCKED || echo FREE"
-    )
-    out, _, _ = execute_as_root(client, check_cmd, root_password, timeout=10)
-    out = out.strip()
-    if 'LOCKED' in out:
-        # Récupérer le process qui tient le lock
-        ps_cmd = "ps aux | grep -E 'apt|dpkg' | grep -v grep"
-        ps_out, _, _ = execute_as_root(client, ps_cmd, root_password, timeout=10)
-        return True, ps_out.strip()
-    return False, ''
+    sonde = _SONDE_VERROU
+    out, _, _ = execute_as_root(client, sonde, root_password, timeout=15)
+    lignes = {ligne.strip() for ligne in (out or '').splitlines()}
+    if _MARQUE_VERROU_TENU in lignes:
+        commande_detail = _DETAIL_VERROU
+        ps_out, _, _ = execute_as_root(client, commande_detail, root_password, timeout=10)
+        return 'tenu', (ps_out or '').strip()
+    if _MARQUE_VERROU_LIBRE in lignes:
+        return 'libre', ''
+    return 'inconnu', ''
+
+
+def _attend_verrou_apt(client, root_password, delai_max):
+    """
+    Generateur : attend au plus `delai_max` secondes que le verrou se libere.
+
+    Cede des lignes « INFO: » pendant l'attente et REND `(etat, details)` final,
+    a recuperer par `yield from`. Ne tue rien.
+    """
+    attendu = 0
+    while True:
+        etat, details = _check_apt_lock(client, root_password)
+        if etat != 'tenu' or attendu >= delai_max:
+            return etat, details
+        if attendu == 0:
+            yield (f"INFO: apt ou dpkg est deja en cours. Attente de la liberation "
+                   f"du verrou, {delai_max} s au plus :\n{details}\n")
+        else:
+            yield f"INFO: verrou toujours tenu apres {attendu} s...\n"
+        _dors(_PAS_VERROU_S)
+        attendu += _PAS_VERROU_S
+
+
+def _vide_generateur(generateur):
+    """(elements cedes, valeur rendue) d'un generateur consomme entierement."""
+    cedes = []
+    while True:
+        try:
+            cedes.append(next(generateur))
+        except StopIteration as fin:
+            return cedes, fin.value
 
 
 def _dpkg_configure(client, root_password):
     """
-    Lance dpkg --configure -a pour réparer un état dpkg interrompu.
-    Retourne la sortie.
+    Lance `dpkg --configure -a` pour terminer les installations interrompues.
+    Rend `(sortie, erreur, code)` : l'appelant DOIT lire le code.
     """
-    cmd = (
-        "export DEBIAN_FRONTEND=noninteractive && "
-        "dpkg --configure -a "
-        "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
-    )
-    out, _, _ = execute_as_root(client, cmd, root_password, timeout=300)
-    return out
+    commande = _DPKG_CONFIGURE
+    return execute_as_root(client, commande, root_password, timeout=300)
+
+
+def _verrou_libere_pour_flux(client, root_password):
+    """
+    Generateur des flux de mise a jour : attend le verrou, puis REND True si la
+    mise a jour peut partir. Verrou toujours tenu ou illisible : une ligne
+    « ERREUR: » est cedee et rien n'est interrompu.
+    """
+    etat, details = yield from _attend_verrou_apt(client, root_password, _ATTENTE_VERROU_MAJ_S)
+    if etat == 'tenu':
+        yield (f"ERREUR: apt ou dpkg tient toujours le verrou apres {_ATTENTE_VERROU_MAJ_S} s. "
+               f"Rien n'a ete interrompu ni lance. Si ce processus est bloque, utilisez "
+               f"« Reparation dpkg ».\n{details}\n")
+        return False
+    if etat == 'inconnu':
+        yield ("ERREUR: etat du verrou apt/dpkg illisible (elevation root en echec ?) : "
+               "la mise a jour n'est pas lancee.\n")
+        return False
+    return True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -232,8 +337,11 @@ def apt_check_lock():
     try:
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass,
                          logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            locked, details = _check_apt_lock(client, root_pass)
-            return jsonify({'success': True, 'locked': locked, 'details': details})
+            etat, details = _check_apt_lock(client, root_pass)
+            # `locked` vaut None quand l'etat n'a pas pu etre lu : « libre » serait
+            # une affirmation que rien n'a verifiee.
+            locked = {'tenu': True, 'libre': False}.get(etat)
+            return jsonify({'success': True, 'locked': locked, 'etat': etat, 'details': details})
     except Exception as e:
         return erreur_interne(e)
 
@@ -245,8 +353,9 @@ def apt_check_lock():
 @threaded_route
 def dpkg_repair():
     """
-    Tue les process apt/dpkg bloquants, supprime les locks,
-    et lance dpkg --configure -a pour réparer.
+    Repare un apt/dpkg bloque : attend le verrou (borne), arrete de force ce qui
+    le tient ENCORE en le nommant, supprime les verrous, puis lance
+    `dpkg --configure -a`. Un echec de dpkg rend un statut d'erreur.
     """
     data = request.json or {}
     try:
@@ -268,16 +377,30 @@ def dpkg_repair():
     try:
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass,
                          logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            # 1. Kill les process apt/dpkg en cours
-            execute_as_root(client,
-                "killall -9 apt apt-get dpkg 2>/dev/null || true", root_pass, timeout=10)
-            # 2. Supprimer les locks
-            execute_as_root(client,
-                "rm -f /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-                "/var/cache/apt/archives/lock /var/lib/dpkg/lock", root_pass, timeout=10)
-            # 3. dpkg --configure -a
-            output = _dpkg_configure(client, root_pass)
-            return jsonify({'success': True, 'message': 'Réparation dpkg terminée', 'output': output[:3000]})
+            # 1. Attendre, borne : un apt legitime a peut-etre bientot fini.
+            journal, (etat, details) = _vide_generateur(
+                _attend_verrou_apt(client, root_pass, _ATTENTE_VERROU_REPARATION_S))
+            if etat == 'inconnu':
+                return jsonify({'success': False,
+                                'message': "Etat du verrou apt/dpkg illisible (elevation root en "
+                                           "echec ?) : rien n'a ete arrete ni repare."}), 500
+            if etat == 'tenu':
+                # 2. Arret force, ANNONCE : ce qui tenait le verrou est nomme.
+                journal.append(f"Verrou toujours tenu apres {_ATTENTE_VERROU_REPARATION_S} s : "
+                               f"arret force de ces processus :\n{details}\n")
+                commande_arret = _ARRET_FORCE_APT
+                execute_as_root(client, commande_arret, root_pass, timeout=10)
+                commande_verrous = _RETRAIT_VERROUS_APT
+                execute_as_root(client, commande_verrous, root_pass, timeout=10)
+            # 3. dpkg --configure -a, code lu.
+            out, err, code = _dpkg_configure(client, root_pass)
+            sortie = ''.join(journal) + (out or '') + (err or '')
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"dpkg --configure -a a echoue (code {code}) : "
+                                           f"{(err or out or '').strip()[-500:]}",
+                                'output': sortie[-3000:]}), 500
+            return jsonify({'success': True, 'message': 'Réparation dpkg terminée', 'output': sortie[-3000:]})
     except Exception as e:
         logger.error("[dpkg_repair] Erreur: %s", e)
         return erreur_interne(e)
@@ -297,6 +420,63 @@ def update_zabbix():
     """Redirect temporaire vers le nouveau module supervision."""
     from flask import redirect
     return redirect('/supervision/zabbix/deploy', code=307)
+
+
+# ══ Audit 2026-11-24, BUG-PY-10 : « SECURITE » VOULAIT DIRE « TOUT » ══════════
+#
+# `/security_updates`, la methode 'security' de `/apt_update` et le cron de
+# securite lancaient `apt-get upgrade --with-new-pkgs --only-upgrade -y` : AUCUN
+# filtre de depot, donc toutes les mises a jour en attente. `--only-upgrade`
+# empeche seulement d'installer un paquet absent.
+#
+# Methode retenue, sans paquet a installer et identique sur Debian et Ubuntu :
+# simuler `dist-upgrade` puis ne garder que les lignes `Inst` dont l'ORIGINE
+# nomme un depot de securite, et installer ces paquets-la par
+# `apt-get install --only-upgrade`. Les origines lues dans `apt-get -s` :
+#
+#     Debian 11+ : (3.0.11-1~deb12u2 Debian-Security:12/stable-security [amd64])
+#     Debian 10  : (1.1.1n-0+deb10u6 Debian-Security:10/oldoldstable [amd64])
+#     Ubuntu     : (2.39-0ubuntu8.3 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])
+#
+# « -security » en minuscules couvre les trois. Le NOM du paquet n'entre pas
+# dans le filtre : seule la partie entre parentheses est lue.
+#
+# Ecartes : `unattended-upgrade` (absent des installations minimales, et sa
+# liste d'origines est une configuration de la machine, pas de ce module) ;
+# `-o Dir::Etc::SourceList=` (il faudrait ecrire une liste de sources par
+# distribution, et un depot de securite deja configure en .sources deb822 y
+# echapperait).
+#
+# Une simulation en echec n'est pas « rien a installer » : `|| echo` pose un
+# marqueur que le programme awk transforme en code de sortie 1, ce qui arrete
+# la chaine. Le marqueur part dans le tube, jamais dans la sortie lue.
+#
+# Ni `%` (le cron le transformerait en saut de ligne) ni saut de ligne : la
+# meme chaine sert dans `/etc/cron.d`.
+_ENV_APT = "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive"
+_DPKG_OPTS = "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
+_FILTRE_SECURITE_AWK = (
+    '/^Inst / { p = tolower(substr($0, index($0, "("))); if (p ~ /-security/) print $2 } '
+    '/^__RW_SIM_KO__$/ { ko = 1 } '
+    'END { if (ko) exit 1 }'
+)
+
+
+def _chaine_securite(apt_get):
+    """La chaine shell qui n'applique QUE les mises a jour de securite."""
+    return (
+        apt_get + " update && "
+        "paquets=$({ " + apt_get + " -s dist-upgrade || echo __RW_SIM_KO__; } "
+        "| awk '" + _FILTRE_SECURITE_AWK + "') && "
+        "if [ -n \"$paquets\" ]; then "
+        + apt_get + " install --only-upgrade -y " + _DPKG_OPTS + " $paquets; "
+        "else echo 'Aucune mise a jour de securite en attente'; fi"
+    )
+
+
+_COMMANDE_SECURITE = _ENV_APT + " && " + _chaine_securite('apt-get')
+# Le cron garde les chemins absolus : son PATH n'est pas celui d'une session.
+_COMMANDE_SECURITE_CRON = _ENV_APT + " && " + _chaine_securite('/usr/bin/apt-get')
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -347,18 +527,9 @@ def update_server():
 
         def generate():
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                # Pre-check : apt/dpkg déjà en cours ?
-                locked, details = _check_apt_lock(client, root_password)
-                if locked:
-                    yield f"WARN: apt/dpkg déjà en cours !\n{details}\n"
-                    yield "INFO: Tentative de réparation automatique (dpkg --configure -a)...\n"
-                    execute_as_root(client,
-                        "killall -9 apt apt-get dpkg 2>/dev/null || true", root_password, timeout=10)
-                    execute_as_root(client,
-                        "rm -f /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-                        "/var/cache/apt/archives/lock /var/lib/dpkg/lock", root_password, timeout=10)
-                    repair_out = _dpkg_configure(client, root_password)
-                    yield f"INFO: dpkg --configure -a terminé.\n{repair_out}\n"
+                # Pre-check : apt/dpkg déjà en cours ? On ATTEND, on ne tue pas.
+                if not (yield from _verrou_libere_pour_flux(client, root_password)):
+                    return
                 yield from execute_as_root_stream(client, command, root_password, logger=logger)
 
         return Response(generate(), mimetype='text/plain')
@@ -407,26 +578,14 @@ def apply_security_updates():
         ssh_user     = row['user']
         ssh_password = server_decrypt_password(row['password'], logger=logger)
         root_password= server_decrypt_password(row['root_password'], logger=logger)
-        command = (
-            "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive && "
-            "apt-get update && apt-get upgrade --with-new-pkgs --only-upgrade -y "
-            "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
-        )
+        command = _COMMANDE_SECURITE
         _log_cmd(machine_id, command, 'security_update')
 
         def generate():
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                locked, details = _check_apt_lock(client, root_password)
-                if locked:
-                    yield f"WARN: apt/dpkg déjà en cours !\n{details}\n"
-                    yield "INFO: Tentative de réparation automatique (dpkg --configure -a)...\n"
-                    execute_as_root(client,
-                        "killall -9 apt apt-get dpkg 2>/dev/null || true", root_password, timeout=10)
-                    execute_as_root(client,
-                        "rm -f /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock "
-                        "/var/cache/apt/archives/lock /var/lib/dpkg/lock", root_password, timeout=10)
-                    repair_out = _dpkg_configure(client, root_password)
-                    yield f"INFO: dpkg --configure -a terminé.\n{repair_out}\n"
+                # Pre-check : apt/dpkg déjà en cours ? On ATTEND, on ne tue pas.
+                if not (yield from _verrou_libere_pour_flux(client, root_password)):
+                    return
                 yield from execute_as_root_stream(client, command, root_password, logger=logger)
 
         return Response(generate(), mimetype='text/plain')
@@ -479,6 +638,85 @@ def _validate_package_list(packages: list) -> list:
     return validated
 
 
+# ══ Audit 2026-11-24, BUG-PY-11 : UN CODE DE SORTIE SE LIT, UN HOLD SE REND ══
+#
+# `/apt_update` et `/custom_update` jetaient code et erreur de chaque commande
+# et repondaient 200 + success:true quoi qu'il arrive. Le `apt-mark unhold`
+# etait hors de tout `finally` (une exception laissait les exclusions bloquees
+# pour toujours), et il debloquait AUSSI un paquet que l'administrateur avait
+# bloque lui-meme avant : l'exclusion temporaire defaisait un blocage voulu.
+#
+# Desormais : `apt-mark showhold` d'abord ; seules les exclusions qui n'etaient
+# pas deja bloquees sont bloquees, et seules celles-la sont debloquees, dans
+# un `finally`. Un echec de blocage annule l'operation ; tout code non nul rend
+# un statut d'erreur.
+_LISTE_HOLDS = "apt-mark showhold"
+
+
+class _EchecApt(Exception):
+    """Une commande apt distante a echoue : son message est montrable tel quel."""
+
+
+def _bloque_exclusions(client, root_password, exclusions):
+    """
+    Bloque (`apt-mark hold`) les exclusions qui ne l'etaient pas encore.
+
+    Rend la liste de celles que CET appel a bloquees : les seules a debloquer
+    ensuite. Leve `_EchecApt` si la lecture ou le blocage echoue (apres avoir
+    rendu ce qui a pu etre bloque).
+    """
+    if not exclusions:
+        return []
+    commande_liste = _LISTE_HOLDS
+    out, err, code = execute_as_root(client, commande_liste, root_password, logger=logger)
+    if code != 0:
+        raise _EchecApt(f"apt-mark showhold a echoue (code {code}) : {(err or '').strip()[:300]}")
+    deja = {ligne.strip() for ligne in (out or '').splitlines()}
+    a_bloquer = [p for p in exclusions if p not in deja]
+    if not a_bloquer:
+        return []
+    #   `a_bloquer` est un sous-ensemble de `exclusions`, sortie de
+    #   `_validate_package_list` (`_SAFE_PKG.fullmatch`).
+    commande_hold = f"apt-mark hold {' '.join(a_bloquer)}"
+    _, err, code = execute_as_root(client, commande_hold, root_password, logger=logger)
+    if code != 0:
+        # Un blocage partiel est possible : on rend ce qu'on a tente.
+        _debloque_exclusions(client, root_password, a_bloquer)
+        raise _EchecApt(f"apt-mark hold a echoue (code {code}) : {(err or '').strip()[:300]}")
+    return a_bloquer
+
+
+def _debloque_exclusions(client, root_password, bloques):
+    """Debloque `bloques`. Rend un message d'erreur, ou None si tout va bien."""
+    if not bloques:
+        return None
+    commande_unhold = f"apt-mark unhold {' '.join(bloques)}"
+    try:
+        _, err, code = execute_as_root(client, commande_unhold, root_password, logger=logger)
+    except Exception as e:
+        logger.error("apt-mark unhold %s : %s", bloques, e)
+        return f"apt-mark unhold n'a pas pu etre lance : {', '.join(bloques)} restent bloques"
+    if code != 0:
+        return (f"apt-mark unhold a echoue (code {code}) : {', '.join(bloques)} restent "
+                f"bloques. {(err or '').strip()[:200]}")
+    return None
+
+
+def _verdict_apt(sortie, erreur, code, deblocage):
+    """Reponse JSON d'une commande apt : 200 seulement si TOUT a reussi."""
+    texte = ((sortie or '') + (erreur or '')).strip()
+    if code != 0:
+        message = f"La commande apt a echoue (code {code}) : {texte[-1500:]}"
+        if deblocage:
+            message += f" -- {deblocage}"
+        return jsonify({'success': False, 'message': message}), 500
+    if deblocage:
+        return jsonify({'success': False,
+                        'message': f"Mise a jour faite, mais {deblocage}",
+                        'output': texte[-2000:]}), 500
+    return jsonify({'success': True, 'message': (sortie or '')[:2000]}), 200
+
+
 @bp.route('/apt_update', methods=['POST'])
 @require_api_key
 @require_permission('can_update_linux')
@@ -488,7 +726,7 @@ def apt_update():
     """
     Lance une mise à jour APT ciblée selon la méthode choisie :
       - 'full'     : apt full-upgrade (tous les paquets)
-      - 'security' : apt-get upgrade --with-new-pkgs --only-upgrade (sécurité seulement)
+      - 'security' : les seules mises a jour venues d'un depot de securite
       - 'specific' : apt install <packages> (liste de paquets fournie)
     Les noms de paquets sont validés via liste blanche (regex) avant injection dans la commande.
     """
@@ -528,25 +766,26 @@ def apt_update():
         if method == 'full':
             command = f"{env_prefix} && apt-get update && apt-get full-upgrade -y {dpkg_opts}"
         elif method == 'security':
-            command = f"{env_prefix} && apt-get update && apt-get upgrade --with-new-pkgs --only-upgrade -y {dpkg_opts}"
+            command = _COMMANDE_SECURITE
         else:  # specific
             pkg_str = ' '.join(packages)
             command = f"{env_prefix} && apt-get update && apt-get install -y {dpkg_opts} {pkg_str}"
         _log_cmd(machine_id, command, 'custom_update')
 
-        # Bloquer les paquets exclus le temps de la mise à jour, puis les débloquer
-        hold_cmd    = f"apt-mark hold {' '.join(exclusions)}" if exclusions else ""
-        unhold_cmd  = f"apt-mark unhold {' '.join(exclusions)}" if exclusions else ""
-
+        # Bloquer les paquets exclus le temps de la mise à jour, puis débloquer
+        # ceux-la seulement, meme en cas d'exception (BUG-PY-11).
         try:
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                if hold_cmd:
-                    execute_as_root(client, hold_cmd, root_password, logger=logger)
-                output, _, _ = execute_as_root(client, command, root_password,
-                                               logger=logger, timeout=300)
-                if unhold_cmd:
-                    execute_as_root(client, unhold_cmd, root_password, logger=logger)
-            return jsonify({'success': True, 'message': output[:2000]}), 200
+                bloques = _bloque_exclusions(client, root_password, exclusions)
+                deblocage = None
+                try:
+                    output, erreur, code = execute_as_root(client, command, root_password,
+                                                           logger=logger, timeout=300)
+                finally:
+                    deblocage = _debloque_exclusions(client, root_password, bloques)
+            return _verdict_apt(output, erreur, code, deblocage)
+        except _EchecApt as echec:
+            return jsonify({'success': False, 'message': str(echec)}), 500
         except Exception as ssh_err:
             logger.error("[apt_update] Erreur SSH: %s", ssh_err)
             return jsonify({'success': False, 'message': str(ssh_err)}), 500
@@ -604,43 +843,19 @@ def custom_update():
         root_password = server_decrypt_password(row['root_password'], logger=logger)
 
         env_prefix = "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive"
-        hold_cmd   = f"apt-mark hold {' '.join(excluded_packages)}" if excluded_packages else ""
-        unhold_cmd = f"apt-mark unhold {' '.join(excluded_packages)}" if excluded_packages else ""
 
         try:
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                if hold_cmd:
-                    execute_as_root(client, hold_cmd, root_password, logger=logger)
-
-                #   `env_prefix` est un litteral pose 9 lignes plus haut (:668). Rien
-                #   d'autre n'est interpole dans cette commande.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"{env_prefix} && apt-get update",
-                                root_password, logger=logger, timeout=120)
-
-                if selected_packages:
-                    pkg_str = ' '.join(selected_packages)
-                    #   DEUX interpolations, deux origines :
-                    #     `env_prefix` litteral pose 9 lignes plus haut
-                    #     `pkg_str` = ' '.join(selected_packages), et `selected_packages` sort de
-                    #     `_validate_package_list` (:645), qui emploie `_SAFE_PKG.fullmatch`
-                    #   ⚠ C'EST LE SITE DE ee0ac1a0. Ce validateur employait `.match()`, et le
-                    #     `$` de python accepte un `\n` FINAL : ['nginx\n','reboot'] passait les
-                    #     DEUX, et le saut de ligne coupait CETTE commande en deux, la seconde
-                    #     s'executant en root. `fullmatch` l'a ferme le 2026-09-08.
-                    # nosemgrep: rw-shell-fstring-execute-as-root
-                    output, _, _ = execute_as_root(
-                        client,
-                        f"{env_prefix} && apt-get install -y -o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef' {pkg_str}",
-                        root_password, logger=logger, timeout=300
-                    )
-                else:
-                    output = "Aucun paquet à installer (exclusions uniquement appliquées)."
-
-                if unhold_cmd:
-                    execute_as_root(client, unhold_cmd, root_password, logger=logger)
-
-            return jsonify({'success': True, 'message': output[:2000]}), 200
+                bloques = _bloque_exclusions(client, root_password, excluded_packages)
+                deblocage = None
+                try:
+                    output, erreur, code = _installe_selection(
+                        client, root_password, env_prefix, selected_packages)
+                finally:
+                    deblocage = _debloque_exclusions(client, root_password, bloques)
+            return _verdict_apt(output, erreur, code, deblocage)
+        except _EchecApt as echec:
+            return jsonify({'success': False, 'message': str(echec)}), 500
         except Exception as ssh_err:
             logger.error("[custom_update] Erreur SSH: %s", ssh_err)
             return jsonify({'success': False, 'message': str(ssh_err)}), 500
@@ -648,6 +863,37 @@ def custom_update():
     except Exception as e:
         logger.error("[custom_update] Erreur: %s", e)
         return erreur_interne(e)
+
+
+def _installe_selection(client, root_password, env_prefix, selected_packages):
+    """`apt-get update` puis installation de la selection. Rend (sortie, erreur, code).
+
+    Un `apt-get update` en echec arrete tout, comme le `&&` des autres methodes.
+    """
+    #   `env_prefix` est un litteral pose dans `custom_update`. Rien d'autre
+    #   n'est interpole dans cette commande.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(client, f"{env_prefix} && apt-get update",
+                                     root_password, logger=logger, timeout=120)
+    if code != 0:
+        return out, err, code
+    if not selected_packages:
+        return "Aucun paquet à installer (exclusions uniquement appliquées).", '', 0
+    pkg_str = ' '.join(selected_packages)
+    #   DEUX interpolations, deux origines :
+    #     `env_prefix` litteral pose dans `custom_update`
+    #     `pkg_str` = ' '.join(selected_packages), et `selected_packages` sort de
+    #     `_validate_package_list`, qui emploie `_SAFE_PKG.fullmatch`
+    #   ⚠ C'EST LE SITE DE ee0ac1a0. Ce validateur employait `.match()`, et le
+    #     `$` de python accepte un `\n` FINAL : ['nginx\n','reboot'] passait les
+    #     DEUX, et le saut de ligne coupait CETTE commande en deux, la seconde
+    #     s'executant en root. `fullmatch` l'a ferme le 2026-09-08.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    return execute_as_root(
+        client,
+        f"{env_prefix} && apt-get install -y -o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef' {pkg_str}",
+        root_password, logger=logger, timeout=300
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -693,6 +939,15 @@ def schedule_advanced_security_update():
     except (ValueError, TypeError) as e:
         return jsonify({'success': False,
                         'message': f"Champ « date » invalide : {e}"}), 400
+    # BUG-PY-18 : une execution UNIQUE a une date passee ne partirait jamais.
+    # Les repetitions, elles, ne se servent de la date que comme ancre.
+    _unique = repeat not in ('daily', 'weekly', 'monthly')
+    if _unique:
+        import datetime as _dt
+        if _dt.date(_annee, _mois, _jour) < _dt.date.today():
+            return jsonify({'success': False,
+                            'message': "Champ « date » invalide : date passee pour une "
+                                       "execution unique"}), 400
 
     try:
         # Récupération des infos SSH depuis la BDD
@@ -724,14 +979,14 @@ def schedule_advanced_security_update():
             cron_time = f"{_minute} {_heure} * * {day_of_week}"
         elif repeat == 'monthly':
             cron_time = f"{_minute} {_heure} {_jour} * *"
-        else:  # 'none'
+        else:  # 'none' : execution UNIQUE, voir la ligne cron plus bas
             cron_time = f"{_minute} {_heure} {_jour} {_mois} *"
 
-        # Commande de mise à jour de sécurité
+        # Commande de mise à jour de sécurité (BUG-PY-10). Le sous-shell porte
+        # la redirection sur TOUTE la chaine : avant, seul le dernier maillon
+        # ecrivait dans le journal.
         security_command = (
-            "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive && "
-            "/usr/bin/apt-get update && /usr/bin/apt-get upgrade --with-new-pkgs --only-upgrade -y "
-            "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef' "
+            "( " + _COMMANDE_SECURITE_CRON + " ) "
             ">> /var/log/auto_security_update.log 2>&1"
         )
         # Appel curl pour notifier le backend après exécution
@@ -756,19 +1011,47 @@ def schedule_advanced_security_update():
             f"-H 'X-Update-Token: {exec_token}' "
             f"-d '{{\"machine_id\": {machine_id}}}' {backend_url}/update_security_exec"
         )
-        cron_job = f"{cron_time} root {security_command} && {callback_command}\n"
         cron_file = "/etc/cron.d/auto_security_update_advanced"
+        if not _unique:
+            cron_job = f"{cron_time} root {security_command} && {callback_command}\n"
+        else:
+            # ══ Audit 2026-11-24, BUG-PY-18 ══════════════════════════════════
+            # `M H J Mo *` ne veut pas dire « une fois » mais « chaque annee » :
+            # l'execution unique se repetait tous les ans, et le fichier restait.
+            # Deux gardes, choisies plutot que `at` (absent des installations
+            # minimales, et une file `at` echappe a la lecture des planifications
+            # que fait `/scheduled_updates`) :
+            #   - l'annee : la ligne ne fait rien hors de l'annee demandee ;
+            #   - le fichier se retire lui-meme apres l'execution, qu'elle ait
+            #     reussi ou non.
+            # `\%` : dans cron.d, un `%` nu devient un saut de ligne ; cron retire
+            # la barre oblique avant de passer la commande au shell.
+            cron_job = (
+                f"{cron_time} root [ \"$(date +\\%Y)\" = \"{_annee:04d}\" ] && "
+                f"{{ {security_command} && {callback_command}; rm -f {cron_file}; }}\n"
+            )
 
         import base64
         encoded = base64.b64encode(cron_job.encode('utf-8')).decode('ascii')
         with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            execute_as_root(client, f"printf '%s' '{encoded}' | base64 -d > {cron_file}", root_password)
+            # BUG-PY-11 : les codes etaient jetes, et la base annoncait une
+            # planification qu'aucun fichier ne portait. Un echec arrete tout
+            # AVANT l'`UPDATE`.
+            _, err, code = execute_as_root(client, f"printf '%s' '{encoded}' | base64 -d > {cron_file}", root_password)
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"Ecriture de {cron_file} en echec (code {code}) : "
+                                           f"{(err or '').strip()[:300]}"}), 500
             #   `cron_file` est un litteral pose 6 lignes plus haut :
             #   '/etc/cron.d/auto_security_update_advanced'. La route soeur a le meme
             #   dessin avec '/etc/cron.d/auto_update_advanced' — deux fichiers DISTINCTS,
             #   deux litteraux distincts, aucune donnee de requete dans le chemin.
             # nosemgrep: rw-shell-fstring-execute-as-root
-            execute_as_root(client, f"chmod 0644 {cron_file}", root_password)
+            _, err, code = execute_as_root(client, f"chmod 0644 {cron_file}", root_password)
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"chmod 0644 {cron_file} en echec (code {code}) : "
+                                           f"{(err or '').strip()[:300]}"}), 500
             execute_as_root(client, "systemctl restart cron 2>/dev/null || service cron restart 2>/dev/null || true", root_password)
 
         # ══ E-463 ter : LA BASE AUSSI SE DERIVE ════════════════════════════
@@ -1134,6 +1417,32 @@ def dry_run_update():
 # Pending packages - Liste des paquets upgradables sans rien toucher
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Marqueurs coupes en deux chaines shell : l'echo PTY du mode legacy porte
+# `"__RW_MAJ""_RC=$?"`, jamais `__RW_MAJ_RC=0`.
+_LISTE_UPGRADABLES = (
+    'apt-get update -qq >/dev/null 2>&1; echo "__RW_MAJ""_RC=$?"; '
+    'LC_ALL=C apt list --upgradable 2>/dev/null; echo "__RW_LISTE""_RC=$?"'
+)
+_MARQUE_CODE = re.compile(r'__RW_(MAJ|LISTE)_RC=(\d+)')
+# Format exact d'`apt list --upgradable` :
+#   libssl3/stable-security 3.0.15-1~deb12u1 amd64 [upgradable from: 3.0.11-1~deb12u2]
+_LIGNE_UPGRADABLE = re.compile(
+    r'(?P<nom>[A-Za-z0-9][A-Za-z0-9.+\-]*(?::[A-Za-z0-9]+)?)/(?P<source>\S+)\s+'
+    r'(?P<version>\S+)\s+(?P<arch>\S+)'
+    r'(?:\s+\[upgradable from: (?P<avant>[^\]]+)\])?'
+)
+
+
+def _codes_marques(flux):
+    """(code apt-get update, code apt list), lus LIGNE PAR LIGNE ; None si absent."""
+    codes = {}
+    for ligne in flux.splitlines():
+        m = _MARQUE_CODE.fullmatch(ligne.strip())
+        if m:
+            codes[m.group(1)] = int(m.group(2))
+    return codes.get('MAJ'), codes.get('LISTE')
+
+
 @bp.route('/pending_packages', methods=['POST'])
 @require_api_key
 @require_permission('can_update_linux')
@@ -1165,14 +1474,11 @@ def pending_packages():
         ssh_pass  = server_decrypt_password(row['password'], logger=logger)
         root_pass = server_decrypt_password(row['root_password'], logger=logger)
 
-        packages = []
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            # apt update silencieux puis liste des upgradables
-            cmd = "apt-get update -qq 2>/dev/null; apt list --upgradable 2>/dev/null | grep -v '^Listing'"
             # ══ E-461 : MEME DEFAUT, ET IL SE VOIT MOINS ══════════════════════
             #
             # `execute_as_root_stream` cede des FRAGMENTS de 4096 octets, pas des
-            # lignes. La boucle ci-dessous parse chaque element comme une ligne de
+            # lignes. La boucle d'analyse parsait chaque element comme une ligne de
             # paquet (`nom/source version arch`) : appliquee a un fragment qui en
             # contient des dizaines, `split('/')` ne rend que le PREMIER nom et
             # colle tout le reste.
@@ -1181,38 +1487,47 @@ def pending_packages():
             # le code rendait 1 paquet. **Sans aucun message.** Un exploitant lisant
             # cette page croyait qu'un paquet attendait une mise a jour quand trois
             # en attendaient — dont, le cas echeant, des correctifs de securite.
-            flux = ''.join(execute_as_root_stream(client, cmd, root_pass, logger=logger))
+            commande = _LISTE_UPGRADABLES
+            morceaux, code = _vide_generateur(
+                execute_as_root_stream(client, commande, root_pass, logger=logger))
+        flux = ''.join(morceaux)
 
-            for line in flux.splitlines():
-                line = line.strip()
-                if not line or 'Listing' in line:
-                    continue
-                # Format: package/source version_new arch [upgradable from: version_old]
-                parts = line.split('/')
-                if len(parts) >= 2:
-                    pkg_name = parts[0].strip()
-                    rest = '/'.join(parts[1:])
-                    # Extract versions
-                    available = ''
-                    current = ''
-                    tokens = rest.split()
-                    if len(tokens) >= 2:
-                        available = tokens[1]
-                    from_idx = rest.find('from:')
-                    if from_idx >= 0:
-                        current = rest[from_idx + 5:].strip().rstrip(']')
-                    packages.append({
-                        'name': pkg_name,
-                        'current': current,
-                        'available': available,
-                    })
+        # ══ Audit 2026-11-24, BUG-PY-19 : UNE LISTE ILLISIBLE N'EST PAS VIDE ══
+        #
+        # Une elevation refusee ou un `apt list` en echec rendait un flux sans
+        # aucune ligne de paquet, donc `success: true, count: 0` : « rien a
+        # mettre a jour ». Le code du flux et les deux marqueurs disent
+        # maintenant ce qui a vraiment tourne, et seules les lignes au format
+        # exact d'`apt list` sont comptees.
+        rc_maj, rc_liste = _codes_marques(flux)
+        if code != 0 or rc_liste is None or rc_liste != 0:
+            raison = (f"code {code}" if code != 0 else
+                      'marqueur absent' if rc_liste is None else f"apt list code {rc_liste}")
+            logger.warning("[pending_packages] liste illisible machine_id=%s (%s)", machine_id, raison)
+            return jsonify({'success': False,
+                            'message': f"La liste des paquets en attente n'a pas pu etre lue ({raison}).",
+                            'machine_id': machine_id}), 500
 
-        return jsonify({
+        packages = []
+        for line in flux.splitlines():
+            m = _LIGNE_UPGRADABLE.fullmatch(line.strip())
+            if m:
+                packages.append({
+                    'name': m.group('nom'),
+                    'current': (m.group('avant') or '').strip(),
+                    'available': m.group('version'),
+                })
+
+        reponse = {
             'success': True,
             'packages': packages,
             'count': len(packages),
             'machine_id': machine_id,
-        })
+        }
+        if rc_maj != 0:
+            reponse['avertissement'] = (
+                f"apt-get update a echoue (code {rc_maj}) : la liste peut etre perimee.")
+        return jsonify(reponse)
 
     except Exception as e:
         logger.error("[pending_packages] Erreur: %s", e)
