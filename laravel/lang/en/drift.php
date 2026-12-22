@@ -39,6 +39,7 @@ return [
     'scanning'   => "Computing…",
     'scanned'    => "Machine recomputed.",
     'scan_done'  => "Computation done",
+    'scan_bilan' => ':scannees machine(s) scanned, :machines drifting (:categories categories)',
 
     // Empty states and errors
     'empty'       => 'No machine in the fleet',

@@ -36,6 +36,7 @@ return [
     'err_config'     => 'The configuration could not be saved.',
     'err_charge'     => 'The configuration could not be read.',
     'err_reseau'     => 'The server did not answer. Nothing was changed.',
+    'gabarits_echec' => 'Templates rejected by the machine: :noms',
 
     'err_retrait_actif' => 'Removal failed: forwarding may still be active on this machine. Check it.',
 

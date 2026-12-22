@@ -66,6 +66,7 @@ return [
     'geste_en_cours' => 'Geste en cours…',
     'geste_fait' => "Action terminée. Relancez un scan pour relire l'état de la machine.",
     'geste_echec' => "Le geste n'a pas abouti.",
+    'geste_incertain' => "Résultat inconnu : la réponse n'est pas parvenue. Le geste a pu avoir lieu ; relancez un scan pour le vérifier.",
     'cles_titre' => 'Clés de :nom',
     'cles_desc' => "Seules les empreintes sont conservées, pas les clés.",
     'col_type' => 'Type',
@@ -94,5 +95,6 @@ return [
     'cle_confirme' => "Retirer définitivement la clé :empreinte de ce compte ? Elle est effacée du fichier authorized_keys de la machine.",
     'cle_retiree' => 'Clé retirée de la machine.',
     'cle_echec' => 'Le retrait a échoué. La clé est toujours en place.',
+    'cle_incertain' => "Résultat inconnu : la réponse n'est pas parvenue. La clé a pu être retirée ; rechargez la liste pour le vérifier.",
     'cle_du_compte' => 'Compte :compte — :cle',
 ];

@@ -40,6 +40,7 @@ return [
     'err_config'     => 'La configuration n\'a pas pu être enregistrée.',
     'err_charge'     => 'La configuration n\'a pas pu être lue.',
     'err_reseau'     => 'Le serveur n\'a pas répondu. Rien n\'a été modifié.',
+    'gabarits_echec' => 'Gabarits refusés par la machine : :noms',
 
     'err_retrait_actif' => "Le retrait a échoué : le transfert est peut-être encore actif sur cette machine. Vérifiez-le.",
 
