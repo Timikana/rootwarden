@@ -47,8 +47,8 @@ use Illuminate\View\View;
  * Il disait « K1 n'appelle AUCUNE route du backend » et « la lecture de son
  * flux (K3) reste sur l'ancien portail ». Mesure du 2026-09-03 :
  *
- *     /preflight_check   appelee   (`url_preflight`, `cles-ssh.js:224`)
- *     /logs              appelee   (`url_journal`,   `cles-ssh.js:390`)
+ *     /preflight_check   appelee   (`url_preflight`, `cles-ssh.js` `verifie()`)
+ *     /logs              appelee   (`url_journal`,   `cles-ssh.js` `ouvreJournal()`)
  *     /deploy            NON appelee
  *
  * K3 EST porte. Seul K4 — le declenchement — reste sur l'ancien portail, et

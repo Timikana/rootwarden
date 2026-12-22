@@ -142,7 +142,7 @@ class Fail2banController extends Controller
              *   une cle NON TRANSMISE rend du VIDE, et le vide ne se signale pas
              *
              * Et aucune sonde statique ne peut le trouver ici, parce que la cle
-             * est COMPOSEE A L'EXECUTION (`fail2ban.js:376  textes[cleTitre]`) :
+             * est COMPOSEE A L'EXECUTION (`fail2ban.js` `poseMessage()`  `textes[cleTitre]`) :
              * `conf_titre_desact` n'apparait litteralement dans aucun `.js`.
              *
              * QUI AJOUTE UN PANNEAU AJOUTE SES DEUX CLES ICI, dans le meme

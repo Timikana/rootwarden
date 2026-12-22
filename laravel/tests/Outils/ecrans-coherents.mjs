@@ -79,50 +79,24 @@ const LIBELLES = {
     hors: { motifs: 'Bashrc::MOTIFS_DANGEREUX, une donnee' } },
     'cle-plateforme.js': { cat: ['plateforme'] },
     'cles-ssh.js': { cat: ['ssh'], hors: { url_comptes_distants: 'route', url_preflight: 'route',
-        url_journal: 'route', url_deployer: 'route', marqueur_fin: 'jeton de protocole',
-        // ⚠ DEPENDANCE, PAS EXEMPTION (audit n°2, L6-21) : `ssh.err_reseau` manque a
-        // lang/fr|en/ssh.php ET a ClesSshController::libelles() — hors du perimetre
-        // du lot JS. Retirer cette ligne quand la cle y sera : le banc la verifiera.
-        err_reseau: 'DEPENDANCE lot portail : cle absente du catalogue et de l\'ilot' } },
+        url_journal: 'route', url_deployer: 'route', marqueur_fin: 'jeton de protocole' } },
     'comptes.js': { cat: ['comptes'], alias: { mdp_vide: 'err_mdp_vide' } },
-    'comptes-distants.js': { cat: ['distants'], hors: { url_inventaire: 'route',
-        // ⚠ DEPENDANCE, PAS EXEMPTION (audit n°2, L6-23) : `distants.geste_incertain`
-        // manque au catalogue et a l'ilot. Retirer quand elle y sera.
-        geste_incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot',
-        // ⚠ DEPENDANCE (lot C, code `nom_reserve`) : `distants.motif_nom_reserve` est au
-        // catalogue et a l'ilot sur la branche du lot B, pas encore ici.
-        motif_nom_reserve: 'DEPENDANCE lot B : cle presente sur sa branche' } },
-    'derive-config.js': { cat: ['drift'],
-        // ⚠ DEPENDANCE (lot D -> libelles) : `drift.scan_bilan` (:scannees, :machines,
-        // :categories), a ajouter au catalogue et a l'ilot. Retirer quand elle y sera.
-        hors: { scan_bilan: 'DEPENDANCE : cle a creer' } },
-    'distants-cles.js': { cat: ['distants'], alias: { confirme: 'cle_confirme', retiree: 'cle_retiree', echec: 'cle_echec' },
-        // ⚠ DEPENDANCE (audit n°2, L6-23) : `distants.cle_incertain`, a ajouter au
-        // catalogue et a l'ilot `distants-cles-libelles` (cle `incertain`).
-        hors: { incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
+    'comptes-distants.js': { cat: ['distants'], hors: { url_inventaire: 'route' } },
+    'derive-config.js': { cat: ['drift'] },
+    'distants-cles.js': { cat: ['distants'], alias: { confirme: 'cle_confirme', retiree: 'cle_retiree', echec: 'cle_echec',
+        incertain: 'cle_incertain' } },
     'docker.js': { cat: ['docker'] },
     'fail2ban.js': { cat: ['fail2ban'] },
-    'graylog.js': { cat: ['graylog'],
-        // ⚠ DEPENDANCE (lot D -> libelles) : `graylog.gabarits_echec` (:noms), a ajouter
-        // au catalogue et a l'ilot. Retirer quand elle y sera.
-        hors: { gabarits_echec: 'DEPENDANCE : cle a creer' } },
+    'graylog.js': { cat: ['graylog'] },
     'groupes.js': { cat: ['groups'] },
-    'journal-audit.js': { cat: ['audit'],
-        // ⚠ DEPENDANCES (lot B, verdict enrichi) : `audit.sans_cle` existe sur la
-        // branche du lot B mais pas dans l'ilot de la vue ; `audit.verif_purge`
-        // et `audit.ancre_alteree` sont a creer. Retirer quand elles y seront.
-        hors: { sans_cle: 'DEPENDANCE lot B : ilot de la vue', verif_purge: 'DEPENDANCE lot B : cle a creer',
-            ancre_alteree: 'DEPENDANCE lot B : cle a creer' } },
+    'journal-audit.js': { cat: ['audit'] },
     'journal-commandes.js': { cat: ['cmdlog'] },
     'liste-blanche-cve.js': { cat: ['liste_blanche'], hors: { langue: 'locale de la session', url_liste: 'route' } },
     'maintenance.js': { cat: ['maint'] },
     'notifications.js': { cat: ['notif'] },
     'mises-a-jour.js': { cat: ['maj'] },
     'pare-feu.js': { cat: ['pare-feu'] },
-    'permissions.js': { cat: ['perms'],
-        // ⚠ DEPENDANCE (audit n°2, L6-23) : `perms.err_incertain`, a ajouter au
-        // catalogue et a l'ilot `perms-libelles`.
-        hors: { err_incertain: 'DEPENDANCE lot B : cle absente du catalogue et de l\'ilot' } },
+    'permissions.js': { cat: ['perms'] },
     'planification-cve.js': { cat: ['planif'], hors: { langue: 'locale', url_planifs: 'route', url_apercu: 'route' } },
     'politiques.js': { cat: ['politiques'], hors: { portee: 'Politiques::PORTEE', aide: 'calcule' } },
     'recherche.js': { cat: ['search'] },
