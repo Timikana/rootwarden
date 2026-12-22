@@ -637,6 +637,85 @@ def _validate_package_list(packages: list) -> list:
     return validated
 
 
+# ══ Audit 2026-11-24, BUG-PY-11 : UN CODE DE SORTIE SE LIT, UN HOLD SE REND ══
+#
+# `/apt_update` et `/custom_update` jetaient code et erreur de chaque commande
+# et repondaient 200 + success:true quoi qu'il arrive. Le `apt-mark unhold`
+# etait hors de tout `finally` (une exception laissait les exclusions bloquees
+# pour toujours), et il debloquait AUSSI un paquet que l'administrateur avait
+# bloque lui-meme avant : l'exclusion temporaire defaisait un blocage voulu.
+#
+# Desormais : `apt-mark showhold` d'abord ; seules les exclusions qui n'etaient
+# pas deja bloquees sont bloquees, et seules celles-la sont debloquees, dans
+# un `finally`. Un echec de blocage annule l'operation ; tout code non nul rend
+# un statut d'erreur.
+_LISTE_HOLDS = "apt-mark showhold"
+
+
+class _EchecApt(Exception):
+    """Une commande apt distante a echoue : son message est montrable tel quel."""
+
+
+def _bloque_exclusions(client, root_password, exclusions):
+    """
+    Bloque (`apt-mark hold`) les exclusions qui ne l'etaient pas encore.
+
+    Rend la liste de celles que CET appel a bloquees : les seules a debloquer
+    ensuite. Leve `_EchecApt` si la lecture ou le blocage echoue (apres avoir
+    rendu ce qui a pu etre bloque).
+    """
+    if not exclusions:
+        return []
+    commande_liste = _LISTE_HOLDS
+    out, err, code = execute_as_root(client, commande_liste, root_password, logger=logger)
+    if code != 0:
+        raise _EchecApt(f"apt-mark showhold a echoue (code {code}) : {(err or '').strip()[:300]}")
+    deja = {ligne.strip() for ligne in (out or '').splitlines()}
+    a_bloquer = [p for p in exclusions if p not in deja]
+    if not a_bloquer:
+        return []
+    #   `a_bloquer` est un sous-ensemble de `exclusions`, sortie de
+    #   `_validate_package_list` (`_SAFE_PKG.fullmatch`).
+    commande_hold = f"apt-mark hold {' '.join(a_bloquer)}"
+    _, err, code = execute_as_root(client, commande_hold, root_password, logger=logger)
+    if code != 0:
+        # Un blocage partiel est possible : on rend ce qu'on a tente.
+        _debloque_exclusions(client, root_password, a_bloquer)
+        raise _EchecApt(f"apt-mark hold a echoue (code {code}) : {(err or '').strip()[:300]}")
+    return a_bloquer
+
+
+def _debloque_exclusions(client, root_password, bloques):
+    """Debloque `bloques`. Rend un message d'erreur, ou None si tout va bien."""
+    if not bloques:
+        return None
+    commande_unhold = f"apt-mark unhold {' '.join(bloques)}"
+    try:
+        _, err, code = execute_as_root(client, commande_unhold, root_password, logger=logger)
+    except Exception as e:
+        logger.error("apt-mark unhold %s : %s", bloques, e)
+        return f"apt-mark unhold n'a pas pu etre lance : {', '.join(bloques)} restent bloques"
+    if code != 0:
+        return (f"apt-mark unhold a echoue (code {code}) : {', '.join(bloques)} restent "
+                f"bloques. {(err or '').strip()[:200]}")
+    return None
+
+
+def _verdict_apt(sortie, erreur, code, deblocage):
+    """Reponse JSON d'une commande apt : 200 seulement si TOUT a reussi."""
+    texte = ((sortie or '') + (erreur or '')).strip()
+    if code != 0:
+        message = f"La commande apt a echoue (code {code}) : {texte[-1500:]}"
+        if deblocage:
+            message += f" -- {deblocage}"
+        return jsonify({'success': False, 'message': message}), 500
+    if deblocage:
+        return jsonify({'success': False,
+                        'message': f"Mise a jour faite, mais {deblocage}",
+                        'output': texte[-2000:]}), 500
+    return jsonify({'success': True, 'message': (sortie or '')[:2000]}), 200
+
+
 @bp.route('/apt_update', methods=['POST'])
 @require_api_key
 @require_permission('can_update_linux')
@@ -692,19 +771,20 @@ def apt_update():
             command = f"{env_prefix} && apt-get update && apt-get install -y {dpkg_opts} {pkg_str}"
         _log_cmd(machine_id, command, 'custom_update')
 
-        # Bloquer les paquets exclus le temps de la mise à jour, puis les débloquer
-        hold_cmd    = f"apt-mark hold {' '.join(exclusions)}" if exclusions else ""
-        unhold_cmd  = f"apt-mark unhold {' '.join(exclusions)}" if exclusions else ""
-
+        # Bloquer les paquets exclus le temps de la mise à jour, puis débloquer
+        # ceux-la seulement, meme en cas d'exception (BUG-PY-11).
         try:
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                if hold_cmd:
-                    execute_as_root(client, hold_cmd, root_password, logger=logger)
-                output, _, _ = execute_as_root(client, command, root_password,
-                                               logger=logger, timeout=300)
-                if unhold_cmd:
-                    execute_as_root(client, unhold_cmd, root_password, logger=logger)
-            return jsonify({'success': True, 'message': output[:2000]}), 200
+                bloques = _bloque_exclusions(client, root_password, exclusions)
+                deblocage = None
+                try:
+                    output, erreur, code = execute_as_root(client, command, root_password,
+                                                           logger=logger, timeout=300)
+                finally:
+                    deblocage = _debloque_exclusions(client, root_password, bloques)
+            return _verdict_apt(output, erreur, code, deblocage)
+        except _EchecApt as echec:
+            return jsonify({'success': False, 'message': str(echec)}), 500
         except Exception as ssh_err:
             logger.error("[apt_update] Erreur SSH: %s", ssh_err)
             return jsonify({'success': False, 'message': str(ssh_err)}), 500
@@ -762,43 +842,19 @@ def custom_update():
         root_password = server_decrypt_password(row['root_password'], logger=logger)
 
         env_prefix = "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive"
-        hold_cmd   = f"apt-mark hold {' '.join(excluded_packages)}" if excluded_packages else ""
-        unhold_cmd = f"apt-mark unhold {' '.join(excluded_packages)}" if excluded_packages else ""
 
         try:
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-                if hold_cmd:
-                    execute_as_root(client, hold_cmd, root_password, logger=logger)
-
-                #   `env_prefix` est un litteral pose 9 lignes plus haut (:668). Rien
-                #   d'autre n'est interpole dans cette commande.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                execute_as_root(client, f"{env_prefix} && apt-get update",
-                                root_password, logger=logger, timeout=120)
-
-                if selected_packages:
-                    pkg_str = ' '.join(selected_packages)
-                    #   DEUX interpolations, deux origines :
-                    #     `env_prefix` litteral pose 9 lignes plus haut
-                    #     `pkg_str` = ' '.join(selected_packages), et `selected_packages` sort de
-                    #     `_validate_package_list` (:645), qui emploie `_SAFE_PKG.fullmatch`
-                    #   ⚠ C'EST LE SITE DE ee0ac1a0. Ce validateur employait `.match()`, et le
-                    #     `$` de python accepte un `\n` FINAL : ['nginx\n','reboot'] passait les
-                    #     DEUX, et le saut de ligne coupait CETTE commande en deux, la seconde
-                    #     s'executant en root. `fullmatch` l'a ferme le 2026-09-08.
-                    # nosemgrep: rw-shell-fstring-execute-as-root
-                    output, _, _ = execute_as_root(
-                        client,
-                        f"{env_prefix} && apt-get install -y -o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef' {pkg_str}",
-                        root_password, logger=logger, timeout=300
-                    )
-                else:
-                    output = "Aucun paquet à installer (exclusions uniquement appliquées)."
-
-                if unhold_cmd:
-                    execute_as_root(client, unhold_cmd, root_password, logger=logger)
-
-            return jsonify({'success': True, 'message': output[:2000]}), 200
+                bloques = _bloque_exclusions(client, root_password, excluded_packages)
+                deblocage = None
+                try:
+                    output, erreur, code = _installe_selection(
+                        client, root_password, env_prefix, selected_packages)
+                finally:
+                    deblocage = _debloque_exclusions(client, root_password, bloques)
+            return _verdict_apt(output, erreur, code, deblocage)
+        except _EchecApt as echec:
+            return jsonify({'success': False, 'message': str(echec)}), 500
         except Exception as ssh_err:
             logger.error("[custom_update] Erreur SSH: %s", ssh_err)
             return jsonify({'success': False, 'message': str(ssh_err)}), 500
@@ -806,6 +862,37 @@ def custom_update():
     except Exception as e:
         logger.error("[custom_update] Erreur: %s", e)
         return erreur_interne(e)
+
+
+def _installe_selection(client, root_password, env_prefix, selected_packages):
+    """`apt-get update` puis installation de la selection. Rend (sortie, erreur, code).
+
+    Un `apt-get update` en echec arrete tout, comme le `&&` des autres methodes.
+    """
+    #   `env_prefix` est un litteral pose dans `custom_update`. Rien d'autre
+    #   n'est interpole dans cette commande.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(client, f"{env_prefix} && apt-get update",
+                                     root_password, logger=logger, timeout=120)
+    if code != 0:
+        return out, err, code
+    if not selected_packages:
+        return "Aucun paquet à installer (exclusions uniquement appliquées).", '', 0
+    pkg_str = ' '.join(selected_packages)
+    #   DEUX interpolations, deux origines :
+    #     `env_prefix` litteral pose dans `custom_update`
+    #     `pkg_str` = ' '.join(selected_packages), et `selected_packages` sort de
+    #     `_validate_package_list`, qui emploie `_SAFE_PKG.fullmatch`
+    #   ⚠ C'EST LE SITE DE ee0ac1a0. Ce validateur employait `.match()`, et le
+    #     `$` de python accepte un `\n` FINAL : ['nginx\n','reboot'] passait les
+    #     DEUX, et le saut de ligne coupait CETTE commande en deux, la seconde
+    #     s'executant en root. `fullmatch` l'a ferme le 2026-09-08.
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    return execute_as_root(
+        client,
+        f"{env_prefix} && apt-get install -y -o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef' {pkg_str}",
+        root_password, logger=logger, timeout=300
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -920,13 +1007,24 @@ def schedule_advanced_security_update():
         import base64
         encoded = base64.b64encode(cron_job.encode('utf-8')).decode('ascii')
         with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            execute_as_root(client, f"printf '%s' '{encoded}' | base64 -d > {cron_file}", root_password)
+            # BUG-PY-11 : les codes etaient jetes, et la base annoncait une
+            # planification qu'aucun fichier ne portait. Un echec arrete tout
+            # AVANT l'`UPDATE`.
+            _, err, code = execute_as_root(client, f"printf '%s' '{encoded}' | base64 -d > {cron_file}", root_password)
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"Ecriture de {cron_file} en echec (code {code}) : "
+                                           f"{(err or '').strip()[:300]}"}), 500
             #   `cron_file` est un litteral pose 6 lignes plus haut :
             #   '/etc/cron.d/auto_security_update_advanced'. La route soeur a le meme
             #   dessin avec '/etc/cron.d/auto_update_advanced' — deux fichiers DISTINCTS,
             #   deux litteraux distincts, aucune donnee de requete dans le chemin.
             # nosemgrep: rw-shell-fstring-execute-as-root
-            execute_as_root(client, f"chmod 0644 {cron_file}", root_password)
+            _, err, code = execute_as_root(client, f"chmod 0644 {cron_file}", root_password)
+            if code != 0:
+                return jsonify({'success': False,
+                                'message': f"chmod 0644 {cron_file} en echec (code {code}) : "
+                                           f"{(err or '').strip()[:300]}"}), 500
             execute_as_root(client, "systemctl restart cron 2>/dev/null || service cron restart 2>/dev/null || true", root_password)
 
         # ══ E-463 ter : LA BASE AUSSI SE DERIVE ════════════════════════════

@@ -414,8 +414,12 @@ def test_le_site_de_la_vulnerabilite_est_dans_la_moitie_invisible():
     _, par_fichier = releve()
     updates = par_fichier.get(os.path.join('routes', 'updates.py'), {})
     indirectes = updates.get(CAT_INDIRECTE, [])
-    assert len(indirectes) >= 5, \
-        f'{len(indirectes)} site(s) indirect(s) dans updates.py, au moins 5 attendus'
+    # 3 et non plus 5 depuis BUG-PY-11 (audit 2026-11-24) : les paires
+    # `hold_cmd`/`unhold_cmd` de `/apt_update` et `/custom_update` sont passees
+    # dans deux helpers communs. Restent `commande_hold`, `commande_unhold` et le
+    # `command` de `/apt_update`.
+    assert len(indirectes) >= 3, \
+        f'{len(indirectes)} site(s) indirect(s) dans updates.py, au moins 3 attendus'
 
 
 def test_le_cliquet_des_indirectes_ne_monte_pas():
