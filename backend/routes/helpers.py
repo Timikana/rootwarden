@@ -260,9 +260,24 @@ def erreur_interne(e):
     l'adresse et le port d'une machine que l'administrateur a lui-meme declaree ;
     toute autre exception reste masquee. Le code HTTP ne change pas.
     """
+    return jsonify({'success': False, 'message': message_public(e)}), 500
+
+
+def message_public(e):
+    """Le MESSAGE que `erreur_interne` rendrait, pour une reponse qui n'est pas
+    un JSON d'erreur (flux JSON-lines d'un scan, apercu). Audit n°2, L3-05."""
     if type(e).__name__ in _ERREURS_DE_CONNEXION:
-        return jsonify({'success': False, 'message': str(e)[:300]}), 500
-    return jsonify({'success': False, 'message': 'Erreur interne'}), 500
+        return str(e)[:300]
+    return 'Erreur interne'
+
+
+def corps_json():
+    """Le corps JSON s'il est un OBJET, sinon {} (audit n°2, L3-18).
+
+    `request.get_json(silent=True) or {}` rendait une LISTE telle quelle : le
+    `data.get` suivant levait, et la route repondait 500."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
 
 def get_db_connection():

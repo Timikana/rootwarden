@@ -70,12 +70,18 @@ class CurseurBanc:
             return (1,) if (int(p[0]), int(p[1])) in b.acces else None
         if 'from update_exec_tokens' in q:
             return b.jeton
+        lignes = b.reponse(q)
+        if lignes is not None:
+            return lignes[0] if lignes else None
         return b.resultats[0] if b.resultats else None
 
     def fetchall(self):
         q, p, b = self._q, self._p, self.banc
         if 'from temporary_permissions' in q:
             return [{'permission': n} for n in b.temporaires.get(int(p[0]), ())]
+        lignes = b.reponse(q)
+        if lignes is not None:
+            return list(lignes)
         return list(b.resultats)
 
     def close(self):
@@ -85,10 +91,11 @@ class CurseurBanc:
 class Banc:
     """comptes {uid: (role, actif)}, permissions {uid: {noms}}, acces {(uid, mid)},
     cles [lignes api_keys], temporaires {uid: [noms]}, jeton (ligne update_exec_tokens),
-    leve_sur : motif SQL (minuscules) qui leve, ou (motif, exception)."""
+    leve_sur : motif SQL (minuscules) qui leve, ou (motif, exception) ;
+    reponses {motif SQL en minuscules: [lignes]} pour les autres requetes."""
 
     def __init__(self, comptes=None, permissions=None, acces=(), cles=(), temporaires=None,
-                 resultats=(), jeton=None, leve_sur=None):
+                 resultats=(), jeton=None, leve_sur=None, reponses=None):
         self.comptes = dict(comptes or {})
         self.permissions = {k: set(v) for k, v in (permissions or {}).items()}
         self.acces = set(acces)
@@ -97,8 +104,16 @@ class Banc:
         self.resultats = list(resultats)
         self.jeton = jeton
         self.leve_sur = leve_sur
+        self.reponses = dict(reponses or {})
         self.requetes = []
         self.commits = 0
+
+    def reponse(self, q):
+        """Lignes de la premiere entree de `reponses` dont le motif est dans q."""
+        for motif, lignes in self.reponses.items():
+            if motif in q:
+                return lignes
+        return None
 
     # connexion
     def cursor(self, dictionary=False, **k):
