@@ -13,6 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use App\Support\Saisie;
 
 /**
  * Les comptes du portail — module `adm/`, sous-lot D3.
@@ -172,14 +173,14 @@ class ComptesController extends Controller
     public function creer(Request $requete): View|RedirectResponse
     {
         [$auteur, $roleAuteur] = $this->qui($requete);
-        $nom = trim((string) $requete->input('name', ''));
+        $nom = trim(Saisie::texte($requete->input('name', '')));
         if ($nom === '' || mb_strlen($nom) > 255) {
             return back()->with('erreur', __('comptes.err_nom'));
         }
         if (DB::table('users')->where('name', $nom)->exists()) {
             return back()->with('erreur', __('comptes.err_nom_pris'));
         }
-        $courriel = filter_var(trim((string) $requete->input('email', '')), FILTER_VALIDATE_EMAIL) ?: null;
+        $courriel = filter_var(trim(Saisie::texte($requete->input('email', ''))), FILTER_VALIDATE_EMAIL) ?: null;
         /*
          * La liste fermee ET l'anti-escalade, en UN appel : `rolePose()` porte les
          * deux, et l'import CSV appelle la meme. Deux copies divergeraient — le
@@ -262,7 +263,7 @@ class ComptesController extends Controller
             'password' => password_hash($mdpGenere, PASSWORD_BCRYPT,
                 ['cost' => (int) config('rootwarden.bcrypt_cost', 12)]),
             'email' => $courriel,
-            'company' => trim((string) $requete->input('company', '')) ?: null,
+            'company' => trim(Saisie::texte($requete->input('company', ''))) ?: null,
             'role_id' => $role,
             'active' => 1,
             'sudo' => 0,
@@ -340,7 +341,7 @@ class ComptesController extends Controller
         }
 
         $genere = $requete->boolean('generer');
-        $mdp = $genere ? $this->comptes->genereMotDePasse() : (string) $requete->input('mot_de_passe', '');
+        $mdp = $genere ? $this->comptes->genereMotDePasse() : Saisie::texte($requete->input('mot_de_passe', ''));
 
         $err = $this->comptes->definitMotDePasse($id, $mdp);
         if ($err !== null) {

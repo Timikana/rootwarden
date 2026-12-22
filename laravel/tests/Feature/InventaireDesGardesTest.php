@@ -356,8 +356,10 @@ class InventaireDesGardesTest extends TestCase
             // ⚠ 655 -> 675 et 680 -> 700 le 2026-12-17 : audit du 2026-11-24
             //    (AUTH-2 rang strict, AUTH-11 valeur d'expiration, INJ-1 lien sur
             //    APP_URL), plus haut. RELUS : le step-up y est inchange.
-            'ComptesController.php:675',      // compte_supprimer
-            'ComptesController.php:700',      // compte_anonymiser
+            // ⚠ 675 -> 676 et 700 -> 701 le 2026-12-22 : `use App\Support\Saisie;`
+            //    ajoute en tete (BUG-PHP-11, sites laisses aux autres lots). RELUS.
+            'ComptesController.php:676',      // compte_supprimer
+            'ComptesController.php:701',      // compte_anonymiser
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un

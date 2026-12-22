@@ -6,6 +6,7 @@ use App\Services\Supervision;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use App\Support\Saisie;
 
 /**
  * Supervision — module `supervision/`.
@@ -256,7 +257,7 @@ class SupervisionController extends Controller
      */
     public function enregistrer(Request $requete): RedirectResponse
     {
-        $plateforme = (string) $requete->input('plateforme', '');
+        $plateforme = Saisie::texte($requete->input('plateforme', ''));
         if (! array_key_exists($plateforme, self::CHAMPS_PAR_PLATEFORME)) {
             return redirect()->route('supervision')
                 ->with('superv_erreur', __('superv.enregistrement_plateforme_inconnue'));
@@ -267,7 +268,7 @@ class SupervisionController extends Controller
         // produirait une configuration d'agent inerte.
         $exiges = ['zabbix' => 'zabbix_server', 'centreon' => 'centreon_host'];
         $exige = $exiges[$plateforme] ?? null;
-        if ($exige !== null && trim((string) $requete->input($exige, '')) === '') {
+        if ($exige !== null && trim(Saisie::texte($requete->input($exige, ''))) === '') {
             return redirect()->route('supervision')
                 ->with('superv_erreur', __('superv.enregistrement_champ_exige', [
                     'champ' => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$exige]),
@@ -320,7 +321,7 @@ class SupervisionController extends Controller
             $plateforme,
             $valeurs,
             // Un PSK vide veut dire « ne change rien », jamais « efface ».
-            $plateforme === 'zabbix' ? (string) $requete->input('tls_psk_value', '') : null,
+            $plateforme === 'zabbix' ? Saisie::texte($requete->input('tls_psk_value', '')) : null,
             (int) $requete->session()->get('utilisateur_id', 0),
         );
 
@@ -395,13 +396,13 @@ class SupervisionController extends Controller
      */
     public function enregistrerProfil(Request $requete): RedirectResponse
     {
-        $plateforme = (string) $requete->input('plateforme', '');
+        $plateforme = Saisie::texte($requete->input('plateforme', ''));
         if (! array_key_exists($plateforme, self::CHAMPS_PAR_PLATEFORME)) {
             return redirect()->route('supervision')
                 ->with('superv_profil_erreur', __('superv.enregistrement_plateforme_inconnue'));
         }
 
-        $nom = trim((string) $requete->input('name', ''));
+        $nom = trim(Saisie::texte($requete->input('name', '')));
         if ($nom === '') {
             return redirect()->route('supervision')
                 ->with('superv_profil_erreur', __('superv.profil_nom_exige'));
@@ -460,7 +461,7 @@ class SupervisionController extends Controller
      */
     public function supprimerProfil(Request $requete): RedirectResponse
     {
-        $plateforme = (string) $requete->input('plateforme', '');
+        $plateforme = Saisie::texte($requete->input('plateforme', ''));
         $id = (int) $requete->input('id', 0);
 
         if ($id <= 0 || ! array_key_exists($plateforme, self::CHAMPS_PAR_PLATEFORME)) {
@@ -592,7 +593,7 @@ class SupervisionController extends Controller
                 continue;
             }
 
-            $valeur = trim((string) ($requete->input($champHtml) ?? ''));
+            $valeur = trim(Saisie::texte($requete->input($champHtml) ?? ''));
 
             /*
              * MEME MOTIF QUE LE BACKEND, REVALIDE ICI. Une valeur de

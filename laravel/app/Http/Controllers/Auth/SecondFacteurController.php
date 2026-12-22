@@ -17,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use App\Support\Saisie;
 
 /**
  * Second facteur. C'est ici, et seulement ici, que la session devient
@@ -170,7 +171,7 @@ class SecondFacteurController extends Controller
             return back()->withErrors(['2fa_code' => __('auth.erreur_trop_de_tentatives')]);
         }
 
-        $verdict = $this->totp->verifie($idCompte, TotpCrypto::chiffre($secret), (string) $requete->input('2fa_code'));
+        $verdict = $this->totp->verifie($idCompte, TotpCrypto::chiffre($secret), Saisie::texte($requete->input('2fa_code')));
         $this->journalise($requete, (string) $temporaire['nom'], $verdict);
 
         if ($verdict === 'rejeu') {
@@ -263,7 +264,7 @@ class SecondFacteurController extends Controller
             return $this->abandonne($requete);
         }
 
-        $verdict = $this->totp->verifie((int) $compte->id, $compte->totp_secret, (string) $requete->input('2fa_code'));
+        $verdict = $this->totp->verifie((int) $compte->id, $compte->totp_secret, Saisie::texte($requete->input('2fa_code')));
 
         $this->journalise($requete, (string) $compte->name, $verdict);
 

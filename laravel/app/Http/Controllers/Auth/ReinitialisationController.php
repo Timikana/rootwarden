@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
+use App\Support\Saisie;
 
 /**
  * La reinitialisation de mot de passe par courriel.
@@ -162,7 +163,7 @@ class ReinitialisationController extends Controller
             return back()->with('erreur', __('reinit.trop_de_demandes'));
         }
 
-        $courriel = (string) $requete->input('email', '');
+        $courriel = Saisie::texte($requete->input('email', ''));
         $compte = $courriel !== '' ? $this->jetons->compteParCourriel($courriel) : null;
 
         if ($compte === null) {
@@ -286,7 +287,7 @@ class ReinitialisationController extends Controller
     public function formulaire(Request $requete): View
     {
         $uid = (int) $requete->query('uid', 0);
-        $jeton = (string) $requete->query('jeton', '');
+        $jeton = Saisie::texte($requete->query('jeton', ''));
 
         $limite = ! $this->essaiAutorise($requete, $uid, $jeton);
 
@@ -329,7 +330,7 @@ class ReinitialisationController extends Controller
     public function appliquer(Request $requete): RedirectResponse
     {
         $uid = (int) $requete->input('uid', 0);
-        $jeton = (string) $requete->input('jeton', '');
+        $jeton = Saisie::texte($requete->input('jeton', ''));
 
         if (! $this->essaiAutorise($requete, $uid, $jeton)) {
             return redirect()->route('reinit.demander')->with('erreur', __('reinit.trop_d_essais'));
@@ -342,8 +343,8 @@ class ReinitialisationController extends Controller
 
         $cle = $this->motDePasse->reinitialise(
             $uid,
-            (string) $requete->input('mot_de_passe', ''),
-            (string) $requete->input('confirmation', ''),
+            Saisie::texte($requete->input('mot_de_passe', '')),
+            Saisie::texte($requete->input('confirmation', '')),
         );
 
         if ($cle !== MotDePasse::OK) {

@@ -78,12 +78,15 @@ class SaisieTableauRefuseeTest extends TestCase
      * Les sites laisses a d'AUTRES lots de correctifs, qui travaillent dans ces
      * fichiers au meme moment : les y corriger ici fabriquerait un conflit.
      * Une ligne se retire de cette liste quand son fichier passe a `Saisie`.
+     *
+     * VIDE depuis l'integration de l'audit du 2026-11-24 : les 18 sites laisses
+     * (Auth/ 7, ComptesController 4, SupervisionController 7) sont passes a
+     * `Saisie` une fois les lots concernes fusionnes. Ne pas la remplir pour
+     * faire passer un nouveau cast : corriger le cast.
+     *
+     * @var list<string>
      */
-    private const LAISSES_A_D_AUTRES_LOTS = [
-        'Http/Controllers/Auth/',
-        'Http/Controllers/ComptesController.php',
-        'Http/Controllers/SupervisionController.php',
-    ];
+    private const LAISSES_A_D_AUTRES_LOTS = [];
 
     private const CAST = '/\(string\)\s*\(?\$requete->(query|input)\(/';
 
