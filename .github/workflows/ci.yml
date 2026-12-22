@@ -489,7 +489,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install semgrep
-        run: pip install "semgrep==1.100.0" "setuptools<81"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
+        run: pip install "semgrep==1.100.0" "setuptools==80.9.0"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
       - name: Run semgrep
         # Configs specifiques (--config=auto exige metrics on, on prefere off).
         # ⚠ p/owasp-top-ten est TIRE DU REGISTRE a chaque run (audit n°2, L7-15) :
@@ -543,7 +543,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install semgrep
-        run: pip install "semgrep==1.100.0" "setuptools<81"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
+        run: pip install "semgrep==1.100.0" "setuptools==80.9.0"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
       # ⛔ CE PAS ETAIT ROUGE A CHAQUE EXECUTION, ET C'EST PIRE QU'INUTILE.
       #    `--error` fait sortir semgrep en 1 des qu'il trouve QUELQUE CHOSE,
       #    et le depot en contient 105 (mesure du 2026-09-08 : 6 regles,
@@ -653,7 +653,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install semgrep
-        run: pip install "semgrep==1.100.0" "setuptools<81"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
+        run: pip install "semgrep==1.100.0" "setuptools==80.9.0"  # FIXEES (audit n°2, L8-08) ; semgrep 1.100 importe pkg_resources, absent du Python 3.13 du runner
 
       - name: Forger les deux fixtures
         run: |

@@ -211,12 +211,15 @@ final class ReinitialisationMotDePasse
      */
     public function reserve(int $idCompte, int $idJeton): bool
     {
-        return DB::table('password_reset_tokens')
+        // Un NOMBRE de lignes, pas un jeton : rien a comparer en temps constant.
+        $lignes = DB::table('password_reset_tokens')
             ->where('id', $idJeton)
             ->where('user_id', $idCompte)
             ->whereNull('used_at')
             ->where('expires_at', '>', now())
-            ->update(['used_at' => now()]) === 1;
+            ->update(['used_at' => now()]);
+
+        return $lignes === 1;
     }
 
     /** Demandes de lien par COMPTE destinataire, par heure (audit n°2, L4-12). */
