@@ -998,7 +998,8 @@ jobs:
           helm template rw "$C" --set imageTag=ci \
             | kubeconform -strict -summary -kubernetes-version 1.33.0 -
           helm template rw "$C" --set imageTag=ci --set ingress.enabled=true \
-              --set ingress.host=rw.example.com --set networkPolicy.enabled=true \
+              --set ingress.host=rw.example.com --set ingress.tlsSecret=rw-tls \
+              --set networkPolicy.enabled=true \
             | kubeconform -strict -summary -kubernetes-version 1.33.0 -
           helm template rw "$C" --set imageTag=ci --set laravel.sslMode=custom \
               --set laravel.tlsSecret=rw-tls --set laravel.replicas=2 \

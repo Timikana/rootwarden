@@ -74,8 +74,14 @@ ingress:
   enabled: false
   className: ""
   host: ""
-  # Secret TLS de l'Ingress (cert-manager ou manuel).
+  # Secret TLS de l'Ingress (cert-manager ou manuel). REQUIS quand enabled=true
+  # (audit 2026-11-24, INF-16) : sans lui, le rendu ECHOUE au lieu de produire
+  # un Ingress en HTTP clair.
   tlsSecret: ""
+  # true = accepter un Ingress SANS TLS, sciemment : seulement si le TLS est
+  # termine AVANT lui (repartiteur externe) et que le chemin jusqu'au cluster
+  # est sur. Jamais pour « faire marcher » un premier deploiement.
+  allowInsecure: false
   annotations: {}
   # Exemple pour ingress-nginx, le portail servant HTTPS (sslMode auto/custom) :
   #   nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"

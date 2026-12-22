@@ -1,5 +1,9 @@
 {{- if .Values.ingress.enabled }}
 {{- if not .Values.ingress.host }}{{ fail "ingress.host est requis quand ingress.enabled=true" }}{{ end }}
+{{- /* Audit 2026-11-24, INF-16 : sans tlsSecret, l'Ingress etait rendu SANS
+       bloc tls, sans un mot — le portail (sessions, mots de passe, TOTP)
+       servi en clair par le controleur. Refus explicite, sauf choix ecrit. */}}
+{{- if and (not .Values.ingress.tlsSecret) (not .Values.ingress.allowInsecure) }}{{ fail "ingress.tlsSecret est requis quand ingress.enabled=true (le portail serait expose en HTTP clair). Si le TLS est termine AVANT l'Ingress (repartiteur externe), poser ingress.allowInsecure=true." }}{{ end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

@@ -71,6 +71,10 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "900"   # BACKEND_TIMEOUT_FLUX
 ```
 
+`ingress.tlsSecret` est **requis** : sans lui, `helm template`/`install` échoue au lieu de
+rendre un Ingress en HTTP clair. Seul `ingress.allowInsecure=true` lève ce refus — à réserver
+au TLS terminé *avant* l'Ingress (répartiteur externe).
+
 `laravel.sslMode=disabled` sert le portail en HTTP. À réserver au cas où l'Ingress termine le TLS
 et où le trafic interne au cluster est considéré comme sûr.
 
