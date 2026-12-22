@@ -5,6 +5,686 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Audit n°2 du 2026-12-22 : correctifs
+
+Revue complète du code (portail, backend, écrans, infrastructure, tests), confrontée à l'OWASP
+ASVS et au Top 10, aux en-têtes recommandés et aux exigences de journalisation. Les constats ont
+été corrigés par lot ; chaque correctif de comportement a un test qui échoue sans lui.
+
+**Au déploiement**
+1. Migrations 071 à 075 (`maj.sh` les applique) : borne SHA-256 et ancres de purge du journal,
+   réglage TLS de Centreon, jetons de rappel des mises à jour, limites de débit partagées.
+2. `SECRET_KEY` doit faire 64 caractères hexadécimaux, sinon `maj.sh` s'arrête (code 3). Pour en
+   changer sans perdre les secrets : OPERATIONS.md, « Rotation de `SECRET_KEY` ».
+3. `AUDIT_HMAC_KEY` (ou à défaut `SECRET_KEY`) doit être définie : sans clé, le journal n'est plus
+   signé et la page du journal le dit.
+4. Derrière un proxy ou un Ingress, renseigner `TRUSTED_PROXIES` (Helm :
+   `laravel.trustedProxies`) : aucun proxy n'est cru par défaut.
+5. Chacun se reconnecte une fois (cookie de session `__Host-`).
+6. La clé de plateforme n'est plus posée sur `root` : `PLATFORM_KEY_SUR_ROOT=1` rétablit l'ancien
+   comportement. Les copies déjà posées restent.
+7. Redéployer les politiques sudo `read_logs` : un fichier déjà posé garde ses jokers jusque-là.
+8. Un registre Docker en réseau privé se déclare dans `DOCKER_REGISTRY_PRIVATE_HOSTS` ; une
+   authentification SMTP sur une connexion en clair demande `MAIL_SMTP_LOGIN_EN_CLAIR=true`.
+
+**Ce qui change à l'usage**
+- Les gestes d'administration sensibles demandent un code TOTP récent.
+- Un jeu de règles iptables que la garde ne sait pas prouver sans danger pour SSH est refusé,
+  retour arrière compris (politiques de `INPUT` et `OUTPUT` non déclarées, `-m set`, restriction
+  de source ou d'interface…).
+- Un échec côté machine (fail2ban, politiques sudo et SFTP, redémarrage, bashrc, Graylog) rend
+  une erreur 502 au lieu d'un succès ; le changement de groupe Wazuh, jamais appliqué, rend 501.
+- Une restauration sans empreinte SHA-256 est refusée, sauf `sans_empreinte`.
+- Les clés DSA sont refusées. La géolocalisation fail2ban passe par ipwho.is en HTTPS et reste
+  éteinte par défaut : l'activer envoie des adresses IP à un service tiers.
+- Un scan OpenCVE dont la recherche est introuvable est « incomplet », plus « 0 CVE ».
+
+**Non traité dans cette version**
+- Retour arrière automatique et minuté du pare-feu après application.
+- Confiance à la première connexion SSH (TOFU) : décision en attente.
+- Chiffrement des sauvegardes, protection contre le rebond DNS, rotation et fuseau des journaux
+  du backend, identifiant de corrélation.
+- Empreintes des dépendances Python (`--require-hashes`).
+- La configuration d'API Wazuh est enregistrée mais n'est utilisée par aucun geste (documenté).
+- Une clé d'API créée puis la page rechargée en crée une seconde (journalisée, visible dans la liste).
+
+### Portail, authentification et session : correctifs de l'audit n°2 (lot A)
+
+**Passerelle vers le backend**
+- Un chemin non canonique (`/./`, `//`, `..`) est refusé avant toute décision. Avant, `/policy/./sudo/deploy`
+  échappait au second facteur et `/ssh-audit/./scan-all` à la restriction aux administrateurs, parce que
+  libcurl retirait le segment `.` après la décision.
+- La réponse n'est relayée qu'en `application/json`, `text/plain` ou `text/event-stream`. Tout autre type
+  part en `text/plain`.
+- Le webhook ChatOps public est limité à 60 requêtes par minute.
+
+**Second facteur sur les gestes d'administration**
+- Ces gestes demandent maintenant un code TOTP récent :
+  - mot de passe généré ;
+  - lien d'accès ;
+  - changement de rôle ;
+  - sudo global accordé ;
+  - réinitialisation du second facteur d'autrui ;
+  - accès machine avec un préréglage sudo ;
+  - pose de la clé SSH d'un compte sur une machine.
+- Retirer un droit n'en demande pas.
+- Profil : ajouter une clé SSH, ou élargir sa portée, demande le code. La restreindre n'en demande pas.
+
+**Session**
+- La déconnexion détruit l'enregistrement de l'ancienne session et envoie `Clear-Site-Data: "cache"`.
+- Une session a une durée absolue de 12 h, réglable par `SESSION_ABSOLUTE_LIFETIME` en minutes.
+- Les pages authentifiées sont servies en `Cache-Control: no-store, private`.
+- Le cookie de session prend le préfixe `__Host-` quand il est `Secure`, sans domaine et sans nom imposé.
+  Chacun se reconnecte une fois après la mise à jour.
+- Les proxys de confiance se règlent par `TRUSTED_PROXIES`. La variable est vide par défaut, donc aucun
+  proxy n'est cru. `X-Forwarded-Host` et `X-Forwarded-Prefix` ne sont jamais crus.
+- Le cookie de langue est `Secure` sous HTTPS.
+
+**Mots de passe**
+- Le mot de passe actuel, demandé au profil pour changer de courriel ou de mot de passe, ne s'essaie
+  plus que 5 fois par 15 minutes. Chaque échec est journalisé.
+- La règle de composition n'est plus écrite qu'à un seul endroit. La longueur vient de la
+  configuration et ne descend jamais sous 15.
+- Réinitialisation :
+  - le jeton est réservé atomiquement, si bien que deux soumissions simultanées ne réussissent plus
+    toutes les deux ;
+  - un même compte ne reçoit pas plus de 3 liens par fenêtre, même demandés depuis plusieurs adresses.
+
+**Clés SSH**
+- `ssh-dss` (DSA) n'est plus accepté.
+- Le corps de la clé est décodé et doit annoncer le même algorithme que la ligne.
+
+**Journal**
+- Sont maintenant journalisés :
+  - un refus de rôle ;
+  - le verrouillage d'un compte après trop d'échecs ;
+  - la révocation d'un accès temporaire.
+
+**Divers**
+- La page des comptes ne charge plus le secret TOTP chiffré de chaque compte, seulement sa présence.
+- Des commentaires faux ou orphelins sont corrigés.
+- Tests de comportement ajoutés :
+  - restauration par cookie ;
+  - pile des gardes du groupe authentifié ;
+  - fixation de session ;
+  - tolérance TOTP ;
+  - durée du second facteur ;
+  - préréglages sudo.
+
+### Périmètre des comptes et journal d'audit : correctifs de l'audit n°2 (lot B)
+
+**Périmètre d'un compte de rôle 1**
+- Une seule règle décide des machines qu'un compte voit (`PerimetreMachines`). Les pages
+  services, clé de plateforme, fail2ban, mises à jour (étiquettes comprises), pare-feu, clés SSH
+  et scan CVE ne montrent plus à un rôle 1 que ses machines attribuées. La comparaison, l'export
+  et le suivi CVE appliquent la même règle.
+- Fail2ban : un rôle 1 ne voit plus que les auteurs de l'historique de ses propres machines.
+- Pare-feu : la version archivée d'une machine ne se lit plus en passant par l'identifiant d'une
+  autre machine.
+
+**Journal d'audit**
+- La chaîne n'accepte plus de ligne en SHA-256 simple au-delà des lignes anciennes. La borne est
+  fixée par la migration 071, ou par `AUDIT_SHA256_MAX_ID`.
+- Sans `AUDIT_HMAC_KEY` ni `SECRET_KEY`, le journal ne signe plus avec une clé publique connue de
+  tous. Les lignes sont écrites hors chaîne, l'erreur est critique dans les logs, et la page du
+  journal le dit.
+- La purge planifiée ne casse plus la chaîne. Elle pose d'abord une ancre signée (migration 072),
+  puis supprime les lignes. La vérification repart de cette ancre.
+- Les gestes sensibles sont maintenant journalisés :
+  - serveurs : ajout, modification avec ce qui a changé, suppression, cycle de vie, étiquettes,
+    notes ;
+  - liste blanche CVE ;
+  - statut de remédiation, dont l'acceptation de risque ;
+  - planifications de scan ;
+  - configuration, profils et réglages de supervision ;
+  - copie du pare-feu ;
+  - préférences de notification d'un autre compte ;
+  - clés d'API ;
+  - export du journal lui-même.
+- Aucun secret n'est copié dans le journal.
+
+**Secrets**
+- Une `SECRET_KEY` qui ne fait pas exactement 64 caractères hexadécimaux ne chiffre plus rien :
+  - avant, le mot de passe root d'un serveur, le PSK Zabbix ou le secret TOTP étaient chiffrés
+    sous une clé nulle ;
+  - l'enregistrement est désormais refusé, avec un message clair ;
+  - les secrets déjà enregistrés restent lisibles, et chaque lecture est signalée.
+- Le rapport de conformité ne transmet plus aux écrans ni aux exports l'adresse e-mail ni le
+  secret TOTP chiffré des comptes. L'empreinte du rapport ne change pas.
+
+**Saisies et exports**
+- Réglages de supervision par machine : `Server` et `ServerActive` doivent avoir la forme d'une
+  liste de serveurs, et la longueur est limitée. Si un champ est refusé, rien n'est enregistré.
+- Ports de supervision : seules les valeurs de 1 à 65535 sont acceptées. Note de serveur :
+  500 caractères au plus.
+- Un champ envoyé sous forme de tableau (liste blanche, planifications, suivi CVE) rend une
+  erreur 400, et non plus une erreur 500 ni une écriture sur la machine 1. L'identifiant du suivi
+  CVE doit avoir la forme d'une CVE.
+- L'écart minimal entre deux scans planifiés ne dépend plus de l'heure de saisie. Le passage de
+  minuit est compté.
+- Les exports CSV et PDF de conformité, l'export CSV d'un scan CVE, l'export du journal et la
+  page qui affiche une nouvelle clé d'API ne sont plus gardés en cache (`no-store`).
+- Libellés : le nom du champ de profil refusé s'affiche en clair, et non plus sous forme de clé
+  de traduction ; le lien de soutien des CGU et l'erreur de rendu PDF sont traduits. Le gabarit
+  `welcome` inutilisé est retiré.
+
+**Deuxième passe**
+- Fail2ban : la portée affichée avant « installer partout » et « bannir partout » n'annonce plus
+  les machines archivées. Elle compte le même parc que le geste.
+- Supervision : la vérification du certificat du serveur Centreon se choisit à l'écran :
+  vérifié (recommandé) ou non vérifié, avec un avertissement. Le réglage apparaît une fois la
+  migration 073 appliquée ; avant, la page fonctionne sans lui.
+- Rotation de `SECRET_KEY` : le portail relit les secrets TOTP chiffrés sous l'ancienne clé
+  (`OLD_SECRET_KEY`), qui lui est désormais transmise (Compose et Helm). Il ne chiffre jamais
+  qu'avec la nouvelle clé, et `php artisan rootwarden:rechiffrer-totp` les rechiffre.
+- Fail2ban : le panneau de géolocalisation nomme ipwho.is (HTTPS). Il dit que l'activer envoie
+  des adresses IP à un service tiers.
+- Libellés nouveaux (fr et en) :
+  - erreur réseau des clés SSH ;
+  - nom de compte réservé (alias sudoers) ;
+  - issues incertaines (comptes distants, retrait d'une clé, droits) ;
+  - verdict du journal d'audit (sans clé, purge, ancre altérée) ;
+  - gabarits Graylog refusés ;
+  - bilan de la dérive.
+- L'aide du préréglage sudo « Lecture des journaux » décrit la liste fermée de commandes.
+
+### Exécution distante SSH : correctifs de l'audit n°2 (lot C)
+
+**Sudo et noms de compte**
+- Une seule règle de nom de compte pour tout le backend (`identite_distante`), reprise à l'identique par le
+  portail (`ComptesDistants::motifNomInvalide`). Elle refuse :
+  - un tiret ou un point en tête (`-D` était lu comme une option par `useradd`, `id` et `userdel`) ;
+  - `ALL` et tout nom en majuscules seules, que sudoers lit comme un alias. Un compte `ALL` donnait root
+    sans mot de passe à tous les comptes de la machine.
+- Les pages Politiques sudo et Accès SFTP ne proposent plus les comptes dont le nom ne peut pas figurer
+  dans un fichier sudoers. Un nom avec un point faisait ignorer le fichier par sudo, sans message.
+- Le préréglage `read_logs` est une liste fermée de commandes, sans joker. Avant,
+  `/usr/bin/cat /var/log/*` permettait de lire `/etc/shadow` en root.
+- `deploy_policy`, `remove_policy` et `rollback_policy` (sudo et SFTP) lisent le code de chaque étape.
+  `success` ne vaut vrai que si la copie, `visudo` ou `sshd -t`, le `mv` et le rechargement ont réussi.
+  En SFTP, un échec remet l'ancien fichier en place et le dit (`restaure`).
+- Le sudoers du compte de service passe par un fichier temporaire, `visudo -cf`, puis `mv`. Il n'est plus
+  écrit directement dans `/etc/sudoers.d`.
+
+**Exécution en root**
+- Le marqueur de fin de `su` est aléatoire à chaque appel. Une ligne de sortie ne peut plus clore la
+  lecture ni changer le code rendu.
+- Root exécute une copie du script temporaire dont l'empreinte est vérifiée. Le compte SSH ne peut plus
+  substituer son propre code entre l'écriture et l'exécution.
+- `su -` attend l'invite avant d'envoyer le mot de passe, et le verdict porte sur l'UID.
+- Les sorties standard et d'erreur sont lues en parallèle : une sortie d'erreur abondante ne bloque plus
+  la lecture.
+- Une commande que sudo a bien lancée n'est plus rejouée par `su`.
+- Le script temporaire est supprimé, et cette suppression est attendue.
+- `_is_safe_ssh_host` juge l'adresse réelle. `2130706433`, `0177.0.0.1`, `::ffff:127.0.0.1` et
+  `localhost.` sont refusés comme `127.0.0.1`.
+
+**Comptes et clés distants**
+- Les fichiers `authorized_keys` sont lus avec les droits du compte (`setpriv`), avec une taille et une
+  durée bornées. Un lien vers `/dev/zero` ou une FIFO ne bloque plus le backend.
+- Un compte ne peut plus attribuer des clés à un autre compte dans l'inventaire.
+- La suppression d'un compte distant n'est annoncée que si une vérification répond clairement que le
+  compte est absent. Une élévation refusée n'est plus comptée comme une suppression.
+- La clé plateforme n'est retirée d'un compte qu'avec `force: true` (booléen JSON).
+- La clé plateforme n'est plus posée sur `root` par défaut : `PLATFORM_KEY_SUR_ROOT=1` rétablit
+  l'ancien comportement.
+- Une nouvelle clé DSA (`ssh-dss`) n'est plus déployée. Une clé DSA déjà présente sur une machine y reste,
+  avec une alerte dans le journal.
+- Une clé dont le blob annonce un autre algorithme que son préfixe n'est plus écrite. sshd l'ignorait
+  déjà.
+- Une clé RSA de moins de 1024 bits n'est plus écrite. De 1024 à 2047 bits, elle est écrite avec une
+  alerte.
+- La clé privée plateforme est créée directement en 0600, et son répertoire en 0700.
+- Une rétention d'archives négative ou illisible revient à 30 jours. `0` désactive toujours la purge,
+  avec une alerte à chaque passage.
+- La rotation de la clé plateforme est inscrite dans le journal d'audit, son échec aussi. Le journal
+  donne les empreintes de l'ancienne et de la nouvelle clé publique.
+
+**Déploiement**
+- Deux `/deploy` simultanés sont refusés (409).
+- Un échec d'authentification ou une clé d'hôte changée n'est plus rejoué quatre fois, ce qui évitait
+  aussi un bannissement par fail2ban.
+- Le preflight vérifie l'accès à chaque machine et accepte au plus 200 machines. Il refuse aussi une
+  adresse locale.
+- `deploy_platform_key`, `deploy_service_account` et `revoke_service_account` répondent 404 pour une
+  machine introuvable, au lieu d'un succès vide.
+
+**Audit sshd**
+- `sshd_config` est lu comme sshd le lit :
+  - mots-clés insensibles à la casse ;
+  - syntaxe `Mot=valeur` ;
+  - `Include` développé à son emplacement ;
+  - lecture arrêtée au premier bloc `Match`.
+- Une correction est écrite en tête de la section globale, et les occurrences actives sont commentées.
+  Avant, elle arrivait en fin de fichier, parfois à l'intérieur d'un bloc `Match`.
+- `toggle` refuse une valeur non booléenne : la chaîne `"false"` réactivait la directive.
+- Une politique d'audit globale est journalisée avec la cible « tout le parc ».
+- `limit` est borné entre 1 et 100.
+- Les erreurs rendues au client ne contiennent plus le texte des exceptions.
+
+**Journaux**
+- Le masquage des secrets couvre toute la valeur : les guillemets et les virgules ne l'arrêtent plus.
+  Une clé privée tronquée est aussi masquée.
+- Un message que le filtre ne sait pas lire est remplacé, au lieu d'être écrit tel quel.
+- `load_data_from_db` ne journalise plus les machines ni les comptes.
+
+### Routes métier du backend : un geste raté n'est plus annoncé réussi (audit n°2, lot D)
+
+L'audit relevait le même défaut dans plusieurs modules : un code retour jeté ou une sortie vide
+faisait conclure à la réussite. La base enregistrait alors un geste qui n'avait pas eu lieu, ou
+l'écran l'affichait comme fait. Plusieurs décorateurs d'accès n'étaient non plus éprouvés par
+aucun test.
+
+**Approbations à quatre yeux**
+- Une approbation ne sert qu'une fois : la consommation est conditionnelle
+  (`AND status='approved'`) et son résultat est lu. Si deux exécutions concurrentes se disputent
+  la même approbation, la seconde repart sur une nouvelle demande.
+- Seuls les comptes de rôle 2 ou plus comptent comme approbateurs possibles.
+- L'expiration et la purge lisent la même horloge.
+- Les commandes `approvals` et `status` du chat appliquent les mêmes gardes que la route web.
+
+**Politiques sudo et SFTP**
+- Un retrait qui échoue n'est plus enregistré comme fait. Il rend une erreur 502, et la politique
+  reste active en base.
+- Seul `success: true` vaut réussite. Un `deployment_id` non numérique est refusé (400).
+- La cause d'un échec rendue par la machine est affichée, bornée à 500 caractères. Un échec SFTP
+  qui n'a pas pu remettre l'état antérieur est signalé à part (`etat_intermediaire`) : la
+  machine doit être vérifiée à la main.
+- Des paramètres refusés par le gestionnaire rendent 400 avec leur motif, sans aucun geste. Un
+  état précédent illisible rend 502 avec un message fixe : le détail reste au journal.
+
+**Services**
+- Les unités réseau (`networking`, `NetworkManager`, `systemd-networkd`, `systemd-resolved`) et
+  `rsyslog` ne peuvent plus être arrêtées ni désactivées par un compte de rôle 1.
+- Le nom d'unité est vérifié par un seul prédicat, qui refuse un `-` en tête. `systemctl` reçoit
+  `--` avant le nom d'unité.
+
+**Fail2ban**
+- Bannir l'adresse par laquelle RootWarden joint la machine, l'adresse locale du backend ou le
+  bouclage est refusé (409, `garde: anti-coupure`). Si cette adresse ne peut pas être lue, le
+  bannissement est refusé aussi.
+- Les étapes d'activation et de désactivation d'un jail, de modification de la liste blanche et
+  de redémarrage ont désormais un code retour lu. Un échec rend 502 avec `success: false`.
+- La liste blanche ne modifie plus que la section `[DEFAULT]`. Les `ignoreip` des jails ne sont
+  plus effacés.
+- Un état d'installation illisible n'est plus enregistré comme « installé ».
+- Les gestes de parc ignorent les machines archivées. `install_all` accepte `machine_ids`.
+- Les bannissements entrent dans la chaîne d'audit. Les échecs d'écriture de l'historique sont
+  journalisés en erreur.
+- GeoIP (éteint par défaut) passe en HTTPS (ipwho.is), sans suivre les redirections, avec un cache
+  borné.
+
+**Redémarrage des serveurs**
+- Un redémarrage différé ne vaut réussite que si la commande rend 0. Pour un redémarrage
+  immédiat, la coupure de la connexion vaut réussite, mais un code d'erreur est un échec.
+- Un échec rend 502, est inscrit en échec au journal des commandes et n'envoie pas de
+  notification.
+- Un délai non numérique est refusé (400). La sortie de la commande distante n'est plus relayée
+  à l'écran.
+
+**Supervision**
+- Le relevé de parc (« scan-all ») n'efface plus l'inventaire d'une machine dont la sonde a échoué
+  (sudo refusé, délai dépassé) : la machine compte en erreur.
+- Les valeurs écrites dans les fichiers de configuration générés (hôte Centreon, adresse
+  Prometheus, collecteurs, Telegraf, motif de nom d'hôte) sont vérifiées à l'enregistrement et à
+  la génération. Un saut de ligne ou un caractère hors forme est refusé.
+- Centreon : la vérification TLS devient un réglage. Les configurations existantes gardent
+  `insecure: true`, les nouvelles vérifient le certificat (migration 073).
+- Zabbix : `--allow-remove-essential` est retiré de l'installation. Un échec de la clé du dépôt
+  Centreon n'est plus masqué.
+- Les flux n'affichent plus le texte brut des exceptions. Seules les causes de connexion SSH sont
+  montrées.
+- Le déploiement n'exige plus la bibliothèque `packaging`.
+
+**Graylog**
+- Le contrôle de syntaxe rsyslog rend son propre code (il rendait celui de `head`). Si la syntaxe
+  est refusée ou qu'une écriture échoue, rsyslog n'est pas redémarré et les fichiers RootWarden
+  sont retirés. La réponse liste les modèles en échec (`templates_failed`).
+- `save_config` refuse les valeurs non numériques (400 au lieu de 500).
+
+**Wazuh**
+- Les erreurs internes ne sont plus relayées à l'écran.
+- Le changement de groupe d'un agent n'était appliqué nulle part : il rend 501 au lieu
+  d'annoncer un changement fictif.
+- La validation XML sans `xmllint` se fait en Python et échoue fermée.
+- L'installation de parc est bornée à 50 machines par appel.
+
+**Bashrc**
+- Si `bash -n` refuse le fichier déployé, ou si l'écriture de `.bashrc.local` échoue, le geste
+  rend un échec et le `.bashrc` précédent est remis.
+- Les erreurs internes ne sont plus relayées à l'écran.
+
+**Dérive, groupes, recherche, maintenance, tickets, Docker**
+- La dérive sudo compare les comptes, et plus seulement leur nombre. `machines_with_drift` compte
+  des machines ; le nombre de catégories en dérive est dans `categories_in_drift`.
+- Les actions de groupe ignorent les machines archivées.
+- La recherche traite `%` et `_` comme des caractères, et la longueur du terme est bornée.
+- Les heures et jours des fenêtres de maintenance, ainsi que les champs des tickets, sont
+  vérifiés (400 au lieu de 500). Une référence de ticket de plus de 64 caractères est refusée.
+- Le relevé Docker de parc n'affiche plus la sortie d'erreur distante.
+
+**Tests**
+- 544 tests ajoutés (1531 → 2075). Chaque décorateur d'accès signalé par l'audit est éprouvé par
+  un compte qui ne diffère de son témoin que par une seule variable (rôle, permission ou
+  périmètre machine).
+- Les 47 mutants qui survivaient à la campagne de l'audit (hors équivalents) sont tués. Les 5
+  mutants équivalents sont expliqués.
+
+### Pare-feu : la garde anti-coupure SSH ne se laisse plus tromper (audit n°2, lot E)
+
+Avant d'appliquer un jeu de règles iptables, RootWarden vérifie qu'il laisse le port SSH de la
+machine ouvert (à l'écran et dans le backend). Cette vérification acceptait des jeux qui coupent
+SSH. Comme le retour arrière passe lui aussi par SSH, il fallait alors une console physique pour
+revenir en arrière.
+
+**La garde lit maintenant le jeu au lieu d'y chercher des motifs**
+- Seule la table `*filter` décide du filtrage. Le `:INPUT ACCEPT` d'une table `*nat` ne remplace
+  plus la politique `DROP` de `*filter`, et les règles de `*nat`, `*mangle` et `*raw` ne sont plus
+  lues comme des règles de filtrage.
+- Les tables `raw`, `mangle`, `security` et `nat` ne décident pas, mais elles peuvent couper : un
+  DROP ou un NOTRACK qui peut toucher SSH, une politique autre qu'ACCEPT, ou une redirection du
+  port SSH rendent le jeu « indécidable ».
+- La réponse sortante est vérifiée : un `:OUTPUT DROP` sans règle qui laisse passer la réponse
+  SSH est refusé.
+- `--ctstate` est reconnu comme `--state`, et une règle `NEW` seule, sans `ESTABLISHED`, est
+  refusée. Un `-j ACCEPT` écrit dans un commentaire n'est plus pris pour la cible.
+- Les options sont lues sur une liste blanche. Une restriction qui pourrait ne pas couvrir
+  RootWarden (`-d`, `-m set`, `-m iprange`, `-m limit`, `--source`, `--in-interface`, ou une option
+  inconnue) ne prouve plus que le port est ouvert.
+- Les sections doivent être complètes. Un texte sans `*filter`, avec deux `*filter`, sans
+  `COMMIT`, avec une ligne `-I`/`-D`, ou dont les chaînes intégrées `INPUT`/`OUTPUT` n'ont pas de
+  politique déclarée, est refusé comme indécidable.
+- Les jeux sains ordinaires passent toujours : politique DROP avec un ACCEPT du port, fail2ban,
+  pare-feu conntrack, hôte Docker, `ip6tables-save`.
+
+**IPv6 et application tout ou rien**
+- Un jeu IPv6 fourni passe la même vérification. La mention « No IPv6 rules » enregistrée pour une
+  machine sans `rules.v6` compte comme l'absence de jeu IPv6, et n'est plus envoyée à
+  `ip6tables-restore`.
+- IPv4 et IPv6 sont validés tous les deux avant tout chargement. Si le chargement IPv6 échoue,
+  IPv4 est remis dans son état précédent, et le message d'erreur dit l'état de la machine.
+
+**Tests**
+- La page et le backend partagent un même jeu de 114 cas, et les deux implémentations rendent le
+  même verdict sur chacun. Les ports nommés (`--dport ssh`) sont aussi lus à l'écran.
+- Le vrai gestionnaire iptables est désormais exécuté par un test. Le contrôle d'accès machine du
+  retour arrière est testé pour un compte non administrateur.
+
+### Socle du backend : correctifs de l'audit n°2
+
+**Chiffrement et clé**
+- La rotation de `SECRET_KEY` fonctionne : chaque secret est essayé sous la clé principale puis
+  sous `OLD_SECRET_KEY`, et l'outil `backend/rechiffrer_secrets.py` rechiffre le parc (simulation
+  par défaut, `--appliquer` pour écrire) : mots de passe des machines, PSK et jeton Telegraf de la
+  supervision, mots de passe Wazuh. Un secret encore lu avec l'ancienne clé est signalé.
+- L'AES-CBC sans MAC n'est plus qu'une lecture héritée (préfixe `aes:` ou valeur sans préfixe) :
+  un échec `sodium:` ne retombe plus sur le CBC.
+- Au démarrage, une `SECRET_KEY` absente, laissée à l'exemple ou de moins de 32 caractères est
+  refusée hors mode debug. Une clé qui n'est pas exactement 64 caractères hexadécimaux est signalée,
+  et le backend refuse alors de chiffrer, comme le portail. La lecture des secrets existants reste
+  possible ; on en sort par une rotation.
+
+**Mises à jour des serveurs**
+- Le jeton de rappel des mises à jour de sécurité planifiées est aléatoire et propre à chaque
+  machine. Il est rangé dans `/etc/rootwarden/update-token` (0600) et non plus dans la ligne de
+  `cron.d`, et seule son empreinte est en base (migration 074). Il expire deux jours après une
+  exécution unique. L'ancien jeton reste accepté tant que la machine n'a pas été replanifiée, et
+  ce cas est signalé dans le journal.
+- La fenêtre de maintenance s'applique aussi à la réparation dpkg, à `apt update`, à la
+  planification et au retrait d'une mise à jour. Le contournement par un superadmin est journalisé.
+
+**Scans CVE**
+- Le verrou de scan et l'anti-rafale par utilisateur sont partagés par les quatre workers
+  (verrou MySQL, table `backend_rate_limits`, migration 075).
+- La version du noyau comparée aux plages NVD est la version amont complète (6.1.76), et non
+  plus 6.1. Une recherche OpenCVE absente (404 dès la première page) rend le scan incomplet au
+  lieu de « 0 CVE ». La forme des réponses OpenCVE, NVD et KEV est vérifiée.
+- Le cache EPSS est borné, et un catalogue KEV de plus de 50 Mo est refusé.
+- La garde SSRF refuse une adresse NAT64 (`64:ff9b::/96`) qui mène vers l'interne. Une erreur
+  imprévue pendant un scan n'est plus relayée telle quelle à l'écran.
+- Rétention : le dernier scan réussi d'une machine n'est plus évincé par une série d'échecs, le
+  plancher vaut au moins 1, et une variable illisible garde sa valeur par défaut.
+- Les ajouts et retraits de la liste blanche, ainsi que l'octroi et le retrait d'une permission
+  temporaire, sont inscrits dans la chaîne d'audit. Les entrées invalides rendent 400 au lieu de 500.
+
+**Sorties réseau**
+- SMTP : une authentification sur une connexion en clair est refusée.
+  `MAIL_SMTP_LOGIN_EN_CLAIR=true` la réautorise.
+- Webhook : la garde SSRF échoue fermé, et la signature porte un horodatage et un nonce
+  (en-tête `X-RootWarden-Timestamp`).
+- Registre Docker : dépôt et étiquette validés. Un registre en réseau privé doit être déclaré
+  dans `DOCKER_REGISTRY_PRIVATE_HOSTS`.
+
+**Migrations, sauvegardes, journaux**
+- Les migrations sont découpées en tenant compte des chaînes et des commentaires. Une migration
+  déjà appliquée puis modifiée est signalée. Un échec au démarrage est journalisé en CRITICAL, et
+  `MIGRATIONS_STRICT=true` empêche alors le démarrage.
+- La restauration refuse un dump sans empreinte (`sans_empreinte: true` pour passer outre). Les
+  vues sont sauvegardées, et les triggers et routines non sauvegardés sont signalés.
+- Les retours à la ligne sont neutralisés dans le journal, et l'en-tête `Vary: Origin` est posé.
+  Une exception imprévue rend un JSON 500 générique. Hypercorn n'envoie plus d'en-tête `server`.
+  Un échec de journalisation des commandes est visible (WARNING). Le planificateur survit à l'échec d'une tâche et rend son verrou.
+- La clé de plateforme se génère même si le répertoire refuse le passage en 0700 (volume dont le
+  propriétaire diffère) : l'écart est signalé au lieu de faire échouer la génération.
+
+### Infrastructure, déploiement, CI et en-têtes HTTP (audit n°2, lot G)
+
+**Scripts d'exploitation**
+- `maj.sh`, `env-merge.sh`, `bootstrap-legacy-api-key.sh`, `migrer-vers-vm.sh`,
+  `pin-docker-digests.sh`, `migrate-db-rename.sh` : une option inconnue arrête le script (code 2,
+  « rien n'a été fait ») au lieu d'être ignorée.
+- `maj.sh` s'arrête (code 3, rien n'est construit ni redémarré) si `SECRET_KEY` n'est pas
+  faite de 64 caractères hexadécimaux : le portail et le backend refuseraient d'enregistrer le
+  moindre secret. `MAJ_SECRET_KEY_NON_CONFORME=1` passe outre, en connaissance de cause.
+- `maj.sh` compte comme échecs une migration en échec et un redémarrage de laravel ou du backend
+  qui échoue : le verdict final ne dit plus « OK » dans ces cas.
+- `bootstrap-legacy-api-key.sh` refuse une clé révoquée et lit `docker ps` sans faux négatif
+  (SIGPIPE).
+- `migrer-vers-vm.sh` refuse les valeurs qui casseraient la citation de son `eval`.
+- `env-merge.sh` génère `AUDIT_HMAC_KEY` à l'installation neuve (volume de base absent). Sur une
+  installation existante, il n'écrit rien et alerte : une clé neuve rendrait le journal déjà
+  scellé invérifiable. La procédure est dans OPERATIONS.md §7.
+- `stop.sh` arrête le projet que `start.sh` a démarré : même `--env-file`, mêmes fichiers de
+  durcissement.
+- `rejouer-lot.sh` refuse de tourner sur une pile qui n'est pas un banc : il faut
+  `RW_COMPTES_DE_BANC` vrai et jamais `APP_ENV=production`. Avant, il remettait à zéro les
+  compteurs de connexion de tous les comptes.
+- `installer-sur-vm.sh` extrait `main` (la branche `Migration-Laravel` n'existe plus).
+
+**En-têtes HTTP du portail** (`apache-securite.conf`, pour toute réponse, erreurs d'Apache
+comprises)
+- HSTS d'un an par défaut (`HSTS_MAX_AGE`) ; `includeSubDomains` sur option
+  (`HSTS_SOUS_DOMAINES`). HSTS est aussi posé sur les erreurs qu'Apache produit lui-même.
+- `Cache-Control: no-store` sur toute réponse hors fichiers statiques, exports compris.
+- CSP avec `default-src 'self'`, `base-uri 'none'`, `img-src`, `connect-src` et `font-src`
+  restreints. COOP, CORP et `X-Permitted-Cross-Domain-Policies` ajoutés ; Permissions-Policy
+  étendue.
+- Apache : `SSLSessionTickets off`, `LimitRequestBody` (16 Mio), `Timeout` explicite,
+  `mod_status` et `mod_autoindex` désactivés. PHP en `php.ini-production`.
+
+**Kubernetes**
+- Les trois pods satisfont le profil *restricted* des Pod Security Standards : non-root, aucune
+  capacité, pas d'élévation, seccomp `RuntimeDefault`, racine en lecture seule pour la base et le
+  backend. Le code de l'image du portail n'est plus inscriptible par Apache.
+- `env-resolu.py` résout les citations et les défauts comme Docker Compose. Une variable inconnue
+  est une erreur.
+- Premier compte : `kubectl exec deploy/laravel -- php artisan rootwarden:premier-compte`, sans
+  `runuser`.
+- `laravel.trustedProxies` transmet `TRUSTED_PROXIES` au portail : à renseigner derrière l'Ingress.
+
+**Dépendances**
+- Backend : flask-cors, marshmallow, paramiko-expect, quart et quart-cors, jamais importés, sont
+  retirés. `packaging` n'est plus nécessaire (la supervision ne l'importe plus).
+- Portail : `laravel/tinker` (et psysh) passe en dépendance de développement, hors de l'image de
+  production.
+
+**CI**
+- Bandit, semgrep et pip-audit sont en version fixe. pip-audit n'a plus d'exception.
+- Le jeton n'est plus persisté par les checkouts (sauf pour poser l'étiquette). Chaque job a un
+  délai, et un nouveau push annule le run précédent d'une PR.
+- L'étape d'en-têtes lit les valeurs, et un curl en échec la fait échouer.
+- Nouveau job « Épreuves JS sans navigateur », attendu par l'étiquetage automatique.
+- Les deux tests des règles semgrep qui demandaient PyYAML tournent.
+
+**Documentation**
+- OPERATIONS.md : vérification du journal d'audit par `/journal-audit/verifier`, clé du journal
+  (séparer `AUDIT_HMAC_KEY` de `SECRET_KEY` sans casser la chaîne), purge ancrée, rotation de
+  `SECRET_KEY` (table des colonnes chiffrées et outil de chaque côté), en-têtes réellement servis.
+- `srv-docker.env.example` documente `TRUSTED_PROXIES`, `SESSION_ABSOLUTE_LIFETIME`,
+  `AUDIT_LOG_RETENTION_DAYS` et `AUDIT_SHA256_MAX_ID`.
+- GeoIP : la documentation nomme le nouveau service (`ipwho.is`, en HTTPS, éteint par défaut) et
+  rappelle que l'activer envoie des adresses IP, donc des données personnelles, à un service tiers.
+- Clé plateforme : `PLATFORM_KEY_SUR_ROOT` (0 par défaut, la clé n'est plus posée sur `/root` ;
+  1 rétablit l'ancien comportement) et la durée de l'archive `PLATFORM_KEY_ARCHIVE_DAYS`
+  (0 = purge désactivée avec alerte ; négatif ou illisible = 30 jours).
+- OPERATIONS.md §15 : le verrou de `/deploy` vaut par processus, les clés DSA (plus de nouvelle
+  clé, les existantes conservées avec alerte), les limites de l'audit sshd (pas de `sshd -T`,
+  section globale seule), et `read_logs` devenu une liste fermée.
+
+### Écrans du portail : la cible est nommée, une réponse périmée n'écrit plus, un verdict se lit en `success === true` (audit n°2, lot H)
+
+Le JavaScript du portail (`laravel/public/js`) écrivait parfois le résultat d'une machine sous
+une autre, lisait sa cible au moment du clic au lieu de la retenir, et confirmait des gestes
+sensibles sans dire sur quoi ils portaient. Plusieurs verdicts se lisaient « vrai » sur une page
+de connexion ou sur une réponse d'une autre forme.
+
+**Une cible retenue, des réponses périmées ignorées**
+- Pare-feu : le verdict d'une application revenu après un changement de machine porte le nom de
+  la machine visée, et ne relance plus la lecture de l'historique de la nouvelle.
+- Fail2ban : historique, frise, configuration, journal, services, jail et liste blanche d'une
+  machine ne s'affichent plus sous une autre ; un geste de liste blanche revenu après la bascule
+  est journalisé avec le nom de sa machine.
+- Audit SSH : la machine est retenue à l'ouverture des panneaux « Relever » et « Configuration ».
+  Changer de machine referme le panneau.
+- Wazuh supprime la règle nommée par la question, et non la dernière ouverte. Groupes envoie le
+  corps annoncé dans le panneau. Recherche, planification CVE (liste et aperçu) et lecture d'une
+  règle Wazuh ignorent les réponses dépassées.
+
+**La re-authentification exigée par le portail est branchée sur l'écran**
+- Mot de passe, lien d'accès, second facteur, rôle et octroi du sudo global d'un compte, ainsi
+  que la pose d'une clé SSH sur une machine : quand le portail exige un code, la saisie s'ouvre
+  et le geste confirmé repart tel quel une fois le code validé, sans reposer la question. Sans
+  exigence de code, rien ne change.
+
+- Groupes : un dépliage de membres ancien ne remplace plus la liste courante. Comptes distants :
+  la réponse d'un geste ne referme plus le panneau d'un autre compte, et son verdict nomme son
+  compte.
+
+**Un geste à la fois**
+- Clé de plateforme, clés SSH, audit SSH, groupes, mises à jour, bashrc, comptes (suppression),
+  planification CVE (un double clic créait deux planifications, donc deux scans réels) et
+  services refusent un second geste tant que le premier est en vol.
+- La recopie du nombre de machines (Fail2ban), le nombre exact à taper (scellement du journal
+  d'audit) et le nom à taper (suppression d'un compte) sont revérifiés au clic. Une seconde
+  simulation du scellement repart d'une saisie vide.
+
+**Des confirmations qui nomment leur cible**
+- Préréglage sudo par machine : il ne part plus au seul changement de la liste (une flèche au
+  clavier pouvait accorder `all_nopasswd`). La question nomme le compte, la machine, l'état actuel
+  et l'état demandé.
+- Comptes (sudo global, suspension, rôle, mot de passe généré), « Approuver », bascule d'une
+  fenêtre de maintenance, retour arrière des politiques sudo et SFTP, déploiement, restauration
+  et figlet de bashrc, écriture et restauration de configuration de supervision, planification
+  d'audit SSH sur une machine : la cible est nommée.
+
+**Des verdicts lus pour ce qu'ils sont**
+- Toutes les lectures de `success` sont désormais en `=== true` ou `!== true` (40 lectures dans
+  15 scripts). Une page de connexion servie en 200 n'est plus un succès : clés SSH, tout marquer
+  comme lu, recherche.
+- Bashrc lit le verdict de chaque compte : « terminé » n'est plus annoncé quand tout a échoué.
+  Mises à jour : un flux terminé n'est un succès que si chaque machine a rendu un code 0.
+- Un refus garde son motif (services, clé de plateforme). Un échec de lecture ne s'affiche plus
+  comme un état vide (Docker, maintenance).
+- La détection de version de supervision interroge la route de la plateforme choisie, et non
+  toujours celle de Zabbix.
+- Une réponse sans verdict (requête perdue, page de connexion, 502) n'est plus annoncée comme
+  un état certain (« rien n'a été modifié », « la clé est toujours en place ») : comptes
+  distants, clés distantes, permissions. Un refus des comptes distants garde son motif.
+- Pare-feu : une session expirée n'est plus lue « règles invalides ». La copie n'enregistre plus
+  la sortie de `iptables -L` ni le marqueur « No IPv6 rules ». Un retour arrière en vol ne se
+  relance pas sur une autre version, son verdict est dit avec la machine, et le bouton garde son
+  libellé.
+- Journal d'audit : sans clé HMAC, « chaîne intacte » ne s'affiche plus en vert ; la purge
+  ancrée et l'ancre altérée sont dites.
+
+**Ce que le backend rend désormais, lu jusqu'au bout**
+- Politiques sudo et SFTP : un geste qui laisse la machine dans un état intermédiaire (non remise
+  dans son état antérieur, vérification manuelle requise), ou dont l'état précédent est illisible,
+  s'affiche en alerte distincte d'un échec ordinaire, avec le message du serveur.
+- Fail2ban : l'installation sur le parc envoie les machines affichées. Un bannissement refusé par
+  la garde anti-coupure dit son motif.
+- Graylog nomme les gabarits en échec. Bashrc dit, pour chaque compte en échec, si l'ancien
+  fichier a été remis. Dérive de configuration : le bilan du scan global compte les machines et
+  les catégories quand le serveur les fournit.
+- Comptes distants : un nom refusé parce que réservé dit son motif.
+
+**Socle et sécurité**
+- `socle.js` ajoute le jeton CSRF à toute écriture vers le portail lui-même, jamais vers un autre
+  hôte. Il fournit `RW.remplit`, qui lit le nom entier d'un paramètre (`:n` ne remplace plus le
+  début de `:noms`).
+- Une donnée insérée dans un libellé (résumé de ticket, message d'erreur, nom de compte) n'est
+  plus lue comme un motif de remplacement (`$&`, `$'`).
+- Les liens de l'ancien portail ne quittent plus son hôte. Les `\`, tabulations et fins de ligne
+  en tête sont retirés, et sans base connue aucun lien n'est créé.
+- Le code TOTP consommé est effacé du champ. Le lien vers cve.org n'envoie plus de Referer.
+- La bascule de thème lit le thème déclaré par la feuille de style.
+- Quatre classes posées par le JS ont reçu leur règle CSS. Les scripts de supervision et des clés
+  SSH sont servis avec leur version de cache.
+
+**Tests**
+- Le banc des écrans isole chaque scénario. Il vérifie le jeton CSRF de chaque écriture et lit
+  les libellés dans les vrais catalogues `lang/`. La fixture du ticket du scan CVE est réparée.
+  182 scénarios, chacun prouvé rouge sur l'ancien code ou par mutation. Les gardes de génération
+  des panneaux de groupes et des sauvegardes de supervision, le doute du contrôle SSH du
+  pare-feu, la re-authentification et les trois délégations du socle sont désormais mesurés.
+- `CspScriptsTest` : chaque `<script src>` porte sa version de cache, aucune directive n'élargit
+  `script-src` au-delà de `'self'`, et aucun script ne pose de gestionnaire `on…`.
+- `analyse-appelants.mjs` ne compte plus comme vérifiée une lecture lâche de `success`.
+- `controles-statiques.mjs` sort 0 sur un clone. Les vingt suites hors lot sans raison écrite en
+  ont maintenant une, et un contrôle dont l'objet est absent est nommé au lieu d'être joué.
+
+### Tests du backend : un banc qui refuse par défaut et exécute le vrai code (audit n°2, lot I)
+
+Le banc de tests du backend remplaçait 13 modules par des simulacres et accordait toutes les
+permissions à tout compte. Retirer une garde d'accès (permission, rôle, machine, clé révoquée,
+compte désactivé) ne faisait échouer aucun test. Aucun changement de comportement de l'application :
+seuls les tests changent.
+
+**Le banc refuse par défaut**
+- Les comptes de test n'ont aucune permission et aucune machine. Chaque test déclare ce qu'il
+  accorde (`@pytest.mark.accorde('can_scan_cve', a=..., machines=[...])`). Un compte inconnu ou
+  désactivé n'a plus d'identité.
+- La table des clés d'API est représentable : clés actives, révoquées, à portée, au nom d'un
+  créateur.
+- 44 tests « négatifs » passaient grâce au refus de permission au lieu de la validation qu'ils
+  visaient. Ils reçoivent maintenant la permission et mesurent de nouveau leur garde.
+
+**Le vrai code est exécuté**
+- Chiffrement, sauvegardes, scanner CVE, webhooks, courriel, pare-feu, clé de plateforme et
+  planificateur ne sont plus simulés.
+- Seuls les effets de bord sont coupés à la frontière : connexions réseau (SSH, SMTP, HTTP),
+  résolution DNS, base MySQL réelle, démarrage du planificateur.
+- La clé de plateforme et les sauvegardes sont écrites dans un dossier propre à chaque test. Un
+  test oublié ne part plus sur le réseau en CI.
+
+**Inventaire des gardes du backend**
+- Une table versionnée (`backend/tests/gardes_backend.json`) fixe la garde de chacune des 230
+  routes.
+- 934 cas vérifient le comportement de chaque route : refus sans clé, sans la permission, sous le
+  rôle exigé, hors de ses machines (identifiant seul ou liste), et un témoin qui passe.
+- Un test de complétude compare la table au code source. Après un changement voulu de garde, on
+  la régénère avec `cd backend && python3 tests/releve_gardes.py > tests/gardes_backend.json`.
+
+**Intégration avec les lots A à H**
+- Les tests ajoutés par les lots déclarent leurs droits sur le nouveau banc : 265 tests qui ne
+  passaient que grâce à l'ancien accord général.
+- Les témoins qui passaient sous un refus de permission reçoivent la permission et prouvent de
+  nouveau ce qu'ils nomment. Ce sont notamment les mises à jour dans la fenêtre, les suppressions
+  SSH ambiguës et les périmètres fail2ban, services et pare-feu.
+- Aucun test n'est resté sur l'ancien accord général.
+
+---
+
 ## Dépendances PHP : 71 alertes de sécurité corrigées
 
 `composer audit` signalait 71 alertes (dont 9 hautes) sur 12 paquets : `laravel/framework`,
