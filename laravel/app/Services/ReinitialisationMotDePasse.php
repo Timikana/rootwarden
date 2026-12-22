@@ -68,16 +68,26 @@ final class ReinitialisationMotDePasse
         $cle = 'reinit:demandes:' . sha1($ip);
 
         try {
-            $n = (int) Cache::get($cle, 0);
-            if ($n >= self::DEMANDES_MAX) {
-                return false;
-            }
-            // `put` et non `increment` : le pilote `file` ne garantit pas
-            // l'atomicite de l'increment, et un compteur qui perd des unites
-            // sous-compte — donc autorise plus que la limite.
-            Cache::put($cle, $n + 1, self::FENETRE_SECONDES);
+            /*
+             * SOUS VERROU — audit n°2, L4-12. Lire puis ecrire sans verrou
+             * laissait N demandes paralleles lire toutes la meme valeur et
+             * passer toutes sous le seuil. Le verrou du cache (pilote `file` :
+             * `flock`) serialise la lecture et l'ecriture ; ne pas l'obtenir en
+             * deux secondes REFUSE (le `catch` ci-dessous), comme une panne du
+             * compteur.
+             */
+            return Cache::lock($cle . ':verrou', 5)->block(2, function () use ($cle): bool {
+                $n = (int) Cache::get($cle, 0);
+                if ($n >= self::DEMANDES_MAX) {
+                    return false;
+                }
+                // `put` et non `increment` : le pilote `file` ne garantit pas
+                // l'atomicite de l'increment, et un compteur qui perd des unites
+                // sous-compte — donc autorise plus que la limite.
+                Cache::put($cle, $n + 1, self::FENETRE_SECONDES);
 
-            return true;
+                return true;
+            });
         } catch (\Throwable $e) {
             /*
              * ⚠ ECHEC FERME, ET C'EST UNE CORRECTION DU LEGACY.
@@ -188,6 +198,46 @@ final class ReinitialisationMotDePasse
      * *Un lien utilise doit fermer les liens que la meme demande a pu semer :
      * un courriel transfere, une copie dans une corbeille.*
      */
+    /**
+     * RESERVE un jeton, atomiquement : rend vrai pour UNE seule requete.
+     *
+     * Audit n°2, L4-12 : l'ordre etait `valide()`, `reinitialise()`, puis
+     * `consomme()` — deux soumissions simultanees du meme jeton passaient
+     * toutes les deux `valide()` et reinitialisaient toutes les deux. La mise
+     * a jour est CONDITIONNELLE a `used_at IS NULL` et a l'expiration : la base
+     * n'en laisse passer qu'une, et la seconde trouve zero ligne. Appelee dans
+     * la transaction de l'appelant, qu'un refus de la politique annule (le
+     * jeton redevient utilisable).
+     */
+    public function reserve(int $idCompte, int $idJeton): bool
+    {
+        return DB::table('password_reset_tokens')
+            ->where('id', $idJeton)
+            ->where('user_id', $idCompte)
+            ->whereNull('used_at')
+            ->where('expires_at', '>', now())
+            ->update(['used_at' => now()]) === 1;
+    }
+
+    /** Demandes de lien par COMPTE destinataire, par heure (audit n°2, L4-12). */
+    public const DEMANDES_PAR_DESTINATAIRE = 3;
+
+    /**
+     * Un compte peut-il encore recevoir un lien ? Le quota par adresse IP ne
+     * borne pas un envoi repete VERS un meme compte depuis plusieurs adresses :
+     * c'est une boite aux lettres inondee, et des jetons emis en serie.
+     */
+    public function destinataireAutorise(int $idCompte): bool
+    {
+        $cle = 'reinit:destinataire:' . $idCompte;
+        if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($cle, self::DEMANDES_PAR_DESTINATAIRE)) {
+            return false;
+        }
+        \Illuminate\Support\Facades\RateLimiter::hit($cle, self::FENETRE_SECONDES);
+
+        return true;
+    }
+
     public function consomme(int $idCompte): void
     {
         DB::table('password_reset_tokens')

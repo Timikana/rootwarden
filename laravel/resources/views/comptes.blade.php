@@ -208,7 +208,7 @@
                             @else
                                 <span class="rw-badge rw-badge--neutre">{{ __('comptes.inactif') }}</span>
                             @endif
-                            @if (empty($c['totp_secret']))
+                            @if (empty($c['a_totp']))
                                 <span class="rw-badge rw-badge--attention"
                                       title="{{ __('comptes.sans_2fa_aide') }}">{{ __('comptes.sans_2fa') }}</span>
                             @endif
@@ -314,7 +314,7 @@
                                 {{-- Le menu n'est rendu que s'il porte au moins un geste : chaque
                                      condition ci-dessous est celle d'un bouton de la liste. --}}
                                 @php($soi = (int) $c['id'] === (int) session('utilisateur_id'))
-                                @if (! empty($c['locked_until']) || ($estSuperadmin && (! $soi || ! empty($c['totp_secret']))))
+                                @if (! empty($c['locked_until']) || ($estSuperadmin && (! $soi || ! empty($c['a_totp']))))
                                     <div class="rw-menu-ligne">
                                         <button type="button" class="rw-bouton rw-bouton--discret rw-bouton--minuscule rw-menu-ligne__bouton"
                                                 popovertarget="compte-menu-{{ $c['id'] }}" aria-expanded="false"
@@ -371,7 +371,7 @@
                                                         data-sudo="{{ (int) $c['sudo'] ? '0' : '1' }}"
                                                 >{{ (int) $c['sudo'] ? __('comptes.sudo_retirer') : __('comptes.sudo_donner') }}</button>
                                             @endif
-                                            @if ($estSuperadmin && ! empty($c['totp_secret']))
+                                            @if ($estSuperadmin && ! empty($c['a_totp']))
                                                 {{-- AUCUNE BOITE NATIVE : la decision se prend en page.
                                                      Le legacy pose un `confirm()` dont le texte francais
                                                      contient une apostrophe qui casse le script — la

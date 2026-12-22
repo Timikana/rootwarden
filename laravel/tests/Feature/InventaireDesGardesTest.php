@@ -28,6 +28,36 @@ class InventaireDesGardesTest extends TestCase
     /** Les gardes du portage, par opposition a celles du cadre. */
     private const NOTRES = ['session.authentifiee', 'role', 'perm'];
 
+    /**
+     * La pile du groupe authentifie, DANS CET ORDRE (audit n°2, M135 et M136).
+     * `NOTRES` ne connait que `session.authentifiee`, `role` et `perm` : retirer
+     * `session.revoquee` ou `mot.de.passe.a.changer` du groupe laissait la
+     * suite verte.
+     */
+    private const PILE_AUTHENTIFIEE = ['memorisation', 'session.authentifiee', 'compte.en.vigueur',
+        'session.revoquee', 'mot.de.passe.a.changer'];
+
+    #[Test]
+    public function chaque_route_authentifiee_porte_toute_la_pile_dans_l_ordre(): void
+    {
+        $vues = 0;
+        /** @var Route $route */
+        foreach (Routeur::getRoutes() as $route) {
+            $pile = array_values(array_filter($route->gatherMiddleware(), 'is_string'));
+            if (! in_array('session.authentifiee', $pile, true)) {
+                continue;
+            }
+            $vues++;
+            $nom = implode('|', $route->methods()) . ' ' . $route->uri();
+            $presentes = array_values(array_intersect($pile, self::PILE_AUTHENTIFIEE));
+
+            $this->assertSame(self::PILE_AUTHENTIFIEE, $presentes, "pile incomplete ou desordonnee sur $nom");
+        }
+
+        // Temoin : le releve authentifie n'est pas vide, la boucle a mesure.
+        $this->assertSame(count(TableDesGardes::authentifiees()), $vues);
+    }
+
     #[Test]
     public function aucune_route_n_echappe_au_releve(): void
     {
@@ -360,24 +390,37 @@ class InventaireDesGardesTest extends TestCase
             //    ajoute en tete (BUG-PHP-11, sites laisses aux autres lots). RELUS.
             // ⚠ 676 -> 692 et 701 -> 717 le 2026-12-22 : courriel unique a la
             //    creation (BUG-PHP-4), plus haut. RELUS.
-            'ComptesController.php:692',      // compte_supprimer
-            'ComptesController.php:717',      // compte_anonymiser
+            // ⚠ AUDIT N°2 (L4-04) : cinq sites AJOUTES dans ce controleur, et
+            //    692 -> 720, 717 -> 745 par leur insertion plus haut. RELUS.
+            'ComptesController.php:359',      // compte_mot_de_passe   (audit n°2)
+            'ComptesController.php:414',      // compte_lien_acces     (audit n°2)
+            'ComptesController.php:532',      // compte_role           (audit n°2)
+            'ComptesController.php:568',      // compte_sudo_global    (audit n°2, a l'octroi)
+            'ComptesController.php:720',      // compte_supprimer
+            'ComptesController.php:745',      // compte_anonymiser
+            'ComptesController.php:774',      // compte_second_facteur (audit n°2)
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un
             //    chemin dont `?` et `#` ont ete refuses avant lui.
-            'PasserelleController.php:107',   // generique, action DERIVEE du chemin
+            // ⚠ 107 -> 114 (audit n°2, L4-01) : chemin canonique exige, plus
+            //    haut. RELU : le step-up y est inchange et ne voit plus que des
+            //    chemins sans segment vide, `.` ni `..`.
+            'PasserelleController.php:114',   // generique, action DERIVEE du chemin
             // ⚠ 174 -> 181 le 2026-11-19 : injection de `ClesPubliques` et cles
             //    passees a la vue, plus haut (portee des cles). RELU.
             // ⚠ 181 -> 182 et 317 -> 318 le 2026-12-17 : `use App\Support\Saisie;`
             //    ajoute en tete (BUG-PHP-11). RELUS : le step-up y est inchange.
             // ⚠ 182 -> 179 le 2026-12-22 : lecture groupee des comptes
             //    (BUG-PHP-17), plus haut. RELU.
-            'PermissionsController.php:179',  // permission_definir
+            'PermissionsController.php:184',  // permission_definir
             // AJOUTE le 2026-11-19 : poser une cle dans le compte d'autrui.
             // ⚠ 318 -> 330 le 2026-12-17 : garde de rang ajoutee a `cle()`
             //    (audit AUTH-9), puis 330 -> 327 (BUG-PHP-17). RELU.
-            'PermissionsController.php:327',  // cle_ssh_poser
+            // ⚠ AUDIT N°2 (L4-04) : deux sites AJOUTES, et 327 -> 357. RELU.
+            'PermissionsController.php:245',  // acces_sudo        (audit n°2, prereglage != none)
+            'PermissionsController.php:317',  // cle_ssh_basculer  (audit n°2, a la pose)
+            'PermissionsController.php:362',  // cle_ssh_poser
             // ⚠ 196 -> 208 le 2026-11-02 : `ajouterCleSsh` / `retirerCleSsh`
             //    remplacent `definirCleSsh` plus haut (plusieurs cles, migration
             //    067). Site RELU : le step-up de l'effacement y est inchange.
@@ -387,7 +430,10 @@ class InventaireDesGardesTest extends TestCase
             //    tete (BUG-PHP-11), puis 235 -> 253 : mot de passe exige pour
             //    changer d'adresse (audit AUTH-4), et 253 -> 257 : saisies validees
             //    avant la lecture du mot de passe, plus haut. RELU.
-            'PortailController.php:257',      // profil_effacement (E-449)
+            // ⚠ AUDIT N°2 (L4-05) : un site AJOUTE (la cle SSH du profil), et
+            //    257 -> 312 par son insertion plus haut. RELU.
+            'PortailController.php:191',      // profil_cle_ssh (audit n°2 : ajout, ou portee ELARGIE)
+            'PortailController.php:314',      // profil_effacement (E-449)
         ], $sites,
             "Les gardes de step-up vivant dans un CONTROLEUR ont change.\n"
             . "`TableDesGardes` ne peut pas les exprimer : son en-tete les recense, "

@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Services\SessionsActives;
+use App\Services\StepUp;
+use Tests\Doubles\StepUpFictif;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -103,6 +105,8 @@ class HierarchieDesComptesTest extends TestCase
     {
         // Sans ce temoin, une garde qui refuserait TOUT passerait le cas ci-dessus.
         $avant = $this->hache(self::SUBORDONNE);
+        // Audit n°2, L4-04 : le geste exige sa marque de re-authentification.
+        $this->instance(StepUp::class, new StepUpFictif(['compte_mot_de_passe']));
 
         $this->connecte(2, ['can_admin_portal'])
             ->postJson('/comptes/' . self::SUBORDONNE . '/mot-de-passe', ['generer' => 1])

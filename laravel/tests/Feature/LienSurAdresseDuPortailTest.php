@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Services\SessionsActives;
+use App\Services\StepUp;
+use Tests\Doubles\StepUpFictif;
 use App\Support\AdresseDesCourriels;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
@@ -139,6 +141,8 @@ class LienSurAdresseDuPortailTest extends TestCase
 
     public function test_lien_d_acces_le_lien_ignore_l_hote_de_la_requete(): void
     {
+        // Audit n°2, L4-04 : le geste exige sa marque de re-authentification.
+        $this->instance(StepUp::class, new StepUpFictif(['compte_lien_acces']));
         $this->connecte(3, ['can_admin_portal'])
             ->post('https://attaquant.example/comptes/' . self::CIBLE . '/lien-acces')
             ->assertOk();

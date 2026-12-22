@@ -138,6 +138,7 @@ return [
     'err_cle_forme' => "Une clé SSH publique s'écrit « algorithme corps [commentaire] ».",
     'err_cle_algo' => "Cet algorithme de clé n'est pas accepté.",
     'err_cle_base64' => "Le corps de la clé n'est pas du base64 valide.",
+    'err_cle_contenu' => "Le corps de la clé ne correspond pas à l'algorithme annoncé.",
     'err_cle_lignes' => 'Une clé publique tient sur une seule ligne.',
     'err_reseau' => "Le portail n'a pas répondu (statut :statut). Rien n'a été modifié.",
 

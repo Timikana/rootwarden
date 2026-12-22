@@ -99,6 +99,12 @@ return [
     'cles_portee_toutes' => 'Toutes mes machines',
     'cles_portee_machines' => 'Seulement les machines cochées',
     'cles_portee_aide' => 'Seules les machines auxquelles vous avez accès sont proposées.',
+    // Audit n°2, L4-05 : ajouter une clé ou élargir sa portée exige le second facteur.
+    // Audit n°2, L4-06 : trop d'essais du mot de passe actuel depuis la session.
+    'mdp_trop_de_tentatives' => 'Trop d\'essais du mot de passe actuel. Réessayez dans quinze minutes.',
+    'cles_code_label' => 'Code de votre application d\'authentification (six chiffres)',
+    'cles_code_aide' => "Une clé ajoutée ouvre un accès SSH durable : le code protège d'une session volée.",
+    'cles_code_aide_portee' => "Exigé seulement si la clé gagne des machines ; restreindre la portée n'en demande pas.",
     'cles_sans_acces' => 'Vous n\'avez accès à aucune machine : vos clés ne seront posées nulle part tant qu\'un administrateur ne vous en donne pas l\'accès.',
     'cles_retirer' => 'Retirer',
     'cles_ajout_titre' => 'Ajouter une clé',

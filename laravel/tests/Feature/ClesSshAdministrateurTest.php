@@ -74,7 +74,9 @@ class ClesSshAdministrateurTest extends TestCase
 
     private function stepUp(bool $accorde): StepUpFictif
     {
-        $double = new StepUpFictif($accorde ? ['cle_ssh_poser'] : []);
+        // `cle_ssh_basculer` depuis l'audit n°2 (L4-04) : poser une cle sur une
+        // machine de plus exige aussi sa marque.
+        $double = new StepUpFictif($accorde ? ['cle_ssh_poser', 'cle_ssh_basculer'] : []);
         $this->instance(StepUp::class, $double);
 
         return $double;
@@ -222,6 +224,7 @@ class ClesSshAdministrateurTest extends TestCase
         (new ClesPubliques())->ajoute(self::COMPTE, 'la sienne', self::CLE_A, false, [1]);
         $id = (int) DB::table('user_ssh_keys')->value('id');
         $this->journalAttendu(1);
+        $this->stepUp(true);
 
         $this->connecte(3, ['can_admin_portal'], self::AUTEUR)
             ->postJson('/permissions/' . self::COMPTE . "/cles/{$id}", ['machine_id' => 2, 'value' => 1])

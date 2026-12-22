@@ -30,15 +30,25 @@ namespace Tests\Support;
  * C'est le cas de TOUS les step-up du depot. Releve du 2026-09-06, numeros
  * de ligne remis a jour le 2026-12-17 :
  *
- *     ComptesController:692      compte_supprimer
- *     ComptesController:717      compte_anonymiser
- *     PermissionsController:179  permission_definir
- *     PermissionsController:327  cle_ssh_poser
- *     PortailController:257      profil_effacement      (E-449)
- *     PasserelleController:107   generique, action DERIVEE du chemin
+ *     ComptesController:359      compte_mot_de_passe     (audit n°2, L4-04)
+ *     ComptesController:414      compte_lien_acces       (audit n°2, L4-04)
+ *     ComptesController:532      compte_role             (audit n°2, L4-04)
+ *     ComptesController:568      compte_sudo_global      (audit n°2, a l'octroi)
+ *     ComptesController:720      compte_supprimer
+ *     ComptesController:745      compte_anonymiser
+ *     ComptesController:774      compte_second_facteur   (audit n°2, L4-04)
+ *     PermissionsController:184  permission_definir
+ *     PermissionsController:245  acces_sudo              (audit n°2, prereglage != none)
+ *     PermissionsController:317  cle_ssh_basculer        (audit n°2, a la pose)
+ *     PermissionsController:362  cle_ssh_poser
+ *     PortailController:191      profil_cle_ssh          (audit n°2, L4-05)
+ *     PortailController:314      profil_effacement      (E-449)
+ *     PasserelleController:114   generique, action DERIVEE du chemin
  *
- * Six sites, cinq actions nommees du portage et une garde generique de
- * passerelle. **Une route de cette table peut donc etre plus gardee qu'elle n'y
+ * Quatorze sites (six avant l'audit n°2), treize actions nommees du portage et
+ * une garde generique de passerelle. Depuis l'audit n°2, ces gardes sont aussi
+ * mesurees par COMPORTEMENT (`StepUpGestesAdministrationTest`), et plus
+ * seulement par ce recensement. **Une route de cette table peut donc etre plus gardee qu'elle n'y
  * parait** — jamais moins : un site de controleur AJOUTE une exigence, il n'en
  * retire aucune. Lire un tableau vide comme « rien ne garde ce geste » serait
  * l'erreur symetrique de celle qu'on evite en n'y inscrivant pas le step-up.
