@@ -7,6 +7,8 @@
  */
 
 :root {
+    /* Le theme applique, LU par socle.js (bascule) : jamais une couleur. */
+    --rw-theme: clair;
     --rw-fond: #f3f6f7;
     --rw-surface: #ffffff;
     --rw-surface-2: #f6f9fa;
@@ -39,6 +41,7 @@
 
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
+        --rw-theme: sombre;
         --rw-fond: #0c1518;
         --rw-surface: #121d21;
         --rw-surface-2: #172429;
@@ -3071,6 +3074,7 @@ a.rw-alerte:focus-visible { outline: 2px solid var(--rw-accent); outline-offset:
  * bloc `@media` par script. Deux listes ecrites a la main divergent.
  */
 :root[data-theme="dark"] {
+        --rw-theme: sombre;
         --rw-fond: #0c1518;
         --rw-surface: #121d21;
         --rw-surface-2: #172429;
