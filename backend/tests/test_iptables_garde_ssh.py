@@ -7,20 +7,46 @@ Une requete forgee, une cle d'API ou tout autre client appliquait par
 `iptables-restore` un jeu qui coupe SSH — et `/iptables-rollback` passant lui
 aussi par SSH, la reprise exigeait une console physique.
 
-Deux parties :
-- le predicat, cas par cas, dont les cas documentes dans le fichier JS ;
-- les portes : un refus n'archive rien et n'applique rien.
+Trois parties :
+- le predicat, sur le jeu de cas PARTAGE avec l'ecran
+  (`fixtures/garde_ssh_cas.json`, joue aussi par
+  `laravel/tests/Outils/q2-ssh-ouvert.mjs` contre le fichier JS servi) : les
+  deux langues rendent le meme verdict, cas pour cas ;
+- quelques cas propres au Python (types de port) ;
+- les portes : un refus n'archive rien et n'applique rien, IPv6 compris, et le
+  retour arriere controle l'acces a la machine qu'il vise.
 
-Un ecart volontaire avec le JS est mesure : `--dport ssh` vaut 22 ici. En JS,
-`Number('ssh')` est NaN : un `DROP` sur `ssh` y passait inapercu et le jeu
-etait declare OUVERT.
+Audit n°2 (L2-01, L6-01, L6-03, L6-04) : la garde confondait les tables,
+ignorait `--ctstate`, `OUTPUT` et la plupart des restrictions, lisait un `-j`
+dans un `--comment`, et `rules_v6` n'etait jamais juge. Chaque defaut a son cas
+dans la fixture, avec un temoin de jeu sain a cote.
 """
 
+import json
+import pathlib
 from unittest.mock import MagicMock
 
 import pytest
 
 from iptables_garde_ssh import laisse_le_ssh_ouvert
+
+_CAS = json.loads((pathlib.Path(__file__).resolve().parent / 'fixtures' / 'garde_ssh_cas.json')
+                  .read_text(encoding='utf-8'))
+
+
+def _texte(cas):
+    return cas['texte'] if 'texte' in cas else '\n'.join(cas['lignes'])
+
+
+def test_le_jeu_partage_est_lu():
+    """Temoin de l'instrument : un fichier vide ou tronque ferait tout passer."""
+    assert len(_CAS) >= 100
+    assert {c['attendu'] for c in _CAS} == {True, False, None}
+
+
+@pytest.mark.parametrize('cas', _CAS, ids=lambda c: '%s - %s' % (c['groupe'], c['nom']))
+def test_jeu_partage_avec_l_ecran(cas):
+    assert laisse_le_ssh_ouvert(_texte(cas), cas['port']) is cas['attendu']
 
 
 def _jeu(*regles, politique='DROP', chaines=()):
@@ -90,13 +116,13 @@ class TestPredicat:
 
 
 class TestPortNomme:
-    """L'ecart avec le JS : un nom de service est resolu."""
+    """Un nom de service est resolu (le JS aussi, depuis l'audit n°2)."""
 
     def test_un_accept_sur_ssh_ouvre(self):
         assert laisse_le_ssh_ouvert(_jeu('-A INPUT -p tcp --dport ssh -j ACCEPT'), 22) is True
 
     def test_un_drop_sur_ssh_coupe(self):
-        # LE cas dangereux : le JS le declare OUVERT.
+        # LE cas dangereux : le JS le declarait OUVERT avant l'audit n°2.
         jeu = _jeu('-A INPUT -p tcp --dport ssh -j DROP', politique='ACCEPT')
         assert laisse_le_ssh_ouvert(jeu, 22) is False
 
@@ -117,7 +143,7 @@ def _harnais(monkeypatch, port=22, ligne_historique=None):
     """Double tout ce qui sort : aucune machine jointe, rien d'applique pour de vrai."""
     import routes.iptables as ipt
 
-    inserts, appliques = [], []
+    inserts, appliques, appliques_v6 = [], [], []
 
     class _Curseur:
         def execute(self, sql, params=None):
@@ -157,13 +183,18 @@ def _harnais(monkeypatch, port=22, ligne_historique=None):
     monkeypatch.setattr(ipt, 'ssh_session', lambda *a, **k: _Session())
     monkeypatch.setattr(ipt, 'get_iptables_rules', lambda *a, **k: {
         'file_rules_v4': OUVERT_22, 'file_rules_v6': ''})
-    monkeypatch.setattr(ipt, 'apply_iptables_rules', lambda *a, **k: appliques.append(a[2]))
+    def _applique(client, root_password, rules_v4, rules_v6=None):
+        appliques.append(rules_v4)
+        appliques_v6.append(rules_v6)
+
+    monkeypatch.setattr(ipt, 'apply_iptables_rules', _applique)
     monkeypatch.setattr(ipt, 'get_current_user', lambda: (14, 3))
     monkeypatch.setattr(ipt, 'get_db_connection', lambda *a, **k: _Conn())
     monkeypatch.setattr(ipt, '_resolve_ssh_creds',
                         lambda d: ('10.0.0.1', port, 'admin', 'p', 'rp', None, 3, None))
     monkeypatch.setattr(ipt, 'server_decrypt_password', lambda v, **k: 'clair')
     monkeypatch.setattr(ipt, 'check_machine_access', lambda *a, **k: True)
+    _harnais.appliques_v6 = appliques_v6
     return inserts, appliques
 
 
@@ -210,3 +241,94 @@ class TestPortes:
         resp = client.post('/iptables-rollback', headers=admin_headers, json={'history_id': 7})
         assert resp.status_code == 409
         assert appliques == [] and inserts == []
+
+
+# ── IPv6 : la meme garde (audit n°2, L2-01) ──────────────────────────────────
+
+COUPE_V6 = _jeu('-A INPUT -p tcp --dport 80 -j ACCEPT')
+OUVERT_V6 = _jeu('-A INPUT -p ipv6-icmp -j ACCEPT', '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')
+
+
+class TestIPv6:
+    @pytest.mark.parametrize('chemin', ['/iptables', '/iptables-apply'])
+    def test_un_jeu_v6_qui_coupe_est_refuse_sans_rien_toucher(
+            self, chemin, client, admin_headers, mock_db, monkeypatch):
+        inserts, appliques = _harnais(monkeypatch)
+        resp = client.post(chemin, headers=admin_headers,
+                           json=dict(CORPS, rules_v4=OUVERT_22, rules_v6=COUPE_V6))
+        assert resp.status_code == 409
+        corps = resp.get_json()
+        assert corps['ssh_ouvert'] is False and corps['famille'] == 'IPv6'
+        assert appliques == [] and inserts == []
+
+    def test_un_jeu_v6_indecidable_est_refuse(self, client, admin_headers, mock_db, monkeypatch):
+        inserts, appliques = _harnais(monkeypatch)
+        resp = client.post('/iptables', headers=admin_headers,
+                           json=dict(CORPS, rules_v4=OUVERT_22, rules_v6=':INPUT DROP\n'))
+        assert resp.status_code == 409
+        assert resp.get_json()['ssh_ouvert'] is None
+        assert appliques == []
+
+    def test_temoin_un_jeu_v6_ouvert_est_applique(self, client, admin_headers, mock_db, monkeypatch):
+        inserts, appliques = _harnais(monkeypatch)
+        resp = client.post('/iptables', headers=admin_headers,
+                           json=dict(CORPS, rules_v4=OUVERT_22, rules_v6=OUVERT_V6))
+        assert resp.status_code == 200, resp.get_data(as_text=True)[:200]
+        assert appliques == [OUVERT_22] and _harnais.appliques_v6 == [OUVERT_V6]
+
+    @pytest.mark.parametrize('v6', ['', '   ', None, 'No IPv6 rules', 'No IPv6 rules\n'])
+    def test_sans_jeu_v6_ipv6_n_est_pas_touche(self, v6, client, admin_headers, mock_db, monkeypatch):
+        # La sentinelle de `get_iptables_rules` finit archivee ou copiee : elle
+        # vaut « pas de jeu IPv6 ». Envoyee a ip6tables-restore, elle echouait
+        # APRES l'application d'IPv4.
+        inserts, appliques = _harnais(monkeypatch)
+        resp = client.post('/iptables', headers=admin_headers,
+                           json=dict(CORPS, rules_v4=OUVERT_22, rules_v6=v6))
+        assert resp.status_code == 200, resp.get_data(as_text=True)[:200]
+        assert appliques == [OUVERT_22] and _harnais.appliques_v6 == [None]
+
+    def test_le_rollback_juge_aussi_ipv6(self, client, admin_headers, mock_db, monkeypatch):
+        ligne = {'id': 7, 'server_id': 3, 'rules_v4': OUVERT_22, 'rules_v6': COUPE_V6,
+                 'ip': '192.0.2.10', 'port': 22, 'user': 'admin', 'password': 'enc',
+                 'root_password': 'enc', 'service_account_deployed': 0, 'platform_key_deployed': 0}
+        inserts, appliques = _harnais(monkeypatch, ligne_historique=ligne)
+        resp = client.post('/iptables-rollback', headers=admin_headers, json={'history_id': 7})
+        assert resp.status_code == 409
+        assert appliques == [] and inserts == []
+
+
+# ── Le retour arriere controle l'acces a SA machine (audit n°2, L2 test L27) ──
+
+class TestRollbackAccesMachine:
+    """`iptables_rollback` n'a pas de decorateur machine : sa seule garde d'objet
+    est `check_machine_access(row['server_id'])`. Tous les tests passaient en
+    administrateur, pour qui elle vaut True : la retirer ne rougissait rien.
+
+    Ici, la VRAIE `check_machine_access` (routes.helpers) est jouee pour un
+    compte de role 1, et la table `user_machine_access` du banc decide."""
+
+    LIGNE = {'id': 7, 'server_id': 3, 'rules_v4': OUVERT_22, 'rules_v6': '',
+             'ip': '192.0.2.10', 'port': 22, 'user': 'admin', 'password': 'enc',
+             'root_password': 'enc', 'service_account_deployed': 0, 'platform_key_deployed': 0}
+
+    def _prepare(self, monkeypatch, mock_db, acces):
+        import routes.helpers as helpers
+        import routes.iptables as ipt
+        inserts, appliques = _harnais(monkeypatch, ligne_historique=dict(self.LIGNE))
+        monkeypatch.setattr(ipt, 'check_machine_access', helpers.check_machine_access)
+        # `SELECT 1 FROM user_machine_access ...` : seule requete du banc qui
+        # retombe sur `_results`.
+        mock_db._cursor._results = [(1,)] if acces else []
+        return inserts, appliques
+
+    def test_sans_acces_a_la_machine_rien_n_est_applique(self, client, user_headers, mock_db, monkeypatch):
+        inserts, appliques = self._prepare(monkeypatch, mock_db, acces=False)
+        resp = client.post('/iptables-rollback', headers=user_headers, json={'history_id': 7})
+        assert resp.status_code == 403
+        assert appliques == [] and inserts == []
+
+    def test_temoin_avec_acces_le_retour_a_lieu(self, client, user_headers, mock_db, monkeypatch):
+        inserts, appliques = self._prepare(monkeypatch, mock_db, acces=True)
+        resp = client.post('/iptables-rollback', headers=user_headers, json={'history_id': 7})
+        assert resp.status_code == 200, resp.get_data(as_text=True)[:200]
+        assert appliques == [OUVERT_22]
