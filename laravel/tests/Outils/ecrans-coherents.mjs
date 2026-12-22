@@ -869,7 +869,7 @@ function pageAuditSsh() {
     const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
         'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
     return page(`
-        ${ilot('audit-ssh-libelles', {})}
+        ${ilot('audit-ssh-libelles', libellesDe('audit-ssh.js', { np_sur_serveur: 'sur :nom' }))}
         <select data-rw="audit-ssh-serveur"><option value="">--</option>
             <option value="1">srv-a</option><option value="2">srv-b</option></select>
         <button data-rw="audit-ssh-relever">relever</button><button data-rw="audit-ssh-config">config</button>
@@ -902,6 +902,53 @@ scenario('JS-7', 'audit SSH : le panneau « parc » ouvert apres « Relever » n
     c.click();
     await laisse();
     verifie('aucun releve ne part', p.enAttente('/ssh-audit/scan').length === 0);
+});
+
+for (const [geste, route, titre] of [['relever', '/ssh-audit/scan', 'releve'], ['config', '/ssh-audit/config', 'lecture de config']]) {
+    scenario('L6-08', `audit SSH : ${titre} — le serveur change panneau ouvert, rien ne part vers B`, async () => {
+        const p = pageAuditSsh();
+        p.choisit(p.rw('audit-ssh-serveur'), '1');
+        await laisse();
+        p.rw('audit-ssh-' + geste).click();
+        verifie('temoin : le panneau nomme srv-a', p.rw('audit-ssh-panneau-effets').textContent.includes('srv-a'),
+            p.rw('audit-ssh-panneau-effets').textContent);
+        p.choisit(p.rw('audit-ssh-serveur'), '2');
+        await laisse();
+        p.rw('audit-ssh-panneau-confirmer').click();
+        await laisse();
+        const vers2 = p.appels.filter((a) => a.url.endsWith(route) && a.corps && a.corps.machine_id === 2);
+        verifie('aucune requete vers B sous un panneau qui nommait A', vers2.length === 0, vers2.length);
+        verifie('le panneau s\'est referme au changement de serveur', p.rw('audit-ssh-panneau').hidden);
+    });
+
+    scenario('L6-08', `audit SSH : ${titre} — temoin, la machine nommee part`, async () => {
+        const p = pageAuditSsh();
+        p.choisit(p.rw('audit-ssh-serveur'), '1');
+        await laisse();
+        p.rw('audit-ssh-' + geste).click();
+        p.rw('audit-ssh-panneau-confirmer').click();
+        await laisse();
+        const e = p.dernier(route);
+        verifie('la requete vise srv-a', !! e && e.corps.machine_id === 1, e && JSON.stringify(e.corps));
+    });
+}
+
+scenario('L6-19', 'audit SSH : un double clic sur « Suspendre » n\'envoie qu\'une bascule', async () => {
+    const p = pageAuditSsh();
+    const liste = p.dernier('/ssh-audit/schedules');
+    verifie('temoin : la page lit les planifications', !! liste);
+    if (! liste) { return; }
+    liste.repond(reponse(200, { success: true, schedules: [{ id: 4, name: 'nuit', enabled: true, target_type: 'all',
+        cron_expression: '0 3 * * *', next_run: '2026-12-23 03:00' }] }));
+    await laisse();
+    const b = p.rw('audit-ssh-planif-suspendre');
+    verifie('temoin : le bouton « Suspendre » est rendu', !! b);
+    if (! b) { return; }
+    b.click();
+    b.click();
+    await laisse();
+    verifie('une seule bascule part', p.enAttente('/ssh-audit/schedules/4/toggle').length === 1,
+        p.enAttente('/ssh-audit/schedules/4/toggle').length);
 });
 
 /* ═══ JS-8 — la confirmation envoie ce que le panneau a annonce ════════════ */
@@ -1219,9 +1266,9 @@ scenario('JS-10', 'graylog : le gabarit ouvert en premier ne remplace pas celui 
 
 /* ═══ JS-11 — docker.js : un bilan du parc, pas une pile ══════════════════ */
 
-function pageDocker() {
+function pageDocker(surcharges) {
     return page(`
-        ${ilot('docker-libelles', libellesDe('docker.js'))}
+        ${ilot('docker-libelles', libellesDe('docker.js', surcharges))}
         ${fixtureParAncres('docker.js', {
             'docker-machine': '<select data-rw="docker-machine"><option value="">--</option><option value="1">a</option></select>',
             'docker-message': '<div><p data-rw="docker-message"></p></div>',
@@ -1242,6 +1289,30 @@ scenario('JS-11', 'docker : deux scans du parc laissent UN bilan, pas deux', asy
     const n = (a) => p.fenetre.document.querySelectorAll('[data-rw="' + a + '"]').length;
     verifie('une seule borne', n('docker-scan-sans-fin') === 1, n('docker-scan-sans-fin'));
     verifie('une seule liste d\'echecs', n('docker-scan-echecs') === 1, n('docker-scan-echecs'));
+});
+
+scenario('L6-05', 'docker : les serveurs en echec du scan du parc sont NOMMES', async () => {
+    const p = pageDocker({ scan_all_echecs: traduit('docker.scan_all_echecs') });
+    p.rw('docker-scan-tout').click();
+    p.dernier('/docker/scan_all').repond(reponse(200, FLUX_PARC));
+    await laisse(20);
+    const zone = p.rw('docker-scan-echecs');
+    verifie('temoin : la liste des echecs est posee', !! zone);
+    if (! zone) { return; }
+    const t = zone.textContent;
+    verifie('l\'echec est nomme', t.includes('srv-b') && ! /\doms/.test(t), t);
+});
+
+scenario('L6-23', 'docker : un echec de lecture n\'affiche pas « aucun conteneur »', async () => {
+    const p = pageDocker();
+    const lecture = p.dernier('/docker/results');
+    verifie('temoin : la page lit les resultats', !! lecture);
+    if (! lecture) { return; }
+    lecture.repond(reponse(500, { success: false }));
+    await laisse();
+    const corps = p.rw('docker-corps');
+    verifie('le tableau ne dit pas « empty »', ! corps || ! corps.textContent.includes('empty'), corps && corps.textContent);
+    verifie('l\'echec est annonce', p.rw('docker-message').textContent === 'err_load', p.rw('docker-message').textContent);
 });
 
 /* ═══ JS-12 — un geste en vol ne part pas deux fois ════════════════════════ */
