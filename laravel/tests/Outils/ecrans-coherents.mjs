@@ -1754,9 +1754,9 @@ function fixtureParAncres(nomJs, surcharges) {
 const SERVEURS = (nom) => `<select data-rw="${nom}"><option value="">--</option>
     <option value="1" data-nom="srv-a">srv-a</option><option value="2" data-nom="srv-b">srv-b</option></select>`;
 
-function pageServices() {
+function pageServices(surcharges) {
     return page(`
-        ${ilot('services-textes', libellesDe('services.js'))}
+        ${ilot('services-textes', libellesDe('services.js', surcharges))}
         ${fixtureParAncres('services.js', { 'services-serveur': SERVEURS('services-serveur'),
             'services-panneau': `<div data-rw="services-panneau" hidden><h3 data-rw="services-panneau-titre"></h3>
                 <p data-rw="services-panneau-texte"></p><button data-rw="services-panneau-confirmer">ok</button>
@@ -1785,6 +1785,23 @@ scenario('JS-10', 'services : changer de serveur vide le tableau et ferme le pan
     p.rw('services-panneau-confirmer').click();
     await laisse();
     verifie('aucun geste ne part', p.enAttente('/services/restart').length === 0);
+});
+
+scenario('L6-23', 'services : un refus 403 garde son motif dans le journal', async () => {
+    const p = pageServices({ geste_echec: 'echec :service : :message' });
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(200, SVC('nginx')));
+    await laisse();
+    const action = p.rw('services-action-restart-nginx');
+    verifie('temoin : le bouton du geste est rendu', !! action);
+    if (! action) { return; }
+    action.click();
+    p.rw('services-panneau-confirmer').click();
+    p.dernier('/services/restart').repond(reponse(403, { success: false, message: 'service protege' }));
+    await laisse();
+    const j = p.rw('services-journaux').textContent;
+    verifie('le motif du refus est dit', j.includes('echec nginx : service protege'), j);
 });
 
 scenario('JS-10', 'services : une liste de A arrivee apres celle de B ne la remplace pas', async () => {

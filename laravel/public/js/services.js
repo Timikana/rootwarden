@@ -337,15 +337,36 @@
         if (pOui.focus) { pOui.focus(); }
     }
 
+    /*
+     * Audit n°2 (L6-23) : un geste rend son corps MEME en refus. `lit()` le
+     * reduisait a `null`, et un 403 « service protege » devenait un echec sans
+     * motif. Le verdict reste `success === true`.
+     */
+    function agit(chemin, envoi) {
+        return fetch(PASSERELLE + chemin, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(envoi),
+        }).then(function (r) { return r.json().catch(function () { return null; }); })
+          .then(function (d) { return (d && typeof d === 'object') ? d : null; })
+          .catch(function () { return null; });
+    }
+
+    // Audit n°2 (L6-19) : UN geste de service a la fois.
+    var gesteEnVol = false;
+
     function execute(geste, nom, texte, o) {
+        if (gesteEnVol) { return; }
+        gesteEnVol = true;
         journalise(texte);
-        lit('/services/' + geste, {
+        agit('/services/' + geste, {
             machine_id: parseInt(o.value, 10),
             service: nom,
         }).then(function (d) {
-            if (! d) {
+            gesteEnVol = false;
+            if (! d || d.success !== true) {
                 journalise((textes.geste_echec || '').replace(':service', function () { return nom; })
-                    .replace(':message', ''));
+                    .replace(':message', function () { return d && d.message ? String(d.message) : ''; }));
 
                 return;
             }
