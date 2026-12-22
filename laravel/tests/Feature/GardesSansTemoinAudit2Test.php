@@ -66,7 +66,7 @@ class GardesSansTemoinAudit2Test extends TestCase
     {
         return [
             'IPv4 de documentation' => ['192.0.2.10'],
-            'IPv4 privee' => ['10.0.0.5'],
+            'IPv4 d un autre reseau de documentation' => ['198.51.100.20'],
             'IPv4 mappee IPv6 ordinaire' => ['::ffff:192.0.2.10'],
             'IPv6 de documentation' => ['2001:db8::10'],
         ];
