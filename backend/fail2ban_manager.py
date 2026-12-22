@@ -16,6 +16,24 @@ _log = logging.getLogger(__name__)
 _JAIL_RE = re.compile(r'^[a-zA-Z0-9_-]+$')
 
 
+class Fail2banEchec(RuntimeError):
+    """Une etape d'un geste fail2ban a echoue, ou un etat n'a pas pu etre lu.
+
+    Audit n°2, L2-14 et L2-18 : les codes retour de `sed`, de l'ajout de bloc, du
+    `systemctl restart` et des lectures d'etat etaient JETES. La route rendait
+    « Jail X active » et le cache disait « installe » sur un sudo refuse. Le
+    message nomme l'ETAPE et son code : il ne porte aucune sortie distante.
+    """
+
+
+def _etape(client, root_password: str, commande: str, etape: str, timeout: int = 10) -> str:
+    """Execute UNE etape decisive ; leve `Fail2banEchec` si son code n'est pas nul."""
+    out, _err, rc = execute_as_root(client, commande, root_password, timeout=timeout)
+    if rc != 0:
+        raise Fail2banEchec(f"{etape} : echec (code {rc})")
+    return out
+
+
 def _validate_jail(jail: str) -> str:
     """Valide le nom d'un jail contre l'injection de commandes."""
     jail = jail.strip()
@@ -83,12 +101,21 @@ def _entree_whitelist_sure(valeur: str) -> bool:
 
 # ── Detection / Installation ────────────────────────────────────────────────
 
-def check_installed(client, root_password: str) -> bool:
-    """Verifie si fail2ban est installe sur le serveur."""
-    out, _, _ = execute_as_root(
+def check_installed(client, root_password: str):
+    """Fail2ban est-il installe ? True, False, ou None si on n'a PAS PU le lire.
+
+    Audit n°2, L2-18. La commande porte son marqueur d'absence et sort en 0 ;
+    un code non nul veut donc dire qu'elle n'a pas tourne (sudo refuse, session
+    coupee). Ce n'est pas « installe » : c'est « je ne sais pas ».
+    """
+    out, _, rc = execute_as_root(
         client, 'fail2ban-client --version 2>&1 || echo __NOT_INSTALLED__',
         root_password, timeout=10)
-    return '__NOT_INSTALLED__' not in out
+    if '__NOT_INSTALLED__' in (out or ''):
+        return False
+    if rc != 0:
+        return None
+    return True
 
 
 def install_fail2ban(client, root_password: str) -> tuple[str, str, int]:
@@ -107,23 +134,26 @@ def get_status(client, root_password: str) -> dict:
     Retourne le statut global de fail2ban :
       {installed, running, jails: [{name, currently_banned, total_banned}]}
     """
+    # Audit n°2, L2-18 : un etat ILLISIBLE leve, il ne se lit pas « installe ».
+    # Le cache `fail2ban_status` (que la derive lit) n'est alors pas ecrit.
     installed = check_installed(client, root_password)
+    if installed is None:
+        raise Fail2banEchec("lecture de l'installation de fail2ban : etat indetermine")
     if not installed:
         return {'installed': False, 'running': False, 'jails': []}
 
-    # Service actif ?
-    out, _, _ = execute_as_root(
-        client, 'systemctl is-active fail2ban 2>/dev/null || echo inactive',
-        root_password, timeout=10)
+    # Service actif ? (`|| echo inactive` sort en 0 : un code non nul est un echec)
+    out = _etape(client, root_password,
+                 'systemctl is-active fail2ban 2>/dev/null || echo inactive',
+                 "lecture de l'etat du service fail2ban")
     running = out.strip() == 'active'
 
     if not running:
         return {'installed': True, 'running': False, 'jails': []}
 
     # Liste des jails
-    out, _, _ = execute_as_root(
-        client, 'fail2ban-client status 2>/dev/null',
-        root_password, timeout=10)
+    out = _etape(client, root_password, 'fail2ban-client status 2>/dev/null',
+                 'lecture de la liste des jails')
 
     jails = []
     for line in out.splitlines():
@@ -204,6 +234,69 @@ def get_jail_config(client, root_password: str, jail: str) -> dict:
     return config
 
 
+# ── Garde anti-coupure ──────────────────────────────────────────────────────
+#
+# Audit n°2, L2-02. Bannir dans la jail `sshd` l'adresse depuis laquelle
+# RootWarden joint la machine coupe le canal SSH de la plateforme — et le
+# debannissement passe lui-meme par SSH : la reprise exige la console.
+# `fail2ban-client set <jail> banip` IGNORE `ignoreip`, la liste blanche ne
+# protege donc rien sur ce chemin.
+#
+# L'adresse a proteger est celle que la MACHINE voit, pas celle que le
+# conteneur croit avoir : derriere un NAT elles different. Deux sources, lues
+# sur la session meme qui va bannir :
+#   1. `$SSH_CONNECTION` du cote distant (premier champ : l'adresse source de
+#      la session RootWarden, telle que sshd l'a acceptee) ;
+#   2. l'adresse locale du socket de la session (le cas sans NAT).
+# Une adresse de bouclage ou non specifiee est refusee sans autre lecture.
+#
+# ECHEC FERME : si AUCUNE des deux sources n'a pu etre lue, le bannissement est
+# refuse. On ne sait pas alors si l'adresse demandee est celle qui nous relie a
+# la machine, et l'erreur couterait l'acces a celle-ci.
+
+def _normalise_adresse(valeur):
+    try:
+        adresse = ipaddress.ip_address(str(valeur).strip().split('%', 1)[0])
+    except ValueError:
+        return None
+    mappee = getattr(adresse, 'ipv4_mapped', None)
+    return mappee or adresse
+
+
+def adresses_de_rootwarden(client) -> set:
+    """Les adresses par lesquelles CETTE session joint la machine (voir ci-dessus)."""
+    brutes = []
+    try:
+        _in, sortie, _err = client.exec_command('printf %s "$SSH_CONNECTION"', timeout=10)
+        champs = sortie.read().decode('utf-8', 'replace').split()
+        if champs:
+            brutes.append(champs[0])
+    except Exception as e:
+        _log.warning("garde anti-coupure : $SSH_CONNECTION illisible (%s)", type(e).__name__)
+    try:
+        brutes.append(client.get_transport().sock.getsockname()[0])
+    except Exception as e:
+        _log.warning("garde anti-coupure : adresse locale illisible (%s)", type(e).__name__)
+    return {a for a in (_normalise_adresse(b) for b in brutes) if a is not None}
+
+
+def motif_refus_ban(client, ip: str):
+    """Pourquoi bannir `ip` couperait RootWarden, ou None si le geste est sur."""
+    cible = _normalise_adresse(_validate_ip(ip))
+    if cible is None:
+        return f"Adresse IP invalide : {ip!r}"
+    if cible.is_loopback or cible.is_unspecified:
+        return f"{cible} : adresse locale, jamais bannie (garde anti-coupure)."
+    adresses = adresses_de_rootwarden(client)
+    if not adresses:
+        return ("Adresse de RootWarden indeterminable sur cette machine : bannissement "
+                "refuse (garde anti-coupure).")
+    if cible in adresses:
+        return (f"{cible} est l'adresse par laquelle RootWarden joint cette machine : la "
+                f"bannir couperait son acces SSH (garde anti-coupure).")
+    return None
+
+
 # ── Actions ─────────────────────────────────────────────────────────────────
 
 def ban_ip(client, root_password: str, jail: str, ip: str) -> tuple[str, str, int]:
@@ -257,9 +350,12 @@ def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> d
     action: 'list' | 'add' | 'remove'
     """
     # Lire ignoreip actuel
+    # Audit n°2, L2-15 : la ligne lue est celle de la section `[DEFAULT]`, pas
+    # le premier `ignoreip` venu (une jail peut porter le sien).
     out, _, _ = execute_as_root(
         client,
-        "grep -E '^ignoreip\\s*=' /etc/fail2ban/jail.local 2>/dev/null || echo ''",
+        "sed -n '/^\\[DEFAULT\\]/,/^\\[/p' /etc/fail2ban/jail.local 2>/dev/null "
+        "| grep -E '^ignoreip\\s*=' | head -1 || echo ''",
         root_password, timeout=10)
 
     # ══ DIRE SI LA LISTE EST LUE OU SUPPOSEE ═════════════════════════════
@@ -326,12 +422,21 @@ def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> d
     # `[DEFAULT]`, `ignoreip` et la fin de ligne sur UNE SEULE ligne — une
     # section que fail2ban ne reconnait pas.
     entete_b64 = base64.b64encode(('[DEFAULT]\n' + new_line + '\n').encode()).decode()
-    # Supprimer l'ancienne ligne ignoreip et ajouter la nouvelle dans [DEFAULT]
+    # Supprimer l'ancienne ligne ignoreip et ajouter la nouvelle dans [DEFAULT].
+    #
+    # Audit n°2, L2-15 : `sed -i '/^ignoreip/d'` effacait les `ignoreip` de
+    # TOUTES les sections, jails comprises, et l'insertion `/\[DEFAULT\]/a\`
+    # n'etait pas ancree (un commentaire citant `[DEFAULT]` la recevait aussi).
+    # L'effacement est borne a la section `[DEFAULT]` (de son en-tete au
+    # suivant), l'insertion ancree en debut de ligne. `if/then/else` plutot que
+    # `A && B || C` : un `sed` d'insertion rate ne declenche plus l'ajout d'une
+    # SECONDE section `[DEFAULT]` en tete.
     cmds = [
-        "sed -i '/^ignoreip/d' /etc/fail2ban/jail.local 2>/dev/null; touch /etc/fail2ban/jail.local",
+        ("sed -i '/^\\[DEFAULT\\]/,/^\\[/{/^ignoreip/d}' /etc/fail2ban/jail.local 2>/dev/null; "
+         "touch /etc/fail2ban/jail.local"),
         # Ajouter apres [DEFAULT] ou en debut de fichier
-        f"grep -q '\\[DEFAULT\\]' /etc/fail2ban/jail.local && "
-        f"sed -i '/\\[DEFAULT\\]/a\\{new_line}' /etc/fail2ban/jail.local || "
+        f"if grep -q '^\\[DEFAULT\\]' /etc/fail2ban/jail.local; then "
+        f"sed -i '0,/^\\[DEFAULT\\]/s||&\\n{new_line}|' /etc/fail2ban/jail.local; else "
         # Fichier temporaire par `mktemp` DANS /etc/fail2ban (SEC-PY-10, audit
         # 2026-11-24) : `/tmp/f2b_tmp`, chemin fixe dans un dossier ouvert a
         # tous, pouvait etre pre-cree par un compte local, qui le modifiait
@@ -340,14 +445,19 @@ def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> d
         # dans un dossier de root : 0644 root:root apres `chmod`, comme avant.
         # Accolades : sans elles, `A && B || C && D` lance D meme quand A && B
         # a reussi (le `mv` de l'ancienne forme tournait apres un `sed` reussi).
-        f"{{ t=$(mktemp /etc/fail2ban/.jail.local.XXXXXX) && "
+        f"t=$(mktemp /etc/fail2ban/.jail.local.XXXXXX) && "
         f"printf '%s\\n' '{entete_b64}' | base64 -d | cat - /etc/fail2ban/jail.local > \"$t\" && "
-        f"chmod 644 \"$t\" && mv -f \"$t\" /etc/fail2ban/jail.local ; }}",
+        f"chmod 644 \"$t\" && mv -f \"$t\" /etc/fail2ban/jail.local ; fi",
     ]
-    for cmd in cmds:
-        execute_as_root(client, cmd, root_password, timeout=10)
+    # Audit n°2, L2-14 : chaque etape est DECISIVE. Une ecriture ou un
+    # redemarrage rate ne rend plus « Whitelist mise a jour ».
+    etapes = ("retrait de l'ancienne liste blanche", "ecriture de la liste blanche")
+    for cmd, etape in zip(cmds, etapes):
+        _etape(client, root_password, cmd, etape)
 
-    restart_fail2ban(client, root_password)
+    _o, _e, rc_restart = restart_fail2ban(client, root_password)
+    if rc_restart != 0:
+        raise Fail2banEchec(f"redemarrage de fail2ban : echec (code {rc_restart})")
 
     # Apres une ecriture, la liste EST dans le fichier : elle n'est plus supposee.
     return {'success': True, 'ips': current_ips, 'lue': True,
@@ -394,10 +504,29 @@ import requests as _requests
 
 _geoip_cache = {}
 _GEOIP_TTL = 3600  # 1 heure
+# Audit n°2, L2-36 : le cache n'etait borne que par un TTL verifie a la LECTURE,
+# sans eviction. Il est borne en nombre : au-dela, les plus anciennes entrees
+# partent.
+_GEOIP_CACHE_MAX = 1024
+# Audit n°2, L2-36 : HTTPS. Le service precedent (ip-api.com) n'offre pas HTTPS
+# sur son offre gratuite : l'adresse bannie (donnee personnelle) partait en
+# clair. Le service est change, pas le contrat : la fonction reste ETEINTE par
+# defaut (`GEOIP_ENABLED`), aucune redirection n'est suivie, et la reponse
+# n'est retenue que si elle est un 200 qui se dit reussi.
+_GEOIP_URL = 'https://ipwho.is/{ip}'
+
+
+def _geoip_memorise(ip, now, result):
+    perimees = [k for k, (ts, _d) in _geoip_cache.items() if now - ts >= _GEOIP_TTL]
+    for k in perimees:
+        _geoip_cache.pop(k, None)
+    while len(_geoip_cache) >= _GEOIP_CACHE_MAX:
+        _geoip_cache.pop(next(iter(_geoip_cache)))
+    _geoip_cache[ip] = (now, result)
 
 
 def geoip_lookup(ip: str) -> dict:
-    """Lookup GeoIP via ip-api.com (gratuit, 45 req/min). Cache 1h."""
+    """Lookup GeoIP par HTTPS (ipwho.is). Cache 1h, borne en nombre."""
     ip = _validate_ip(ip)
 
     # Ne pas envoyer les IPs privees
@@ -429,22 +558,22 @@ def geoip_lookup(ip: str) -> dict:
             return data
 
     try:
-        # Note A10 : ip-api.com en tier gratuit n'autorise que HTTP (HTTPS = offre
-        # payante). L'IP envoyee est deja publique (IP bannie) -> fuite negligeable
-        # via MITM. A migrer vers un service GeoIP HTTPS si besoin de confidentialite.
         resp = _requests.get(
-            f'http://ip-api.com/json/{ip}',
-            params={'fields': 'country,countryCode,status'},
-            timeout=5)
-        data = resp.json()
-        if data.get('status') == 'success':
-            result = {'country': data['country'], 'countryCode': data['countryCode'], 'ip': ip}
+            _GEOIP_URL.format(ip=ip),
+            params={'fields': 'success,country,country_code'},
+            timeout=5, allow_redirects=False)
+        data = resp.json() if resp.status_code == 200 else {}
+        if isinstance(data, dict) and data.get('success') is True \
+                and isinstance(data.get('country'), str) \
+                and isinstance(data.get('country_code'), str):
+            result = {'country': data['country'][:64],
+                      'countryCode': data['country_code'][:2], 'ip': ip}
         else:
             result = {'country': 'Inconnu', 'countryCode': '??', 'ip': ip}
     except Exception:
         result = {'country': 'Erreur', 'countryCode': '??', 'ip': ip}
 
-    _geoip_cache[ip] = (now, result)
+    _geoip_memorise(ip, now, result)
     return result
 
 
@@ -537,16 +666,19 @@ def enable_jail(client, root_password: str, jail: str,
         f"/etc/fail2ban/jail.local 2>/dev/null; "
         f"touch /etc/fail2ban/jail.local"
     )
-    execute_as_root(client, remove_cmd, root_password, timeout=10)
+    # Audit n°2, L2-14 : chaque etape est decisive (voir `Fail2banEchec`).
+    _etape(client, root_password, remove_cmd, f"retrait de l'ancien bloc [{jail}]")
 
     # Ajouter le nouveau bloc via base64 pour éviter les problemes d'echappement
     import base64
     encoded = base64.b64encode(jail_block.encode()).decode()
     add_cmd = f"printf '%s' '{encoded}' | base64 -d >> /etc/fail2ban/jail.local"
-    execute_as_root(client, add_cmd, root_password, timeout=10)
+    _etape(client, root_password, add_cmd, f"ajout du bloc [{jail}]")
 
     # Restart
-    out, _, _ = restart_fail2ban(client, root_password)
+    _o, _e, rc = restart_fail2ban(client, root_password)
+    if rc != 0:
+        raise Fail2banEchec(f"redemarrage de fail2ban : echec (code {rc})")
     return f"Jail {jail} active (maxretry={maxretry}, bantime={bantime}s, findtime={findtime}s)"
 
 
@@ -561,12 +693,14 @@ def disable_jail(client, root_password: str, jail: str) -> str:
         f"/etc/fail2ban/jail.local 2>/dev/null; "
         f"touch /etc/fail2ban/jail.local"
     )
-    execute_as_root(client, remove_cmd, root_password, timeout=10)
+    _etape(client, root_password, remove_cmd, f"retrait de l'ancien bloc [{jail}]")
 
     import base64
     encoded = base64.b64encode(jail_block.encode()).decode()
     add_cmd = f"printf '%s' '{encoded}' | base64 -d >> /etc/fail2ban/jail.local"
-    execute_as_root(client, add_cmd, root_password, timeout=10)
+    _etape(client, root_password, add_cmd, f"ajout du bloc [{jail}]")
 
-    out, _, _ = restart_fail2ban(client, root_password)
+    _o, _e, rc = restart_fail2ban(client, root_password)
+    if rc != 0:
+        raise Fail2banEchec(f"redemarrage de fail2ban : echec (code {rc})")
     return f"Jail {jail} desactive"

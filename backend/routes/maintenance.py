@@ -28,11 +28,24 @@ _TIME_RE = re.compile(r'^([01]?\d|2[0-3]):[0-5]\d$')
 
 
 def _clean_days(raw):
-    """Normalise une liste/CSV de jours 0-6 en CSV trie sans doublon."""
+    """Normalise une liste/CSV de jours 0-6 en CSV trie sans doublon.
+
+    Audit n°2, L2-23 : un nombre seul levait (`for x in 5`) et `'²'.isdigit()`
+    est vrai alors que `int('²')` leve : 500 HTML. Seul un chiffre 0-6 compte.
+    """
     if isinstance(raw, str):
         raw = raw.split(',')
-    days = sorted({int(x) for x in raw if str(x).strip().isdigit() and 0 <= int(x) <= 6})
+    if not isinstance(raw, (list, tuple)):
+        return ''
+    days = sorted({int(str(x).strip()) for x in raw
+                   if not isinstance(x, bool) and re.fullmatch(r'[0-6]', str(x).strip())})
     return ','.join(str(d) for d in days)
+
+
+def _texte(valeur):
+    """La valeur si c'est un texte, sinon '' (audit n°2, L2-23 : `.strip()`
+    sur un nombre levait hors de tout `try`)."""
+    return valeur if isinstance(valeur, str) else ''
 
 
 @bp.route('/maintenance/windows', methods=['GET'])
@@ -107,7 +120,7 @@ def list_windows():
 def create_window():
     """Cree une fenetre. Body : {name, scope, machine_id?, days[], start_time, end_time, enabled}."""
     data = request.get_json(silent=True) or {}
-    name = (data.get('name') or '').strip()
+    name = _texte(data.get('name')).strip()
     if not name:
         return jsonify({'success': False, 'message': 'Nom requis'}), 400
     scope = data.get('scope', 'global')
@@ -124,8 +137,8 @@ def create_window():
     days = _clean_days(data.get('days') or [])
     if not days:
         return jsonify({'success': False, 'message': 'Au moins un jour requis'}), 400
-    start_t = (data.get('start_time') or '').strip()
-    end_t = (data.get('end_time') or '').strip()
+    start_t = _texte(data.get('start_time')).strip()
+    end_t = _texte(data.get('end_time')).strip()
     if not _TIME_RE.fullmatch(start_t) or not _TIME_RE.fullmatch(end_t):
         return jsonify({'success': False, 'message': 'Heures invalides (HH:MM)'}), 400
     enabled = 1 if data.get('enabled', True) else 0
@@ -151,7 +164,7 @@ def update_window(window_id):
     """Met a jour une fenetre (champs partiels)."""
     data = request.get_json(silent=True) or {}
     sets, vals = [], []
-    if 'name' in data and (data['name'] or '').strip():
+    if 'name' in data and _texte(data['name']).strip():
         sets.append('name = %s')
         vals.append(data['name'].strip()[:100])
     if 'days' in data:
@@ -161,7 +174,7 @@ def update_window(window_id):
             vals.append(d)
     for col in ('start_time', 'end_time'):
         if col in data:
-            v = (data[col] or '').strip()
+            v = _texte(data[col]).strip()
             if not _TIME_RE.fullmatch(v):
                 return jsonify({'success': False, 'message': f'{col} invalide (HH:MM)'}), 400
             sets.append(f'{col} = %s')

@@ -12,7 +12,6 @@ Routes :
     POST /services/logs     - Logs journalctl d'un service
 """
 
-import re
 import logging
 from flask import Blueprint, jsonify, request
 
@@ -28,10 +27,12 @@ from services_manager import (
     enable_service, disable_service, get_service_logs,
     motif_refus_unite,
 )
+# Audit n°2, L2-37 : UN seul predicat de nom, celui du gestionnaire. La copie
+# locale (`^[a-zA-Z0-9@._:-]+$`) admettait un `-` en tete : seule la regex du
+# gestionnaire arretait une option glissee dans `systemctl`.
+from services_manager import _SERVICE_RE as _SAFE_SERVICE_RE
 
 bp = Blueprint('services', __name__)
-
-_SAFE_SERVICE_RE = re.compile(r'^[a-zA-Z0-9@._:-]+$')
 
 
 def _validate_service_name(name):
@@ -120,7 +121,8 @@ def services_list():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            services = list_services(client, root_pass)
+            _uid, role = get_current_user()
+            services = list_services(client, root_pass, role=role)
             return jsonify({'success': True, 'services': services, 'total': len(services)})
     except Exception as e:
         logger.error("[services/list] %s", e)
@@ -166,7 +168,9 @@ def services_start():
     if svc_err:
         return svc_err
 
-    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    _uid, role = get_current_user()
+    # SEC-PY-7 : avant toute session SSH. Audit n°2, L2-03 : selon le role.
+    motif = motif_refus_unite(service, role)
     if motif:
         return jsonify({'success': False, 'message': motif}), 403
 
@@ -176,7 +180,7 @@ def services_start():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = start_service(client, root_pass, service)
+            out, stderr, rc = start_service(client, root_pass, service, role=role)
             _log_service_action(mid, service, 'start',
                                 _auteur())
             return jsonify({
@@ -203,7 +207,9 @@ def services_stop():
     if svc_err:
         return svc_err
 
-    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    _uid, role = get_current_user()
+    # SEC-PY-7 : avant toute session SSH. Audit n°2, L2-03 : selon le role.
+    motif = motif_refus_unite(service, role)
     if motif:
         return jsonify({'success': False, 'message': motif}), 403
 
@@ -213,7 +219,7 @@ def services_stop():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = stop_service(client, root_pass, service)
+            out, stderr, rc = stop_service(client, root_pass, service, role=role)
             _log_service_action(mid, service, 'stop',
                                 _auteur())
             return jsonify({
@@ -240,7 +246,9 @@ def services_restart():
     if svc_err:
         return svc_err
 
-    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    _uid, role = get_current_user()
+    # SEC-PY-7 : avant toute session SSH. Audit n°2, L2-03 : selon le role.
+    motif = motif_refus_unite(service, role)
     if motif:
         return jsonify({'success': False, 'message': motif}), 403
 
@@ -250,7 +258,7 @@ def services_restart():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = restart_service(client, root_pass, service)
+            out, stderr, rc = restart_service(client, root_pass, service, role=role)
             _log_service_action(mid, service, 'restart',
                                 _auteur())
             return jsonify({
@@ -277,7 +285,9 @@ def services_enable():
     if svc_err:
         return svc_err
 
-    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    _uid, role = get_current_user()
+    # SEC-PY-7 : avant toute session SSH. Audit n°2, L2-03 : selon le role.
+    motif = motif_refus_unite(service, role)
     if motif:
         return jsonify({'success': False, 'message': motif}), 403
 
@@ -287,7 +297,7 @@ def services_enable():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = enable_service(client, root_pass, service)
+            out, stderr, rc = enable_service(client, root_pass, service, role=role)
             _log_service_action(mid, service, 'enable',
                                 _auteur())
             return jsonify({
@@ -314,7 +324,9 @@ def services_disable():
     if svc_err:
         return svc_err
 
-    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    _uid, role = get_current_user()
+    # SEC-PY-7 : avant toute session SSH. Audit n°2, L2-03 : selon le role.
+    motif = motif_refus_unite(service, role)
     if motif:
         return jsonify({'success': False, 'message': motif}), 403
 
@@ -324,7 +336,7 @@ def services_disable():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = disable_service(client, root_pass, service)
+            out, stderr, rc = disable_service(client, root_pass, service, role=role)
             _log_service_action(mid, service, 'disable',
                                 _auteur())
             return jsonify({

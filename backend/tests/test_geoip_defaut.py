@@ -46,8 +46,11 @@ def test_l_exemple_d_environnement_dit_la_meme_chose():
 
 
 class _Reponse:
+    # Audit n°2, L2-36 : service HTTPS (ipwho.is), forme de sa reponse.
+    status_code = 200
+
     def json(self):
-        return {'status': 'success', 'country': 'Pays', 'countryCode': 'PY'}
+        return {'success': True, 'country': 'Pays', 'country_code': 'PY'}
 
 
 @pytest.fixture
@@ -56,6 +59,7 @@ def appels(monkeypatch):
 
     def get(url, **kw):
         faits.append(url)
+        assert kw.get('allow_redirects') is False, 'une redirection serait suivie'
         return _Reponse()
 
     monkeypatch.setattr(f2b._requests, 'get', get)
@@ -72,4 +76,4 @@ def test_eteinte_aucun_appel_sortant(monkeypatch, appels):
 def test_allumee_la_fonction_marche_comme_avant(monkeypatch, appels):
     monkeypatch.setattr(sys.modules['config'].Config, 'GEOIP_ENABLED', True)
     assert f2b.geoip_lookup('8.8.8.8') == {'country': 'Pays', 'countryCode': 'PY', 'ip': '8.8.8.8'}
-    assert appels == ['http://ip-api.com/json/8.8.8.8']
+    assert appels == ['https://ipwho.is/8.8.8.8']

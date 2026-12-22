@@ -147,58 +147,38 @@ def entetes(admin_headers):
 # ══════════════════════════════════════════════════════════════════════════════
 
 class TestSetGroup:
+    """Audit n°2, L2-10 : la route n'appliquait le groupe NULLE PART (un simple
+    redemarrage ne change pas le groupe d'un agent inscrit) et la base puis
+    l'ecran confirmaient. Elle refuse desormais explicitement (501), sans
+    session, sans redemarrage, sans ecriture d'inventaire."""
+
     def _appel(self, client, admin_headers, groupe=GROUPE_VALIDE, machine_id=2):
         return client.post('/wazuh/group',
                            json={'machine_id': machine_id, 'group': groupe},
                            headers=entetes(admin_headers))
 
-    def test_un_redemarrage_en_echec_n_ecrit_pas_le_groupe(self, client_wazuh,
-                                                           admin_headers, mock_db, banc):
-        """LE DEFAUT MESURE. Si le service ne redemarre pas, l'agent reste dans
-        son ancien groupe — et la base affirmait le nouveau."""
-        banc['root'].regle = lambda cmd: ('', 'Failed to restart wazuh-agent', 1)
-
-        reponse = self._appel(client_wazuh, admin_headers)
-
-        assert reponse.status_code == 500
-        assert reponse.get_json()['success'] is False
-        assert banc['inventaire'].ecritures == [], (
-            "le groupe a ete inscrit en base alors que l'agent ne l'a pas pris")
-
-    def test_le_message_dit_QUEL_groupe_l_agent_porte_encore(self, client_wazuh,
-                                                             admin_headers, mock_db, banc):
-        """Un echec qui dit seulement « echec » laisse l'exploitant sans savoir
-        si le groupe a change a moitie. Ce qui compte est l'etat de l'agent."""
-        banc['root'].regle = lambda cmd: ('', 'unit not found', 1)
-
-        reponse = self._appel(client_wazuh, admin_headers)
-        message = reponse.get_json()['message']
-
-        assert 'groupe precedent' in message
-        assert "n'a pas ete applique" in message
-
-    def test_l_echec_est_journalise_sous_son_propre_evenement(self, client_wazuh,
+    def test_le_changement_de_groupe_est_refuse_explicitement(self, client_wazuh,
                                                               admin_headers, mock_db, banc):
-        """`set_group_fail` et `set_group` sont deux evenements distincts : un
-        journal qui ne trace que les reussites ne permet pas de reconstituer ce
-        qui a ete tente."""
-        banc['root'].regle = lambda cmd: ('', 'boom', 1)
+        reponse = self._appel(client_wazuh, admin_headers)
 
+        assert reponse.status_code == 501
+        corps = reponse.get_json()
+        assert corps['success'] is False and corps['non_applique'] is True
+        assert 'manager' in corps['message']
+
+    def test_rien_n_est_touche_ni_sur_l_agent_ni_en_base(self, client_wazuh,
+                                                         admin_headers, mock_db, banc):
+        """L'ancien comportement : redemarrage, puis `group_name` inscrit."""
         self._appel(client_wazuh, admin_headers)
 
-        assert banc['audit'].actions == ['set_group_fail']
+        assert banc['session'].ouvertures == []
+        assert banc['root'].commandes == []
+        assert banc['inventaire'].ecritures == []
 
-    def test_un_redemarrage_reussi_ecrit_le_groupe(self, client_wazuh, admin_headers,
-                                                   mock_db, banc):
-        """LE CONTRE-CAS. Un correctif qui refuserait tout passerait les trois
-        tests precedents."""
-        reponse = self._appel(client_wazuh, admin_headers)
+    def test_la_tentative_est_journalisee(self, client_wazuh, admin_headers, mock_db, banc):
+        self._appel(client_wazuh, admin_headers)
 
-        assert reponse.status_code == 200
-        assert reponse.get_json() == {'success': True, 'group': GROUPE_VALIDE}
-        assert banc['inventaire'].ecritures == [
-            {'machine_id': 2, 'group_name': GROUPE_VALIDE}]
-        assert banc['audit'].actions == ['set_group']
+        assert banc['audit'].actions == ['set_group_non_applique']
 
     def test_un_groupe_invalide_est_refuse_sans_ouvrir_de_session(
             self, client_wazuh, admin_headers, mock_db, banc):
@@ -372,7 +352,6 @@ class TestInstallAll:
 APPELANTS_UPSERT_GELES = {
     'install':      "GESTE — conditionne au code de l'installation",
     'install_all':  "GESTE — conditionne au code de l'installation, par machine",
-    'set_group':    'GESTE — conditionne au code du redemarrage',
     'detect':       'DETECTION — constate ce que la machine porte',
     'uninstall':    "GESTE — ecriture INCONDITIONNELLE, et c'est une question OUVERTE : "
                     "voir la note ci-dessous. Le releve la constate, il ne la benit pas",

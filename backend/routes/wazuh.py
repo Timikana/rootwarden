@@ -9,7 +9,7 @@ Objectif :
     Installer / desinstaller l'agent Wazuh sur les serveurs du parc,
     enregistrer aupres du manager via agent-auth, gerer les options par
     serveur (FIM, active response, SCA, rootcheck) et les rules/decoders
-    CDB editables en BDD (pousses au manager via l'API REST au besoin).
+    CDB editables en BDD (stockes seulement : voir « Limites connues »).
 
 Routes :
     GET  /wazuh/config           - Config manager (IP, port, password, group)
@@ -18,7 +18,7 @@ Routes :
     POST /wazuh/install          - Install agent + registration auprès du manager
     POST /wazuh/uninstall        - Desinstalle l'agent
     POST /wazuh/restart          - Restart agent
-    POST /wazuh/group            - Assigne un groupe a un agent
+    POST /wazuh/group            - 501 : le groupe se change sur le manager (L2-10)
     GET  /wazuh/options          - Lit options par serveur (FIM, active response...)
     POST /wazuh/options          - Sauvegarde options
     GET  /wazuh/rules            - Liste rules/decoders/CDB
@@ -29,9 +29,18 @@ Routes :
 Securite :
     - Zero trust : decorateurs standards
     - registration_password / api_password chiffres via Encryption (aes:)
-    - Validation XML (subprocess xmllint) pour rule_type in (rules, decoders)
+    - Validation XML (subprocess xmllint, repli sur l'analyseur Python en echec
+      ferme) pour rule_type in (rules, decoders)
     - fim_paths : JSON array stocke, chaque chemin valide (/ en prefix, pas de shell chars)
-    - Contenu rules transmis en base64 au push manager
+
+Limites connues (audit n°2, L2-29) - saisies et STOCKEES, jamais appliquees :
+    - `api_url` / `api_user` / `api_password` de `wazuh_config` : aucun appel a
+      l'API du manager n'existe dans ce module ;
+    - `wazuh_rules` (rules, decoders, CDB) : aucun envoi au manager ;
+    - `wazuh_machine_options` (FIM, active response, SCA, rootcheck) : aucun
+      envoi a l'agent.
+    L'ecran ne doit pas presenter ces valeurs comme actives. `POST /wazuh/group`
+    rend 501 pour la meme raison (L2-10).
 """
 
 import re
@@ -43,11 +52,13 @@ import shlex
 import tempfile
 import subprocess
 import datetime
+import xml.etree.ElementTree as ElementTree
 from flask import Blueprint, jsonify, request
 
 from routes.helpers import (
     require_api_key, require_role, require_machine_access, require_permission,
     threaded_route, get_db_connection, server_decrypt_password, get_current_user, logger,
+    erreur_interne, _ERREURS_DE_CONNEXION,
 )
 from ssh_utils import ssh_session, validate_machine_id, execute_as_root
 from encryption import Encryption
@@ -156,6 +167,10 @@ VESTIGES_AMORCAGE = {
 }
 
 
+# Audit n°2, L2-25 : borne du nombre de machines d'un `install_all`.
+INSTALL_ALL_MAX = 50
+
+
 def _wazuh_pkg_specs(version: str):
     """Retourne (pkg_deb, pkg_rpm) selon la version Wazuh demandee.
 
@@ -170,6 +185,20 @@ def _wazuh_pkg_specs(version: str):
         return ('wazuh-agent', 'wazuh-agent')
     ver_with_build = version if '-' in version else f'{version}-1'
     return (f'wazuh-agent={ver_with_build}', f'wazuh-agent-{ver_with_build}')
+
+
+def _validate_xml_python(content: str):
+    """Repli de `_validate_xml` quand `xmllint` est absent. Echec FERME.
+
+    Le contenu est enveloppe dans `<root>` : une declaration `<!DOCTYPE` (et
+    donc toute `<!ENTITY`) ne peut preceder que l'element racine, elle est
+    REFUSEE a l'interieur. Aucune expansion d'entite n'est donc possible.
+    """
+    try:
+        ElementTree.fromstring(f"<root>\n{content}\n</root>")
+    except ElementTree.ParseError as e:
+        return False, f'XML invalide : {e}'[:500]
+    return True, ''
 
 
 def _validate_xml(content: str):
@@ -193,9 +222,11 @@ def _validate_xml(content: str):
             except OSError:
                 pass
     except FileNotFoundError:
-        # xmllint pas installe dans le container → ne pas bloquer
-        logger.warning("xmllint introuvable, validation XML sautee")
-        return True, ''
+        # Audit n°2, L2-24 : sans `xmllint`, la validation etait SAUTEE (echec
+        # ouvert). Repli sur l'analyseur de la bibliotheque standard, en echec
+        # ferme.
+        logger.warning("xmllint introuvable : validation XML par l'analyseur Python")
+        return _validate_xml_python(content)
     except subprocess.TimeoutExpired:
         return False, 'xmllint timeout'
     except Exception as e:
@@ -225,6 +256,13 @@ def get_config():
 @threaded_route
 def save_config():
     data = request.get_json(silent=True) or {}
+    # Audit n°2, L2-23 : `.strip()` sur une valeur non textuelle levait (500 HTML).
+    non_textuels = [c for c in ('manager_ip', 'default_group', 'agent_version',
+                                'api_url', 'api_user')
+                    if data.get(c) is not None and not isinstance(data.get(c), str)]
+    if non_textuels:
+        return jsonify({'success': False,
+                        'message': 'Valeur invalide : ' + ', '.join(non_textuels)}), 400
     manager_ip = (data.get('manager_ip') or '').strip()
     # Robustesse : ports valides 1-65535, sinon valeur par defaut (pas de 500).
     def _safe_port(v, default):
@@ -288,7 +326,7 @@ def save_config():
         return jsonify({'success': True})
     except Exception as e:
         logger.exception("Erreur save_config wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 # ── Servers / Agents ─────────────────────────────────────────────────────────
@@ -324,6 +362,8 @@ def list_servers():
 @threaded_route
 def install():
     data = request.get_json(silent=True) or {}
+    if data.get('group') is not None and not isinstance(data.get('group'), str):
+        return jsonify({'success': False, 'message': 'group invalide'}), 400
     group = (data.get('group') or '').strip()
     row, err = _resolve_machine(data.get('machine_id'))
     if err:
@@ -442,7 +482,7 @@ systemctl enable --now wazuh-agent
         return jsonify({'success': True, 'agent_id': agent_id, 'version': version, 'group': group})
     except Exception as e:
         logger.exception("Erreur install wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 @bp.route('/wazuh/install_all', methods=['POST'])
@@ -507,9 +547,20 @@ def install_all():
     politique depuis une etiquette d'inventaire que rien ne garantit a jour.
     """
     data = request.get_json(silent=True) or {}
+    if data.get('group') is not None and not isinstance(data.get('group'), str):
+        return jsonify({'success': False, 'message': 'group invalide'}), 400
     requested_group = (data.get('group') or '').strip()
 
     machine_ids = data.get('machine_ids')
+    # Audit n°2, L2-25 : le nombre n'etait pas borne. Installations
+    # sequentielles de 600 s chacune dans un `threaded_route` : une liste du
+    # parc entier occupait un fil du pool pendant des heures.
+    if isinstance(machine_ids, list) and len(machine_ids) > INSTALL_ALL_MAX:
+        return jsonify({
+            'success': False,
+            'message': (f"Au plus {INSTALL_ALL_MAX} machines par appel "
+                        f"({len(machine_ids)} recues) : decoupe la liste."),
+        }), 400
     if not isinstance(machine_ids, list) or not machine_ids:
         return jsonify({
             'success': False,
@@ -664,7 +715,11 @@ systemctl enable --now wazuh-agent
             logger.exception("install_all : erreur sur %s : %s", t['name'], e)
             results['fail'] += 1
             results['details'].append({'id': t['id'], 'name': t['name'],
-                                       'success': False, 'message': str(e)[:200]})
+                                       'success': False,
+                                       # L2-09 : seule une cause de connexion est dite.
+                                       'message': (str(e)[:200]
+                                                   if type(e).__name__ in _ERREURS_DE_CONNEXION
+                                                   else 'Erreur interne')})
 
     user_id, _ = get_current_user()
     _audit(user_id, 'install_all',
@@ -742,7 +797,7 @@ def detect():
                         'message': f"Agent detecte sur {row['name']} (v{version})"})
     except Exception as e:
         logger.exception("Erreur detect wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 @bp.route('/wazuh/uninstall', methods=['POST'])
@@ -879,7 +934,7 @@ def uninstall():
         })
     except Exception as e:
         logger.exception("Erreur uninstall wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 @bp.route('/wazuh/restart', methods=['POST'])
@@ -903,7 +958,7 @@ def restart_agent():
         return jsonify({'success': code == 0, 'stderr': (err_out or '')[-500:]})
     except Exception as e:
         logger.exception("Erreur restart wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 @bp.route('/wazuh/group', methods=['POST'])
@@ -913,9 +968,21 @@ def restart_agent():
 @require_machine_access
 @threaded_route
 def set_group():
-    """Assigne un groupe a un agent (via API manager ou fichier local)."""
+    """Assignation de groupe : NON IMPLEMENTEE, refusee explicitement (501).
+
+    Audit n°2, L2-10. La route n'ecrivait le groupe NULLE PART sur l'agent (ni
+    `ossec.conf`, ni `agent-auth -G`, ni l'API du manager) : elle redemarrait
+    `wazuh-agent`, ce qui ne change pas le groupe d'un agent deja inscrit, puis
+    inscrivait le nouveau `group_name` en base et l'ecran confirmait. Le groupe
+    d'un agent inscrit se change sur le MANAGER (`agent_groups` ou son API).
+
+    Tant que ce geste n'existe pas, la route le dit : aucune session SSH, aucun
+    redemarrage, aucune ecriture en base. Le groupe d'INSCRIPTION reste celui
+    d'`install` / `install_all` (`agent-auth -G`).
+    """
     data = request.get_json(silent=True) or {}
-    group = (data.get('group') or '').strip()
+    group = data.get('group') if isinstance(data.get('group'), str) else ''
+    group = group.strip()
     if not _GROUP_RE.fullmatch(group):
         return jsonify({'success': False, 'message': 'group invalide'}), 400
 
@@ -924,47 +991,14 @@ def set_group():
         return err
 
     user_id, _ = get_current_user()
-    ip, port, user, pwd, root_pwd, svc = _get_ssh_creds(row)
-
-    # Ecrit le groupe dans /var/ossec/etc/ossec.conf (section <client><groups>)
-    # Approche simple : update via agent-auth au prochain restart, ou via API manager.
-    # V1 : on met a jour la DB et on redemarre l'agent (qui se re-inscrit)
-    try:
-        with ssh_session(ip, port, user, pwd, logger, service_account=svc) as client:
-            # Update /var/ossec/etc/shared/agent.conf ou marquer dans client.keys
-            # V1 minimale : on redemarre pour re-inscription
-            _, err_out, code = execute_as_root(
-                client, "systemctl restart wazuh-agent", root_pwd, logger=logger, timeout=30)
-
-        # ══ L'ETAT PERSISTE SUIT LE VERDICT, IL NE LE PRECEDE PAS ═══════════
-        #
-        # Ce bloc jetait le resultat du redemarrage, ecrivait `group_name` en
-        # base et rendait `success: True` quoi qu'il arrive. Or c'est le
-        # redemarrage QUI FAIT le geste : le commentaire ci-dessus le dit —
-        # « on redemarre pour re-inscription ». S'il echoue, l'agent reste dans
-        # son ancien groupe et la base affirme le nouveau. Personne ne peut plus
-        # savoir lequel est vrai, et l'ecran a confirme.
-        #
-        # Meme famille qu'E-90 (supervision) et qu'E-165 (fail2ban), et meme
-        # remede que celui deja pose sur `graylog/deploy` : l'inventaire suit ce
-        # qu'on a pu CONSTATER. Ici le constat est binaire — le service a
-        # redemarre, ou non — donc l'etat ne s'ecrit que dans le premier cas.
-        if code != 0:
-            _audit(user_id, 'set_group_fail',
-                   f"machine_id={row['id']} group={group} code={code}")
-            return jsonify({
-                'success': False,
-                'message': ("Redemarrage de l'agent echoue : le groupe n'a pas ete "
-                            "applique, l'agent reste dans son groupe precedent"),
-                'stderr': (err_out or '')[-1500:],
-            }), 500
-
-        _upsert_agent(row['id'], group_name=group)
-        _audit(user_id, 'set_group', f"machine_id={row['id']} group={group}")
-        return jsonify({'success': True, 'group': group})
-    except Exception as e:
-        logger.exception("Erreur set_group wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+    _audit(user_id, 'set_group_non_applique', f"machine_id={row['id']} group={group}")
+    return jsonify({
+        'success': False,
+        'non_applique': True,
+        'message': ("Changement de groupe non pris en charge : il se fait sur le manager "
+                    "Wazuh (agent_groups ou API). Rien n'a ete modifie, ni sur l'agent "
+                    "ni dans l'inventaire."),
+    }), 501
 
 
 # ── Options par serveur ──────────────────────────────────────────────────────
@@ -1054,7 +1088,7 @@ def save_options():
         return jsonify({'success': True})
     except Exception as e:
         logger.exception("Erreur save_options wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 # ── Rules / Decoders / CDB ───────────────────────────────────────────────────
@@ -1102,6 +1136,9 @@ def get_rule(name):
 @threaded_route
 def save_rule():
     data = request.get_json(silent=True) or {}
+    if any(data.get(c) is not None and not isinstance(data.get(c), str)
+           for c in ('name', 'rule_type')):
+        return jsonify({'success': False, 'message': 'Nom ou type invalide'}), 400
     name = (data.get('name') or '').strip()
     rtype = (data.get('rule_type') or 'rules').lower()
     content = data.get('content', '')
@@ -1138,7 +1175,7 @@ def save_rule():
         return jsonify({'success': True, 'name': name, 'sha8': sha8, 'bytes': len(content.encode('utf-8'))})
     except Exception as e:
         logger.exception("Erreur save_rule wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
 
 
 @bp.route('/wazuh/rules/<name>', methods=['DELETE'])
@@ -1160,4 +1197,4 @@ def delete_rule(name):
         return jsonify({'success': deleted > 0, 'deleted': deleted})
     except Exception as e:
         logger.exception("Erreur delete_rule wazuh : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
