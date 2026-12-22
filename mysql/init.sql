@@ -223,9 +223,10 @@ CREATE TABLE IF NOT EXISTS server_notes (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Insertion des utilisateurs par defaut (mots de passe placeholder).
--- Les vrais mots de passe sont generes au premier demarrage par install.sh.
--- Le placeholder '$PLACEHOLDER$' n'est PAS un hash bcrypt valide :
--- aucun login n'est possible tant que install.sh n'a pas ete execute.
+-- Le premier mot de passe est pose par `php artisan rootwarden:premier-compte`
+-- (laravel/app/Console/Commands/PremierCompte.php). Le placeholder
+-- '$PLACEHOLDER$' n'est PAS un hash bcrypt valide : aucun login n'est possible
+-- tant que cette commande n'a pas ete jouee.
 INSERT INTO users (name, password, ssh_key, role_id, active, sudo) VALUES
     ('superadmin', '$PLACEHOLDER$', NULL, 3, TRUE, TRUE);
 

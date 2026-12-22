@@ -103,7 +103,6 @@ spec:
                 name: {{ .Values.envSecret }}
           env:
             {{- include "rw.env-vides" (printf "%s %s %s" (include "rw.secrets.racine-mysql" .) (include "rw.secrets.portail-seul" .) (include "rw.secrets.banc" .)) | trim | nindent 12 }}
-            - { name: FLASK_ENV, value: production }
             - { name: PYTHONUNBUFFERED, value: "1" }
             - { name: FLASK_APP, value: server.py }
             # Racine en lecture seule : pas de __pycache__ a ecrire.

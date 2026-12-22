@@ -52,9 +52,10 @@ docker compose version
 
 # ── Le depot, depuis le bundle ──────────────────────────────────────────────
 #
-# Le bundle porte TOUTES les branches et etiquettes. Il est utilise plutot
-# qu'un `git clone` depuis GitHub parce que les commits de `Migration-Laravel`
-# ne sont PAS pousses : le depot distant ne les connait pas.
+# Le bundle porte TOUTES les branches et etiquettes ; il reproduit le depot de
+# l'atelier tel quel, commits non pousses compris. La branche extraite est
+# `main` : `Migration-Laravel` est fusionnee et n'existe plus (audit n°2,
+# L7-29) — l'extraire faisait echouer ce script sous `set -e`.
 titre "depot"
 if [ -d "$CIBLE/.git" ]; then
     echo "   $CIBLE existe deja — recuperation sans ecraser"
@@ -63,7 +64,7 @@ else
     git clone "$ATELIER/rootwarden.bundle" "$CIBLE"
     git -C "$CIBLE" remote remove origin 2>/dev/null || true
     git -C "$CIBLE" remote add origin https://github.com/Timikana/rootwarden.git
-    git -C "$CIBLE" checkout Migration-Laravel
+    git -C "$CIBLE" checkout main
 fi
 git -C "$CIBLE" log --oneline -3
 git -C "$CIBLE" status --short | head -5

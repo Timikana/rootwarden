@@ -19,8 +19,8 @@
 #   MEMOIRE_DEST     ou le poser sur la VM                          facultatif
 #
 # CE QUI EST MIGRE
-#   1. le depot, par `git bundle` — les 32 commits de `Migration-Laravel` ne
-#      sont PAS pousses sur origin, un `git clone` depuis GitHub les perdrait ;
+#   1. le depot, par `git bundle` — toutes branches et etiquettes, commits non
+#      pousses compris (un `git clone` depuis GitHub les perdrait) ;
 #   2. `srv-docker.env` — jamais commite, il porte TOUS les secrets ;
 #   3. la base, par `mysqldump` ;
 #   4. facultatif, un dossier de notes de projet (`MEMOIRE_LOCALE`) — des
