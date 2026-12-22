@@ -106,11 +106,11 @@ précisément la donnée sur laquelle K4 raisonne, et le §7 fonde son arbitrage
 
 | machine | mot de passe | mot de passe root | compte de service | lignes d'inventaire | clés |
 |---|---|---|---|---|---|
-| **1 `srv-zabbix`** (production) | **non** | **non** | **oui** | 28 | **6** |
+| **1 `srv-prod`** (production) | **non** | **non** | **oui** | 28 | **6** |
 | 2 `Test-Server-Debian` | oui | oui | non | 20 | 0 |
-| 3 `OpenCVE-Test-OnPrem` | oui | oui | non | 24 | **14** |
+| 3 `srv-test-3` | oui | oui | non | 24 | **14** |
 
-**`srv-zabbix` ne stocke ni mot de passe ni mot de passe root.** Son dump root dépend **entièrement**
+**`srv-prod` ne stocke ni mot de passe ni mot de passe root.** Son dump root dépend **entièrement**
 du `NOPASSWD` du compte de service — c'est-à-dire de la chose même que l'arbitrage de K4 tient pour
 non validée. Si ce `NOPASSWD` cesse de fonctionner, `execute_as_root` retombe sur `sudo -S` avec un
 mot de passe **vide**, le dump échoue, et le scan suivant purge les clés des comptes que le dump
@@ -239,7 +239,7 @@ décorateur n'aurait rien fait.
 ## 5. Ce que je n'ai pas mesuré
 
 - **je n'ai rien exécuté contre une machine.** Le chemin d'échec du dump root n'est pas
-  *reproduit* : il est établi par lecture, et son occupation par la configuration de `srv-zabbix`
+  *reproduit* : il est établi par lecture, et son occupation par la configuration de `srv-prod`
   mesurée en base ;
 - **je n'ai pas mesuré ce que `dump_script` rend quand aucun `authorized_keys` n'existe** (§2) —
   c'est la mesure qui distingue « échec de lecture » de « rien à lire », et tout le correctif
@@ -255,7 +255,7 @@ décorateur n'aurait rien fait.
 
 | # | geste | urgence |
 |---|---|---|
-| 1 | garder la purge des clés **et** `keys_count` par le code de sortie des dumps (§2) | **haute** — même classe qu'E-183, et `srv-zabbix` y est exposée par sa configuration |
+| 1 | garder la purge des clés **et** `keys_count` par le code de sortie des dumps (§2) | **haute** — même classe qu'E-183, et `srv-prod` y est exposée par sa configuration |
 | 2 | mesurer le dump vide légitime contre le dump échoué (session 6) | **préalable au 1** |
 | 3 | faire dire à la réponse ce que le journal dit déjà (§3) | moyenne — mesurer l'effet sur les deux écrans d'abord |
 
@@ -318,9 +318,9 @@ ne "ferait pas rien" »*. **Il ne dit nulle part QUI.** Mesuré en base le 2026-
 
 | machine | `managed` + `managed_by='rootwarden'` (opérande 1) | utilisateurs du portail y ayant accès (opérande 2) | `revoked` |
 |---|---|---|---|
-| **1 `srv-zabbix` — PRODUCTION** | **`claude-agent`, `Timikana`** | `opsuser` | **les deux** |
+| **1 `srv-prod` — PRODUCTION** | **`claude-agent`, `Timikana`** | `opsuser` | **les deux** |
 | 2 `Test-Server-Debian` | *(aucun)* | `superadmin` | ∅ |
-| 3 `OpenCVE-Test-OnPrem` | *(aucun)* | **(personne)** | ∅ |
+| 3 `srv-test-3` | *(aucun)* | **(personne)** | ∅ |
 
 > **Seule la machine de production a quelque chose à révoquer, et ce sont exactement deux comptes :
 > `claude-agent` et `Timikana`.**
@@ -353,7 +353,7 @@ module, et le plus destructeur est celui qui part en masse.**
 
 `Timikana` est le nom sous lequel tout ce dépôt est committé. Autrement dit :
 
-> **Un déploiement K4 sur `srv-zabbix` supprimerait l'`authorized_keys` du compte de l'exploitant sur
+> **Un déploiement K4 sur `srv-prod` supprimerait l'`authorized_keys` du compte de l'exploitant sur
 > sa machine de production, et celui de `claude-agent`.** Aucun des deux n'a de clé de plateforme :
 > RootWarden ne pourrait pas les rétablir.
 
@@ -362,7 +362,7 @@ noms.**
 
 ### Ce que je n'ai pas mesuré
 
-- **je n'ai pas vérifié que ces deux comptes existent réellement sur `srv-zabbix`.** Je lis
+- **je n'ai pas vérifié que ces deux comptes existent réellement sur `srv-prod`.** Je lis
   l'inventaire, pas la machine — et le §2 de cette relecture montre justement que cet inventaire peut
   être faux. `last_seen_at` vaut `2026-08-18 10:40:58` pour les deux, soit le dernier scan de la
   machine 1 : **la donnée est cohérente, elle n'est pas confirmée**. La confirmer demande de joindre

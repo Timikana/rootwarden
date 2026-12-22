@@ -4,6 +4,7 @@
  */
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 /*
  * ══ LA BASE NE PEUT PLUS ETRE DEVINEE — ELLE SE DECLARE ═══════════════════
@@ -44,8 +45,9 @@ const BASE = (() => {
     return declaree;
 })();
 const USER = 'superadmin';
-const PASS = 'superadmin';
-const NEW_PASS = 'RootWarden@2026-Sec!';
+// Mot de passe initial puis celui que la suite impose : lib-identifiants.mjs.
+const PASS = valeurDeBanc('E2E_PASS_INITIAL');
+const NEW_PASS = valeurDeBanc('E2E_PASS');
 
 function b32(s){const a='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let b='';for(const c of s.toUpperCase().replace(/=+$/,'')){const v=a.indexOf(c);if(v===-1)continue;b+=v.toString(2).padStart(5,'0')}const r=[];for(let i=0;i+8<=b.length;i+=8)r.push(parseInt(b.slice(i,i+8),2));return Buffer.from(r)}
 function totp(s){const k=b32(s);const c=Math.floor(Date.now()/1000/30);const buf=Buffer.alloc(8);buf.writeBigUInt64BE(BigInt(c));const h=createHmac('sha1',k).update(buf).digest();const o=h[h.length-1]&0x0f;return((h.readUInt32BE(o)&0x7fffffff)%1000000).toString().padStart(6,'0')}
@@ -121,7 +123,7 @@ if (page.url().includes('force_change') || page.url().includes('profile.php')) {
   }
   await sleep(500);
   console.log('  ->', page.url());
-  console.log(`  Nouveau mdp: ${NEW_PASS}`);
+  console.log('  Nouveau mdp : celui de E2E_PASS');
 }
 
 // 5. GO TO ADMIN

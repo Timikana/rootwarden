@@ -117,7 +117,7 @@ return [
     'err_courriel_forme' => 'This email address is not a valid form: the account was not created.',
     'err_courriel_pris' => 'This email address already belongs to another account: the account was not created.',
     'err_inconnu' => 'That account does not exist.',
-    'err_hierarchie' => 'An administrator cannot modify a super administrator.',
+    'err_hierarchie' => 'An administrator can only act on an account whose role is below theirs.',
     'err_mdp_vide' => 'Type a password, or use "Generate".',
     'err_mdp_longueur' => 'The password must be at least :minimum characters long.',
     'err_mdp_classes' => 'The password must mix lower case, upper case, digits and symbols.',
@@ -165,6 +165,7 @@ return [
     'lien_sans_courriel' => 'This account has no valid email address.',
     'lien_trop_tot' => 'A link was just sent to this account. Try again in a minute.',
     'lien_echec' => 'Sending the email failed; no link is valid. Check the SMTP configuration.',
+    'lien_sans_url' => 'The public address of the portal (APP_URL) is not set: no link was sent.',
     'lien_courriel_sujet' => 'RootWarden — choose your password',
     'lien_courriel_corps' => <<<'TXT'
 Hello :nom,

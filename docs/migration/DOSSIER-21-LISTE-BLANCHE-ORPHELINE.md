@@ -158,10 +158,10 @@ des routes atteignables.**
     TEMOIN colonnes `can_%` de `permissions`              18
 
     et la machine assignee est :
-      compte role1 id=2  ->  machine id=1  (srv-zabbix, PROD)
+      compte role1 id=2  ->  machine id=1  (srv-prod, PROD)
 
 > **🔴 Un compte actif de rôle 1, qui ne porte PAS la permission de mise à jour, peut déclencher
-> `apt full-upgrade` et `dpkg_repair` sur `srv-zabbix` EN PRODUCTION — par le menu, sans outil.**
+> `apt full-upgrade` et `dpkg_repair` sur `srv-prod` EN PRODUCTION — par le menu, sans outil.**
 
 **C'est la machine que toutes les consignes de ce chantier interdisent de joindre. Le produit l'offre à un
 compte de rôle 1 en trois clics.**
@@ -184,7 +184,7 @@ qu'il sert, et il ne casse aucun appelant légitime : ils portent tous la permis
 ## 5. CE QUI VOUS REVIENT
 
     ✅ le correctif backend       AUTORISE, il ne demande rien de vous
-    📌 le compte role1 id=2       son assignation a `srv-zabbix` est une donnee
+    📌 le compte role1 id=2       son assignation a `srv-prod` est une donnee
                                   de PRODUCTION. La retirer, ou lui accorder la
                                   permission, est une decision sur un compte
                                   REEL — donc la votre, pas la mienne.
@@ -223,7 +223,7 @@ correctif E-391 dégrade volontairement pour un rôle 2 sans `can_audit_ssh`.*
 > **Une page de contrôle de santé dont les sondes mentent est pire qu'une page absente : elle rend un vert
 > que personne ne remet en question.**
 
-**⛔ Je ne fais rien corriger** : *`health_check.php` ÉCRIT sur `srv-zabbix` — la PRODUCTION — AU
+**⛔ Je ne fais rien corriger** : *`health_check.php` ÉCRIT sur `srv-prod` — la PRODUCTION — AU
 CHARGEMENT. C'est la page que toutes les consignes de ce chantier interdisent d'ouvrir, et le portage ne la
 reprend pas.* **Son extinction ferme le problème ; la corriger demanderait de l'ouvrir.**
 

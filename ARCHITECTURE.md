@@ -944,7 +944,7 @@ Python → GET /api/cve?vendor=debian&product=bash
        │  ← Fallback ?search=package si vendor/product → 404
        │  ← Normalise cve_id→id, description→summary
        ▼
-  OpenCVE on-prem (http://192.168.0.2:80)
+  OpenCVE on-prem (http://192.0.2.2:80)
 ```
 
 ---

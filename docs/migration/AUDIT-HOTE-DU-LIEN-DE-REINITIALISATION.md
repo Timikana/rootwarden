@@ -19,7 +19,7 @@ apache-ssl.conf.tmpl:23  <VirtualHost *:80>    ServerName ${SERVER_NAME}
   -> un `*:443` UNIQUE est le vhost PAR DEFAUT : tout `Host:` est servi.
      Aucun rejet, aucun `ServerAlias` restrictif.
 
-SERVER_NAME=localhost        hotes declares : localhost · 192.168.0.245
+SERVER_NAME=localhost        hotes declares : localhost · 192.0.2.245
 ```
 
 **`route()` en contexte de requête bâtit sur l'hôte de la requête. Le lien de
@@ -55,7 +55,7 @@ backend : webhooks.py · mail_utils.py
 
 ## 3. ⚠ UN FAIT QUI M'A PRESQUE FAIT PUBLIER UNE FAUSSE ALARME
 
-**J'allais signaler `LARAVEL_URL=https://192.168.0.245:8443` comme pointant vers
+**J'allais signaler `LARAVEL_URL=https://192.0.2.245:8443` comme pointant vers
 le LEGACY.** *C'est faux — et l'erreur venait de MA note, pas du dépôt.*
 
 ```
@@ -86,7 +86,7 @@ CHAQUE chemin d'accès légitime, et le dépôt n'en déclare que deux :*
 
 ```
 localhost          (SERVER_NAME)
-192.168.0.245      (LARAVEL_URL)
+192.0.2.245      (LARAVEL_URL)
 ```
 
 **Le portail est joint par IP ET par nom, depuis plusieurs réseaux. Personne ne

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\PlanificationsCve;
+use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -42,7 +43,7 @@ class PlanificationsCveController extends Controller
 
     public function apercu(Request $requete): JsonResponse
     {
-        $expression = trim((string) $requete->query('expr', ''));
+        $expression = trim(Saisie::texte($requete->query('expr', '')));
         if ($expression === '') {
             return response()->json(['success' => false, 'valide' => false,
                                      'message' => __('planif.err_cron_requis')], 400);

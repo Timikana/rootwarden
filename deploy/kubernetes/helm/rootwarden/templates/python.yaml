@@ -57,6 +57,7 @@ spec:
         {{- include "rw.etiquettes" . | nindent 8 }}
         app.kubernetes.io/component: python
     spec:
+      {{- include "rw.pod-securite" . | nindent 6 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
@@ -90,6 +91,7 @@ spec:
             - secretRef:
                 name: {{ .Values.envSecret }}
           env:
+            {{- include "rw.env-vides" (printf "%s %s %s" (include "rw.secrets.racine-mysql" .) (include "rw.secrets.portail-seul" .) (include "rw.secrets.banc" .)) | trim | nindent 12 }}
             - { name: FLASK_ENV, value: production }
             - { name: PYTHONUNBUFFERED, value: "1" }
             - { name: FLASK_APP, value: server.py }
@@ -118,6 +120,11 @@ spec:
             - { name: journaux, mountPath: /app/logs }
             - { name: tmp, mountPath: /tmp }
             - { name: run, mountPath: /var/run }
+            # La paire TLS du backend est generee par l'entrypoint AU DEMARRAGE
+            # (elle n'est plus dans l'image, audit 2026-11-24, INF-8) : il lui
+            # faut un dossier inscriptible, la racine etant en lecture seule.
+            # Une paire neuve par pod : le portail ne l'epingle pas.
+            - { name: ssl, mountPath: /app/ssl }
       volumes:
         - name: platform-ssh
           persistentVolumeClaim: { claimName: rootwarden-platform-ssh }
@@ -129,3 +136,5 @@ spec:
           emptyDir: { sizeLimit: 64Mi }
         - name: run
           emptyDir: { sizeLimit: 8Mi }
+        - name: ssl
+          emptyDir: { sizeLimit: 1Mi }

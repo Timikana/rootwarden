@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\LiensLegacy;
+use App\Support\Saisie;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -26,7 +27,7 @@ class RechercheController extends Controller
     public function __invoke(Request $requete): View
     {
         return view('recherche', [
-            'terme'  => trim((string) $requete->query('q', '')),
+            'terme'  => trim(Saisie::texte($requete->query('q', ''))),
             'liens'  => LiensLegacy::pourLeNavigateur(),
         ]);
     }

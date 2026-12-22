@@ -18,7 +18,7 @@
 +            # ci-dessus exigent toutes `and schedule.get('target_value')`. Une
 +            # planification « scanner les machines du tag X » dont le champ tag
 +            # est reste vide devenait donc un scan RECURRENT DE TOUT LE PARC —
-+            # `srv-zabbix` compris — par une case laissee blanche.
++            # `srv-prod` compris — par une case laissee blanche.
 +            #
 +            # Rendre `all` explicite ne ferme rien a soi seul : ce qui ferme,
 +            # c'est que le `else` ci-dessous REFUSE au lieu de tout prendre.

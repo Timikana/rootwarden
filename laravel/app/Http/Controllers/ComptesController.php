@@ -7,11 +7,13 @@ use App\Services\MotDePasse;
 use App\Services\JournalAudit;
 use App\Services\LienAcces;
 use App\Services\StepUp;
+use App\Support\AdresseDesCourriels;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use App\Support\Saisie;
 
 /**
  * Les comptes du portail — module `adm/`, sous-lot D3.
@@ -171,7 +173,7 @@ class ComptesController extends Controller
     public function creer(Request $requete): View|RedirectResponse
     {
         [$auteur, $roleAuteur] = $this->qui($requete);
-        $nom = trim((string) $requete->input('name', ''));
+        $nom = trim(Saisie::texte($requete->input('name', '')));
         if ($nom === '' || mb_strlen($nom) > 255) {
             return back()->with('erreur', __('comptes.err_nom'));
         }
@@ -186,7 +188,7 @@ class ComptesController extends Controller
          * Et elle ne sert qu'UN compte, comme dans `Comptes::changeCourriel` :
          * `ReinitialisationMotDePasse::compteParCourriel` cherche par adresse.
          */
-        $courriel = trim((string) $requete->input('email', ''));
+        $courriel = trim(Saisie::texte($requete->input('email', '')));
         if ($courriel !== '' && (mb_strlen($courriel) > 255
                 || filter_var($courriel, FILTER_VALIDATE_EMAIL) === false)) {
             return back()->withInput()->with('erreur', __('comptes.err_courriel_forme'));
@@ -277,7 +279,7 @@ class ComptesController extends Controller
             'password' => password_hash($mdpGenere, PASSWORD_BCRYPT,
                 ['cost' => (int) config('rootwarden.bcrypt_cost', 12)]),
             'email' => $courriel,
-            'company' => trim((string) $requete->input('company', '')) ?: null,
+            'company' => trim(Saisie::texte($requete->input('company', ''))) ?: null,
             'role_id' => $role,
             'active' => 1,
             'sudo' => 0,
@@ -347,14 +349,15 @@ class ComptesController extends Controller
         if (! $cible) {
             return response()->json(['success' => false, 'message' => __('comptes.err_inconnu')], 404);
         }
-        // GARDE HIERARCHIQUE, relevee du legacy (`manage_roles.php:80`) : un
-        // role 2 ne touche pas au mot de passe d'un role 3.
-        if ($roleId < 3 && (int) $cible['role_id'] >= 3) {
+        // GARDE HIERARCHIQUE. Le legacy (`manage_roles.php:80`) ne protegeait
+        // que le role 3 : un role 2 fixait le mot de passe d'un AUTRE role 2.
+        // Audit 2026-11-24, AUTH-2 : rang STRICTEMENT inferieur seulement.
+        if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
             return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
         }
 
         $genere = $requete->boolean('generer');
-        $mdp = $genere ? $this->comptes->genereMotDePasse() : (string) $requete->input('mot_de_passe', '');
+        $mdp = $genere ? $this->comptes->genereMotDePasse() : Saisie::texte($requete->input('mot_de_passe', ''));
 
         $err = $this->comptes->definitMotDePasse($id, $mdp);
         if ($err !== null) {
@@ -384,8 +387,16 @@ class ComptesController extends Controller
     public function lienAcces(Request $requete, int $id): JsonResponse
     {
         [$auteur, $roleId] = $this->qui($requete);
-        $err = $this->lienAcces->envoie($id, $roleId, (string) $requete->ip(),
-            fn (int $uid, string $jeton) => route('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton]));
+        /*
+         * INJ-1 (audit du 2026-11-24) : le lien est bati sur `APP_URL`, jamais
+         * sur l'hote de la requete. Sans `APP_URL` utilisable, aucun jeton n'est
+         * emis : on le dit a l'administrateur plutot que d'envoyer un lien qui
+         * ne mene nulle part.
+         */
+        $err = AdresseDesCourriels::origine() === null
+            ? 'comptes.lien_sans_url'
+            : $this->lienAcces->envoie($id, $roleId, (string) $requete->ip(),
+                fn (int $uid, string $jeton) => (string) AdresseDesCourriels::lien('reinit.formulaire', ['uid' => $uid, 'jeton' => $jeton]));
 
         if ($err !== null) {
             if ($err === 'comptes.lien_echec') {
@@ -396,6 +407,7 @@ class ComptesController extends Controller
                 'comptes.err_hierarchie' => 403,
                 'comptes.lien_trop_tot' => 429,
                 'comptes.lien_echec' => 502,
+                'comptes.lien_sans_url' => 503,
                 default => 422,
             };
 
@@ -587,6 +599,15 @@ class ComptesController extends Controller
         }
 
         $brut = $requete->input('override');
+        /*
+         * UN ENTIER DECIMAL, RIEN D'AUTRE — audit du 2026-11-24, AUTH-11.
+         * `(int) 'abc'` vaut 0, et 0 signifie « EXEMPTE » : une valeur mal
+         * formee posait donc l'exemption la plus large au lieu d'etre refusee.
+         */
+        if ($brut !== null && $brut !== '' && ! is_int($brut)
+            && ! (is_string($brut) && preg_match('/^\d{1,6}$/', $brut) === 1)) {
+            return response()->json(['success' => false, 'message' => __('comptes.exp_valeur')], 422);
+        }
         $override = ($brut === null || $brut === '') ? null : (int) $brut;
 
         if (! $this->motDePasse->poseOverride($id, $override)) {
@@ -717,7 +738,7 @@ class ComptesController extends Controller
         if (! $cible) {
             return response()->json(['success' => false, 'message' => __('comptes.err_inconnu')], 404);
         }
-        if ($roleId < 3 && (int) $cible['role_id'] >= 3) {
+        if (Comptes::horsDeRang((int) $cible['role_id'], $roleId)) {
             return response()->json(['success' => false, 'message' => __('comptes.err_hierarchie')], 403);
         }
         $this->comptes->reinitialiseTotp($id);

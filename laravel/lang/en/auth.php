@@ -54,10 +54,10 @@ return [
 
     // Errors
     'erreur_identifiants'       => 'Incorrect username or password.',
-    'erreur_verrouille'         => 'Account temporarily locked. Try again later.',
     'erreur_code_invalide'      => 'Invalid TOTP code. Please try again.',
     'erreur_code_deja_utilise'  => 'This code has already been used. Wait for the next one.',
     'erreur_trop_de_tentatives' => 'Too many attempts. Wait one minute.',
+    'erreur_trop_d_echecs'      => 'Too many failures from this address. Try again in a few minutes.',
     'erreur_sans_secret'        => 'No second factor is configured on this account.',
     // This banner sent the user away, 48 lines above the form that does the
     // job — see the note in `lang/fr/auth.php`. Fifth occurrence of the

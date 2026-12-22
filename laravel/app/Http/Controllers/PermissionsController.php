@@ -8,6 +8,7 @@ use App\Services\JournalAudit;
 use App\Services\Machines;
 use App\Services\Permissions;
 use App\Services\StepUp;
+use App\Support\Saisie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -164,7 +165,7 @@ class PermissionsController extends Controller
         if (($refus = $this->refuse($id, $auteur, $roleAuteur)) !== null) {
             return response()->json(['success' => false, 'message' => __($refus)], 403);
         }
-        $nom = (string) $requete->input('permission', '');
+        $nom = Saisie::texte($requete->input('permission', ''));
         if (! $this->permissions->connue($nom)) {
             return response()->json(['success' => false, 'message' => __('perms.err_permission')], 422);
         }
@@ -206,6 +207,12 @@ class PermissionsController extends Controller
         // Pas de garde de rang ici : le legacy n'en pose pas non plus sur les
         // acces machines, et en ajouter une RETIRERAIT une possibilite a un
         // role — ce n'est pas une decision de portage.
+        //
+        // ⚠ Releve par l'audit du 2026-11-24 (AUTH-9) et LAISSE TEL QUEL : la
+        // route est `role:3`, et `refuse()` refuse tout rang >= 3. L'appliquer
+        // ici rendrait les acces machines d'un superadmin — donc le deploiement
+        // de SES cles (`user_machine_access`) — inadministrables par quiconque.
+        // C'est une decision de l'exploitant, pas un alignement.
         $machine = (int) $requete->input('machine_id', 0);
         if (! $requete->has('value')) {
             return response()->json(['success' => false, 'message' => __('perms.err_valeur')], 422);
@@ -220,7 +227,7 @@ class PermissionsController extends Controller
          * n'est pas « mets-le a vide ».
          */
         $preset = $requete->has('preset')
-            ? (string) ($requete->input('preset') ?? '')
+            ? Saisie::texte($requete->input('preset') ?? '')
             : null;
 
         $err = $this->permissions->definitAcces($id, $machine, $accorde, $auteur, $roleAuteur, $preset);
@@ -259,15 +266,21 @@ class PermissionsController extends Controller
      * accessible au compte, une cle valable partout ne se decoche pas ici, et
      * une portee ne se vide pas.
      *
-     * Pas de garde de rang ni de step-up, comme `acces()` : ce geste ne fait
-     * que REPARTIR des cles deja enregistrees sur des machines deja ouvertes.
-     * Il n'ouvre rien que `acces()` n'ait ouvert.
+     * Pas de step-up : ce geste ne fait que REPARTIR des cles deja enregistrees
+     * sur des machines deja ouvertes. Il n'ouvre rien que `acces()` n'ait ouvert.
+     *
+     * ⚠ MAIS LA GARDE DE RANG, OUI — audit du 2026-11-24, AUTH-9. Il touche le
+     * MEME objet qu'`ajouterCle()` et `retirerCle()`, qui passent par
+     * `refuse()` : les cles d'un compte de rang egal ou superieur ne se
+     * repartissent pas plus qu'elles ne se posent ou ne se retirent. Ses
+     * propres cles se gerent depuis le profil.
      */
     public function cle(Request $requete, int $id, int $cle): JsonResponse
     {
-        [$auteur] = $this->qui($requete);
-        if (! $this->comptes->trouve($id)) {
-            return response()->json(['success' => false, 'message' => __('perms.err_inconnu')], 404);
+        [$auteur, $roleAuteur] = $this->qui($requete);
+        if (($refus = $this->refuse($id, $auteur, $roleAuteur)) !== null) {
+            return response()->json(['success' => false, 'message' => __($refus)],
+                $refus === 'perms.err_inconnu' ? 404 : 403);
         }
         if (! $requete->has('value')) {
             return response()->json(['success' => false, 'message' => __('perms.err_valeur')], 422);
@@ -321,8 +334,8 @@ class PermissionsController extends Controller
         }
 
         $toutes = $requete->input('portee', 'toutes') !== 'machines';
-        $libelle = trim((string) $requete->input('libelle', ''));
-        $err = $this->cles->ajoute($id, $libelle, (string) $requete->input('cle_ssh', ''),
+        $libelle = trim(Saisie::texte($requete->input('libelle', '')));
+        $err = $this->cles->ajoute($id, $libelle, Saisie::texte($requete->input('cle_ssh', '')),
             $toutes, (array) $requete->input('machines', []));
         if ($err !== null) {
             return response()->json(['success' => false, 'message' => __(str_replace('profil.', 'perms.', $err))], 422);

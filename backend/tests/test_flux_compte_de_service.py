@@ -9,8 +9,10 @@ travers `grep`), branche compte de service :
 
 Et en PTY, `dpkg -l` lance un pager qui attend une touche : flux ouvert sans fin.
 
-Ces tests figent les deux conditions sur la commande EMISE : le PTY est demande,
-et les pagers sont neutralises, dans les deux branches.
+Ces tests figent les deux conditions : le PTY est demande pour la commande root,
+et les pagers sont neutralises dans le SCRIPT qu'elle execute, dans les deux
+branches. (Depuis l'audit 2026-11-24, SEC-PY-8, la commande n'est plus en
+argument : elle est ecrite par stdin dans un script, dont seul le chemin part.)
 """
 import importlib.util
 import sys
@@ -48,12 +50,13 @@ class _Canal:
 class _Flux:
     def __init__(self):
         self.channel = _Canal()
+        self.ecrit = ''
 
     def read(self):
         return b''
 
-    def write(self, _):
-        pass
+    def write(self, d):
+        self.ecrit += d
 
     def flush(self):
         pass
@@ -65,38 +68,41 @@ class _Client:
         self.appels = []
 
     def exec_command(self, commande, **kwargs):
-        self.appels.append((commande, kwargs))
-        return _Flux(), _Flux(), _Flux()
+        entree = _Flux()
+        self.appels.append((commande, kwargs, entree))
+        return entree, _Flux(), _Flux()
 
 
 def _execute(monkeypatch, methode):
+    """Rend (commande root, kwargs, script execute)."""
     # `select` est appele sur le canal factice : on le rend toujours « pret ».
     monkeypatch.setattr(_ssh_utils_reel.select, 'select', lambda r, w, x, t=None: (r, [], []))
     client = _Client(methode)
     list(_ssh_utils_reel.execute_as_root_stream(client, 'dpkg -l', 'secret'))
-    return client.appels
+    ecritures = [e.ecrit for c, _k, e in client.appels if c.lstrip().startswith('(umask 077;')]
+    racines = [(c, k) for c, k, _e in client.appels if k.get('get_pty')]
+    assert len(ecritures) == 1 and len(racines) == 1, client.appels
+    return racines[0][0], racines[0][1], ecritures[0]
 
 
 def test_le_compte_de_service_demande_un_pty(monkeypatch):
-    appels = _execute(monkeypatch, 'service_account')
+    commande, kwargs, _script = _execute(monkeypatch, 'service_account')
 
-    assert len(appels) == 1
-    commande, kwargs = appels[0]
+    assert commande.startswith('sudo sh /tmp/.rw_stream_'), commande
     assert kwargs.get('get_pty') is True, f'pas de PTY : sortie tamponnee et stderr perdu ({kwargs})'
 
 
 def test_le_compte_de_service_neutralise_les_pagers(monkeypatch):
-    commande, _ = _execute(monkeypatch, 'service_account')[0]
+    _commande, _k, script = _execute(monkeypatch, 'service_account')
 
-    assert 'PAGER=cat' in commande and 'SYSTEMD_PAGER=cat' in commande and 'DPKG_PAGER=cat' in commande
-    assert commande.endswith("dpkg -l'"), f'la commande demandee doit rester la derniere : {commande}'
+    assert 'PAGER=cat' in script and 'SYSTEMD_PAGER=cat' in script and 'DPKG_PAGER=cat' in script
+    assert script.rstrip().endswith("dpkg -l"), f'la commande demandee doit rester la derniere : {script}'
 
 
 def test_la_branche_mot_de_passe_neutralise_aussi_les_pagers(monkeypatch):
     # Temoin du chemin le plus ancien : il a TOUJOURS eu un PTY, donc le meme
-    # piege. Le dernier appel est la commande ; les precedents sondent sudo.
-    appels = _execute(monkeypatch, 'password')
-    commande, kwargs = appels[-1]
+    # piege.
+    _commande, kwargs, script = _execute(monkeypatch, 'password')
 
     assert kwargs.get('get_pty') is True
-    assert 'PAGER=cat' in commande
+    assert 'PAGER=cat' in script

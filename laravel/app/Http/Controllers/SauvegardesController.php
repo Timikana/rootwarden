@@ -17,10 +17,10 @@ use Illuminate\View\View;
  * ne garde rien — mais pour ne pas proposer ce qui sera refuse.
  *
  * La garde de la page vit dans la route (`role:2` + `perm:can_admin_portal`).
- * A noter, et mesure par `tests/e2e/go-page-backups.mjs` : le backend ne demande
- * que le role 2 sur `/admin/backups`. La permission garde donc la PAGE, pas la
- * CAPACITE. Ce releve n'est pas corrige ici : changer des droits ne se fait pas
- * au detour d'un portage.
+ * Le backend ne demandait que le role 2 sur `/admin/backups` (releve par
+ * `tests/e2e/go-page-backups.mjs`) : la permission gardait la PAGE, pas la
+ * CAPACITE. Depuis l'audit du 2026-11-24 (FRT-1), les quatre routes de
+ * sauvegarde exigent aussi `can_admin_portal` cote backend.
  */
 class SauvegardesController extends Controller
 {

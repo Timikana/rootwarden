@@ -38,6 +38,16 @@ bp = Blueprint('ssh_audit', __name__)
 
 
 
+def _auteur():
+    """Qui agit, pour le journal et `audited_by` : l'identite RESOLUE.
+
+    Audit 2026-11-24, FRT-8 : l'en-tete brut `X-User-ID` etait recopie tel
+    quel, alors qu'une cle d'API d'ecran agit au nom de son createur.
+    """
+    uid, _ = get_current_user()
+    return str(uid) if uid else 'admin'
+
+
 def _log_audit_action(machine_id, action, details, user_id='0'):
     """Insere une ligne dans user_logs pour tracer l'action d'audit."""
     if not machine_id:
@@ -139,7 +149,7 @@ def ssh_audit_scan():
             policies = _load_policies(mid)
             result = audit_sshd_config(config_text, policies)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             persisted, persist_err = _save_audit_result(mid, result, config_text, ssh_version, audited_by)
             _log_audit_action(mid, 'scan', 'Audit SSH', audited_by)
 
@@ -238,6 +248,7 @@ def _spawn_scan_all_thread(machines, audited_by, task_id):
 @bp.route('/ssh-audit/scan-all', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_scan_all():
     """Lance l'audit SSH de TOUT le parc en arriere-plan (centre de taches).
@@ -263,7 +274,7 @@ def ssh_audit_scan_all():
         return jsonify({'success': True, 'queued': 0, 'background': True,
                         'task_id': None, 'message': 'Aucune machine a auditer'})
 
-    audited_by = request.headers.get('X-User-ID', 'admin')
+    audited_by = _auteur()
     from task_tracker import create_task
     try:
         created_by = int(audited_by)
@@ -281,6 +292,7 @@ def ssh_audit_scan_all():
 @bp.route('/ssh-audit/fleet', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_fleet():
     """Dernier resultat d'audit par machine (DB uniquement, aucun SSH).
@@ -411,6 +423,7 @@ def ssh_audit_config():
 @bp.route('/ssh-audit/fix', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def ssh_audit_fix():
@@ -441,7 +454,7 @@ def ssh_audit_fix():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = apply_fix(client, root_pass, directive, value)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'fix', f'{directive}={value} -> {message}', audited_by)
 
             if not success:
@@ -598,7 +611,7 @@ def ssh_audit_policies_set():
     if directive not in ALLOWED_DIRECTIVES:
         return jsonify({'success': False, 'message': f"Directive '{directive}' non reconnue."}), 400
 
-    updated_by = request.headers.get('X-User-ID', 'admin')
+    updated_by = _auteur()
 
     try:
         conn = get_db_connection()
@@ -625,6 +638,7 @@ def ssh_audit_policies_set():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_save_config():
     """Remplace sshd_config avec un nouveau contenu (backup + validation)."""
@@ -641,7 +655,7 @@ def ssh_audit_save_config():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = save_sshd_config(client, root_pass, config)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'save_config', message, audited_by)
 
             if not success:
@@ -658,6 +672,7 @@ def ssh_audit_save_config():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_toggle():
     """Active ou desactive une directive dans sshd_config."""
@@ -678,7 +693,7 @@ def ssh_audit_toggle():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = toggle_directive(client, root_pass, directive, enable)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'toggle', f'{directive} enable={enable} -> {message}', audited_by)
 
             if not success:
@@ -717,6 +732,7 @@ def ssh_audit_backups():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_restore():
     """Restaure un backup sshd_config."""
@@ -733,7 +749,7 @@ def ssh_audit_restore():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = restore_backup(client, root_pass, backup_name)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'restore', f'{backup_name} -> {message}', audited_by)
 
             if not success:
@@ -750,6 +766,7 @@ def ssh_audit_restore():
 @require_api_key
 @require_machine_access
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_reload():
     """Recharge le service sshd."""
@@ -762,7 +779,7 @@ def ssh_audit_reload():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             success, message = reload_sshd(client, root_pass)
 
-            audited_by = request.headers.get('X-User-ID', 'admin')
+            audited_by = _auteur()
             _log_audit_action(mid, 'reload', message, audited_by)
 
             if not success:
@@ -857,7 +874,7 @@ def create_ssh_schedule():
     # branches restreintes : une portee `tag` dont le champ est reste VIDE
     # retombait donc dans le `else`, c'est-a-dire SUR TOUT LE PARC. Par une case
     # laissee blanche, et sur une CRON — sessions SSH reelles, repetees, sans
-    # personne devant l'ecran, `srv-zabbix` compris.
+    # personne devant l'ecran, `srv-prod` compris.
     #
     # On refuse ici plutot que de corriger en silence : une planification dont
     # la portee est vide n'a pas de sens, et la remplacer par « tout » serait
@@ -871,7 +888,7 @@ def create_ssh_schedule():
     #
     # `'all'` etait la SEULE portee n'exigeant aucun `target_value`, et le
     # planificateur la traite en prenant tout le parc non archive. Mesure du
-    # 2026-09-04 : les TROIS machines du parc, `srv-zabbix` (id 1) comprise, dont
+    # 2026-09-04 : les TROIS machines du parc, `srv-prod` (id 1) comprise, dont
     # aucune n'est archivee. « Tout le parc » n'est donc pas une abstraction —
     # c'est la production.
     #
@@ -1014,6 +1031,7 @@ def toggle_ssh_schedule(schedule_id):
 @bp.route('/ssh-audit/trends', methods=['GET'])
 @require_api_key
 @require_role(2)
+@require_permission('can_audit_ssh')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def ssh_audit_trends():
     """Retourne l'evolution des scores SSH Audit sur les 30 derniers jours."""

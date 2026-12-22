@@ -194,6 +194,40 @@ class ClesSshAdministrateurTest extends TestCase
         $this->assertSame(1, DB::table('user_ssh_keys')->count());
     }
 
+    /**
+     * Audit du 2026-11-24, AUTH-9 : REPARTIR les cles d'un compte (`cle()`)
+     * passe par la meme garde de rang que les poser ou les retirer.
+     */
+    #[Test]
+    public function on_ne_repartit_pas_la_cle_d_un_pair(): void
+    {
+        DB::table('user_machine_access')->insert([
+            ['user_id' => self::PAIR, 'machine_id' => 1], ['user_id' => self::PAIR, 'machine_id' => 2],
+        ]);
+        (new ClesPubliques())->ajoute(self::PAIR, 'la sienne', self::CLE_A, false, [1]);
+        $id = (int) DB::table('user_ssh_keys')->value('id');
+        $this->journalAttendu(0);
+
+        $this->connecte(3, ['can_admin_portal'], self::AUTEUR)
+            ->postJson('/permissions/' . self::PAIR . "/cles/{$id}", ['machine_id' => 2, 'value' => 1])
+            ->assertForbidden();
+
+        $this->assertSame([1], DB::table('user_ssh_key_machines')->where('key_id', $id)->pluck('machine_id')->map(fn ($v) => (int) $v)->all());
+    }
+
+    #[Test]
+    public function TEMOIN_on_repartit_la_cle_d_un_rang_inferieur(): void
+    {
+        DB::table('user_machine_access')->insert(['user_id' => self::COMPTE, 'machine_id' => 2]);
+        (new ClesPubliques())->ajoute(self::COMPTE, 'la sienne', self::CLE_A, false, [1]);
+        $id = (int) DB::table('user_ssh_keys')->value('id');
+        $this->journalAttendu(1);
+
+        $this->connecte(3, ['can_admin_portal'], self::AUTEUR)
+            ->postJson('/permissions/' . self::COMPTE . "/cles/{$id}", ['machine_id' => 2, 'value' => 1])
+            ->assertOk();
+    }
+
     #[Test]
     public function l_ancienne_ecriture_qui_remplacait_toutes_les_cles_n_existe_plus(): void
     {

@@ -13,9 +13,21 @@
 # separe n'a AUCUNE couche d'echappement — c'est du bash ordinaire.
 #
 set -euo pipefail
+# Ce script manipule srv-docker.env et un dump complet de la base : rien de ce
+# qu'il cree ne doit etre lisible par un autre compte (audit 2026-11-24, INF-11).
+umask 077
 
 CIBLE="${CIBLE:-/root/Gestion_SSH_KEY}"
 ATELIER="${ATELIER:-/tmp/rw-migration}"
+
+# Les copies des SECRETS deposees par migrer-vers-vm.sh — srv-docker.env et le
+# dump — sont retirees de l'atelier a la sortie, reussie ou non. Elles
+# restaient sinon dans /tmp apres la migration. Le depot pose dans $CIBLE garde
+# sa propre copie de srv-docker.env (600).
+nettoie_atelier() {
+    rm -f -- "$ATELIER/srv-docker.env" "$ATELIER/rootwarden.sql"
+}
+trap nettoie_atelier EXIT
 
 titre() { printf '\n-- %s\n' "$*"; }
 
@@ -62,21 +74,24 @@ cp "$ATELIER/srv-docker.env" "$CIBLE/srv-docker.env"
 chmod 600 "$CIBLE/srv-docker.env"
 echo "   srv-docker.env pose en 600"
 
-MDP_ROOT=$(grep -m1 '^MYSQL_ROOT_PASSWORD=' "$CIBLE/srv-docker.env" | cut -d= -f2-)
+# Le mot de passe root n'est plus lu ici : chaque requete le prend dans
+# l'environnement DU CONTENEUR (`$MYSQL_ROOT_PASSWORD`, entre apostrophes
+# simples). Passe en `-p"…"`, il etait visible dans `ps` pendant toute la
+# restauration (audit 2026-11-24, INF-3).
 
-# ── La memoire du projet ────────────────────────────────────────────────────
+# ── Les notes de projet (facultatif) ────────────────────────────────────────
 #
-# Le dossier de projet de Claude Code est derive du CHEMIN du depot. Il est
-# calcule ici plutot que code en dur : si `CIBLE` change, le nom suit.
-titre "memoire du projet"
-if [ -d "$ATELIER/memory" ]; then
-    encode=$(echo "$CIBLE" | sed 's|[/_.]|-|g')
-    dest="$HOME/.claude/projects/$encode/memory"
+# Leur destination est un PARAMETRE (`MEMOIRE_DEST`, transmis par
+# migrer-vers-vm.sh) : elle depend de l'outil qui les lit, et rien de propre a
+# un poste ou a un outil n'est ecrit dans ce depot public.
+titre "notes de projet"
+if [ -d "$ATELIER/memory" ] && [ -n "${MEMOIRE_DEST:-}" ]; then
+    dest="$MEMOIRE_DEST"
     mkdir -p "$dest"
     cp -r "$ATELIER/memory/." "$dest/"
     echo "   $(ls "$dest" | wc -l) fichiers dans $dest"
 else
-    echo "   aucune memoire a poser"
+    echo "   aucune note a poser (rien d'emporte, ou MEMOIRE_DEST vide)"
 fi
 
 # ── La pile ─────────────────────────────────────────────────────────────────
@@ -98,7 +113,7 @@ docker compose --env-file srv-docker.env up -d db
 echo "   attente de la base (requete authentifiee)..."
 pret=0
 for _ in $(seq 1 90); do
-    if docker exec rootwarden_db mysql -uroot -p"$MDP_ROOT" -N -e 'SELECT 1' >/dev/null 2>&1; then
+    if docker exec rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -e "SELECT 1"' >/dev/null 2>&1; then
         pret=1
         break
     fi
@@ -108,9 +123,9 @@ done
 echo "   base prete, identifiants acceptes"
 
 titre "restauration"
-docker exec -i rootwarden_db mysql -uroot -p"$MDP_ROOT" < "$ATELIER/rootwarden.sql"
-lignes=$(docker exec rootwarden_db mysql -uroot -p"$MDP_ROOT" -N -e \
-    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='rootwarden';" 2>/dev/null)
+docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' < "$ATELIER/rootwarden.sql"
+lignes=$(echo "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='rootwarden';" \
+    | docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N' 2>/dev/null)
 echo "   $lignes tables restaurees"
 
 titre "construction et demarrage du reste (long a la premiere montee)"

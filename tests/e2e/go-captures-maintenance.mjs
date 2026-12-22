@@ -13,7 +13,7 @@
  * DIRECTEMENT en base — les gestes sont deja mesures par
  * `go-page-maintenance.mjs`, ici on ne veut qu'un etat a photographier.
  *
- * Sa portee est `machine` sur `srv-zabbix` (id 1), la machine qu'aucune suite ne
+ * Sa portee est `machine` sur `srv-prod` (id 1), la machine qu'aucune suite ne
  * mute et que la regle permanente interdit de joindre. `is_allowed` filtre
  * `enabled = 1 AND (scope = 'global' OR machine_id = ?)` : cette ligne ne peut
  * donc bloquer que ce qui est **deja interdit**. NOMMER cette machine dans une
@@ -34,11 +34,12 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { mkdirSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const SECRET = secretDe('rw-test-super');
+const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/maintenance';
 
 const NOM = 'fenetre-capture-e2e';

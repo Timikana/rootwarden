@@ -46,6 +46,7 @@ from flask import Blueprint, jsonify, request
 from routes.helpers import (
     require_api_key, require_role, require_machine_access, require_permission,
     threaded_route, get_db_connection, server_decrypt_password, get_current_user, logger,
+    erreur_interne,
 )
 from ssh_utils import ssh_session, validate_machine_id, execute_as_root
 
@@ -127,10 +128,18 @@ def _audit(user_id, action, details):
     journalise(user_id, f"[graylog] {action} - {details}")
 
 
+# Audit 2026-11-24, FRT-10 : colonnes NOMMEES. `SELECT *` rendait aussi, par
+# `GET /graylog/config`, les colonnes de l'ancien schema que la migration 033
+# laisse en place sur une base mise a jour (`server_url`, `api_token`) — un
+# jeton d'API Graylog relaye au navigateur.
+_COLONNES_CONFIG = ('id, server_host, server_port, protocol, tls_ca_path, '
+                    'ratelimit_burst, ratelimit_interval, updated_by, updated_at')
+
+
 def _get_config():
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT * FROM graylog_config ORDER BY id DESC LIMIT 1")
+        cur.execute(f"SELECT {_COLONNES_CONFIG} FROM graylog_config ORDER BY id DESC LIMIT 1")
         return cur.fetchone()
 
 
@@ -314,7 +323,7 @@ def save_config():
         return jsonify({'success': True})
     except Exception as e:
         logger.exception("Erreur save_config graylog : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 # ── Servers ──────────────────────────────────────────────────────────────────
@@ -466,7 +475,7 @@ def deploy():
         })
     except Exception as e:
         logger.exception("Erreur deploy graylog : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 @bp.route('/graylog/test', methods=['POST'])
@@ -508,7 +517,7 @@ def test_forward():
                         'hint': "Cherche le tag ci-dessus dans Graylog Search"})
     except Exception as e:
         logger.exception("Erreur test_forward : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 @bp.route('/graylog/uninstall', methods=['POST'])
@@ -563,7 +572,7 @@ def uninstall():
         return jsonify({'success': True})
     except Exception as e:
         logger.exception("Erreur uninstall graylog : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 # ── Templates ────────────────────────────────────────────────────────────────
@@ -641,7 +650,7 @@ def save_template():
                         'bytes': len(content.encode('utf-8'))})
     except Exception as e:
         logger.exception("Erreur save_template graylog : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal
 
 
 @bp.route('/graylog/templates/<name>', methods=['DELETE'])
@@ -663,4 +672,4 @@ def delete_template(name):
         return jsonify({'success': deleted > 0, 'deleted': deleted})
     except Exception as e:
         logger.exception("Erreur delete_template : %s", e)
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return erreur_interne(e)   # FRT-10 : le detail reste au journal

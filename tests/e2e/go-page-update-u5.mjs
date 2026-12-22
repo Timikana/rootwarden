@@ -38,9 +38,10 @@ import { createHmac } from 'crypto';
 import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -92,7 +93,7 @@ const MACHINE_TEST = 2;
 const NOM_TEST = 'Test-Server-Debian';
 const UTILISATEUR_ADMIN = 15;
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
 const GARDE = readFileSync('reboot-garde.py');
 

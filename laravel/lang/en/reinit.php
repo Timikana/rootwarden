@@ -16,6 +16,8 @@ return [
 
     'trop_de_demandes' => 'Too many requests from this address. Try again in an hour.',
 
+    'trop_d_essais' => 'Too many link attempts. Try again in a few minutes.',
+
     'jeton_invalide' => 'This link is no longer valid: it has expired, it has already been used, or a more recent request replaced it. Request a new one.',
 
     'reinit_titre'      => 'Choose a new password',

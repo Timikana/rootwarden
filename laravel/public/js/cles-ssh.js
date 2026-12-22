@@ -12,7 +12,7 @@
  *     main et sans confirmation d'aucune sorte. Ce que cela engage, sur CHAQUE
  *     machine cochee et en root : `apt-get install sudo`, `useradd`,
  *     l'ECRASEMENT d'`authorized_keys`, une politique sudoers — et la REVOCATION
- *     des cles de tout compte ayant perdu son habilitation. `srv-zabbix` est en
+ *     des cles de tout compte ayant perdu son habilitation. `srv-prod` est en
  *     PRODUCTION et figure dans la liste.
  *  3. **Le nombre de machines cochees est ANNONCE.** Decider d'un geste de cette
  *     portee sans savoir sur combien de machines il porte n'a pas de sens.

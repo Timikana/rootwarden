@@ -183,7 +183,7 @@ class DeploiementCles
     /**
      * Un appel au backend, avec les mêmes en-têtes que la passerelle.
      *
-     * Les clés de configuration sont celles de `PasserelleController:103-112` :
+     * Les clés de configuration sont celles de `PasserelleController:121-131` :
      * une seconde source d'adresse finirait par diverger de la première.
      */
     private function appelle(string $chemin, array $corps, int $idCompte, int $role, array $permissions): ?array

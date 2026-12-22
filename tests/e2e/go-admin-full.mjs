@@ -20,6 +20,7 @@
 import puppeteer from 'puppeteer';
 import { createHmac } from 'crypto';
 import { mkdir } from 'fs/promises';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 /*
  * ══ LA BASE NE PEUT PLUS ETRE DEVINEE — ELLE SE DECLARE ═══════════════════
@@ -60,7 +61,7 @@ const BASE = (() => {
     return declaree;
 })();
 const USER = 'superadmin';
-const PASS = 'RootWarden@2026-Sec!';
+const PASS = valeurDeBanc('E2E_PASS');
 const SHOTS = './screenshots/admin';
 await mkdir(SHOTS, { recursive: true });
 

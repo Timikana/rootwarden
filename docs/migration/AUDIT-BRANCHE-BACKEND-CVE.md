@@ -77,7 +77,7 @@ enrichis sont normaux et doivent s'écrire ; pendant une **re-priorisation**, é
 destruction. Une fonction ne peut pas trancher cela seule.
 
 **Occupation : RÉELLE, et la donnée exposée est exactement celle qui existe.** Mesuré :
-`cve_findings` porte **1458 lignes, toutes sur la machine 1 (`srv-zabbix`), dont 5 marquées KEV**.
+`cve_findings` porte **1458 lignes, toutes sur la machine 1 (`srv-prod`), dont 5 marquées KEV**.
 Une panne réseau pendant une re-priorisation efface ces 5 drapeaux et réécrit 1458 lignes, sans
 retour en arrière, en affichant « Re-priorisation terminée ».
 

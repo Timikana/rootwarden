@@ -99,7 +99,7 @@ service comme le correctif : *un test vert dans l'arbre sur un défaut ouvert da
 le service est plus trompeur qu'une absence de test — l'absence se remarque, le
 vert rassure.*
 
-**② Le mot de passe de la boîte `opnsense@…`**, exposé dans un fil de session par
+**② Le mot de passe de la boîte SMTP du banc**, exposé dans un fil de session par
 un masquage trop étroit de ma part. Pas dans git. À changer.
 
 **③ `MAIL_MAILER` / `APP_URL`** — les étapes 1 à 4 de
@@ -155,7 +155,7 @@ archivage.
 **Mesure au réseau, avec son témoin :**
 
 ```
-GET https://192.168.0.245:8443/connexion   ->  200, 3838 octets
+GET https://192.0.2.245:8443/connexion   ->  200, 3838 octets
 liens vers :8446 (le port du legacy)       ->  0
 TEMOIN : liens absolus rendus par la page  ->  3
 ```

@@ -81,6 +81,20 @@ def _url_is_safe_external(url: str) -> bool:
         return False
 
 
+# Entetes qui portent un identifiant : ils ne quittent jamais l'origine configuree.
+_ENTETES_D_IDENTIFIANTS = frozenset({'authorization', 'proxy-authorization', 'cookie'})
+
+
+def _origine(url: str):
+    """(schema, hote, port) d'une URL ; None si elle est illisible."""
+    try:
+        p = urlparse(url)
+        port = p.port or {'http': 80, 'https': 443}.get(p.scheme)
+        return (p.scheme, (p.hostname or '').lower(), port)
+    except ValueError:
+        return None
+
+
 def _safe_get(url: str, max_redirects: int = 5, **kwargs):
     """GET externe avec re-validation SSRF a CHAQUE saut de redirection.
 
@@ -88,8 +102,18 @@ def _safe_get(url: str, max_redirects: int = 5, **kwargs):
     le guard ne validait que l'URL initiale, et une reponse 302 Location
     pointant vers 169.254.169.254 (metadata cloud) ou un service interne etait
     suivie sans controle. Ici on desactive les redirections automatiques et on
-    revalide manuellement chaque Location via _url_is_safe_external."""
+    revalide manuellement chaque Location via _url_is_safe_external.
+
+    SEC-PY-14 (audit 2026-11-24) : en suivant ces redirections a la main, on
+    perdait le garde de `requests` (`rebuild_auth`) — les MEMES `headers`
+    repartaient vers la cible, `Authorization: Bearer` compris. Un registre ou
+    un serveur OpenCVE qui redirige (ou qu'on fait rediriger) vers un autre
+    hote recevait le jeton. Des que la redirection quitte l'origine de `url`
+    (schema, hote ou port differents), `Authorization`, `Proxy-Authorization`,
+    `Cookie` et `auth=` sont retires — et ne reviennent pas. Le dict `headers`
+    de l'appelant n'est pas modifie."""
     kwargs['allow_redirects'] = False
+    origine = _origine(url)
     current = url
     for _ in range(max_redirects + 1):
         if not _url_is_safe_external(current):
@@ -99,6 +123,11 @@ def _safe_get(url: str, max_redirects: int = 5, **kwargs):
             current = requests.compat.urljoin(current, resp.headers['Location'])
             # params ne doivent pas etre re-appliques sur la cible de redirection
             kwargs.pop('params', None)
+            if origine is None or _origine(current) != origine:
+                kwargs.pop('auth', None)
+                if kwargs.get('headers'):
+                    kwargs['headers'] = {k: v for k, v in kwargs['headers'].items()
+                                         if str(k).lower() not in _ENTETES_D_IDENTIFIANTS}
             continue
         return resp
     raise ValueError("Trop de redirections (SSRF guard)")

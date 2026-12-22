@@ -35,9 +35,10 @@ import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { litEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -93,7 +94,7 @@ if (MACHINE_TEST === 1) throw new Error('la machine 1 est la PRODUCTION : jamais
 const CONTENEUR_BACKEND = process.env.E2E_PY_CONTENEUR || 'rootwarden_python';
 const NOM_TEST = (litEnBase(`SELECT name FROM rootwarden.machines WHERE id = ${MACHINE_TEST}`)[0] || '').trim();
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
 /** Scenario fixe : le 15 septembre 2026 est un MARDI. */
 const DATE = '2026-09-15';

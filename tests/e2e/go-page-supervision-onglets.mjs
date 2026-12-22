@@ -46,9 +46,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -96,9 +97,9 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
-const SECRET_USER = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW';
-const SECRET_SUPER = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET_ADMIN = secretDe('rw-test-admin');
+const SECRET_USER = secretDe('rw-test-user');
+const SECRET_SUPER = secretDe('rw-test-super');
 
 /** Les quatre onglets, dans l'ordre du legacy. */
 const ONGLETS = ['config', 'profiles', 'deploy', 'editor'];

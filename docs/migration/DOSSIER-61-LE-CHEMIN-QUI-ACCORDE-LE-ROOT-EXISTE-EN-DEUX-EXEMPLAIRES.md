@@ -131,7 +131,7 @@ deux fois — reste à faire, et elle appartient à l'exploitant.
 ```
 a  ne rien faire            le panneau tient tant qu'on le lit
 b  extraire un helper       ~30 lignes deplacees, DEUX routes a re-eprouver
-                            sur la machine 3 (OpenCVE-Test-OnPrem, 192.168.0.2)
+                            sur la machine 3 (srv-test-3, 192.0.2.2)
 c  b + porter le rattrapage AllowUsers au jumeau, qui ne l'a pas
 ```
 

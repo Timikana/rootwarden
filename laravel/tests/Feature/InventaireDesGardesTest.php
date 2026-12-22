@@ -353,20 +353,41 @@ class InventaireDesGardesTest extends TestCase
             // ⚠ 679 -> 655 et 704 -> 680 le 2026-11-19 : `cleSsh()` RETIREE plus
             //    haut (l'ecriture qui remplacait toutes les cles, sans ecran).
             //    RELUS : le step-up y est inchange.
-            'ComptesController.php:671',      // compte_supprimer
-            'ComptesController.php:696',      // compte_anonymiser
-            'PasserelleController.php:89',    // generique, action DERIVEE du chemin
+            // ⚠ 655 -> 675 et 680 -> 700 le 2026-12-17 : audit du 2026-11-24
+            //    (AUTH-2 rang strict, AUTH-11 valeur d'expiration, INJ-1 lien sur
+            //    APP_URL), plus haut. RELUS : le step-up y est inchange.
+            // ⚠ 675 -> 676 et 700 -> 701 le 2026-12-22 : `use App\Support\Saisie;`
+            //    ajoute en tete (BUG-PHP-11, sites laisses aux autres lots). RELUS.
+            // ⚠ 676 -> 692 et 701 -> 717 le 2026-12-22 : courriel unique a la
+            //    creation (BUG-PHP-4), plus haut. RELUS.
+            'ComptesController.php:692',      // compte_supprimer
+            'ComptesController.php:717',      // compte_anonymiser
+            // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
+            //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
+            //    place : le step-up y est inchange, et il voit desormais un
+            //    chemin dont `?` et `#` ont ete refuses avant lui.
+            'PasserelleController.php:107',   // generique, action DERIVEE du chemin
             // ⚠ 174 -> 181 le 2026-11-19 : injection de `ClesPubliques` et cles
             //    passees a la vue, plus haut (portee des cles). RELU.
-            'PermissionsController.php:178',  // permission_definir
+            // ⚠ 181 -> 182 et 317 -> 318 le 2026-12-17 : `use App\Support\Saisie;`
+            //    ajoute en tete (BUG-PHP-11). RELUS : le step-up y est inchange.
+            // ⚠ 182 -> 179 le 2026-12-22 : lecture groupee des comptes
+            //    (BUG-PHP-17), plus haut. RELU.
+            'PermissionsController.php:179',  // permission_definir
             // AJOUTE le 2026-11-19 : poser une cle dans le compte d'autrui.
-            'PermissionsController.php:314',  // cle_ssh_poser
+            // ⚠ 318 -> 330 le 2026-12-17 : garde de rang ajoutee a `cle()`
+            //    (audit AUTH-9), puis 330 -> 327 (BUG-PHP-17). RELU.
+            'PermissionsController.php:327',  // cle_ssh_poser
             // ⚠ 196 -> 208 le 2026-11-02 : `ajouterCleSsh` / `retirerCleSsh`
             //    remplacent `definirCleSsh` plus haut (plusieurs cles, migration
             //    067). Site RELU : le step-up de l'effacement y est inchange.
             // ⚠ 208 -> 234 le 2026-11-19 : `changerPorteeCleSsh` inseree plus
             //    haut. RELU.
-            'PortailController.php:234',      // profil_effacement (E-449)
+            // ⚠ 234 -> 235 le 2026-12-17 : `use App\Support\Saisie;` ajoute en
+            //    tete (BUG-PHP-11), puis 235 -> 253 : mot de passe exige pour
+            //    changer d'adresse (audit AUTH-4), et 253 -> 257 : saisies validees
+            //    avant la lecture du mot de passe, plus haut. RELU.
+            'PortailController.php:257',      // profil_effacement (E-449)
         ], $sites,
             "Les gardes de step-up vivant dans un CONTROLEUR ont change.\n"
             . "`TableDesGardes` ne peut pas les exprimer : son en-tete les recense, "

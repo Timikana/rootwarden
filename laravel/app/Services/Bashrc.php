@@ -30,7 +30,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Trois defauts, tous vus A L'IMAGE et invisibles a toute assertion DOM :
  *
- * 1. **`srv-zabbix` est une ligne comme les autres.** La machine de PRODUCTION
+ * 1. **`srv-prod` est une ligne comme les autres.** La machine de PRODUCTION
  *    porte la meme case a cocher que les deux machines d'essai. Rien ne la
  *    distingue — et `_list_users` propose `root` (`UID == 0`), donc la page
  *    permet de cocher production + `root` et de deployer.
@@ -159,14 +159,14 @@ class Bashrc
      *    serait affichee comme un deploiement ;
      * 2. **les simulations exclues.** Elle les comptait comme des deploiements.
      *    La seule ligne presente en base au 2026-08-26 en est une : la colonne
-     *    aurait annonce un deploiement sur `srv-zabbix` alors que RIEN n'y a
+     *    aurait annonce un deploiement sur `srv-prod` alors que RIEN n'y a
      *    jamais ete ecrit. Un mensonge sur la production.
      *
      * ══ CE QUE LE PORTAGE AJOUTE, ET QUI EST DECLARE ═════════════════════
      *
      * La derniere SIMULATION est rendue a part. Le legacy la jette : sa colonne
      * dit « jamais deploye », ce qui est vrai, mais perd que quelqu'un a
-     * simule un deploiement sur cette machine. Sur `srv-zabbix`, c'est une
+     * simule un deploiement sur cette machine. Sur `srv-prod`, c'est une
      * information qui merite d'exister — a condition de ne JAMAIS etre
      * presentee comme un deploiement. D'ou deux champs distincts, pas un champ
      * ambigu.

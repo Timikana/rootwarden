@@ -29,8 +29,8 @@ accessible, sans detenir d'identifiant SSH.
 ⚠ LA CHAINE N'A PAS ETE EXERCEE, et ce n'est pas un oubli : l'exercer
 reviendrait a ecrire une directive rsyslog sur une machine du parc. Les deux
 gardes sont eprouvees en LOGIQUE PURE, hors du service. La demonstration de bout
-en bout, si elle est voulue, se fait sur la machine 3 (OpenCVE-Test-OnPrem,
-192.168.0.2) et sur le mot de l'exploitant.
+en bout, si elle est voulue, se fait sur la machine 3 (srv-test-3,
+192.0.2.2) et sur le mot de l'exploitant.
 
 DEUX GARDES, ET LA REDONDANCE EST VOULUE :
   a l'ENTREE  `_CA_PATH_RE`, ancree aux deux bouts, en `fullmatch`

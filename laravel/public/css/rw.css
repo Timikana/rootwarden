@@ -2283,7 +2283,7 @@ a.rw-onglet { text-decoration: none; display: inline-block; }
 /*
  * Une ligne de tableau qui porte une machine de PRODUCTION.
  *
- * Posee au sous-lot B1 de `bashrc/`. Le legacy affiche `srv-zabbix` avec la
+ * Posee au sous-lot B1 de `bashrc/`. Le legacy affiche `srv-prod` avec la
  * meme case a cocher que les machines d'essai : rien ne la distingue, et la page
  * permet de la cocher avec `root` puis de deployer. Le defaut ne se voyait qu'a
  * l'image.

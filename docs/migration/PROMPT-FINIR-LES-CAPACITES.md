@@ -144,11 +144,11 @@
                 « Retirer du parc », qui NE SE DEFAIT PAS.
                 Rien a porter ; a savoir avant de croire qu'il est hors d'atteinte.
 
-**Et les interdits permanents du chantier, sans exception** : ne joins **jamais** `srv-zabbix` (id 1,
-`192.168.0.244`, PROD) · n'ouvre **jamais** `/adm/health_check.php` · ne touche pas `rw-test-user`
+**Et les interdits permanents du chantier, sans exception** : ne joins **jamais** `srv-prod` (id 1,
+`192.0.2.244`, PROD) · n'ouvre **jamais** `/adm/health_check.php` · ne touche pas `rw-test-user`
 (id 14) · n'accorde pas `can_manage_iptables` à `rw-test-admin`.
 
-**Si tu dois exercer un geste sur une machine, c'est la 3** : `OpenCVE-Test-OnPrem`, `192.168.0.2`,
+**Si tu dois exercer un geste sur une machine, c'est la 3** : `srv-test-3`, `192.0.2.2`,
 serveur de test **dédié**, `pk=0` `sa=0` — *elle n'a rien à révoquer, et c'est une machine RÉELLE, donc
 elle reproduit les pièges qu'un conteneur ne montre pas.*
 

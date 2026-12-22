@@ -381,7 +381,7 @@
              du module : c'est le backend qui ouvre le SSH, comme pour K2/K3/K4.
              Il n'y a AUCUNE case a cocher : chaque ligne porte son propre
              bouton. Une selection multiple appellerait le scan du parc par la
-             porte de V6, et surtout « tout cocher » embarquerait srv-zabbix,
+             porte de V6, et surtout « tout cocher » embarquerait srv-prod,
              qui est en PRODUCTION. --}}
         @php($plateformeInitiale = $plateformes[0] ?? 'zabbix')
         {{-- Les profils par plateforme et les rattachements en vigueur. `@json`
@@ -927,7 +927,7 @@
                                 @if (count($coutReleve['production']) > 0)
                                     {{-- NOMMER LA PRODUCTION, PAS LA COMPTER.
                                          « 3 machines » ne previent personne ;
-                                         « dont srv-zabbix (PROD) » previent. --}}
+                                         « dont srv-prod (PROD) » previent. --}}
                                     <p class="rw-avertissement" data-rw="superv-releve-production">
                                         {{ __('superv.releve_production', [
                                             'machines' => implode(', ', $coutReleve['production']),

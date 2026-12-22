@@ -87,7 +87,7 @@ return [
      * > croyait ouvrir.
      *
      * ⚠ MESURE DU 2026-09-08 : LATENT, PAS ACTIF. Le conteneur porte
-     * `LEGACY_URL=https://192.168.0.245:8446` (verifie par `printenv` ET par
+     * `LEGACY_URL=https://192.0.2.245:8446` (verifie par `printenv` ET par
      * `getenv()` depuis PHP), et il n'y a pas de `bootstrap/cache/config.php`.
      * Le defaut ne s'appliquait donc qu'a un checkout frais, un `artisan serve`
      * local, ou un conteneur demarre sans `env_file` — et c'est precisement ou

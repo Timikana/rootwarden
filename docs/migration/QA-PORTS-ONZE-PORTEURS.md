@@ -11,8 +11,8 @@ configuration en service**, pas par une requête réseau.
     rootwarden_php       0.0.0.0:8444->80   0.0.0.0:8446->443
 
     en service :  LARAVEL_HTTPS_PORT=8443
-                  LARAVEL_URL=https://192.168.0.245:8443
-                  LEGACY_URL=https://192.168.0.245:8446
+                  LARAVEL_URL=https://192.0.2.245:8443
+                  LEGACY_URL=https://192.0.2.245:8446
 
 **8443 = le PORTAGE. 8446 = le LEGACY (https). 8444 = le legacy (http).**
 

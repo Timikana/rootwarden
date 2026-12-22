@@ -353,27 +353,35 @@ class TestRequireMachineAccessLitToutesLesSources:
         except (TypeError, ValueError):
             return False
 
-    def test_refuse_quand_la_query_porte_une_machine_interdite(self, client, api_headers, mock_cursor):
+    # Audit 2026-11-24, FRT-4 : `/cve_results` exige desormais `can_scan_cve`.
+    # Un appel SANS identite (`api_headers`, role 0) serait refuse par la
+    # PERMISSION avant d'atteindre le garde machine : ces tests ne mesureraient
+    # plus ce qu'ils nomment. Ils passent donc sous un role 1 porteur de la
+    # permission — le cas reel que la borne par machine protege — et le refus
+    # attendu est NOMME par son message.
+    def test_refuse_quand_la_query_porte_une_machine_interdite(self, client, user_headers, mock_cursor):
         """LE CONTOURNEMENT : corps autorise, query interdite."""
         mock_cursor._results = []
         with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/cve_results?machine_id=99', headers=api_headers,
+            resp = client.get('/cve_results?machine_id=99', headers=user_headers,
                               json={'machine_id': 1})
         assert resp.status_code == 403
+        assert resp.get_json()['message'] == 'Acces refuse a cette machine'
 
-    def test_refuse_quand_le_corps_porte_une_machine_interdite(self, client, api_headers, mock_cursor):
+    def test_refuse_quand_le_corps_porte_une_machine_interdite(self, client, user_headers, mock_cursor):
         """Et la symetrie : query autorisee, corps interdit. Les deux comptent."""
         mock_cursor._results = []
         with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/cve_results?machine_id=1', headers=api_headers,
+            resp = client.get('/cve_results?machine_id=1', headers=user_headers,
                               json={'machine_id': 99})
         assert resp.status_code == 403
+        assert resp.get_json()['message'] == 'Acces refuse a cette machine'
 
-    def test_autorise_une_source_unique_legitime(self, client, api_headers, mock_cursor):
+    def test_autorise_une_source_unique_legitime(self, client, user_headers, mock_cursor):
         """Non-regression : un appel normal n'a qu'une source, et il passe."""
         mock_cursor._results = []
         with patch('routes.helpers.check_machine_access', side_effect=self._acces):
-            resp = client.get('/cve_results?machine_id=1', headers=api_headers)
+            resp = client.get('/cve_results?machine_id=1', headers=user_headers)
         assert resp.status_code != 403
 
     def test_lit_l_identifiant_du_CHEMIN(self, client, api_headers, mock_cursor):

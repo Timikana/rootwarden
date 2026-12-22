@@ -214,6 +214,19 @@ def manage_iptables():
         return erreur_interne(e)
 
 
+def _commande_test_regles(rules_v4: str) -> str:
+    """La commande root qui fait verifier `rules_v4` par `iptables-restore --test`.
+
+    Fichier par `mktemp` (SEC-PY-10, audit 2026-11-24) : `/tmp/_ipt_test.rules`,
+    chemin FIXE dans un dossier ouvert a tous, pouvait etre pre-cree (ou lie)
+    par un compte local avant que root n'y ecrive. Le fichier est retire apres
+    le test, et `EXIT_CODE=` porte toujours le code d'`iptables-restore`.
+    """
+    encoded = base64.b64encode(rules_v4.encode()).decode()
+    return (f"t=$(mktemp) && printf '%s' '{encoded}' | base64 -d > \"$t\" && "
+            f"iptables-restore --test \"$t\" 2>&1; echo EXIT_CODE=$?; rm -f \"$t\"")
+
+
 @bp.route('/iptables-validate', methods=['POST'])
 @require_api_key
 @require_permission('can_manage_iptables')  # E-152
@@ -229,8 +242,7 @@ def validate_iptables():
         if not rules_v4.strip():
             return jsonify({"success": False, "message": "Regles IPv4 vides."}), 400
         with ssh_session(server_ip, server_port, ssh_user, ssh_password, service_account=svc_account) as client:
-            encoded = base64.b64encode(rules_v4.encode()).decode()
-            test_cmd = f"printf '%s' '{encoded}' | base64 -d > /tmp/_ipt_test.rules && iptables-restore --test /tmp/_ipt_test.rules 2>&1; echo EXIT_CODE=$?"
+            test_cmd = _commande_test_regles(rules_v4)
             # ══ E-461 : CE GENERATEUR REND DES FRAGMENTS, PAS DES LIGNES ══════
             #
             # `execute_as_root_stream` fait `stdout.channel.recv(4096)` et cede le

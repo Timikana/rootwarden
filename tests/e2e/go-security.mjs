@@ -26,7 +26,7 @@ import { BASE_URL, launchBrowser, newPage, login, sleep } from './helpers.mjs';
  *                                 -> `all` par DEFAUT, et AUCUNE validation
  *   `backend/scheduler.py:171`    `_run_scheduled_scan` : 0 filtre de cycle de vie
  *                                 (temoin : `_run_scheduled_ssh_audit` en porte 4)
- *   -> `all` resout LES TROIS MACHINES, `srv-zabbix` (id 1, PRODUCTION) comprise
+ *   -> `all` resout LES TROIS MACHINES, `srv-prod` (id 1, PRODUCTION) comprise
  *
  * Un scan CVE ouvre une session SSH PAR MACHINE et envoie un courriel par machine
  * a resultats.

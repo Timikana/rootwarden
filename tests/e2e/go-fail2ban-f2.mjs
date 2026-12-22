@@ -50,7 +50,7 @@
  *
  * ══ SURETE ════════════════════════════════════════════════════════════════
  *
- * `srv-zabbix` (id 1) n'est jamais choisie. Toutes les routes de F4, F5 et F6
+ * `srv-prod` (id 1) n'est jamais choisie. Toutes les routes de F4, F5 et F6
  * sont avortees. Aucune ecriture ne part vers une machine.
  *
  * Usage : ./scripts/rejouer-lot.sh --legacy go-fail2ban-f2
@@ -61,6 +61,7 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
 const CIBLE = (() => {
@@ -108,10 +109,10 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 
 const COMPTE = 'rw-test-super';
-const SECRET = 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW';
+const SECRET = secretDe('rw-test-super');
 /** L'identifiant de `rw-test-super` en base : ce que le backend ecrirait. */
 const UTILISATEUR_ID = 16;
 

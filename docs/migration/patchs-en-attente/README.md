@@ -231,7 +231,7 @@ heures**, du 2026-09-06 19:40 au 2026-09-08 09:18. Mesuré, pas supposé.*
 
 ```
 4782 lignes · 4499 requetes de 127.0.0.1 (la sonde) · 274 de 172.18.0.1 (l'hote)
-                                                     ·   4 de 192.168.0.245
+                                                     ·   4 de 192.0.2.245
 
 agents : curl/8.14.1 4753 · "-" 15 · Chrome/131 7 · HeadlessChrome 2
 ```
@@ -243,7 +243,7 @@ agents : curl/8.14.1 4753 · "-" 15 · Chrome/131 7 · HeadlessChrome 2
                          depuis l'HOTE : GET login.php 200 · POST login.php 302
                          · verify_2fa.php 200 · adm/admin_page.php 404
                          -> une authentification REUSSIE, il y a 38 heures
-4  192.168.0.245         08/09 05:04-05:52, curl, dont `/reinitialiser` — une
+4  192.0.2.245         08/09 05:04-05:52, curl, dont `/reinitialiser` — une
                          route du PORTAGE : ce sont MES propres mesures de ce
                          matin, arrivees par l'IP LAN de l'hote
 15 agent "-"             des octets de poignee TLS (\x16\x03\x01...) sur le port

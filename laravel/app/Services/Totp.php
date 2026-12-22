@@ -67,12 +67,24 @@ class Totp
         // Garde anti-rejeu : toute fenetre deja consommee, ou anterieure a la
         // derniere consommee, est refusee.
         $cle       = 'totp:derniere_fenetre:' . $idCompte;
+        $retention = (int) config('rootwarden.totp.retention_rejeu', 120);
         $derniere  = Cache::get($cle);
         if ($derniere !== null && $fenetre <= (int) $derniere) {
             return 'rejeu';
         }
 
-        Cache::put($cle, $fenetre, (int) config('rootwarden.totp.retention_rejeu', 120));
+        /*
+         * LA CONSOMMATION EST ATOMIQUE — audit du 2026-11-24, AUTH-11.
+         * Lire puis ecrire laissait passer deux requetes PARALLELES portant le
+         * meme code : toutes deux lisaient l'ancienne fenetre avant que l'une
+         * n'ecrive. `add` n'ecrit que si la cle est absente (verrou exclusif sur
+         * le pilote fichier) : une seule des deux consomme cette fenetre.
+         */
+        if (! Cache::add('totp:fenetre_consommee:' . $idCompte . ':' . $fenetre, 1, $retention)) {
+            return 'rejeu';
+        }
+
+        Cache::put($cle, $fenetre, $retention);
 
         return 'ok';
     }

@@ -17,7 +17,7 @@
         <label class="rw-filtre">
             <span class="rw-filtre__etiquette">{{ __('politiques.machine') }}</span>
             <select name="machine" class="rw-saisie rw-saisie--compacte"
-                    data-rw="politique-machine" onchange="this.form.submit()">
+                    data-rw="politique-machine" data-soumet-au-changement>
                 @foreach ($machines as $m)
                     <option value="{{ $m->id }}" @selected($m->id === $machine)>
                         {{ $m->name }} ({{ $m->ip }})
@@ -28,7 +28,7 @@
         <label class="rw-filtre">
             <span class="rw-filtre__etiquette">{{ __('politiques.compte') }}</span>
             <select name="compte" class="rw-saisie rw-saisie--compacte"
-                    data-rw="politique-compte" onchange="this.form.submit()"
+                    data-rw="politique-compte" data-soumet-au-changement
                     @disabled(count($comptes) === 0)>
                 @forelse ($comptes as $c)
                     <option value="{{ $c->id }}" @selected($c->id === $compte)>{{ $c->username }}</option>

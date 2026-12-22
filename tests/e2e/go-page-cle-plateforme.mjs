@@ -16,7 +16,7 @@
  *
  * Il n'existe donc **aucune cible sure**. Le motif habituel du chantier —
  * « retirer la cible plutot que renforcer le garde » — ne s'applique pas, parce
- * qu'il n'y a rien a retirer : la portee est le parc entier, `srv-zabbix`
+ * qu'il n'y a rien a retirer : la portee est le parc entier, `srv-prod`
  * comprise, dont la cle de plateforme est la SEULE authentification (ni mot de
  * passe, ni mot de passe root — mesure de l'exploitant).
  *
@@ -55,7 +55,7 @@
  * Il faut donc tenir les deux faits ensemble, et ils ne disent pas la meme chose :
  *
  *   1. **RootWarden PERD l'acces** jusqu'au redeploiement — la nouvelle paire
- *      n'est dans aucun `authorized_keys`, et `srv-zabbix` n'a ni mot de passe
+ *      n'est dans aucun `authorized_keys`, et `srv-prod` n'a ni mot de passe
  *      ni mot de passe root. C'est ce qui rend le geste sans retour ICI ;
  *   2. **l'ancienne clef reste AUTORISEE** — qui la detient garde un acces root
  *      sur chaque machine, apres la rotation. Elle arrete l'USAGE de la clef par
@@ -96,6 +96,10 @@ import { createHmac } from 'crypto';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
 import { mkdirSync } from 'node:fs';
 import { constateArchivage } from './archive.mjs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -143,16 +147,16 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_PRODUCTION = 1;
 
 /* Secrets RELEVES dans les suites du depot, jamais inventes. */
 const COMPTES = {
     super: { nom: 'rw-test-super', role: 3,
-        secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+        secret: secretDe('rw-test-super'),
         admis: true, motif: 'le role 3 contourne, SANS detenir la permission' },
     user: { nom: 'rw-test-user', role: 1,
-        secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
+        secret: secretDe('rw-test-user'),
         admis: false, motif: 'refuse par la PERMISSION, pas par le role' },
 };
 
@@ -536,7 +540,7 @@ try {
          *
          * LA LISTE ATTENDUE SE DERIVE, elle ne se code pas. Le predicat est
          * celui du portage (`ClePlateforme.php`) : cle deployee ET aucun mot de
-         * passe ET aucun mot de passe root. Coder « srv-zabbix » ici
+         * passe ET aucun mot de passe root. Coder « srv-prod » ici
          * mesurerait mon presse-papier, pas le parc.
          */
         const sansRetour = litEnBase(
@@ -820,12 +824,12 @@ try {
                 `${passees.length} requete(s) laissee(s) passer`);
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(p.route)),
-                'une requete a vise `srv-zabbix`');
+                'une requete a vise `srv-prod`');
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
         // L'ETAT DE DEPLOIEMENT DU PARC : c'est LUI que la rotation remettrait a
         // zero. On le relit pour prouver qu'elle n'a pas eu lieu.

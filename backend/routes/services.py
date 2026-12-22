@@ -19,14 +19,14 @@ from flask import Blueprint, jsonify, request
 from routes.helpers import resolve_ssh_creds as _resolve_ssh_creds, erreur_interne
 from routes.helpers import (
     require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection,
-    server_decrypt_password, logger,
+    server_decrypt_password, logger, get_current_user,
 )
 from ssh_utils import ssh_session
 from services_manager import (
     list_services, get_service_status,
     start_service, stop_service, restart_service,
     enable_service, disable_service, get_service_logs,
-    PROTECTED_SERVICES,
+    motif_refus_unite,
 )
 
 bp = Blueprint('services', __name__)
@@ -46,6 +46,16 @@ def _validate_service_name(name):
 
 # ── Helper : resolution credentials SSH ────────────────────────────────────
 
+
+
+def _auteur():
+    """Qui agit, pour le journal : l'identite RESOLUE (audit 2026-11-24, FRT-8).
+
+    Jamais l'en-tete brut `X-User-ID` : une cle d'API d'ecran agit au nom de
+    son createur, et l'en-tete est choisi par l'appelant.
+    """
+    uid, _ = get_current_user()
+    return str(uid) if uid else 'admin'
 
 
 def _log_service_action(machine_id, service: str, action: str, user_id: str = '0'):
@@ -156,9 +166,9 @@ def services_start():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -168,7 +178,7 @@ def services_start():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             out, stderr, rc = start_service(client, root_pass, service)
             _log_service_action(mid, service, 'start',
-                                request.headers.get('X-User-ID', 'admin'))
+                                _auteur())
             return jsonify({
                 'success': rc == 0,
                 'message': f'{service} demarre' if rc == 0 else f'Erreur start: {stderr or out}',
@@ -193,9 +203,9 @@ def services_stop():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -205,7 +215,7 @@ def services_stop():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             out, stderr, rc = stop_service(client, root_pass, service)
             _log_service_action(mid, service, 'stop',
-                                request.headers.get('X-User-ID', 'admin'))
+                                _auteur())
             return jsonify({
                 'success': rc == 0,
                 'message': f'{service} arrete' if rc == 0 else f'Erreur stop: {stderr or out}',
@@ -230,9 +240,9 @@ def services_restart():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -242,7 +252,7 @@ def services_restart():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             out, stderr, rc = restart_service(client, root_pass, service)
             _log_service_action(mid, service, 'restart',
-                                request.headers.get('X-User-ID', 'admin'))
+                                _auteur())
             return jsonify({
                 'success': rc == 0,
                 'message': f'{service} redemarre' if rc == 0 else f'Erreur restart: {stderr or out}',
@@ -267,9 +277,9 @@ def services_enable():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -279,7 +289,7 @@ def services_enable():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             out, stderr, rc = enable_service(client, root_pass, service)
             _log_service_action(mid, service, 'enable',
-                                request.headers.get('X-User-ID', 'admin'))
+                                _auteur())
             return jsonify({
                 'success': rc == 0,
                 'message': f'{service} active au demarrage' if rc == 0 else f'Erreur enable: {stderr or out}',
@@ -304,9 +314,9 @@ def services_disable():
     if svc_err:
         return svc_err
 
-    base = service.replace('.service', '')
-    if base in PROTECTED_SERVICES:
-        return jsonify({'success': False, 'message': f'Service protege : {base}'}), 403
+    motif = motif_refus_unite(service)   # SEC-PY-7 : avant toute session SSH
+    if motif:
+        return jsonify({'success': False, 'message': motif}), 403
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -316,7 +326,7 @@ def services_disable():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             out, stderr, rc = disable_service(client, root_pass, service)
             _log_service_action(mid, service, 'disable',
-                                request.headers.get('X-User-ID', 'admin'))
+                                _auteur())
             return jsonify({
                 'success': rc == 0,
                 'message': f'{service} desactive au demarrage' if rc == 0 else f'Erreur disable: {stderr or out}',

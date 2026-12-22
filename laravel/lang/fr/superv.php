@@ -63,6 +63,7 @@ return [
     'enregistrement_fait' => 'Configuration de :plateforme enregistrée.',
     'enregistrement_champ_exige' => "Le champ « :champ » est obligatoire.",
     'enregistrement_plateforme_inconnue' => "Plateforme inconnue : rien n'a été enregistré.",
+    'enregistrement_valeurs_invalides' => "Valeur invalide pour : :champs. Une valeur tient sur une seule ligne, et un serveur est une liste d'hôtes ou d'adresses séparés par des virgules. Rien n'a été enregistré.",
 
     // ── Profils ──────────────────────────────────────────────────────────
     'profils_titre' => 'Profils de supervision',

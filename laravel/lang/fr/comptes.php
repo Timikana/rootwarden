@@ -130,7 +130,7 @@ return [
     'err_courriel_forme' => 'Cette adresse de courriel n\'a pas une forme valide : le compte n\'a pas été créé.',
     'err_courriel_pris' => 'Cette adresse de courriel sert déjà à un autre compte : le compte n\'a pas été créé.',
     'err_inconnu' => "Ce compte n'existe pas.",
-    'err_hierarchie' => "Un administrateur ne peut pas modifier un super-administrateur.",
+    'err_hierarchie' => "Un administrateur n'agit que sur un compte de rôle inférieur au sien.",
     'err_mdp_vide' => 'Saisissez un mot de passe, ou utilisez « Générer ».',
     'err_mdp_longueur' => 'Le mot de passe doit faire au moins :minimum caractères.',
     'err_mdp_classes' => 'Le mot de passe doit mêler minuscules, majuscules, chiffres et symboles.',
@@ -178,6 +178,7 @@ return [
     'lien_sans_courriel' => "Ce compte n'a pas d'adresse de courriel valide.",
     'lien_trop_tot' => "Un lien vient d'être envoyé à ce compte. Réessayez dans une minute.",
     'lien_echec' => "L'envoi du courriel a échoué ; aucun lien n'est valable. Vérifiez la configuration SMTP.",
+    'lien_sans_url' => "L'adresse publique du portail (APP_URL) n'est pas renseignée : aucun lien n'a été envoyé.",
     'lien_courriel_sujet' => 'RootWarden — choisissez votre mot de passe',
     'lien_courriel_corps' => <<<'TXT'
 Bonjour :nom,

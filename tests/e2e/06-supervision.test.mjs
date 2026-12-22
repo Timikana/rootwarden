@@ -11,6 +11,7 @@
  */
 import puppeteer from 'puppeteer';
 import { login, BASE_URL, assertTextPresent, assertSelector, sleep, generateTOTP } from './helpers.mjs';
+import { valeurDeBanc } from './lib-identifiants.mjs';
 
 const SCREENSHOTS_DIR = './tests/e2e/screenshots';
 
@@ -28,7 +29,7 @@ async function run() {
 
     // Login - credentials via env ou defaults
     const user = process.env.E2E_USER || 'superadmin';
-    const pass = process.env.E2E_PASS || 'superadmin';
+    const pass = valeurDeBanc('E2E_PASS');
     console.log(`[1] Login as ${user}...`);
     await login(page, user, pass);
     const urlAfterLogin = page.url();

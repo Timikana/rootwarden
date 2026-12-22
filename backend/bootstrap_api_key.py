@@ -39,6 +39,9 @@ def bootstrap_legacy_api_key():
       1. Si Config.API_KEY vide -> rien a faire (no-op silencieux).
       2. SELECT COUNT(*) WHERE key_hash=sha256(API_KEY) AND revoked_at IS NULL.
          Si >= 1 : tout est OK, log INFO bref et exit.
+      2b. Si une ligne REVOQUEE porte ce hachage : la cle d'environnement a ete
+         revoquee par un exploitant -> on ne la reinsere PAS (log ERROR avec la
+         marche a suivre : changer API_KEY). Audit 2026-11-24, FRT-9.
       3. Sinon INSERT IGNORE 'proxy-internal-legacy-bootstrap-YYYYMMDD'
          avec hash, prefix derive, scope=NULL, auto_generated=1.
       4. Log WARNING explicite avec action recommandee.
@@ -77,6 +80,31 @@ def bootstrap_legacy_api_key():
                     "bootstrap_legacy_api_key: cle active deja en base "
                     "(hash=%s..., count=%d), rien a faire",
                     key_hash[:12], active_match
+                )
+                return
+
+            # ══ UNE CLE REVOQUEE NE REVIENT PAS — audit 2026-11-24, FRT-9 ══
+            #
+            # Le comptage ci-dessus ne regardait que les lignes ACTIVES : une
+            # cle d'environnement REVOQUEE n'y figurait plus, et elle etait donc
+            # reinseree a chaque redemarrage, sous un nom date — contre la
+            # docstring de ce module (« on ne ressuscite jamais une cle
+            # revoquee ») et contre la decision de l'exploitant. Revoquer la
+            # cle du portail sans changer `API_KEY` ne revoquait rien.
+            cur.execute(
+                "SELECT COUNT(*) FROM api_keys "
+                "WHERE key_hash = %s AND revoked_at IS NOT NULL",
+                (key_hash,)
+            )
+            row = cur.fetchone()
+            revoquees = int(row[0]) if row else 0
+            if revoquees >= 1:
+                logger.error(
+                    "bootstrap_legacy_api_key: la cle Config.API_KEY a ete REVOQUEE "
+                    "(hash=%s..., %d ligne(s)) : elle n'est PAS reinseree. Generez une "
+                    "nouvelle API_KEY dans srv-docker.env (openssl rand -hex 32) et "
+                    "redemarrez : le portail et le backend la partagent.",
+                    key_hash[:12], revoquees
                 )
                 return
 

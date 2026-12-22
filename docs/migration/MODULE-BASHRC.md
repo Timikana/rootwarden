@@ -230,7 +230,7 @@ Vestige **sciemment** mort et protégé. À ne pas porter, et à ne pas compter 
 **Mesuré le 2026-08-26**, B1 vert sur le legacy (16 PASS / 0 FAIL). Trois défauts qui ne se voient
 qu'à l'image — aucune assertion DOM ne les attrape.
 
-### `srv-zabbix` est une ligne comme les autres
+### `srv-prod` est une ligne comme les autres
 
 La machine de **production** figure dans le tableau des cibles avec une case à cocher identique à
 celle des deux machines d'essai. Rien ne la distingue : ni couleur, ni marqueur, ni avertissement.

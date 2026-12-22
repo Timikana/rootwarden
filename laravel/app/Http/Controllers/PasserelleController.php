@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\Log;
  * couteux, et fail-closed a chaque etape :
  *   1. session completement authentifiee  (middleware)
  *   2. jeton CSRF sur les methodes mutantes (middleware web)
- *   3. chemin sans traversee
+ *   3. chemin bien forme : liste blanche de caracteres, sans traversee
  *   4. liste blanche
  *   5. reserve a l'administration
  *   6. re-authentification ponctuelle exigee
@@ -50,8 +50,26 @@ class PasserelleController extends Controller
             return $this->refus(400, 'passerelle.aucune_route');
         }
 
-        // 3. Traversee de chemin. Meme liste que le legacy.
-        if (str_contains($chemin, '..') || str_contains($chemin, '//') || str_contains($chemin, '\\')) {
+        /*
+         * 3. Forme du chemin : LISTE BLANCHE de caracteres, puis traversee.
+         *
+         * Audit 2026-11-24, FRT-3. Le cadre DECODE le segment avant de nous le
+         * donner : `/policy/sudo/deploy%3F` arrive ici en `/policy/sudo/deploy?`.
+         * Le motif ancre du step-up ne correspondait plus, la liste blanche
+         * laissait passer (`/policy/` est un espace de noms), et le client HTTP
+         * lisait le `?` de `$base . $chemin` comme le debut d'une chaine de
+         * requete : le backend recevait `/policy/sudo/deploy`, SANS
+         * re-authentification. `#`, `%` (double decodage), les blancs et les
+         * caracteres de controle posent le meme probleme sous d'autres formes.
+         *
+         * D'ou une liste de caracteres PERMIS plutot que de caracteres refuses :
+         * un caractere oublie reste refuse. `:` et `@` sont admis parce qu'un
+         * identifiant de messagerie en porte (`29:…` chez Teams) et qu'ils
+         * n'ont aucun sens special dans un CHEMIN relaye derriere `$base`.
+         * Le modificateur `D` empeche `$` d'accepter un saut de ligne final.
+         */
+        if (preg_match('#^/[A-Za-z0-9/_.:@\-]+$#D', $chemin) !== 1
+            || str_contains($chemin, '..') || str_contains($chemin, '//')) {
             return $this->refus(400, 'passerelle.chemin_invalide');
         }
 

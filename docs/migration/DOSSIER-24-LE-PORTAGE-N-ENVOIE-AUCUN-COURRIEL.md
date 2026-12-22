@@ -84,7 +84,7 @@ un serveur SMTP réel — donc un effet sortant, et la session 3 a refusé de le
 ## 5. ⚠ ET UN SECRET A ÉTÉ EXPOSÉ EN MESURANT CECI — par moi
 
 **J'ai exécuté `printenv | grep -iE "^MAIL_"` dans le conteneur, sans filtrer la valeur.**
-*`MAIL_SMTP_PASSWORD` — le mot de passe du compte `opnsense@timikana-heero.fr` — s'est affiché en clair
+*`MAIL_SMTP_PASSWORD` — le mot de passe du compte SMTP du banc — s'est affiché en clair
 dans la conversation.*
 
 > **Ce secret doit être renouvelé.** *La faute est la mienne : j'aurais dû exclure la valeur au lieu de la

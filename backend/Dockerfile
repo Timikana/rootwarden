@@ -9,12 +9,15 @@
 ################################################
 
 # ── Stage 1 : Builder ────────────────────────────────────────
-# Patch A06-NEW-02 : pin par digest pour reproductibilite + protection
-# contre re-push registry. Regenerer via scripts/pin-docker-digests.sh
-# tous les 1-3 mois (apres test de regression sur les nouveaux patches
-# upstream).
-# TODO : remplacer la ligne FROM ci-dessous par la version pinned du
-# fichier .docker-digests une fois generee.
+# IMAGE DE BASE PAR ETIQUETTE, PAS PAR DIGEST — un arbitrage, pas un oubli.
+# Ce commentaire annoncait un « pin par digest » (A06-NEW-02) qui n'a jamais
+# ete applique (audit 2026-11-24, INF-12). Le choix en place est l'inverse :
+# maj.sh construit avec `build --pull`, et c'est ce qui fait arriver les
+# correctifs de l'image de base (mesure du 2026-10-21 : 16 failles critiques
+# corrigeables de moins apres reconstruction). Un digest fige les supprimerait
+# jusqu'au prochain epinglage manuel. Qui prefere la reproductibilite au bit
+# pres l'obtient par scripts/pin-docker-digests.sh --apply (OPERATIONS.md §4),
+# en acceptant de re-epingler a chaque correctif amont.
 FROM python:3.13-slim AS builder
 
 LABEL maintainer="Timikana" \
@@ -34,10 +37,16 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 # Installer les dependances Python dans le venv
-COPY requirements.txt .
+COPY requirements.txt requirements-dev.txt ./
 # `gunicorn` n'est plus installe : le backend tourne sous hypercorn, et gunicorn
 # n'etait reference NULLE PART (mesure du 2026-10-21) — de la surface inutile.
 RUN pip install --no-cache-dir -r requirements.txt
+# OUTILS DE TEST : HORS de l'image de production (audit 2026-11-24, INF-14).
+# pytest et pytest-cov etaient dans requirements.txt, donc dans chaque image
+# deployee. Une image de DEVELOPPEMENT les recoit avec OUTILS_TEST=1
+# (docker-compose.yml le lit dans srv-docker.env).
+ARG OUTILS_TEST=0
+RUN if [ "$OUTILS_TEST" = "1" ]; then pip install --no-cache-dir -r requirements-dev.txt; fi
 
 
 # ── Stage 2 : Runtime ────────────────────────────────────────
@@ -73,13 +82,12 @@ RUN mkdir -p /app/ssl /app/logs /app/backups /app/platform_ssh && \
           /app/logs/update_servers.log && \
     chown -R rootwarden:rootwarden /app
 
-# Generer le certificat auto-signe (valable 2 ans)
-RUN openssl req -x509 -nodes -days 730 -newkey rsa:2048 \
-    -keyout ssl/srv-docker-key.pem \
-    -out ssl/srv-docker.pem \
-    -subj "/C=FR/ST=IDF/L=Paris/O=RootWarden/OU=IT/CN=srv-docker" && \
-    chown rootwarden:rootwarden ssl/srv-docker-key.pem ssl/srv-docker.pem && \
-    chmod 640 ssl/srv-docker-key.pem
+# ⛔ PLUS DE CLE TLS GENEREE ICI (audit 2026-11-24, INF-8). Un `RUN openssl req`
+# mettait la cle privee dans une COUCHE de l'image : la meme cle pour toutes
+# les installations construites depuis ce Dockerfile, et lisible par quiconque
+# tire l'image. C'est l'entrypoint qui la genere au premier demarrage si
+# /app/ssl est vide — dans le bind mount ./backend/ssl sous Compose, dans un
+# volume emptyDir sous Kubernetes (racine en lecture seule).
 
 # Copier le code source
 COPY --chown=rootwarden:rootwarden ./ /app

@@ -22,6 +22,9 @@ class JournalAuditLectureTest extends TestCase
         Schema::create('users', function (Blueprint $t) {
             $t->increments('id');
             $t->string('name', 100);
+            // Lus par `compte.en.vigueur` (AUTH-1) a chaque requete authentifiee.
+            $t->integer('role_id')->default(1);
+            $t->tinyInteger('active')->default(1);
         });
         Schema::create('user_logs', function (Blueprint $t) {
             $t->increments('id');
@@ -164,6 +167,9 @@ class JournalAuditLectureTest extends TestCase
     public function test_le_csv_rend_toutes_les_lignes_filtrees(): void
     {
         $this->peuple(3);
+        // L'auteur existe en base : `compte.en.vigueur` (AUTH-1) ferme une
+        // session dont le compte est absent.
+        DB::table('users')->insert(['id' => self::COMPTE, 'name' => 'auteur', 'role_id' => 3]);
 
         $r = $this->connecte(3, ['can_admin_portal'])->get('/journal-audit/export?action=geste-2');
 

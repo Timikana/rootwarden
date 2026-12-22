@@ -40,6 +40,9 @@ class CourrielUniqueTest extends TestCase
             $t->dateTime('password_updated_at')->nullable();
         });
         DB::table('users')->insert(['id' => 1, 'name' => 'alice', 'email' => 'alice@exemple.test']);
+        // L'auteur des gestes existe en base : `compte.en.vigueur` (AUTH-1) ferme
+        // une session dont le compte est absent.
+        DB::table('users')->insert(['id' => self::COMPTE, 'name' => 'auteur', 'role_id' => 3]);
     }
 
     protected function tearDown(): void

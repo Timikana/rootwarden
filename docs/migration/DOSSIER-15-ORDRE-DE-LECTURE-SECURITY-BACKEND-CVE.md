@@ -372,7 +372,7 @@ technique avant votre mot. Il n'y en avait pas.*
         et une liste de machines ILLISIBLE
 
 **`a345e65` — un des six — est précisément la garde qui ferme ça.** *Une planification de scan CVE peut
-aujourd'hui prendre le parc entier, `srv-zabbix` comprise, par une valeur JSON mal formée.*
+aujourd'hui prendre le parc entier, `srv-prod` comprise, par une valeur JSON mal formée.*
 
 ### ⚠ ET LA BRANCHE N'EST PAS POUSSÉE — la cause du « 0 exécution de CI » n'est pas celle que je corrigeais
 

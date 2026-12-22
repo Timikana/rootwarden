@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\ClesHoteSsh;
 use App\Services\JournalAudit;
 use App\Services\Serveurs;
+use App\Support\Saisie;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -79,8 +80,8 @@ class ServeursController extends Controller
             return back()->with('erreur', $this->messageRefus($refuses));
         }
 
-        $brut['password'] = (string) $requete->input('password', '');
-        $brut['root_password'] = (string) $requete->input('root_password', '');
+        $brut['password'] = Saisie::texte($requete->input('password', ''));
+        $brut['root_password'] = Saisie::texte($requete->input('root_password', ''));
 
         $erreur = $this->serveurs->ajoute($brut);
         if ($erreur !== null) {
@@ -158,8 +159,8 @@ class ServeursController extends Controller
             return back()->with('erreur', $this->messageRefus($refuses));
         }
 
-        $brut['password'] = (string) $requete->input('password', '');
-        $brut['root_password'] = (string) $requete->input('root_password', '');
+        $brut['password'] = Saisie::texte($requete->input('password', ''));
+        $brut['root_password'] = Saisie::texte($requete->input('root_password', ''));
 
         // `cleanup_users` n'est plus offert (option sans effet) : null laisse la
         // colonne telle quelle au lieu de la remettre a 0 a chaque enregistrement.
@@ -231,7 +232,7 @@ class ServeursController extends Controller
 
     public function poserEtiquette(Request $requete, int $id): RedirectResponse
     {
-        $erreur = $this->serveurs->poseEtiquette($id, (string) $requete->input('etiquette', ''));
+        $erreur = $this->serveurs->poseEtiquette($id, Saisie::texte($requete->input('etiquette', '')));
 
         return $erreur !== null
             ? back()->with('erreur', __($erreur))
@@ -240,7 +241,7 @@ class ServeursController extends Controller
 
     public function retirerEtiquette(Request $requete, int $id): RedirectResponse
     {
-        $this->serveurs->retireEtiquette($id, (string) $requete->input('etiquette', ''));
+        $this->serveurs->retireEtiquette($id, Saisie::texte($requete->input('etiquette', '')));
 
         return back()->with('succes', __('serveurs.etiquette_retiree'));
     }
@@ -251,7 +252,7 @@ class ServeursController extends Controller
         // (`$_SESSION['username']`), et c'est le seul choix defendable : une
         // trace dont on choisit la signature ne trace rien.
         $auteur = (string) $requete->session()->get('utilisateur_nom', '');
-        $erreur = $this->serveurs->poseNote($id, (string) $requete->input('note', ''), $auteur);
+        $erreur = $this->serveurs->poseNote($id, Saisie::texte($requete->input('note', '')), $auteur);
 
         return $erreur !== null
             ? back()->with('erreur', __($erreur))
@@ -277,7 +278,7 @@ class ServeursController extends Controller
      */
     public function cycle(Request $requete, int $id): RedirectResponse
     {
-        $etat = (string) $requete->input('etat', '');
+        $etat = Saisie::texte($requete->input('etat', ''));
 
         return match ($this->serveurs->definitCycle($id, $etat)) {
             'etat_refuse' => back()->with('erreur', __('serveurs.err_cycle_inconnu')),
@@ -291,13 +292,13 @@ class ServeursController extends Controller
     private function brut(Request $requete): array
     {
         return [
-            'name' => (string) $requete->input('name', ''),
-            'ip' => (string) $requete->input('ip', ''),
-            'user' => (string) $requete->input('user', ''),
-            'port' => (string) $requete->input('port', ''),
-            'environment' => (string) $requete->input('environment', ''),
-            'criticality' => (string) $requete->input('criticality', ''),
-            'network_type' => (string) $requete->input('network_type', ''),
+            'name' => Saisie::texte($requete->input('name', '')),
+            'ip' => Saisie::texte($requete->input('ip', '')),
+            'user' => Saisie::texte($requete->input('user', '')),
+            'port' => Saisie::texte($requete->input('port', '')),
+            'environment' => Saisie::texte($requete->input('environment', '')),
+            'criticality' => Saisie::texte($requete->input('criticality', '')),
+            'network_type' => Saisie::texte($requete->input('network_type', '')),
         ];
     }
 

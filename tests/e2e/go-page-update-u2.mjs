@@ -30,9 +30,10 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -82,7 +83,7 @@ const PAGE = CIBLE === 'laravel' ? '/mises-a-jour' : '/update/';
 
 const COMPTE = {
     nom: 'rw-test-admin',
-    secret: 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
+    secret: secretDe('rw-test-admin'),
 };
 
 const SERVEUR = 'Test-Server-Debian';
@@ -343,12 +344,12 @@ try {
             [...new Set(apresErreur.classesLignes[0])].join(' | '));
 
     // ── UN SECOND SERVEUR A SON PROPRE PANNEAU ──────────────────────────────
-    await journalAjoute(page, 'Ligne pour un autre serveur', 'info', 'OpenCVE-Test-OnPrem');
+    await journalAjoute(page, 'Ligne pour un autre serveur', 'info', 'srv-test-3');
     const deuxServeurs = await releve(page);
     verifie('chaque serveur a son panneau',
             deuxServeurs.nbPanneaux === 2
             && deuxServeurs.serveurs.includes(SERVEUR)
-            && deuxServeurs.serveurs.includes('OpenCVE-Test-OnPrem'),
+            && deuxServeurs.serveurs.includes('srv-test-3'),
             deuxServeurs.serveurs.join(', '));
 
     /*

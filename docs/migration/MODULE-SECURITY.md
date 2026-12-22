@@ -620,7 +620,7 @@ Une planification **arme le scheduler**, démarré **sans condition** par `backe
 aucune variable d'environnement ne le gouverne, il tourne comme thread dans `rootwarden_python`,
 **invisible à `ps`**, se réveille toutes les 60 s et prend toute ligne `enabled = 1` dont l'échéance est
 passée. Un test qui crée une planification par minute **peut déclencher un vrai scan SSH**, sur
-`srv-zabbix` qui est en production.
+`srv-prod` qui est en production.
 
 La parade est **structurelle** : toutes les planifications créées visent `target_type = 'tag'` avec un
 **tag qui n'existe pas**. La branche correspondante (`scheduler.py:190-197`) fait une jointure interne

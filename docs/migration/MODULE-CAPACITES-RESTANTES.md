@@ -63,7 +63,7 @@ banale du chiffre dont on ne retrouve pas l'objet.
 
 > **Le n° 2 est le seul du document qui exige un arbitrage**, et pour une raison de construction :
 > `/ssh-audit/scan-all` n'a **aucun paramètre à borner** — aucune fixture ne peut l'empêcher de joindre
-> `srv-zabbix`. Détail dans `MODULE-SSH-AUDIT.md` §4.
+> `srv-prod`. Détail dans `MODULE-SSH-AUDIT.md` §4.
 
 ---
 

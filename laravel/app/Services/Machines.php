@@ -275,7 +275,7 @@ class Machines
      * n'est pas la meme chose.
      *
      * L'enjeu est concret : la seule ligne de `cve_scans` de cette installation
-     * porte 1458 CVE sur `srv-zabbix`. Un role 1 qui n'a pas cette machine ne
+     * porte 1458 CVE sur `srv-prod`. Un role 1 qui n'a pas cette machine ne
      * doit pas lire son compte.
      *
      * ══ TROIS ISSUES, PAS DEUX ══════════════════════════════════════════

@@ -54,6 +54,10 @@ import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { litEnBase } from './lib-base.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { motDePasseDeBanc, secretDe, machineDeProduction } from './lib-identifiants.mjs';
+
+/** La machine de PRODUCTION : nom et adresse lus hors du depot (lib-identifiants.mjs). */
+const PROD = machineDeProduction();
 
 const BASE = baseDeclaree('http://localhost:8444');
 const CIBLE = (() => {
@@ -101,14 +105,14 @@ const CIBLE = (() => {
 
     return /8444|laravel/i.test(BASE) ? 'laravel' : 'legacy';
 })();
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const MACHINE_ID = 2;
 const MACHINE_PRODUCTION = 1;
 
 /* Secret RELEVE dans les suites du depot, jamais invente. */
 const COMPTE = {
     nom: 'rw-test-super', role: 3,
-    secret: 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+    secret: secretDe('rw-test-super'),
 };
 
 /*
@@ -271,7 +275,7 @@ async function connecte(compte) {
             return;
         }
         // 1. LE PARC D'ABORD, sans condition : ces routes ne prennent aucun
-        //    `machine_id` et joignent TOUT, `srv-zabbix` comprise.
+        //    `machine_id` et joignent TOUT, `srv-prod` comprise.
         if (PARC.test(url)) {
             avortees.push({ route: chemin, motif: 'geste de PARC', corps });
             r.abort('blockedbyclient').catch(() => {});
@@ -281,7 +285,7 @@ async function connecte(compte) {
         // 2. LA PRODUCTION ENSUITE, quel que soit le geste.
         if (new RegExp(`"machine_id"\\s*:\\s*${MACHINE_PRODUCTION}\\b`).test(corps)
             || new RegExp(`[?&](machine_id|server_id)=${MACHINE_PRODUCTION}\\b`).test(url)
-            || /srv-zabbix/.test(corps)) {
+            || PROD.motif.test(corps)) {
             avortees.push({ route: chemin, motif: 'vise la PRODUCTION', corps });
             r.abort('blockedbyclient').catch(() => {});
 
@@ -427,9 +431,9 @@ try {
          * joindrait en SSH quelque chose qu'elle n'a pas choisi.
          */
         verifie(`la machine ${MACHINE_ID} est bien Test-Server-Debian`,
-            /Test-Server-Debian/i.test(cible) && ! /srv-zabbix/i.test(cible),
+            /Test-Server-Debian/i.test(cible) && ! PROD.motifI.test(cible),
             `l'option ${MACHINE_ID} porte « ${cible} »`, cible);
-        if (/srv-zabbix/i.test(cible)) return;
+        if (PROD.motifI.test(cible)) return;
 
         await page.select(C.serveur, String(MACHINE_ID));
         const b = await page.$(C.relever);
@@ -718,13 +722,13 @@ try {
                 tentes.map((a) => a.route).join(' | '), 'aucune');
             verifie('AUCUNE requete n\'a vise la production',
                 ! passees.some((p) => new RegExp(`"machine_id"\\s*:\\s*${MACHINE_PRODUCTION}\\b`).test(p.corps || '')
-                    || /srv-zabbix/.test(p.corps || '')),
-                'une requete a vise `srv-zabbix`');
+                    || PROD.motif.test(p.corps || '')),
+                'une requete a vise `srv-prod`');
         }
     } catch (e) { note(`FAIL  controle de surete : ${e.message}`); echecs += 1; }
     try {
         const zabbix = litEnBase("SELECT CONCAT(name,'|',ip) FROM rootwarden.machines WHERE id = 1");
-        verifie('srv-zabbix est intacte', zabbix.length === 1 && /^srv-zabbix\|/.test(zabbix[0]),
+        verifie('srv-prod est intacte', zabbix.length === 1 && PROD.motifLigne.test(zabbix[0]),
             zabbix[0] || '(absente)', zabbix[0] || '');
     } catch (e) { note(`FAIL  controle de l'etat : ${e.message}`); echecs += 1; }
     for (const c of contextes) { try { await c.close(); } catch { /* deja ferme */ } }

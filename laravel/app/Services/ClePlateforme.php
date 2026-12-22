@@ -81,7 +81,7 @@ class ClePlateforme
      * touche pas.** Restaurer un mot de passe la-bas laisse donc cette page
      * annoncer qu'il est supprime.
      *
-     * Mesure du jour, `srv-zabbix` : `ssh_password_required = 0` — donc compte
+     * Mesure du jour, `srv-prod` : `ssh_password_required = 0` — donc compte
      * comme « supprime » — alors que `password` ET `root_password` sont TOUS
      * DEUX PRESENTS. Le compteur du legacy est faux d'une machine sur trois.
      *
@@ -200,7 +200,7 @@ class ClePlateforme
             //
             // ══ CE N'EST PAS UNE GARDE, ET IL FAUT LE DIRE ════════════════
             //
-            // Aucun geste de parc ne viserait `srv-zabbix` aujourd'hui — la
+            // Aucun geste de parc ne viserait `srv-prod` aujourd'hui — la
             // machine a sa cle, son compte de service, et son drapeau la sort
             // de la portee d'effacement. Mais cela tient a L'ETAT DU PARC, pas
             // a une regle : il suffit qu'une colonne change pour que la

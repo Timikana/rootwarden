@@ -871,7 +871,7 @@
                      * desinstaller un agent d'un serveur de production — ce n'est
                      * pas au portail de le lui interdire. Mais le lui DIRE au
                      * moment ou il decide, oui : c'est le geste qui detruit, et
-                     * « Test-Server-Debian » et « srv-zabbix » se lisent
+                     * « Test-Server-Debian » et « srv-prod » se lisent
                      * exactement pareil dans une phrase.
                      */
                     var prod = document.querySelector('[data-rw="superv-desinst-prod"]');

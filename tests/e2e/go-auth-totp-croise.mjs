@@ -46,8 +46,8 @@ import { execFileSync } from 'node:child_process';
 /**
  * Le secret d'epreuve. Base32 valide, et il n'appartient a AUCUN compte.
  *
- * Le premier jet employait `JBSWY3DPEHPK3PXP...` en le declarant « jamais celui
- * d'un compte reel » — c'etait FAUX : c'est celui de `rw-test-user`. Le
+ * Le premier jet employait une graine en la declarant « jamais celle d'un
+ * compte reel » — c'etait FAUX : c'etait celle de `rw-test-user`. Le
  * commentaire affirmait donc l'inverse de ce que faisait le code, et le test
  * manipulait le secret d'un compte vivant pour rien. Verifie : la valeur
  * ci-dessous n'apparait dans aucune suite ni dans la base.

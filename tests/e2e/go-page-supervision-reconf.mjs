@@ -9,7 +9,7 @@
  * ══ POURQUOI CETTE SUITE PEUT CLIQUER DES DEUX COTES ════════════════════════
  *
  * Le geste porte sur UNE machine, celle de la ligne : **Test-Server-Debian
- * (id 2, DEV)**. `srv-zabbix` n'est jamais visee. Ce que le geste ecrit et rien
+ * (id 2, DEV)**. `srv-prod` n'est jamais visee. Ce que le geste ecrit et rien
  * de plus : `/etc/zabbix/zabbix_agent2.conf` et ses copies datees. Fixtures — une
  * ligne `supervision_config` (0 a l'entree) et les fichiers — nettoyees a
  * l'entree et dans un `finally`, etat RELU pour etre PROUVE.
@@ -57,9 +57,10 @@ import { createHmac } from 'crypto';
 import { constateArchivage, verifieMenuLegacy } from './archive.mjs';
 import { execFileSync } from 'child_process';
 import { litEnBase, compteEnBase } from './lib-base.mjs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('https://localhost:8443');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const CIBLE = (() => {
     /*
      * ══ LA CIBLE VIENT DE L'ENVIRONNEMENT, L'URL N'EST QU'UN REPLI ════════
@@ -107,7 +108,7 @@ const CIBLE = (() => {
 })();
 const PAGE = CIBLE === 'laravel' ? '/supervision' : '/supervision/';
 
-const SECRET_ADMIN = 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX';
+const SECRET_ADMIN = secretDe('rw-test-admin');
 
 const MACHINE_DEV = 2;
 const CONTENEUR = 'rootwarden_test_server';
@@ -327,7 +328,7 @@ try {
     }
 
     constate('cible', `${CIBLE} — ${PAGE}`);
-    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-zabbix jamais visee`);
+    constate('machine visee', `id ${MACHINE_DEV} (DEV) — srv-prod jamais visee`);
     constate('etat a l\'entree', nettoie());
 
     const { ctx, page } = await connecte('fr');

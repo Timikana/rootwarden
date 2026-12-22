@@ -71,9 +71,9 @@ portée est « tout le parc ».*
 
 **Parc mesuré à 14:00Z** — les trois machines `active`, donc les trois visées :
 
-    id 1  srv-zabbix            pk=1  sa=1   <- la PRODUCTION, et la session ABOUTIRAIT
+    id 1  srv-prod            pk=1  sa=1   <- la PRODUCTION, et la session ABOUTIRAIT
     id 2  Test-Server-Debian    pk=0  sa=0
-    id 3  OpenCVE-Test-OnPrem   pk=0  sa=0
+    id 3  srv-test-3   pk=0  sa=0
 
 **C'est la route que la consigne permanente du chantier interdit de lancer** — `go-ssh-audit-scanall.mjs`
 est nommé dans la table des interdits depuis l'ouverture.
@@ -82,7 +82,7 @@ est nommé dans la table des interdits depuis l'ouverture.
 
     :1636   <textarea id="api-payload">{"machines": [1]}</textarea>
 
-**Le corps par défaut de la console cible la machine 1 — `srv-zabbix`, la production.** Il est sans effet
+**Le corps par défaut de la console cible la machine 1 — `srv-prod`, la production.** Il est sans effet
 sur `scan-all`, qui ignore le corps ; **il en a un sur toute route qui lit `machines`.** *Un formulaire
 dont la valeur par défaut désigne la production n'est pas un formulaire neutre* — même famille que le
 `SELECT id FROM machines LIMIT 1` d'E-227, en pré-rempli au lieu d'en implicite.

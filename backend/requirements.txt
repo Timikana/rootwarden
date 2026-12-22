@@ -5,6 +5,10 @@
 #
 # Pour mettre a jour : faire `pip install -U <pkg>` dans le container,
 # tester, puis copier les versions resolues ici via `pip freeze`.
+# pytest, pytest-cov et ruff n'y sont PLUS : ils vivent dans
+# requirements-dev.txt et n'entrent pas dans l'image de production
+# (audit 2026-11-24, INF-14).
+#
 # Idealement : passer a pip-tools (requirements.in -> requirements.txt
 # avec --generate-hashes) en suivi de ce ticket.
 
@@ -21,7 +25,5 @@ paramiko-expect==0.3.5
 pynacl==1.6.2
 requests==2.33.1
 croniter==6.2.2
-pytest==9.0.3
-pytest-cov==7.1.0
 quart==0.20.0
 quart-cors==0.8.0

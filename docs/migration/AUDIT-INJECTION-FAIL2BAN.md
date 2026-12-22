@@ -4,7 +4,7 @@ Relevé le **2026-08-27**, en lecture seule. Aucune machine n'a été jointe, au
 lancée, aucun correctif n'est appliqué. La démonstration est faite **hors SSH**, par recomposition
 locale de la chaîne (voir §4).
 
-> **⚠ Cette trouvaille est OCCUPÉE aujourd'hui par un compte actif, et elle atteint `srv-zabbix`,
+> **⚠ Cette trouvaille est OCCUPÉE aujourd'hui par un compte actif, et elle atteint `srv-prod`,
 > la machine de production.** Elle est remontée avant la fin de l'audit, conformément au protocole.
 
 ---
@@ -160,7 +160,7 @@ Mesuré en base le 2026-08-27.
 ### 5.1 Occupation certaine — `rw-test-admin` (id 15), et tout compte de rôle ≥ 2
 
 `check_machine_access` rend `True` sans condition dès `role_id >= 2` (`helpers.py:299-300`). Un rôle 2
-atteint donc **les trois machines**, `srv-zabbix` comprise.
+atteint donc **les trois machines**, `srv-prod` comprise.
 
 | compte | rôle | actif | second facteur | `can_manage_fail2ban` |
 |---|---|---|---|---|
@@ -170,7 +170,7 @@ atteint donc **les trois machines**, `srv-zabbix` comprise.
 
 **`rw-test-admin` est un compte actif, doté d'un second facteur fonctionnel, dont le portage et le
 legacy acceptent la session sans réserve. Il obtient aujourd'hui l'exécution de commandes arbitraires
-en root sur `srv-zabbix`.** Aucune attribution de permission n'est requise, aucun mot de passe
+en root sur `srv-prod`.** Aucune attribution de permission n'est requise, aucun mot de passe
 inconnu, aucune étape intermédiaire.
 
 Et c'est vrai **même pour un porteur légitime** de `can_manage_fail2ban` : la permission est censée
@@ -185,10 +185,10 @@ l'accepte.
 
 | compte | rôle | actif | second facteur | permissions | `user_machine_access` |
 |---|---|---|---|---|---|
-| `opsuser` (id 2) | 1 | oui | **aucun** | **aucune ligne dans `permissions`** | **machine 1 — `srv-zabbix`** |
+| `opsuser` (id 2) | 1 | oui | **aucun** | **aucune ligne dans `permissions`** | **machine 1 — `srv-prod`** |
 
 `opsuser` n'a **aucune** permission, `can_manage_fail2ban` comprise : les deux portails lui **refusent
-la page** fail2ban. Sa seule machine est `srv-zabbix` (192.168.0.244), `lifecycle_status = active` —
+la page** fail2ban. Sa seule machine est `srv-prod` (192.0.2.244), `lifecycle_status = active` —
 **la machine de production que le protocole interdit de joindre**. Le chemin de requête l'accepte :
 `@require_machine_access` rend vrai pour la machine 1.
 
@@ -343,7 +343,7 @@ la lecture du code et la base n'aient déjà établi.
    sur le **statut**, jamais sur le texte du corps : un 404 dit « cette page n'existe pas », pas
    « vous n'y avez pas droit » ;
 2. **après le correctif §6.1, un `ip` valant `fe80::1%x` rend 400** et non 200. **Cible sûre :
-   `machine_id` de `Test-Server-Debian` (id 2) et charge utile INOFFENSIVE** — jamais `srv-zabbix`,
+   `machine_id` de `Test-Server-Debian` (id 2) et charge utile INOFFENSIVE** — jamais `srv-prod`,
    jamais une commande à effet. La propriété est « la requête est refusée » : elle se mesure au
    **statut et au corps**, pas à l'effet distant ;
 3. **la sonde à corps vide, avec son témoin**, décrite en section « DÉCISION » de

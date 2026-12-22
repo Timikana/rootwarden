@@ -46,7 +46,7 @@ sauvegarde_si_image_db_change() {
         echo "  [dry-run] dump complet vers ${fichier}"
         return 0
     fi
-    if ! docker inspect -f '{{.State.Running}}' "$conteneur" | grep -q true; then
+    if [ "$(docker inspect -f '{{.State.Running}}' "$conteneur" 2>/dev/null || true)" != "true" ]; then
         echo "  base : ${conteneur} est ARRETE - impossible de faire le dump. Le demarrer d'abord." >&2
         return 1
     fi
@@ -62,14 +62,21 @@ sauvegarde_si_image_db_change() {
     # Ecrit dans `.partiel`, renomme SEULEMENT apres verification : un echec ne peut
     # ni laisser un dump tronque sous le nom final, ni ecraser un dump valide portant
     # le meme horodatage (mesure du 2026-10-21 : deux lancements dans la meme seconde).
+    #
+    # Le contenu se COMPTE (`grep -c` lit tout), il ne se cherche pas par
+    # `zcat | grep -q` : grep -q s'arrete a la premiere table, zcat meurt de
+    # SIGPIPE, et sous `pipefail` (maj.sh) un dump VALIDE de plus de 64 Kio serait
+    # declare invalide (audit 2026-11-24, INF-17).
+    local n_tables
+    n_tables=$(zcat "${fichier}.partiel" 2>/dev/null | grep -c 'CREATE TABLE' || true)
     if [ "$rc_dump" != "0" ] || ! gzip -t "${fichier}.partiel" 2>/dev/null \
-       || ! zcat "${fichier}.partiel" | grep -q 'CREATE TABLE'; then
+       || ! [[ "$n_tables" =~ ^[1-9][0-9]*$ ]]; then
         echo "  base : ⛔ dump INVALIDE (${fichier}) - mise a jour INTERROMPUE, rien n'a change" >&2
         rm -f -- "${fichier}.partiel"
         return 1
     fi
     chmod 600 "${fichier}.partiel"
     mv -f -- "${fichier}.partiel" "$fichier"
-    echo "  base : dump verifie -> ${fichier} ($(du -h "$fichier" | cut -f1), $(zcat "$fichier" | grep -c 'CREATE TABLE') tables)"
+    echo "  base : dump verifie -> ${fichier} ($(du -h "$fichier" | cut -f1), ${n_tables} tables)"
     return 0
 }

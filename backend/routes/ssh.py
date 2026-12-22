@@ -29,12 +29,13 @@ import time
 import traceback
 import paramiko
 from flask import Blueprint, jsonify, request, Response
-from routes.helpers import require_api_key, require_role, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
+from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
 from configure_servers import (
     _motif_nom_invalide,
     _valid_username as _valid_username_decouvert,
 )
-from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote
+from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
+from identite_distante import en_tant_que
 from config import Config
 
 bp = Blueprint('ssh', __name__)
@@ -241,11 +242,19 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
         return False, False, f"Backup echoue : {(err_b or '')[:200]}"
 
     # 2. Patch via awk : ajoute sa_name a la fin de la 1re ligne AllowUsers
+    #
+    # Fichier intermediaire par `mktemp` (SEC-PY-10, audit 2026-11-24) :
+    # `/tmp/sshd_rw_patch.tmp`, chemin FIXE dans un dossier ouvert a tous,
+    # pouvait etre pre-cree par un compte local — qui le modifiait entre
+    # l'ecriture et le `mv`, et devenait proprietaire de la configuration de
+    # sshd. Le contenu est recopie DANS le fichier existant (`cat >`) : son
+    # proprietaire et ses droits sont conserves.
     patch_cmd = (
+        f"t=$(mktemp) && "
         f"awk -v u={sa_q} 'BEGIN{{f=0}} "
         f"/^[[:space:]]*AllowUsers[[:space:]]/ && !f {{print $0\" \"u; f=1; next}} "
-        f"{{print}}' {fp_q} > /tmp/sshd_rw_patch.tmp && "
-        f"mv /tmp/sshd_rw_patch.tmp {fp_q}"
+        f"{{print}}' {fp_q} > \"$t\" && "
+        f"cat \"$t\" > {fp_q}; rc=$?; rm -f \"$t\"; [ \"$rc\" -eq 0 ]"
     )
     _, err_p, code_p = execute_as_root(client, patch_cmd, root_pass, logger=logger)
     if code_p != 0:
@@ -277,12 +286,15 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
     #
     # Le verdict est un CODE DE SORTIE et non un texte : rien a parser, donc rien
     # qu'un echo de terminal puisse falsifier.
+    # (`mktemp` et non `/tmp/rw_sshd_t.out` : SEC-PY-10, un fichier pre-pose
+    # par un compte local aurait dicte le verdict.)
     atteste_cmd = (
-        f"sshd -T 2>/dev/null > /tmp/rw_sshd_t.out || exit 4; "
-        f"if awk 'tolower($1)==\"allowusers\"' /tmp/rw_sshd_t.out "
+        f"t=$(mktemp) || exit 4; "
+        f"sshd -T 2>/dev/null > \"$t\" || {{ rm -f \"$t\"; exit 4; }}; "
+        f"if awk 'tolower($1)==\"allowusers\"' \"$t\" "
         f"| tr ' ' '\\n' | grep -Fxq -- {sa_q}; "
-        f"then rm -f /tmp/rw_sshd_t.out; exit 0; fi; "
-        f"rm -f /tmp/rw_sshd_t.out; exit 5"
+        f"then rm -f \"$t\"; exit 0; fi; "
+        f"rm -f \"$t\"; exit 5"
     )
     _, err_a, code_a = execute_as_root(client, atteste_cmd, root_pass, logger=logger)
     if code_a == 0:
@@ -411,9 +423,37 @@ def _journalise_verdict_deploiement(texte: str) -> None:
         logging.error("[deploy] verdict non journalise : %s", e)
 
 
+def _identifiants_de_machines(valeurs):
+    """Rend la liste des identifiants en entiers positifs, ou `None` si UNE seule
+    valeur n'en est pas un (audit 2026-11-24, FRT-2).
+
+    Acceptes : un `int` positif, ou une chaine de chiffres ASCII. Refuses : tout
+    le reste — liste vide, booleen (`True` est un `int` en Python), flottant,
+    chaine signee ou portant autre chose que des chiffres (`"--log"`, `"5 "`,
+    `"0x5"`). Fail-closed : on ne trie pas les bonnes des mauvaises.
+    """
+    if not isinstance(valeurs, list) or not valeurs:
+        return None
+    ids = []
+    for v in valeurs:
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, int):
+            n = v
+        elif isinstance(v, str) and re.fullmatch(r'[0-9]+', v):
+            n = int(v)
+        else:
+            return None
+        if n <= 0:
+            return None
+        ids.append(n)
+    return ids
+
+
 @bp.route('/deploy', methods=['POST'])
 @require_api_key
 @require_role(2)             # E-191
+@require_permission('can_deploy_keys')   # Audit 2026-11-24, FRT-2
 @require_machine_access      # E-191
 @threaded_route
 def deploy():
@@ -440,10 +480,14 @@ def deploy():
     par une raison sans rapport est plus couteux qu'un silence : il decourage la
     question. Il est retire.
 
-    ══ POURQUOI `role(2)` ET PAS `@require_permission('can_deploy_keys')` ═══
+    ══ `role(2)` ET `@require_permission('can_deploy_keys')` — FRT-2 ════════
 
-    La permission serait le miroir exact de la page. `role(2)` ferme l'ecart
-    mesure, et il le fait sans dependre d'une colonne de permission.
+    La permission est le miroir exact de la page (`role:2` + `can_deploy_keys`
+    sur `POST /cles-ssh/deployer`). Le `role(2)` seul laissait un compte role 2
+    DEPOURVU de la permission deployer par une requete directe (audit
+    2026-11-24, FRT-2) : la page le refusait, la route l'acceptait. Les deux
+    gardes sont donc posees. Le paragraphe ci-dessous explique pourquoi la
+    permission n'avait pas ete posee ; son objection est tombee.
 
     ⚠ CE PARAGRAPHE PORTAIT UNE OBJECTION QUI N'EST PLUS VRAIE, ET DONT LE
     MECANISME ETAIT DEJA FAUX QUAND ELLE A ETE ECRITE.
@@ -462,8 +506,7 @@ def deploy():
        `helpers.get_current_user` charge desormais les octrois temporaires non
        expires, comme les deux portails. **L'objection est sans objet.**
 
-    On garde `role(2)` — mais parce que c'est la garde mesuree comme suffisante,
-    plus parce qu'une permission casserait un chemin legitime.
+    La permission ne cassait donc aucun chemin legitime : elle est posee.
 
     *Une trouvaille juste peut etre expliquee faux, et l'explication est ce qu'on
     reutilise* : celle-ci a servi d'argument pendant une journee entiere.
@@ -491,13 +534,26 @@ def deploy():
         if not data or 'machines' not in data:
             return jsonify({"success": False, "message": "Aucune machine selectionnee."}), 400
 
+        # ══ AUDIT 2026-11-24, FRT-2 : UN IDENTIFIANT EST UN ENTIER, RIEN D'AUTRE ══
+        #
+        # `[str(m) for m in data['machines']]` partait tel quel dans l'argv de
+        # `configure_servers.py`, qui declare `--log` et `--workers`. Au role 2,
+        # `check_machine_access` rend vrai SANS lire la valeur : `["5", "--log",
+        # "/app/x"]` redirigeait le journal du deploiement ou en changeait le
+        # parallelisme. Chaque valeur est donc convertie STRICTEMENT en entier
+        # positif — une seule valeur douteuse refuse tout, sans rien lancer — et
+        # `--` ferme les options avant les identifiants : meme une valeur qui
+        # passerait ce filtre ne pourrait plus etre lue comme une option.
+        machine_ids = _identifiants_de_machines(data['machines'])
+        if machine_ids is None:
+            return jsonify({"success": False,
+                            "message": "Identifiants de machines invalides."}), 400
+
         # Verifier l'acces a chaque machine pour les users role < 2
-        from routes.helpers import check_machine_access
-        for mid in data['machines']:
+        for mid in machine_ids:
             if not check_machine_access(mid):
                 return jsonify({"success": False, "message": f"Acces refuse a la machine {mid}"}), 403
 
-        machine_ids = [str(machine) for machine in data['machines']]
         logging.debug(f"Machines selectionnees pour le deploiement : {machine_ids}")
         # Rotation eventuelle des logs avant le lancement du deploiement
         rotate_logs_deployment()
@@ -525,7 +581,8 @@ def deploy():
             try:
                 with open(deployment_log_file, "w") as log_file:
                     process = subprocess.Popen(
-                        ["python3", "/app/configure_servers.py"] + machine_ids,
+                        ["python3", "/app/configure_servers.py", "--"]
+                        + [str(mid) for mid in machine_ids],
                         stdout=log_file,
                         stderr=subprocess.STDOUT
                     )
@@ -555,6 +612,7 @@ def deploy():
 @bp.route('/logs')
 @require_api_key
 @require_role(2)  # Patch A01-NEW-04 : SSE logs reservees admin (info disclosure)
+@require_permission('can_deploy_keys')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def stream_logs():
     """
@@ -684,6 +742,7 @@ def _audit_impact(machine_id):
 
 @bp.route('/preflight_check', methods=['POST'])
 @require_api_key
+@require_permission('can_deploy_keys')  # Audit 2026-11-24, FRT-4
 @threaded_route
 def preflight_check():
     """
@@ -844,6 +903,7 @@ def get_platform_key():
 @bp.route('/deploy_platform_key', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : deploiement de cle plateforme reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def deploy_platform_key():
@@ -1377,6 +1437,7 @@ def revoke_service_account():
 @bp.route('/deploy_service_account', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : deploiement compte service NOPASSWD:ALL reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def deploy_service_account():
@@ -1538,6 +1599,7 @@ def deploy_service_account():
 
 @bp.route('/test_platform_key', methods=['POST'])
 @require_api_key
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def test_platform_key():
@@ -1575,6 +1637,14 @@ def test_platform_key():
             'message': f"Cle non deployee sur {label} - clique 'Deployer' d'abord."
         })
 
+    # Meme garde que `connect_ssh` (A10-SSRF-N4) : cette route est la seule a
+    # ouvrir une connexion paramiko sans passer par lui. Sans elle, une machine
+    # enregistree sur 127.0.0.1 ou 169.254.x.x faisait sonder par le backend
+    # ses propres services locaux (audit 2026-11-24).
+    if not _is_safe_ssh_host(str(m.get('ip') or '')):
+        return jsonify({'success': False, 'auth_method': 'none',
+                        'message': f"Adresse refusee pour {label} (boucle locale ou lien local)"}), 400
+
     try:
         from ssh_key_manager import get_platform_private_key
         pkey = get_platform_private_key()
@@ -1599,6 +1669,7 @@ def test_platform_key():
 @bp.route('/remove_ssh_password', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : effacement des credentials SSH reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def remove_ssh_password():
@@ -1632,6 +1703,7 @@ def remove_ssh_password():
 @bp.route('/reenter_ssh_password', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : reecriture des credentials SSH reserve admin
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def reenter_ssh_password():
@@ -1708,6 +1780,7 @@ def regenerate_platform_key_route():
 @bp.route('/server_users_inventory', methods=['GET'])
 @require_api_key
 @require_role(2)  # aligne sur la page portee, qui exige role:2 (voir ComptesDistantsController)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def server_users_inventory():
@@ -2043,6 +2116,7 @@ def _synchronise_cles_ssh(conn_inv, cur, mid, scanned_users, purge_autorisee):
 @bp.route('/scan_server_users', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : enumeration des comptes distants reservee admin
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def scan_server_users():
@@ -2324,6 +2398,7 @@ def scan_server_users():
 @bp.route('/sshd_allow_user', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def sshd_allow_user():
@@ -2398,6 +2473,8 @@ def sshd_allow_user():
 
 @bp.route('/server_user_keys', methods=['GET'])
 @require_api_key
+@require_role(2)  # Audit 2026-11-24, FRT-4
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-4
 @require_machine_access
 @threaded_route
 def server_user_keys():
@@ -2474,7 +2551,15 @@ def server_user_keys():
 
 
 def _script_retrait_par_empreintes(username, empreintes):
-    """Script root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
+    """Commande root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
+
+    ══ SOUS L'IDENTITE DU COMPTE (audit 2026-11-24, SEC-PY-1) ════════════════
+
+    Le script s'execute avec les droits de `username`, pas ceux de root. En
+    root, un `~/.ssh` lie a `/root/.ssh` faisait reecrire les cles de ROOT
+    (`mv "$tmp" "$ak"`) puis les donnait au compte (`chown`) : le compte
+    devenait root. Avec ses droits, un lien ne mene qu'ou il pouvait deja
+    ecrire — aucune verification prealable, donc aucune course.
 
     ══ POURQUOI CE HELPER EXISTE (E-215) ════════════════════════════════════
 
@@ -2501,7 +2586,7 @@ def _script_retrait_par_empreintes(username, empreintes):
     """
     user_q = shlex.quote(username)
     liste = ' '.join(shlex.quote(e) for e in empreintes)
-    return f"""
+    script = f"""
 set -e
 home=$(getent passwd {user_q} | cut -d: -f6)
 ak="$home/.ssh/authorized_keys"
@@ -2536,10 +2621,15 @@ chown $(stat -c '%U:%G' "$home") "$ak" 2>/dev/null || true
 chmod 600 "$ak"
 echo "removed=$removed"
 """
+    return en_tant_que(username, script)
 
 
 def _script_vidage_complet(username):
-    """Script root qui VIDE `authorized_keys`, avec la meme prudence que le retrait cible.
+    """Commande root qui VIDE `authorized_keys`, avec la meme prudence que le retrait cible.
+
+    Sous l'identite du compte, pour la meme raison que
+    `_script_retrait_par_empreintes` (SEC-PY-1) : en root, `printf '' > "$ak"`
+    a travers `~/.ssh -> /root/.ssh` vidait les cles de root.
 
     Meme exigences que `_script_retrait_par_empreintes` : sauvegarde avant, code
     de sortie qui distingue, et une VERIFICATION que le fichier est bien vide
@@ -2551,7 +2641,7 @@ def _script_vidage_complet(username):
         3  le fichier n'est PAS vide apres l'operation
     """
     user_q = shlex.quote(username)
-    return f"""
+    script = f"""
 set -e
 home=$(getent passwd {user_q} | cut -d: -f6)
 ak="$home/.ssh/authorized_keys"
@@ -2568,11 +2658,13 @@ if [ -s "$ak" ]; then
 fi
 echo "removed=$avant"
 """
+    return en_tant_que(username, script)
 
 
 @bp.route('/server_user_remove_key', methods=['POST'])
 @require_api_key
 @require_role(2)
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def server_user_remove_key():
@@ -2695,6 +2787,7 @@ def server_user_remove_key():
 @bp.route('/remove_user_keys', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : suppression de toutes les cles d'un user reservee admin
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def remove_user_keys():
@@ -2840,6 +2933,7 @@ def remove_user_keys():
 @bp.route('/delete_remote_user', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : userdel distant irreversible reserve admin
+@require_permission('can_manage_remote_users')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
 def delete_remote_user():
@@ -2882,7 +2976,7 @@ def delete_remote_user():
     # machine deployee par compte de service, ce n'est PAS ce compte-la qui
     # ouvre la session.
     #
-    # Mesure du 2026-08-27 sur le parc : `srv-zabbix` porte
+    # Mesure du 2026-08-27 sur le parc : `srv-prod` porte
     # `user = 'user'`, `service_account_deployed = 1`, et AUCUN mot de passe
     # stocke. Sa seule voie d'acces reelle est donc le compte de service — que
     # rien n'empechait de supprimer. Un `userdel` dessus verrouille la machine
@@ -2904,7 +2998,7 @@ def delete_remote_user():
     # garde, pas une mesure. Resultat :
     #   - `userdel -f rootwarden` execute en root sur Test-Server-Debian
     #     (le compte n'existait pas : code 6, aucun degat — par chance) ;
-    #   - un `client.connect()` emis vers `srv-zabbix`, LA PRODUCTION, que la
+    #   - un `client.connect()` emis vers `srv-prod`, LA PRODUCTION, que la
     #     regle du chantier interdit de joindre. L'authentification n'a pas
     #     abouti — par chance encore, pas par precaution.
     #
@@ -2928,22 +3022,26 @@ def delete_remote_user():
 
     # Approbation 4-eyes : suppression d'utilisateur distant = action destructive.
     # Si activee, exige l'aval d'un 2e admin avant execution (store-and-replay).
+    #
+    # ECHEC FERME (audit 2026-11-24, FRT-11) : la porte s'ouvrait sur toute
+    # exception et le `userdel` partait sans second regard. Elle refuse
+    # desormais. Sans base, l'authentification refuse deja : rien n'est perdu.
+    from approvals import gate
     try:
-        from approvals import gate, AucunApprobateur
         _uid, _role = get_current_user()
         _ap = gate('delete_remote_user', int(machine_id), username,
                    {'username': username, 'remove_home': bool(remove_home)}, _uid, role=_role)
-        if _ap is not None:
-            msg = ("Demande d'approbation creee : un 2e administrateur doit valider avant suppression."
-                   if _ap['status'] == 'created'
-                   else "Action deja en attente d'approbation par un 2e administrateur.")
-            return jsonify({'success': False, 'pending_approval': True,
-                            'request_id': _ap['id'], 'message': msg}), 202
     except Exception as _e:
-        # Une porte a quatre yeux qui s'ouvre doit laisser une TRACE : `debug`
-        # n'est pas journalise en exploitation, donc la porte s'ouvrait et
-        # personne ne le savait. Un repli silencieux n'est pas un repli.
-        logger.error("approval gate (delete_remote_user) OUVERTE sur erreur : %s", _e)
+        logger.error("approval gate (delete_remote_user) en echec : suppression REFUSEE : %s", _e)
+        return jsonify({'success': False,
+                        'message': ("Suppression refusee : la verification d'approbation a "
+                                    "echoue.")}), 503
+    if _ap is not None:
+        msg = ("Demande d'approbation creee : un 2e administrateur doit valider avant suppression."
+               if _ap['status'] == 'created'
+               else "Action deja en attente d'approbation par un 2e administrateur.")
+        return jsonify({'success': False, 'pending_approval': True,
+                        'request_id': _ap['id'], 'message': msg}), 202
 
     ssh_pass = server_decrypt_password(m['password'])
     root_pass = server_decrypt_password(m['root_password'])
@@ -3048,6 +3146,7 @@ def _cleanup_user_inventory(machine_id, username):
 
 @bp.route('/machines/credential-status', methods=['GET'])
 @require_api_key
+@require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-4
 @threaded_route
 def machines_credential_status():
     """Dit, par machine, si le secret stocke DECHIFFRE EN VIDE — sans jamais le rendre.

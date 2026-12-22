@@ -15,7 +15,7 @@
         </div>
         <div class="rw-entete-page__actions">
             <button class="rw-bouton" type="button" data-rw="imprimer"
-                    onclick="window.print()">{{ __('conformite.btn_print') }}</button>
+                    data-imprime>{{ __('conformite.btn_print') }}</button>
             {{-- LES DEUX EXPORTS SONT PORTES — CSV en S2c, PDF en S2b : liens
                  internes, sans marqueur « ancien portail » et sans nouvel
                  onglet. Plus aucun aller-retour depuis ce rapport. --}}

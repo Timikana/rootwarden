@@ -275,7 +275,7 @@ partie** — il porte un geste (voir §3).
   `verify`, `step_up`, `step_up_verify`, `reset_totp` sont non appariés — bien que
   l'enrôlement 2FA soit porté (`views/auth/enrolement.blade.php`) et le step-up
   largement présent (156 occurrences).
-- **`adm/health_check.php`** : non ouvert, non sondé. Il **écrit sur `srv-zabbix`
+- **`adm/health_check.php`** : non ouvert, non sondé. Il **écrit sur `srv-prod`
   au chargement** ; je ne l'ai lu qu'en tant que fichier.
 - **`adm/server_user_policies.php`** (17 lignes) : non caractérisé.
 - Les verdicts « PORTÉ » du bloc B portent sur **la page**, pas sur chacun de ses

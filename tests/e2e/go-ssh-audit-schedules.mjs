@@ -15,7 +15,7 @@
  *
  *   `target_type: 'all'`     -> un audit SSH RECURRENT sur TOUT LE PARC
  *   `machines.slice(0, 2)`   -> les deux PREMIERES machines rendues par l'API,
- *                               c'est-a-dire  id=1 srv-zabbix 192.168.0.244
+ *                               c'est-a-dire  id=1 srv-prod 192.0.2.244
  *                               (PRODUCTION)  et  id=2 Test-Server-Debian
  *
  * **Une cible designee par sa POSITION dans une liste n'est pas une cible : elle
@@ -129,7 +129,7 @@ async function listMachines(page) {
         const machines = await listMachines(page);
         /*
          * PAR LE NOM, JAMAIS PAR LA POSITION. `slice(0, 2)` rendait id=1
-         * (`srv-zabbix`, 192.168.0.244, PRODUCTION) et id=2. Une cible designee
+         * (`srv-prod`, 192.0.2.244, PRODUCTION) et id=2. Une cible designee
          * par son rang suit tout reordonnancement de la liste, sans que rien ne
          * le signale — et le planificateur ouvre une session SSH par machine.
          */

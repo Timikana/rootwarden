@@ -1,5 +1,54 @@
 name: rootwarden
 
+# ══ CHAQUE SERVICE NE RECOIT QUE LES SECRETS QU'IL LIT (audit 2026-11-24, INF-5) ══
+#
+# `env_file: srv-docker.env` injecte le fichier ENTIER dans chaque conteneur :
+# le portail recevait MYSQL_ROOT_PASSWORD (qu'il ne lit nulle part), MySQL
+# recevait SECRET_KEY, API_KEY, le mot de passe SMTP, les jetons OpenCVE,
+# ticketing, ChatOps... Une lecture de l'environnement d'UN conteneur
+# (/proc/1/environ, `docker inspect`, une fuite applicative) livrait tout.
+#
+# Les listes ci-dessous ECRASENT A VIDE, par service, les secrets que ce service
+# ne lit pas. Inventaire du 2026-12-17 : chaque nom cherche dans laravel/ (hors
+# vendor/ et tests/), backend/ (hors tests/), les entrypoints et les gabarits
+# Apache ; aucun `getenv()` sans nom ni lecture d'`os.environ` par motif.
+# Les reglages NON secrets ne sont pas retires : ils n'exposent rien.
+#
+# ⚠ C'est une liste d'EXCLUSION : un secret AJOUTE demain a srv-docker.env
+# arrivera dans les trois conteneurs tant qu'il n'est pas inscrit ici. Une liste
+# d'inclusion exigerait l'interpolation `${VAR}`, donc `--env-file` sur CHAQUE
+# commande compose (le README documente `docker compose up -d` sans lui) : un
+# oubli donnerait une base sans mot de passe root a l'initialisation.
+x-secrets-racine-mysql: &secrets_racine_mysql
+  MYSQL_ROOT_PASSWORD: ""
+# Ne servent qu'au banc d'essai (interpolation du service test-server) ou a
+# aucun conteneur.
+x-secrets-banc: &secrets_banc
+  TEST_SERVER_ROOT_PASSWORD: ""
+  TEST_SERVER_USER_PASSWORD: ""
+  INIT_SUPERADMIN_PASSWORD: ""
+# Lus par le backend SEUL (backend/config.py et voisins).
+x-secrets-backend-seul: &secrets_backend_seul
+  OLD_SECRET_KEY: ""
+  ENCRYPTION_KEY: ""
+  OPENCVE_PASSWORD: ""
+  OPENCVE_TOKEN: ""
+  NVD_API_KEY: ""
+  TICKETING_TOKEN: ""
+  TICKETING_APP_TOKEN: ""
+  CHATOPS_SLACK_SIGNING_SECRET: ""
+  CHATOPS_TOKEN: ""
+  WEBHOOK_SECRET: ""
+  DOCKER_REGISTRY_TOKENS: ""
+# Lus par le portail et/ou le backend, jamais par MySQL. DB_PASSWORD aussi :
+# MySQL recoit le meme mot de passe par MYSQL_PASSWORD.
+x-secrets-applicatifs: &secrets_applicatifs
+  SECRET_KEY: ""
+  API_KEY: ""
+  AUDIT_HMAC_KEY: ""
+  DB_PASSWORD: ""
+  MAIL_SMTP_PASSWORD: ""
+
 services:
 
   # ─────────────────────────────────────────────────────────────
@@ -72,6 +121,8 @@ services:
       # avant que les conteneurs montent — donc le fichier existe déjà au démarrage.
     env_file:
       - srv-docker.env
+    environment:
+      <<: [*secrets_racine_mysql, *secrets_backend_seul, *secrets_banc]
     depends_on:
       db:
         condition: service_healthy
@@ -121,7 +172,12 @@ services:
   # Pour déboguer en local, ajoutez : ports: ["5000:5000"]
   # ─────────────────────────────────────────────────────────────
   python:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        # 1 = image de DEVELOPPEMENT : pytest, pytest-cov et ruff installes
+        # (backend/requirements-dev.txt). Defaut 0 : image de production.
+        OUTILS_TEST: ${OUTILS_TEST:-0}
     container_name: rootwarden_python
     restart: unless-stopped
     security_opt:
@@ -144,9 +200,10 @@ services:
     env_file:
       - srv-docker.env
     environment:
-      - FLASK_ENV=production
-      - PYTHONUNBUFFERED=1
-      - FLASK_APP=server.py
+      <<: [*secrets_racine_mysql, *secrets_banc]
+      FLASK_ENV: production
+      PYTHONUNBUFFERED: "1"
+      FLASK_APP: server.py
     depends_on:
       db:
         condition: service_healthy
@@ -200,6 +257,10 @@ services:
       - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
     env_file:
       - srv-docker.env
+    # MySQL ne lit que MYSQL_ROOT_PASSWORD, MYSQL_DATABASE, MYSQL_USER et
+    # MYSQL_PASSWORD (et quelques reglages non secrets) : aucun secret applicatif.
+    environment:
+      <<: [*secrets_applicatifs, *secrets_backend_seul, *secrets_banc]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
       interval: 10s

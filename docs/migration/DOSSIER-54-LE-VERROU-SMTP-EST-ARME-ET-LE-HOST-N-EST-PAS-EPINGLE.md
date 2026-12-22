@@ -45,7 +45,7 @@ exigeait de soumettre le formulaire, ce qui envoie un **vrai** courriel à une
 **vraie** personne. Je m'y refuse, et cette limite fait partie du résultat.
 
 **Je n'ai pas mesuré l'exposition hors du LAN.** Le service écoute sur
-`192.168.0.245:8443`, une adresse privée. Il faut donc un accès au LAN, ou une
+`192.0.2.245:8443`, une adresse privée. Il faut donc un accès au LAN, ou une
 redirection de port / un proxy inverse que je n'ai pas cherchés — **et que je ne
 chercherai pas par un balayage.** C'est l'exploitant qui sait si ce port est
 publié.
@@ -58,7 +58,7 @@ existe, et l'attaquant doit connaître une adresse de courriel valide.
 
 ## 3. Un second défaut, séparé, trouvé en chemin
 
-`laravel/.env` porte `APP_URL=http://192.168.0.245:8444`.
+`laravel/.env` porte `APP_URL=http://192.0.2.245:8444`.
 
 ```
 en clair       http://   alors que le service parle https
@@ -101,7 +101,7 @@ voit immédiatement en production interne. À éprouver avant, pas après.
 réellement, en suivant la forme de `srv-docker.env.example:143`.
 
 **⛔ Et un geste d'hygiène qui n'attend rien** : le mot de passe de la boîte
-`opnsense@…` a été exposé dans un fil de session (par un masquage trop étroit :
+SMTP du banc a été exposé dans un fil de session (par un masquage trop étroit :
 la variable s'appelle `MAIL_SMTP_PASSWORD`, le motif visait `MAIL_PASSWORD`).
 Il n'est **pas** dans git — `srv-docker.env` n'est pas suivi, `.gitignore:23`
 couvre `*.env`, 0 commit dans l'historique. **Le changer reste la bonne réponse.**
@@ -152,7 +152,7 @@ Ma section 3 dit `:8444` « mauvais port ». Le fichier dit mieux, ligne 104 :
 > *« LE SENS DE 8444 S'EST INVERSÉ LE 2026-09-06. Avant cette date, `:8444`
 > désignait le PORTAGE ; depuis l'échange de ports, il désigne le LEGACY. »*
 
-**`APP_URL=http://192.168.0.245:8444` était donc JUSTE à l'écriture.** Elle est
+**`APP_URL=http://192.0.2.245:8444` était donc JUSTE à l'écriture.** Elle est
 devenue fausse le 06/09 sans que rien ne la touche — et elle a survécu aux trois
 inversions de port rattrapées dans l'arbre **parce qu'elle vit dans
 `laravel/.env`, ignoré par git : aucune garde fondée sur l'arbre ne pouvait la
@@ -163,7 +163,7 @@ lire.**
 Rendue par `gestion-ssh-key-4f` :
 
 ```
-route() HORS requete (CLI)   ->  http://192.168.0.245:8444/reinitialiser?uid=1&jeton=x
+route() HORS requete (CLI)   ->  http://192.0.2.245:8444/reinitialiser?uid=1&jeton=x
 route() EN   requete         ->  suit l'en-tete Host
 ```
 

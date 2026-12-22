@@ -74,15 +74,31 @@ ingress:
   enabled: false
   className: ""
   host: ""
-  # Secret TLS de l'Ingress (cert-manager ou manuel).
+  # Secret TLS de l'Ingress (cert-manager ou manuel). REQUIS quand enabled=true
+  # (audit 2026-11-24, INF-16) : sans lui, le rendu ECHOUE au lieu de produire
+  # un Ingress en HTTP clair.
   tlsSecret: ""
+  # true = accepter un Ingress SANS TLS, sciemment : seulement si le TLS est
+  # termine AVANT lui (repartiteur externe) et que le chemin jusqu'au cluster
+  # est sur. Jamais pour « faire marcher » un premier deploiement.
+  allowInsecure: false
   annotations: {}
   # Exemple pour ingress-nginx, le portail servant HTTPS (sslMode auto/custom) :
   #   nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
   #   nginx.ingress.kubernetes.io/proxy-buffering: "off"     # flux SSE
   #   nginx.ingress.kubernetes.io/proxy-read-timeout: "900"  # BACKEND_TIMEOUT_FLUX
 
-# Restreint la base au portail et au backend. Le backend garde sa sortie libre :
-# il ouvre des sessions SSH vers les machines du parc.
+# Restreint la base au portail et au backend, et le backend au portail. ACTIF
+# par defaut (audit 2026-11-24, INF-6) : sans lui, tout pod du cluster joignait
+# MySQL et l'API du backend. Sans greffon reseau qui applique les NetworkPolicy,
+# les objets sont crees et restent sans effet — rien ne casse.
+#
+# SORTIES : seule la base est restreinte (DNS seulement : MySQL n'ouvre aucune
+# connexion). Le backend et le portail gardent leur sortie LIBRE, et c'est un
+# choix : le backend ouvre des sessions SSH vers le parc (ports par machine) et
+# joint OpenCVE, NVD, EPSS/KEV, le SMTP, les webhooks, le ticketing, Graylog —
+# toutes adresses et ports configurables ; le portail joint le SMTP et l'API
+# HIBP. Une liste de sorties figee ici casserait ces modules en silence ; a
+# restreindre par une politique propre a chaque installation.
 networkPolicy:
-  enabled: false
+  enabled: true

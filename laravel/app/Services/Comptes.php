@@ -224,6 +224,9 @@ class Comptes
                 'password' => password_hash($mdp, PASSWORD_BCRYPT, ['cost' => $this->cout()]),
                 'force_password_change' => $forceChangement ? 1 : 0,
             ]);
+            // AUTH-1 : l'ancien mot de passe ne laisse derriere lui ni session
+            // ouverte ni jeton « se souvenir de moi ». Voir `purgeLesAcces()`.
+            $this->purgeLesAcces($id);
         });
 
         return null;
@@ -435,6 +438,25 @@ class Comptes
     }
 
     /**
+     * La cible est-elle HORS DE PORTEE de l'auteur ? — audit du 2026-11-24, AUTH-2.
+     *
+     * Un non-superadmin n'agit (mot de passe, lien d'acces, role, second
+     * facteur) que sur un compte de rang STRICTEMENT inferieur au sien. La garde
+     * portee du legacy (`manage_roles.php:80`) ne protegeait que la cible de
+     * role 3 : un administrateur fixait donc le mot de passe d'un AUTRE
+     * administrateur, ou le retrogradait — une prise de compte entre pairs. La
+     * parite ne justifie pas de la reproduire ; c'est la regle que
+     * `refusePourquoi()` applique deja a la suppression.
+     *
+     * Le superadmin reste libre ici : ses propres limites (soi-meme, dernier
+     * superadmin) sont portees par chaque geste.
+     */
+    public static function horsDeRang(int $roleCible, int $roleAuteur): bool
+    {
+        return $roleAuteur < 3 && $roleCible >= $roleAuteur;
+    }
+
+    /**
      * Reste-t-il un superadmin actif AUTRE que `$id` ?
      *
      * ⚠ A APPELER DANS UNE TRANSACTION, juste avant l'ecriture qu'elle garde.
@@ -471,7 +493,9 @@ class Comptes
      *   1. role >= 2                 `:31`  -> la ROUTE
      *   2. le role cible EXISTE      `:131` -> ici, contre la table `roles`
      *   3. un role 2 ne touche pas
-     *      un role 3                 `:148` -> ici
+     *      un role 3                 `:148` -> ici, ELARGIE (AUTH-2) : un
+     *                                 non-superadmin ne touche qu'un rang
+     *                                 STRICTEMENT inferieur, pairs compris
      *   4. un non-superadmin
      *      n'assigne qu'un role
      *      STRICTEMENT inferieur     `:154` -> ici. Le legacy porte la trace de
@@ -501,8 +525,8 @@ class Comptes
             return 'comptes.err_inconnu';
         }
         $roleCible = (int) $cible->role_id;
-        if ($roleAuteur === 2 && $roleCible === 3) {
-            return 'comptes.err_role_superadmin_intouchable';
+        if (self::horsDeRang($roleCible, $roleAuteur)) {
+            return $roleCible >= 3 ? 'comptes.err_role_superadmin_intouchable' : 'comptes.err_rang';
         }
         if ($this->assigneUnRoleTropHaut($role, $roleAuteur)) {
             return 'comptes.err_role_trop_haut';
@@ -514,6 +538,8 @@ class Comptes
                 return 'comptes.err_dernier_superadmin';
             }
             DB::table('users')->where('id', $id)->update(['role_id' => $role]);
+            // AUTH-1 : la session ouverte sous l'ancien role ne lui survit pas.
+            $this->purgeLesAcces($id);
 
             return null;
         }, self::TENTATIVES_VERROU);
@@ -595,6 +621,10 @@ class Comptes
                 return 'comptes.err_dernier_superadmin';
             }
             DB::table('users')->where('id', $id)->update(['active' => $actif ? 1 : 0]);
+            // AUTH-1 : SUSPENDRE ferme ce qui est ouvert. Reactiver n'ouvre rien.
+            if (! $actif) {
+                $this->purgeLesAcces($id);
+            }
 
             return null;
         }, self::TENTATIVES_VERROU);
@@ -607,7 +637,36 @@ class Comptes
      */
     public function reinitialiseTotp(int $id): void
     {
-        DB::table('users')->where('id', $id)->update(['totp_secret' => null]);
+        DB::transaction(function () use ($id): void {
+            DB::table('users')->where('id', $id)->update(['totp_secret' => null]);
+            /*
+             * AUTH-1 et AUTH-10 : un second facteur retire ferme les sessions ET
+             * tue les jetons « se souvenir de moi ». Un jeton survivant menait,
+             * sur un compte sans secret, a l'ENROLEMENT d'un nouveau TOTP par
+             * le seul porteur du cookie — sans mot de passe.
+             */
+            $this->purgeLesAcces($id);
+        });
+    }
+
+    /**
+     * Ferme tout ce qui est ouvert pour ce compte : sessions et jetons
+     * « se souvenir de moi » — audit du 2026-11-24, AUTH-1.
+     *
+     * Appelee DANS la transaction du geste qui la motive (mot de passe redefini
+     * par un administrateur, role change, suspension, second facteur
+     * reinitialise), et sans `try/catch` : un geste qui ne pourrait pas fermer
+     * les acces qu'il invalide echoue en entier plutot que de reussir a moitie.
+     * C'est la forme de `MotDePasse::applique()` pour `remember_tokens` et
+     * d'`anonymise()` pour les six tables qu'il vide.
+     *
+     * `active_sessions` est la liste que `session.revoquee` lit a CHAQUE
+     * requete : retirer la ligne ferme reellement la session du portage.
+     */
+    private function purgeLesAcces(int $id): void
+    {
+        DB::table('active_sessions')->where('user_id', $id)->delete();
+        DB::table('remember_tokens')->where('user_id', $id)->delete();
     }
 
     /**

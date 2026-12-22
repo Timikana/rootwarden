@@ -130,7 +130,7 @@ premier changement de langue du banc.*
     Test-Server-Debian (id 2)   CONTENEUR, sans systemd, reseau Docker
                                 -> y appliquer des regles n'est pas « sans danger » :
                                    c'est SANS SIGNIFICATION
-    srv-zabbix (id 1)           PRODUCTION — jamais, sous aucun regime
+    srv-prod (id 1)           PRODUCTION — jamais, sous aucun regime
 
 > **Un test qui passe parce que la cible ne peut rien produire est un FAUX PASS.**
 > *Il ne mesure pas le refus : il mesure l'inertie de la cible.*

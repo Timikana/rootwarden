@@ -105,8 +105,10 @@ Route::get('/second-facteur/enrolement', [SecondFacteurController::class, 'enrol
    plus la preuve du code. */
 Route::post('/second-facteur/enrolement', [SecondFacteurController::class, 'activer'])->name('second-facteur.activer');
 
+/* POST SEULEMENT, jeton compris — audit du 2026-11-24, AUTH-11. Un
+   `GET /deconnexion` sans jeton laissait n'importe quelle page tierce
+   deconnecter son lecteur (`<img src=".../deconnexion">`). */
 Route::post('/deconnexion', [ConnexionController::class, 'deconnexion'])->name('deconnexion');
-Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
 
 // ── Authentifie ──────────────────────────────────────────────────────────────
 /*
@@ -118,10 +120,11 @@ Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
  * deja ce controle, le portage etait le chemin plus permissif des deux.
  *
  * POSE SUR CE GROUPE ET PAS SUR `web`, et c'est ce qui evite le piege : la
- * deconnexion (`web.php:70-71`) vit HORS du groupe, donc elle reste atteignable
- * **par construction**. Une pose sur `web` aurait exige de l'exempter — et
- * `GET /deconnexion` **n'a aucun nom de route**, donc une exemption par nom
- * l'aurait manquee et aurait enferme le compte.
+ * deconnexion vit HORS du groupe, donc elle reste atteignable **par
+ * construction**. Une pose sur `web` aurait exige de l'exempter — et le
+ * `GET /deconnexion` d'alors **n'avait aucun nom de route**, donc une exemption
+ * par nom l'aurait manque et aurait enferme le compte (il n'existe plus depuis
+ * l'audit du 2026-11-24, AUTH-11).
  *
  * Mesure du 2026-09-01 : huit comptes actifs portent le drapeau, dont TROIS
  * au-dessus du role 1 — `id 1` et `id 78` en role 3, `id 77` en role 2. Pour un
@@ -134,10 +137,14 @@ Route::get('/deconnexion', [ConnexionController::class, 'deconnexion']);
  * `session.authentifiee` renvoie vers la connexion des que `utilisateur_id`
  * manque : place apres lui, l'aiguillage de restauration ne serait jamais
  * atteint. Place avant, il ne fait que POSER `compte_temporaire` et rediriger
- * vers le second facteur ou l'enrolement — **il n'ouvre aucune session**, donc
+ * vers le second facteur — **il n'ouvre aucune session**, donc
  * il ne court-circuite pas le garde qu'il precede.
+ *
+ * `compte.en.vigueur` vient JUSTE APRES `session.authentifiee` (audit du
+ * 2026-11-24, AUTH-1) : il relit `users.active` et `users.role_id` et doit
+ * avoir agi avant toute garde `role:` ou `perm:` de route.
  */
-Route::middleware(['memorisation', 'session.authentifiee', 'session.revoquee', 'mot.de.passe.a.changer'])->group(function () {
+Route::middleware(['memorisation', 'session.authentifiee', 'compte.en.vigueur', 'session.revoquee', 'mot.de.passe.a.changer'])->group(function () {
     Route::get('/cgu', [PortailController::class, 'cgu'])->name('cgu');
     Route::post('/cgu', [PortailController::class, 'accepterCgu'])->name('cgu.accepter');
     Route::get('/accueil', [PortailController::class, 'accueil'])->name('accueil');
@@ -760,8 +767,14 @@ Route::middleware(['memorisation', 'session.authentifiee', 'session.revoquee', '
      * Comptes du portail — module `adm/`, sous-lot D3.
      *
      * Garde relevee du legacy : role 2 + `can_admin_portal` (`admin_page.php:40-41`).
-     * La GARDE HIERARCHIQUE — un role 2 ne touche pas un role 3 — vit dans le
-     * controleur, parce qu'elle depend de la CIBLE et pas seulement de l'auteur.
+     * La GARDE HIERARCHIQUE — un non-superadmin n'agit que sur un rang
+     * STRICTEMENT inferieur au sien — vit dans le controleur et les services
+     * (`Comptes::horsDeRang`), parce qu'elle depend de la CIBLE.
+     *
+     * ⚠ AUDIT DU 2026-11-24, AUTH-2. Le legacy ne protegeait que le role 3 : un
+     * role 2 fixait le mot de passe d'un AUTRE role 2, ou le retrogradait. La
+     * parite ne justifie pas une prise de compte entre pairs ; la regle est
+     * celle que la suppression appliquait deja (`refusePourquoi`).
      */
     Route::get('/comptes', ComptesController::class)
         ->middleware(['role:2', 'perm:can_admin_portal'])->name('comptes');
@@ -776,7 +789,8 @@ Route::middleware(['memorisation', 'session.authentifiee', 'session.revoquee', '
      *
      *   `manage_roles.php:31`      role 2 et 3   -> mot de passe, second facteur
      *                              + garde HIERARCHIQUE `:80` (un role < 3 ne
-     *                                touche pas un role >= 3)
+     *                                touche pas un role >= 3), ELARGIE ici aux
+     *                                pairs : rang strictement inferieur (AUTH-2)
      *   `api/unlock_user.php:23`   role 3 SEUL   -> deverrouillage
      *   `api/update_user.php:31`   role 3 SEUL   -> pose de la cle SSH
      *   `api/delete_user.php`      role 2 et 3   -> suppression
@@ -834,8 +848,9 @@ Route::middleware(['memorisation', 'session.authentifiee', 'session.revoquee', '
      *   frappe : `manage_roles.php:31` pose `checkAuth([ROLE_ADMIN,
      *   ROLE_SUPERADMIN])`, donc le legacy l'ouvrait au role 2. Ce qui borne un
      *   role 2 n'est pas la route, ce sont DEUX gardes du service — il ne touche
-     *   pas un role 3, et il n'assigne qu'un role STRICTEMENT inferieur au sien,
-     *   c'est-a-dire role 1 seulement.
+     *   qu'un compte de rang STRICTEMENT inferieur au sien (ni role 3, ni un
+     *   autre role 2 : AUTH-2), et il n'assigne qu'un role STRICTEMENT inferieur
+     *   au sien, c'est-a-dire role 1 seulement.
      *
      *   Mettre `role:3` ici serait un DURCISSEMENT silencieux : il retirerait a
      *   un administrateur une capacite qu'il avait, sans que rien ne le dise.
@@ -865,8 +880,10 @@ Route::middleware(['memorisation', 'session.authentifiee', 'session.revoquee', '
      * portage la LIT en deux endroits — `MotDePasse::expirationApres()` et
      * l'export RGPD. *Son seul ecrivain vivant etait le fichier qu'on eteint.*
      */
+    // `whereNumber` comme toutes ses voisines (AUTH-11, audit du 2026-11-24) :
+    // sans lui, `/comptes/abc/expiration` atteignait un `int $id` et rendait 500.
     Route::post('/comptes/{id}/expiration', [ComptesController::class, 'expiration'])
-        ->middleware(['role:3', 'perm:can_admin_portal'])->name('comptes.expiration');
+        ->whereNumber('id')->middleware(['role:3', 'perm:can_admin_portal'])->name('comptes.expiration');
     /*
      * Suppression et anonymisation — sous-lot D4. Role 3 sur la ROUTE : le
      * legacy exige le meme role, mais dans le corps du fichier.

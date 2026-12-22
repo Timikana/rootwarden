@@ -18,15 +18,16 @@ import puppeteer from 'puppeteer';
 import { baseDeclaree } from './lib-cible.mjs';
 import { createHmac } from 'crypto';
 import { mkdirSync } from 'fs';
+import { motDePasseDeBanc, secretDe } from './lib-identifiants.mjs';
 
 const BASE = baseDeclaree('http://localhost:8444');
-const MDP = process.env.E2E_TEST_PASS || 'RootWarden@2026-Test!';
+const MDP = motDePasseDeBanc();
 const SORTIE = './screenshots/socle';
 
 const COMPTES = {
-    'rw-test-user':  'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXPJBSW',
-    'rw-test-admin': 'KRSXG5BAKBSWY3DPEHPK3PXPKRSXG5BAKBSWY3DPEHPK3PXPKRSX',
-    'rw-test-super': 'MZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW6YTBOJSXG5BAMZXW',
+    'rw-test-user':  secretDe('rw-test-user'),
+    'rw-test-admin': secretDe('rw-test-admin'),
+    'rw-test-super': secretDe('rw-test-super'),
 };
 
 const LARGEURS = [
@@ -172,7 +173,7 @@ for (const format of LARGEURS) {
         window.rwJournal.ajoute('Lecture de la version Linux...', 'info', 'Test-Server-Debian');
         window.rwJournal.ajoute('Debian GNU/Linux 12 (bookworm)', 'ok', 'Test-Server-Debian');
         window.rwJournal.ajoute('Progression : 2/3 paquets', 'progress', 'Test-Server-Debian');
-        window.rwJournal.ajoute('Machine injoignable sur le port 22.', 'error', 'OpenCVE-Test-OnPrem');
+        window.rwJournal.ajoute('Machine injoignable sur le port 22.', 'error', 'srv-test-3');
     });
     // Amener le journal dans le champ : sans cela, la capture s'arrete au pli
     // et ne montre rien de ce qu'on vient de porter.

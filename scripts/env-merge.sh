@@ -22,14 +22,15 @@
 #   - Avant `./start.sh` pour s'assurer que srv-docker.env est complet
 # =============================================================================
 
-set -e
+# `-u` et `pipefail` : voir start.sh (audit 2026-11-24, INF-17).
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="${SCRIPT_DIR}/srv-docker.env"
 ENV_EXAMPLE="${SCRIPT_DIR}/srv-docker.env.example"
 DRY_RUN=0
 
-if [ "$1" = "--dry-run" ] || [ "$1" = "-n" ]; then
+if [ "${1:-}" = "--dry-run" ] || [ "${1:-}" = "-n" ]; then
     DRY_RUN=1
 fi
 
@@ -53,7 +54,8 @@ fi
 # ── Extrait toutes les cles existantes du fichier local ──────────────────────
 # Pattern : ligne qui commence par UNE cle (lettres/chiffres/underscore) suivi
 # de "=" - ignore les commentaires et lignes vides.
-existing_keys=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "${ENV_FILE}" | cut -d'=' -f1 | sort -u)
+# `|| true` : un fichier sans aucune cle n'est pas une erreur (pipefail).
+existing_keys=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "${ENV_FILE}" | cut -d'=' -f1 | sort -u || true)
 
 # ── Parcourt l'example et identifie les cles ABSENTES en local ───────────────
 missing_keys=()
@@ -62,7 +64,10 @@ while IFS= read -r line; do
     if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
         key="${BASH_REMATCH[1]}"
         # Si la cle n'est pas deja dans le fichier local, on la marque
-        if ! echo "${existing_keys}" | grep -q "^${key}$"; then
+        # Chaine en entree (<<<), pas `echo | grep -q` : sous pipefail, `grep -q`
+        # qui s'arrete a la premiere correspondance peut tuer `echo` (SIGPIPE),
+        # et la cle PRESENTE serait declaree absente, donc ajoutee en double.
+        if ! grep -qx -- "${key}" <<< "${existing_keys}"; then
             missing_keys+=("${key}")
         fi
     fi
@@ -141,7 +146,8 @@ echo -e "  ${YELLOW}Action :${NC} verifier les valeurs (CHANGEZ_MOI_*, ${YELLOW}
 # Liste : AUDIT_HMAC_KEY (A08-02, sinon fallback SECRET_KEY = separation nulle).
 generate_if_empty() {
     local key="$1"
-    local current_value=$(grep -E "^${key}=" "${ENV_FILE}" | tail -1 | cut -d= -f2-)
+    local current_value
+    current_value=$(grep -E "^${key}=" "${ENV_FILE}" | tail -1 | cut -d= -f2- || true)
     if [ -z "${current_value}" ] || [ "${current_value}" = "" ]; then
         if command -v openssl >/dev/null 2>&1; then
             local generated=$(openssl rand -hex 32)
@@ -155,7 +161,7 @@ generate_if_empty() {
 }
 
 for crypto_key in AUDIT_HMAC_KEY; do
-    if echo "${missing_keys[@]}" | grep -qw "${crypto_key}"; then
+    if grep -qw -- "${crypto_key}" <<< "${missing_keys[*]}"; then
         generate_if_empty "${crypto_key}"
     fi
 done
