@@ -88,7 +88,7 @@ done < "$T/declares"
 
 # pip-audit n'a plus d'exception pour flask-cors, qui n'est plus declare.
 refute "ci.yml : plus d'exception pip-audit pour flask-cors (PYSEC-2024-271)" \
-    grep -q 'PYSEC-2024-271' "$RACINE/.github/workflows/ci.yml"
+    grep -qE -- '--ignore-vuln[ =]PYSEC-2024-271' "$RACINE/.github/workflows/ci.yml"
 
 # L8-08 : les deux tests de test_invariant_semgrep_motifs.py qui exigent PyYAML
 # sautaient en CI faute du module.

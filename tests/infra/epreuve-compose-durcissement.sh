@@ -4,6 +4,7 @@
 #   M42   la base publiee sur 3306 de l'hote             -> restait vert
 #   M34   `ENV SECRET_KEY=...` dans une image            -> restait vert
 #   M35   le backend lance hypercorn en root, sans gosu  -> restait vert
+#   M59   certfile et keyfile retires de hypercorn_config -> restait vert
 #
 # Le compose est lu tel que Docker Compose le RESOUT (`config --format json`,
 # qui ne demarre rien), profil preprod compris, durci ou non.
@@ -89,4 +90,20 @@ for uid in 0 999; do
         refute "uid 999 : aucun chown tente" grep -q '^chown' "$E/journal"
     fi
 done
+
+# ── M59 : le backend sert en TLS, sur le certificat que l'entrypoint produit ─
+# Le portail parle au backend en https://python:5000 : sans certfile/keyfile,
+# hypercorn servirait en clair et le portail ne le joindrait plus.
+# La configuration est EXECUTEE (runpy),
+# pas lue par motif.
+python3 - "$RACINE/backend/hypercorn_config.py" > "$T/hypercorn" <<'PY2'
+import runpy, sys
+c = runpy.run_path(sys.argv[1])
+print(c.get('certfile') or '', c.get('keyfile') or '', ' '.join(c.get('bind') or []), sep='\n')
+PY2
+mapfile -t HC < "$T/hypercorn"
+verifie "hypercorn : certfile = certificat de l'entrypoint (vu « ${HC[0]:-} »)" test "${HC[0]:-}" = ssl/srv-docker.pem
+verifie "hypercorn : keyfile = cle de l'entrypoint (vu « ${HC[1]:-} »)" test "${HC[1]:-}" = ssl/srv-docker-key.pem
+verifie "temoin : l'entrypoint produit bien ces deux fichiers" \
+    bash -c 'grep -q "/app/ssl/srv-docker.pem" "$1" && grep -q "/app/ssl/srv-docker-key.pem" "$1"' _ "$RACINE/backend/entrypoint.sh"
 bilan
