@@ -28,9 +28,11 @@ verifie "maj.sh remet srv-docker.env en 600 (vu $(stat -c %a "$T/install/srv-doc
 for cle in SECRET_KEY API_KEY DB_PASSWORD MYSQL_ROOT_PASSWORD; do
     verifie "maj.sh signale ${cle} a sa valeur d'exemple" grep -qE "valeur d'exemple :.*\b${cle}\b" "$T/maj.sortie"
 done
-# Temoin : des secrets changes ne declenchent PAS l'alerte.
+# Temoin : des secrets changes ne declenchent PAS l'alerte. SECRET_KEY prend la
+# forme qu'exige le chiffrement (64 hex, cf. epreuve-maj-secret-key.sh).
 sed -i -E 's/^(SECRET_KEY|API_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD)=.*/\1=valeur-propre-a-l-installation/' \
     "$T/install/srv-docker.env"
+sed -i -E "s/^SECRET_KEY=.*/SECRET_KEY=$(printf 'c0%.0s' {1..32})/" "$T/install/srv-docker.env"
 joue_maj && rc=0 || rc=$?
 verifie "secrets changes : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "secrets changes : aucune alerte" absent "$T/maj.sortie" "valeur d'exemple"

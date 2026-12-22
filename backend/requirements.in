@@ -22,8 +22,6 @@ hypercorn>=0.18,<0.20
 pynacl>=1.6,<2
 requests>=2.33,<3
 croniter>=6,<7
-# importe par routes/supervision.py (comparaison de versions)
-packaging>=26,<27
 # Ni pytest ni pytest-cov ici : outils de test, dans requirements-dev.txt.
 # Ni graypy : le transfert GELF (A09-NEW-03) est OPTIONNEL, absent de
 # requirements.txt, donc de l'image ; le citer ici faisait diverger les deux

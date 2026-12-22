@@ -7,10 +7,11 @@
 #     quart-cors l'etaient ; flask-cors portait meme une exception pip-audit) ;
 #   - un module tiers importe et non declare n'est present dans l'image que
 #     par hasard (`packaging`, importe par routes/supervision.py, n'arrivait
-#     qu'avec pytest — absent de l'image de production).
+#     qu'avec pytest — absent de l'image de production ; la comparaison de
+#     versions s'en passe desormais, et il n'est plus declare).
 #
 # Les imports sont lus par le LANGAGE (module ast), fonctions comprises :
-# `packaging` n'est importe que dans le corps d'une fonction.
+# `croniter` n'est importe que dans le corps de fonctions.
 source "$(dirname "${BASH_SOURCE[0]}")/commun.sh"
 B="$RACINE/backend"
 
@@ -41,18 +42,18 @@ PY
 declare -A DIST=(
     [flask]=flask [mysql]=mysql-connector-python [paramiko]=paramiko
     [Crypto]=pycryptodome [cryptography]=cryptography [nacl]=pynacl
-    [requests]=requests [croniter]=croniter [packaging]=packaging
+    [requests]=requests [croniter]=croniter [werkzeug]=werkzeug
 )
-# Declares sans import, pour une raison VERIFIEE ci-dessous.
-#   werkzeug  : dependance de flask, epinglee pour ses propres CVE ;
+# Declare sans import, pour une raison VERIFIEE ci-dessous.
 #   hypercorn : lance en ligne de commande par entrypoint.sh.
+# werkzeug est importe (server.py) ET dependance de flask, epingle pour ses CVE.
 # Importe sans etre declare : graypy, transfert GELF OPTIONNEL (OPERATIONS.md).
 noms() { sed -e 's/#.*//' -e 's/[<>=!~;[ ].*//' "$1" | tr 'A-Z_' 'a-z-' | grep -v '^$' | sort -u; }
 noms "$B/requirements.txt" > "$T/declares"
 
 verifie "temoin : des imports tiers sont lus ($(wc -l < "$T/imports"))" test "$(wc -l < "$T/imports")" -ge 8
 verifie "temoin : flask est vu comme import tiers" grep -qx flask "$T/imports"
-verifie "temoin : packaging (importe DANS une fonction) est vu" grep -qx packaging "$T/imports"
+verifie "temoin : croniter (importe DANS une fonction) est vu" grep -qx croniter "$T/imports"
 
 : > "$T/utilises"
 while read -r m; do
@@ -78,10 +79,10 @@ PY
     verifie "import tiers « ${m} » : ${d} est declare dans requirements.txt" grep -qx "$d" "$T/declares"
 done < "$T/imports"
 
-verifie "werkzeug (declare sans import) : flask en depend bien" grep -qx flask "$T/declares"
+verifie "werkzeug : flask, qui en depend, est declare" grep -qx flask "$T/declares"
 verifie "hypercorn (declare sans import) : entrypoint.sh le lance" grep -qE '^[^#]*exec .*hypercorn ' "$B/entrypoint.sh"
 sort -u "$T/utilises" -o "$T/utilises"
-printf '%s\n' werkzeug hypercorn >> "$T/utilises"
+printf '%s\n' hypercorn >> "$T/utilises"
 while read -r d; do
     verifie "requirements.txt : ${d} sert a quelque chose" grep -qx "$d" "$T/utilises"
 done < "$T/declares"
@@ -92,5 +93,6 @@ refute "ci.yml : plus d'exception pip-audit pour flask-cors (PYSEC-2024-271)" \
 
 # L8-08 : les deux tests de test_invariant_semgrep_motifs.py qui exigent PyYAML
 # sautaient en CI faute du module.
+refute "packaging n'est plus declare (plus aucun import)" grep -qx packaging "$T/declares"
 verifie "requirements-dev.txt fixe pyyaml (tests des motifs semgrep)" grep -qiE '^pyyaml==[0-9]' "$B/requirements-dev.txt"
 bilan

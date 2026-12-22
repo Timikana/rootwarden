@@ -12,8 +12,9 @@
 # Chaque paquet ici est IMPORTE par le code (ou lance : hypercorn), et chaque
 # module tiers importe est ici : tests/infra/epreuve-dependances-python.sh.
 # Audit n°2 (L7-08) : flask-cors, marshmallow, paramiko-expect, quart et
-# quart-cors, jamais importes, sont retires ; packaging (routes/supervision.py)
-# n'arrivait dans l'image qu'avec pytest, il est declare.
+# quart-cors, jamais importes, sont retires. packaging (routes/supervision.py)
+# n'arrivait dans l'image qu'avec pytest : la comparaison de versions s'en
+# passe desormais (L8-02).
 #
 # Hashes : la procedure pip-compile --generate-hashes est dans OPERATIONS.md
 # (« Verrouillage des dependances Python »). Elle exige le reseau ; tant
@@ -30,4 +31,3 @@ hypercorn==0.18.0
 pynacl==1.6.2
 requests==2.33.1
 croniter==6.2.2
-packaging==26.3
