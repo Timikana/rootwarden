@@ -96,10 +96,11 @@ class Comptes
     /**
      * Les algorithmes que `sshd` accepte en tete d'une ligne `authorized_keys`.
      * Liste fermee : une cle est deployee sur des machines, ce n'est pas un
-     * champ libre.
+     * champ libre. Sans `ssh-dss` : DSA est desactive par OpenSSH depuis 7.0 et
+     * retire depuis 9.8, une telle cle ne serait de toute facon plus acceptee.
      */
     public const ALGOS_SSH = [
-        'ssh-rsa', 'ssh-ed25519', 'ssh-dss',
+        'ssh-rsa', 'ssh-ed25519',
         'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
         'sk-ssh-ed25519@openssh.com', 'sk-ecdsa-sha2-nistp256@openssh.com',
     ];
