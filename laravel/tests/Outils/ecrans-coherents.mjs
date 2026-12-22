@@ -182,6 +182,7 @@ function pageSupervision() {
         chemins_config: JSON.stringify({ zabbix: '/etc/zabbix/z.conf', centreon: '/etc/centreon/c.conf' }),
         depl_bloque: '{}', reconf_bloque: '{}',
         depl_versions: JSON.stringify({ zabbix: '7.0', centreon: '24.04' }),
+        url_version: '/api/gateway/supervision/zabbix/version',
     });
     const panneau = (g) => `
         <div data-rw="superv-panneau-${g}" hidden>
@@ -224,7 +225,9 @@ function pageSupervision() {
             <button data-rw="superv-restaurer-annuler">non</button>
             <button data-rw="superv-restaurer-confirmer">oui</button>
         </div>
-        <p data-rw="superv-restaurer-message"></p>`, 'supervision.js');
+        <p data-rw="superv-restaurer-message"></p>
+        <button data-rw="superv-detecter-version" data-machine="2" data-nom="srv-a">version</button>
+        <p data-rw="superv-version-message"></p>`, 'supervision.js');
 }
 
 /** Les requetes d'ECRITURE (tout sauf lecture, sauvegardes et version). */
@@ -283,6 +286,28 @@ scenario('JS-1', 'la route d\'ecriture est capturee a l\'ouverture du panneau', 
     verifie('temoin : sans bascule, la sauvegarde part vers Zabbix, machine 2',
         e && e.url === '/z/ecriture' && e.corps.machine_id === 2 && e.corps.config === 'Server=x',
         e ? e.url + ' ' + JSON.stringify(e.corps) : 'aucun appel');
+});
+
+scenario('L6-24', 'supervision : « detecter la version » suit la plateforme choisie', async () => {
+    const p = pageSupervision();
+    p.rw('superv-detecter-version').click();
+    const z = p.dernier('/version');
+    verifie('temoin : Zabbix interroge la route Zabbix', !! z && z.url === '/api/gateway/supervision/zabbix/version', z && z.url);
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    p.rw('superv-detecter-version').disabled = false;
+    p.rw('superv-detecter-version').click();
+    const c = p.dernier('/version');
+    verifie('Centreon interroge la route Centreon', !! c && c.url === '/api/gateway/supervision/centreon/version', c && c.url);
+});
+
+scenario('L6-20', 'supervision : le panneau d\'ecriture nomme le serveur, pas « le serveur choisi »', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '3');
+    p.rw('superv-editeur-contenu').value = 'Server=x';
+    p.rw('superv-sauver').click();
+    const cout = p.rw('superv-sauver-cout').textContent;
+    verifie('temoin : le panneau est ouvert', ! p.rw('superv-panneau-sauver').hidden);
+    verifie('le cout nomme srv-b', cout.startsWith('srv-b — '), cout);
 });
 
 scenario('JS-1', 'une lecture de A arrivee apres le passage a B n\'ecrit pas dans l\'editeur', async () => {

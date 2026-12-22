@@ -370,6 +370,24 @@
      * avant que son effet soit constatable.
      */
     var messageVersion = document.querySelector('[data-rw="superv-version-message"]');
+
+    /*
+     * Audit n°2 (L6-24) : la detection appelait TOUJOURS la route Zabbix
+     * (`url_version` vaut `.../supervision/zabbix/version`), quelle que soit la
+     * plateforme choisie. Le backend sert `/supervision/<plateforme>/version` ;
+     * la plateforme n'est substituee que si elle est l'une de celles que le
+     * serveur a declarees (`routes_machine`), jamais une saisie libre.
+     */
+    function urlVersion() {
+        var base = String(libelles.url_version || '');
+        var plateforme = choixPlateforme ? choixPlateforme.value : 'zabbix';
+        var connues = {};
+        try { connues = JSON.parse(libelles.routes_machine || '{}') || {}; } catch (e) { connues = {}; }
+        if (! /^[a-z0-9_-]+$/.test(plateforme)
+            || ! Object.prototype.hasOwnProperty.call(connues, plateforme)) { return base; }
+
+        return base.replace(/\/zabbix\/version$/, function () { return '/' + plateforme + '/version'; });
+    }
     [].slice.call(document.querySelectorAll('[data-rw="superv-detecter-version"]'))
         .forEach(function (bouton) {
             bouton.addEventListener('click', function () {
@@ -380,7 +398,7 @@
                 bouton.disabled = true;
 
                 var jeton = document.querySelector('meta[name="csrf-token"]');
-                fetch(libelles.url_version, {
+                fetch(urlVersion(), {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -459,6 +477,23 @@
     var bouton = document.querySelector('[data-rw="superv-lire-config"]');
     var message = document.querySelector('[data-rw="superv-editeur-message"]');
     var serveur = document.querySelector('[data-rw="superv-serveur"]');
+
+    /*
+     * Audit n°2 (L6-20) : les panneaux d'ecriture et de restauration disaient
+     * « sur le serveur choisi » sans le NOMMER. Ce nom est celui de l'option
+     * choisie, lu au moment ou le panneau s'ouvre — comme la machine retenue
+     * dans le geste.
+     */
+    function nomServeurChoisi() {
+        var o = serveur && serveur.options ? serveur.options[serveur.selectedIndex] : null;
+
+        return o && o.value ? (o.textContent || '').trim() : '';
+    }
+    function nomme(texte) {
+        var nom = nomServeurChoisi();
+
+        return nom ? nom + ' — ' + texte : texte;
+    }
     var contenu = document.querySelector('[data-rw="superv-editeur-contenu"]');
     var cheminAffiche = document.querySelector('[data-rw="superv-editeur-chemin"]');
     var sauvegardes = document.querySelector('[data-rw="superv-sauvegardes"]');
@@ -700,9 +735,9 @@
                         if (! panneauRestaurer || ! coutRestaurer) { return; }
                         gesteRestaurer = { nom: b.filename, machine: cibleListe.machine, route: cibleListe.route };
                         panneauRestaurer.setAttribute('data-cible', b.filename);
-                        coutRestaurer.textContent = libelles.restaurer_cout
+                        coutRestaurer.textContent = nomme(libelles.restaurer_cout
                             .replace('{nom}', function () { return b.filename; })
-                            .replace('{chemin}', function () { return cheminCourant(); });
+                            .replace('{chemin}', function () { return cheminCourant(); }));
                         panneauRestaurer.hidden = false;
                         if (messageRestaurer) {
                             messageRestaurer.className = 'rw-annonce';
@@ -1246,8 +1281,8 @@
             }
             // Le chemin annonce suit la plateforme choisie, comme la lecture.
             if (coutSauver && cheminCourant()) {
-                coutSauver.textContent = libelles.editeur_sauver_cout
-                    .replace('{chemin}', function () { return cheminCourant(); });
+                coutSauver.textContent = nomme(libelles.editeur_sauver_cout
+                    .replace('{chemin}', function () { return cheminCourant(); }));
             }
             /*
              * JS-1 : CE QUI PART EST CE QUI A ETE AFFICHE. Route, machine et
