@@ -91,6 +91,8 @@ return [
     'cles_portee_machines' => 'Only the checked machines',
     'cles_portee_aide' => 'Only machines you have access to are listed.',
     // Audit no. 2, L4-05: adding a key or widening its scope requires the second factor.
+    // Audit no. 2, L4-06: too many attempts at the current password from the session.
+    'mdp_trop_de_tentatives' => 'Too many attempts at the current password. Try again in fifteen minutes.',
     'cles_code_label' => 'Code from your authenticator app (six digits)',
     'cles_code_aide' => 'An added key opens lasting SSH access: the code guards against a stolen session.',
     'cles_code_aide_portee' => 'Required only when the key gains machines; narrowing the scope does not ask for it.',

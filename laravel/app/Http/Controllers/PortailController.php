@@ -76,9 +76,11 @@ class PortailController extends Controller
         $courriel = Saisie::texte($requete->input('courriel') ?? '');
         $motDePasse = Saisie::texte($requete->input('courriel_mot_de_passe') ?? '');
 
+        // Audit n°2, L4-06 : compteur d'essais PAR COMPTE, partage avec le
+        // changement de mot de passe, et echecs journalises.
         $hache = DB::table('users')->where('id', $idCompte)->value('password');
-        if (! is_string($hache) || ! password_verify($motDePasse, $hache)) {
-            return redirect()->route('profil')->with('courriel_erreur', __('profil.mdp_erreur_actuel'));
+        if (($cle = app(MotDePasse::class)->verifieActuel($idCompte, is_string($hache) ? $hache : null, $motDePasse)) !== MotDePasse::OK) {
+            return redirect()->route('profil')->with('courriel_erreur', __($cle));
         }
 
         $err = $this->comptes->changeCourriel($idCompte, $courriel);

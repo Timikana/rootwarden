@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * La politique de mot de passe, et le changement — sous-lot A2.
@@ -367,8 +368,8 @@ class MotDePasse
             ->select('id', 'password')->first();
         if ($compte === null) { return 'profil.mdp_erreur_compte'; }
 
-        if (! password_verify($actuel, (string) $compte->password)) {
-            return 'profil.mdp_erreur_actuel';
+        if (($cle = $this->verifieActuel($idCompte, (string) $compte->password, $actuel)) !== self::OK) {
+            return $cle;
         }
 
         return $this->applique(
@@ -379,6 +380,50 @@ class MotDePasse
             $sessionCourante,
             'Mise a jour du mot de passe',
         );
+    }
+
+    /** Essais du mot de passe actuel avant refus, par compte (audit n°2, L4-06). */
+    public const ESSAIS_ACTUEL = 5;
+
+    /** Fenetre de ce compteur, en secondes. */
+    public const FENETRE_ACTUEL = 900;
+
+    /**
+     * Verifie le mot de passe ACTUEL depuis une session ouverte — changement de
+     * mot de passe, changement d'adresse. Rend `self::OK` ou la cle du refus.
+     *
+     * ══ AUDIT N°2, L4-06 : UN COMPTEUR PAR COMPTE ═════════════════════════
+     *
+     * Les deux formulaires verifiaient le mot de passe sans compteur, sans
+     * verrou et sans trace : une session derobee le devinait en ligne, sans
+     * limite, puis prenait le compte durablement. Le compteur est PAR COMPTE et
+     * PARTAGE par les deux formulaires (alterner de l'un a l'autre ne double
+     * pas le quota), l'essai est compte AVANT la verification (des requetes
+     * paralleles ne passent pas toutes sous le seuil), remis a zero sur succes,
+     * et chaque echec est journalise.
+     *
+     * Le compte n'est PAS verrouille : celui qui tient la session n'est pas
+     * forcement le titulaire, et verrouiller le titulaire hors de son compte
+     * serait offrir le deni de service a l'intrus.
+     */
+    public function verifieActuel(int $idCompte, ?string $hache, string $clair): string
+    {
+        $cle = 'mdp-actuel:' . $idCompte;
+        if (RateLimiter::tooManyAttempts($cle, self::ESSAIS_ACTUEL)) {
+            app(JournalAudit::class)->ajoute($idCompte, 'profil: mot de passe actuel - essai refuse (quota atteint)');
+
+            return 'profil.mdp_trop_de_tentatives';
+        }
+        RateLimiter::hit($cle, self::FENETRE_ACTUEL);
+
+        if (! is_string($hache) || $hache === '' || ! password_verify($clair, $hache)) {
+            app(JournalAudit::class)->ajoute($idCompte, 'profil: mot de passe actuel errone');
+
+            return 'profil.mdp_erreur_actuel';
+        }
+        RateLimiter::clear($cle);
+
+        return self::OK;
     }
 
     /**
