@@ -4,6 +4,11 @@ test_tickets.py - Ticketing ITSM (v1.33) : gating de role + dedup (source, ref, 
 Sans provider configure (TICKETING_ENABLED off), un ticket est trace en 'local'.
 La dedup evite de recreer un ticket pour un finding deja pousse.
 """
+import pytest
+
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_admin_portal` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_admin_portal')
 
 
 class TestTicketGating:

@@ -41,6 +41,10 @@ import pytest
 
 import routes.wazuh as wz
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_wazuh` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_wazuh')
+
 
 GROUPE_VALIDE = 'production'
 

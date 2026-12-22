@@ -19,6 +19,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_scan_cve` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_scan_cve')
+
 # Comparee espaces normalises : une remise en page de la requete ne doit pas
 # faire rougir le test, un predicat retire ou deplace si.
 BORNE = 'machine_id in ( select machine_id from user_machine_access where user_id = %s)'
@@ -61,10 +65,12 @@ URL = 'https://cve.interne.example:8443/'
 @pytest.fixture
 def client_opencve(monkeypatch):
     import config
-    import cve_scanner
+    import routes.cve
     monkeypatch.setattr(config.Config, 'OPENCVE_URL', URL, raising=False)
     faux = MagicMock()
-    cve_scanner.get_opencve_client.return_value = faux
+    # `routes.cve` a importe `get_opencve_client` par son nom : c'est la qu'on le
+    # remplace (le vrai `cve_scanner` est charge, il n'est plus un simulacre).
+    monkeypatch.setattr(routes.cve, 'get_opencve_client', lambda: faux)
     return faux
 
 

@@ -22,6 +22,10 @@ import pytest
 
 import routes.ssh_audit as sa
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_audit_ssh` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_audit_ssh')
+
 
 MACHINES = [
     {'id': 1, 'name': 'srv-a', 'ip': '10.0.0.1'},

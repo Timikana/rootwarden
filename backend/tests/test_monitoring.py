@@ -6,6 +6,10 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_update_linux` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_update_linux')
+
 
 class TestHealthCheck:
     """GET /test - health check basique."""
@@ -92,11 +96,9 @@ class TestLinuxVersion:
     """POST /linux_version - recupere la version OS via SSH."""
 
     def test_linux_version_missing_machine_id(self, client, admin_headers, mock_db):
-        import ssh_utils
-        ssh_utils.validate_machine_id.side_effect = ValueError("machine_id invalide")
+        # Le VRAI ssh_utils.validate_machine_id refuse l'absence d'identifiant.
         resp = client.post('/linux_version', headers=admin_headers, json={})
         assert resp.status_code == 400
-        ssh_utils.validate_machine_id.side_effect = lambda x: int(x) if x is not None else (_ for _ in ()).throw(ValueError('machine_id requis'))
 
     def test_linux_version_machine_not_found(self, client, admin_headers, mock_cursor):
         mock_cursor._results = []

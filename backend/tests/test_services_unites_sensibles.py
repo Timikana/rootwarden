@@ -17,6 +17,10 @@ import pytest
 import services_manager
 from services_manager import motif_refus_unite
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_services` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_services')
+
 
 REFUSEES = [
     'poweroff.target', 'reboot.target', 'rescue.target', 'emergency.target',

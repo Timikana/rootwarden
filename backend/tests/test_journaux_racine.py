@@ -83,10 +83,14 @@ def test_server_branche_ses_handlers_meme_apres_server_checks(monkeypatch, tmp_p
     capture pendant l'execution, et un basicConfig ne fait rien sur une racine
     qui a deja un handler — c'est precisement le defaut mesure.
     """
-    # `import server` est sans danger ICI : conftest.py a remplace scheduler,
-    # db_migrate et ssh_key_manager par des doublures. Seul /app/logs n'est pas
-    # inscriptible dans le conteneur de test : les fichiers vont dans tmp_path,
-    # et l'on retient le chemin DEMANDE.
+    # `import server` est sans danger ICI : le banc (conftest.py) fait lever
+    # `start_scheduler`, pointe ssh_key_manager sur un dossier du test et bloque
+    # reseau et base. Les migrations sont remplacees ci-dessous : contre une base
+    # injoignable, le vrai `run_migrations` attend 4 x 3 s avant d'abandonner.
+    # Seul /app/logs n'est pas inscriptible dans le conteneur de test : les
+    # fichiers vont dans tmp_path, et l'on retient le chemin DEMANDE.
+    import db_migrate
+    monkeypatch.setattr(db_migrate, 'run_migrations', lambda *a, **k: None)
     vrai_fh = logging.FileHandler
 
     class _FH(vrai_fh):
@@ -103,8 +107,8 @@ def test_server_branche_ses_handlers_meme_apres_server_checks(monkeypatch, tmp_p
     ancien = sys.modules.pop('server', None)
     try:
         racine.handlers = []
-        # conftest.py remplace server_checks par une doublure : on charge le vrai,
-        # dans l'etat ou le processus l'importe — racine encore vierge.
+        # On recharge server_checks dans l'etat ou le processus l'importe —
+        # racine encore vierge.
         monkeypatch.setitem(sys.modules, 'server_checks', _charge_vrai('server_checks'))
         assert racine.handlers == [], "server_checks a configure la racine a l'import"
 

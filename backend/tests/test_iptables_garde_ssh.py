@@ -30,6 +30,10 @@ import pytest
 
 from iptables_garde_ssh import laisse_le_ssh_ouvert
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_iptables` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_iptables')
+
 _CAS = json.loads((pathlib.Path(__file__).resolve().parent / 'fixtures' / 'garde_ssh_cas.json')
                   .read_text(encoding='utf-8'))
 

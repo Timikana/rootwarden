@@ -29,6 +29,8 @@ import json
 
 import pytest
 
+from tests.conftest import PERMISSIONS
+
 REFUS_DE_GARDE = 'Permission insuffisante'
 
 # (methode, chemin, permission exigee par la page ou None, role minimal, page)
@@ -130,6 +132,7 @@ ENTETES = {
     2: {'X-User-ID': '1', 'X-User-Role': '2'},
     3: {'X-User-ID': '2', 'X-User-Role': '3'},
 }
+COMPTE = {role: int(e['X-User-ID']) for role, e in ENTETES.items()}
 
 
 @pytest.fixture(autouse=True)
@@ -165,17 +168,10 @@ def appelle(client, api_headers):
     return _appelle
 
 
-def _retire(mock_db, permissions):
-    """Le compte garde son role, et perd les permissions nommees."""
-    curseur = mock_db._cursor
-    original = curseur.fetchone
-
-    def fetchone():
-        ligne = original()
-        if 'from permissions' in curseur._last_query and isinstance(ligne, dict):
-            ligne = {**ligne, **{p: 0 for p in permissions}}
-        return ligne
-    curseur.fetchone = fetchone
+def _tout_sauf(accorde, role, permissions):
+    """Le compte du role porte TOUTES les permissions du schema, sauf celles
+    nommees : le temoin et le cas refuse different par ces seules permissions."""
+    accorde(*[p for p in PERMISSIONS if p not in permissions], a=COMPTE[role])
 
 
 def _refuse_par_la_garde(statut, message):
@@ -194,8 +190,8 @@ def _cas_de_refus(lignes):
     """Une ligne de table -> les comptes qui doivent etre refuses.
 
     Garde de ROLE : le role juste en dessous, avec TOUTES les permissions.
-    Garde de PERMISSION : le role 2 sans la (ou les) permission(s) ; et, si la
-    page admet le role 1, le role 1 sans elle aussi.
+    Garde de PERMISSION : le role 2 avec toutes les permissions SAUF celle(s)
+    de la page ; et, si la page admet le role 1, le role 1 de meme.
     """
     for l in lignes:
         if l[2] is None:
@@ -206,18 +202,19 @@ def _cas_de_refus(lignes):
 
 
 @pytest.mark.parametrize('ligne, role_eprouve', list(_cas_de_refus(TOUTES)))
-def test_il_manque_ce_qu_exige_la_page_refuse(appelle, mock_db, ligne, role_eprouve):
+def test_il_manque_ce_qu_exige_la_page_refuse(appelle, mock_db, accorde, ligne, role_eprouve):
     methode, chemin, permission, _role, page = ligne
-    if permission is not None:
-        _retire(mock_db, _noms(permission))
+    _tout_sauf(accorde, role_eprouve, _noms(permission) if permission is not None else ())
     statut, message = appelle(methode, chemin, role_eprouve)
     assert statut == 403 and message == REFUS_DE_GARDE, (
         f'{methode} {chemin} (page {page}) : {statut} {message!r} — attendu le refus de la garde')
 
 
 @pytest.mark.parametrize('ligne', TOUTES, ids=_ident)
-def test_avec_ce_qu_exige_la_page_la_garde_ne_refuse_pas(appelle, mock_db, ligne):
+def test_avec_ce_qu_exige_la_page_la_garde_ne_refuse_pas(appelle, mock_db, accorde, ligne):
     methode, chemin, permission, role, page = ligne
+    if permission is not None:
+        accorde(*_noms(permission), a=COMPTE[role])
     statut, message = appelle(methode, chemin, role)
     assert not _refuse_par_la_garde(statut, message), (
         f'{methode} {chemin} (page {page}) : refuse par la garde ({statut}) '
@@ -225,18 +222,18 @@ def test_avec_ce_qu_exige_la_page_la_garde_ne_refuse_pas(appelle, mock_db, ligne
 
 
 @pytest.mark.parametrize('ligne', [l for l in TOUTES if l[3] == 2 and l[2] is not None], ids=_ident)
-def test_un_role_1_porteur_de_la_permission_reste_refuse(appelle, mock_db, ligne):
+def test_un_role_1_porteur_de_la_permission_reste_refuse(appelle, mock_db, accorde, ligne):
     """Le role exige par la route ne baisse pas en posant la permission."""
-    methode, chemin, _permission, _role, _page = ligne
+    methode, chemin, permission, _role, _page = ligne
+    accorde(*_noms(permission), a=COMPTE[1])
     statut, message = appelle(methode, chemin, 1)
     assert statut == 403 and message == REFUS_DE_GARDE
 
 
 @pytest.mark.parametrize('garde', ['can_admin_portal', 'can_update_linux'])
-def test_server_status_une_des_deux_permissions_suffit(appelle, mock_db, garde):
+def test_server_status_une_des_deux_permissions_suffit(appelle, mock_db, accorde, garde):
     """Deux pages appellent `/server_status` : porter l'une OU l'autre passe."""
-    autre = 'can_update_linux' if garde == 'can_admin_portal' else 'can_admin_portal'
-    _retire(mock_db, (autre,))
+    accorde(garde, a=COMPTE[2])
     statut, message = appelle('POST', '/server_status', 2)
     assert not _refuse_par_la_garde(statut, message)
 

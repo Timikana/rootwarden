@@ -56,6 +56,10 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_fail2ban` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_fail2ban')
+
 
 # ── Le parc factice ──────────────────────────────────────────────────────────
 #

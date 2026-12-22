@@ -19,10 +19,12 @@ class TestBackupRouteGating:
                            json={'filename': 'rootwarden_backup_20260101_120000.sql.gz'})
         assert resp.status_code == 403, 'un admin (role 2) ne doit pas pouvoir restaurer'
 
-    def test_restore_ok_pour_superadmin(self, client, superadmin_headers, mock_db):
-        # le gate role 3 passe ; db_backup est mocke -> on configure un retour propre
-        sys.modules['db_backup'].restore_backup.return_value = {
-            'success': True, 'statements': 3, 'safety_backup': 'rootwarden_backup_x.sql.gz'}
+    def test_restore_ok_pour_superadmin(self, client, superadmin_headers, mock_db, monkeypatch):
+        # le gate role 3 passe ; la restauration elle-meme est remplacee (la route
+        # importe `restore_backup` a l'appel : on la remplace dans db_backup).
+        import db_backup
+        monkeypatch.setattr(db_backup, 'restore_backup', lambda *a, **k: {
+            'success': True, 'statements': 3, 'safety_backup': 'rootwarden_backup_x.sql.gz'})
         resp = client.post('/admin/backups/restore', headers=superadmin_headers,
                            json={'filename': 'rootwarden_backup_20260101_120000.sql.gz'})
         assert resp.status_code != 403, 'le superadmin doit passer le gate de role'
@@ -32,8 +34,10 @@ class TestBackupRouteGating:
                           json={'filename': 'rootwarden_backup_20260101_120000.sql.gz'})
         assert resp.status_code == 403, 'un user (role 1) ne doit pas pouvoir verifier'
 
-    def test_verify_ok_pour_admin(self, client, admin_headers, mock_db):
-        sys.modules['db_backup'].verify_backup.return_value = {'valid': True, 'tables': 10}
+    @pytest.mark.accorde('can_admin_portal')
+    def test_verify_ok_pour_admin(self, client, admin_headers, mock_db, monkeypatch):
+        import db_backup
+        monkeypatch.setattr(db_backup, 'verify_backup', lambda *a, **k: {'valid': True, 'tables': 10})
         resp = client.post('/admin/backups/verify', headers=admin_headers,
                           json={'filename': 'rootwarden_backup_20260101_120000.sql.gz'})
         assert resp.status_code != 403

@@ -6,6 +6,10 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
+# Droit declare : le banc refuse par defaut (voir conftest.py). Les routes de
+# ce fichier exigent `can_manage_iptables` ; le compte admin du banc la porte ici.
+pytestmark = pytest.mark.accorde('can_manage_iptables')
+
 # Un jeu que la garde anti-coupure SSH accepte : les trois chaines integrees
 # DECLAREES, comme les ecrit `iptables-save`. Sans `:OUTPUT`, iptables-restore
 # garderait la politique OUTPUT en place, que le texte ne dit pas : la garde
