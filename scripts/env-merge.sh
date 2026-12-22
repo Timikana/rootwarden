@@ -151,6 +151,23 @@ verifie_cle_audit() {
     fi
 }
 
+# ── Changements de comportement portes par une cle NOUVELLE ─────────────────
+# Une cle absente du fichier local veut dire : installation anterieure a la
+# version qui l'introduit. Si son defaut CHANGE ce que faisait le produit,
+# l'exploitant doit le lire ici, pas le decouvrir sur une machine.
+signale_changements() {
+    local k
+    for k in "${missing_keys[@]}"; do
+        case "${k}" in
+            PLATFORM_KEY_SUR_ROOT)
+                echo -e "  ${YELLOW}!${NC} PLATFORM_KEY_SUR_ROOT (defaut 0) : la cle plateforme n'est PLUS posee sur /root"
+                echo -e "    des machines par /deploy_platform_key. Les copies deja posees n'en sont pas retirees."
+                echo -e "    Mettre PLATFORM_KEY_SUR_ROOT=1 pour l'ancien comportement (OPERATIONS.md, §8)."
+                ;;
+        esac
+    done
+}
+
 # ── Resume ───────────────────────────────────────────────────────────────────
 if [ ${#missing_keys[@]} -eq 0 ]; then
     echo -e "${GREEN}[env-merge]${NC} ${ENV_FILE} est a jour (aucune cle manquante)."
@@ -162,6 +179,7 @@ echo -e "${YELLOW}[env-merge]${NC} ${#missing_keys[@]} cle(s) manquante(s) :"
 for k in "${missing_keys[@]}"; do
     echo -e "  ${CYAN}+${NC} ${k}"
 done
+signale_changements
 
 if [ "$DRY_RUN" -eq 1 ]; then
     echo -e "${YELLOW}[env-merge]${NC} Mode --dry-run : aucune ecriture."
