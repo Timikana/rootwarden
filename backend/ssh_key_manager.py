@@ -177,8 +177,14 @@ def generate_platform_key():
     PLATFORM_SSH_DIR.mkdir(parents=True, exist_ok=True)
     # 0700 (audit n°2, L1-23 ; etait 0755) : seul le processus du backend lit ce
     # volume — aucun autre conteneur ne le monte, et le chart Helm le pose deja
-    # en 0700.
-    os.chmod(str(PLATFORM_SSH_DIR), 0o700)
+    # en 0700. Sous Kubernetes, un volume qui n'appartient pas au processus
+    # refuse le chmod : ce n'est pas une raison d'empecher le demarrage (les
+    # fichiers de cle, eux, sont crees en 0600 quoi qu'il arrive).
+    try:
+        os.chmod(str(PLATFORM_SSH_DIR), 0o700)
+    except OSError as e:
+        _log.warning("Droits 0700 impossibles sur %s (%s) : verifier le proprietaire du volume.",
+                     PLATFORM_SSH_DIR, type(e).__name__)
     # S'assurer que le dossier appartient au process courant
     _uid = os.getuid()
     _gid = os.getgid()

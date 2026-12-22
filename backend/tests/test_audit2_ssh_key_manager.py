@@ -131,3 +131,21 @@ def test_une_retention_illisible_ne_casse_pas_le_demarrage(monkeypatch):
     monkeypatch.setenv('PLATFORM_KEY_ARCHIVE_DAYS', '-5')
     m = _charge('ssh_key_manager_reel_audit2_negatif')
     assert m.ARCHIVE_RETENTION_DAYS == 30
+
+
+def test_chmod_refuse_du_repertoire_n_empeche_pas_la_generation(depot, monkeypatch, caplog):
+    """Sous K8s, un volume d'un autre proprietaire refuse le chmod du repertoire :
+    la cle est quand meme generee (en 0600), et l'ecart est dit."""
+    vrai_chmod = os.chmod
+
+    def chmod_refuse(chemin, mode, *a, **k):
+        if str(chemin) == str(depot):
+            raise PermissionError(1, 'Operation not permitted')
+        return vrai_chmod(chemin, mode, *a, **k)
+
+    monkeypatch.setattr(skm.os, 'chmod', chmod_refuse)
+    with caplog.at_level(logging.WARNING):
+        skm.generate_platform_key()
+    assert (depot / 'rootwarden_ed25519').exists()
+    assert _mode(depot / 'rootwarden_ed25519') == 0o600
+    assert 'Droits 0700 impossibles' in caplog.text
