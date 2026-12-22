@@ -1396,6 +1396,69 @@ scenario('L6-20', 'approbations : approuver demande une confirmation nommee ; re
     verifie('temoin : acceptee, la decision part', p.enAttente('/approvals/12/approve').length === 1);
 });
 
+/* ── L6-20 : comptes — sudo global, suspension, role et mot de passe nomment le compte ── */
+
+function pageComptes() {
+    return page(`
+        ${ilot('comptes-libelles', libellesDe('comptes.js'))}
+        <p data-rw="comptes-annonce"></p><div data-rw="comptes-secret"></div>
+        <table><tbody><tr data-rw="compte-ligne-7"><td>alice</td><td>
+            <select id="role-7" data-rw="compte-role-7" data-id="7" data-precedent="1">
+                <option value="1" selected>utilisateur</option><option value="2">administrateur</option></select>
+            <input data-rw="compte-mdp" data-id="7">
+            <button data-rw="compte-mdp-generer-7" data-id="7">Generer</button>
+            <button data-rw="compte-activite-7" data-id="7" data-actif="0">Suspendre</button>
+            <button data-rw="compte-sudo-7" data-id="7" data-sudo="1">Donner le sudo global</button>
+            <button data-rw="compte-supprimer-7" data-id="7" data-nom="alice">Supprimer</button>
+        </td></tr></tbody></table>
+        <div data-rw="comptes-panneau-suppression" hidden><p data-rw="comptes-suppression-texte"></p>
+            <p data-rw="comptes-suppression-detail"></p><p data-rw="comptes-suppression-consigne"></p>
+            <input data-rw="comptes-suppression-saisie"><button data-rw="comptes-suppression-confirmer" disabled>ok</button>
+            <button data-rw="comptes-suppression-anonymiser">anonymiser</button>
+            <button data-rw="comptes-suppression-annuler">non</button></div>
+        <div data-rw="comptes-panneau-stepup" hidden></div>`, 'comptes.js');
+}
+
+for (const [geste, joue, route, attendu] of [
+    ['sudo global', (p) => p.rw('compte-sudo-7').click(), '/comptes/7/sudo', 'Donner le sudo global'],
+    ['suspension', (p) => p.rw('compte-activite-7').click(), '/comptes/7/activite', 'Suspendre'],
+    ['mot de passe genere', (p) => p.rw('compte-mdp-generer-7').click(), '/comptes/7/mot-de-passe', 'Generer'],
+    ['role', (p) => p.choisit(p.rw('compte-role-7'), '2'), '/comptes/7/role', 'utilisateur → administrateur'],
+]) {
+    scenario('L6-20', `comptes : ${geste} — la question nomme le compte ; refusee, rien ne part`, async () => {
+        const p = pageComptes();
+        p.reponseConfirm = false;
+        joue(p);
+        await laisse();
+        const q = p.confirmations[0] || '';
+        verifie('la question nomme le compte et le geste', q.includes('alice') && q.includes(attendu), q);
+        verifie('refusee, rien ne part', p.enAttente(route).length === 0);
+        if (geste === 'role') { verifie('le role revient a l\'etat confirme', p.rw('compte-role-7').value === '1'); }
+        p.reponseConfirm = true;
+        joue(p);
+        await laisse();
+        verifie('temoin : acceptee, le geste part', p.enAttente(route).length === 1);
+    });
+}
+
+scenario('L6-19', 'comptes : un double clic sur « supprimer » n\'envoie qu\'un DELETE, et le nom est reverifie', async () => {
+    const p = pageComptes();
+    p.rw('compte-supprimer-7').click();
+    p.dernier('/comptes/7/etat-suppression').repond(reponse(200, { success: true, journaux: 0 }));
+    await laisse();
+    verifie('temoin : le panneau est ouvert', ! p.rw('comptes-panneau-suppression').hidden);
+    p.rw('comptes-suppression-confirmer').disabled = false;
+    p.rw('comptes-suppression-confirmer').click();
+    await laisse();
+    verifie('sans le nom tape, rien ne part', p.enAttente('/comptes/7').filter((a) => a.methode === 'DELETE').length === 0);
+    p.saisit(p.rw('comptes-suppression-saisie'), 'alice');
+    p.rw('comptes-suppression-confirmer').click();
+    p.rw('comptes-suppression-confirmer').click();
+    await laisse();
+    const del = p.appels.filter((a) => a.methode === 'DELETE');
+    verifie('un seul DELETE', del.length === 1, del.length);
+});
+
 /* ── L6-20 : journal d'audit — « taper le nombre exact » ne se contourne pas ── */
 
 function pageJournalAudit() {

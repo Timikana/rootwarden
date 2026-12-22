@@ -74,6 +74,23 @@
 
     /* ── Mot de passe ─────────────────────────────────────────────────────── */
 
+    /**
+     * Audit n°2 (L6-20, C-12) : sudo global, suspension, role et mot de passe
+     * partaient en UN clic, sans le nom du compte. La question nomme le compte
+     * (lu dans SA ligne) et le geste (le libelle du bouton, ou l'avant/apres
+     * du role). Refusee, rien ne part.
+     */
+    function nomDuCompte(id) {
+        const ligne = document.querySelector(`[data-rw="compte-ligne-${id}"]`);
+        const cellule = ligne ? ligne.querySelector('td') : null;
+
+        return cellule ? (cellule.textContent || '').trim() : '';
+    }
+
+    function confirmeSur(id, geste) {
+        return window.confirm(`${nomDuCompte(id) || '#' + id}\n${geste}`);
+    }
+
     async function poseMotDePasse(bouton, generer) {
         const id = bouton.dataset.id;
         const champ = document.querySelector(`[data-rw="compte-mdp"][data-id="${id}"]`);
@@ -83,6 +100,7 @@
 
             return;
         }
+        if (! confirmeSur(id, (bouton.textContent || '').trim())) return;
         bouton.disabled = true;
         const r = await appelle(`/comptes/${id}/mot-de-passe`,
             generer ? { generer: true } : { mot_de_passe: saisi });
@@ -177,6 +195,7 @@
      */
     async function basculeActivite(bouton) {
         const actif = bouton.dataset.actif === '1';
+        if (! confirmeSur(bouton.dataset.id, (bouton.textContent || '').trim())) return;
         bouton.disabled = true;
         const r = await appelle(`/comptes/${bouton.dataset.id}/activite`, { actif });
         bouton.disabled = false;
@@ -198,6 +217,7 @@
      */
     async function basculeSudo(bouton) {
         const sudo = bouton.dataset.sudo === '1';
+        if (! confirmeSur(bouton.dataset.id, (bouton.textContent || '').trim())) return;
         bouton.disabled = true;
         const r = await appelle(`/comptes/${bouton.dataset.id}/sudo`, { sudo });
         bouton.disabled = false;
@@ -222,6 +242,16 @@
      */
     async function changeRole(el) {
         const precedent = el.dataset.precedent !== undefined ? el.dataset.precedent : '';
+        const texte = (v) => {
+            const o = [...el.options].find((x) => x.value === v);
+
+            return o ? (o.textContent || '').trim() : v;
+        };
+        if (! confirmeSur(el.dataset.id, `${texte(precedent)} → ${texte(el.value)}`)) {
+            el.value = precedent;
+
+            return;
+        }
         el.disabled = true;
         const r = await appelle(`/comptes/${el.dataset.id}/role`, { role: el.value });
         el.disabled = false;
@@ -326,8 +356,18 @@
         panneauSuppr.hidden = false;
     }
 
+    /*
+     * Audit n°2 (L6-19) : UNE suppression ou anonymisation a la fois. Un double
+     * clic envoyait deux DELETE ; le second revenait en 404 et son message
+     * d'echec recouvrait la reussite du premier.
+     */
+    let effacementEnVol = false;
+
     async function supprime(id, nom) {
-        const r = await appelle(`/comptes/${id}`, null, 'DELETE');
+        if (effacementEnVol) return;
+        effacementEnVol = true;
+        let r;
+        try { r = await appelle(`/comptes/${id}`, null, 'DELETE'); } finally { effacementEnVol = false; }
         if (r.corps && r.corps.step_up_required) {
             return demandeStepUp(r.corps.action, () => supprime(id, nom));
         }
@@ -338,7 +378,10 @@
     }
 
     async function anonymise(id, nom) {
-        const r = await appelle(`/comptes/${id}/anonymiser`, {});
+        if (effacementEnVol) return;
+        effacementEnVol = true;
+        let r;
+        try { r = await appelle(`/comptes/${id}/anonymiser`, {}); } finally { effacementEnVol = false; }
         if (r.corps && r.corps.step_up_required) {
             return demandeStepUp(r.corps.action, () => anonymise(id, nom));
         }
@@ -413,6 +456,8 @@
         if (rw === 'comptes-suppression-annuler') { fermeLesPanneaux(); return; }
         if (rw === 'comptes-suppression-confirmer') {
             const s = panneauSuppr.querySelector('[data-rw="comptes-suppression-saisie"]');
+            // Le nom tape est REVERIFIE au clic : le bouton n'en est que le reflet.
+            if (s.value.trim() !== (s.dataset.nom || '')) { el.disabled = true; return; }
 
             return supprime(s.dataset.id, s.dataset.nom);
         }
