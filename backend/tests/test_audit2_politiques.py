@@ -255,3 +255,136 @@ def test_temoin_le_role_3_passe_la_garde(methode, chemin, appli, api_headers, mo
     r = appli.open(chemin, method=methode, json={} if methode == 'POST' else None,
                    headers={**api_headers, **SUPERADMIN})
     assert r.status_code != 403
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Contrat des gestionnaires sudo / SFTP : `error`, `restaure`, ValueError,
+# RuntimeError. La route traduit, elle ne laisse pas partir le texte d'une
+# exception, et un etat intermediaire est dit A PART.
+# ═════════════════════════════════════════════════════════════════════════════
+
+# (chemin, module, fonction, corps de requete)
+GESTES = [
+    ('/policy/sudo/deploy', 'sudo_manager', 'deploy_policy',
+     {'machine_id': 5, 'server_user_id': 3, 'preset': 'apt_only'}),
+    ('/policy/sftp/deploy', 'sftp_manager', 'deploy_policy',
+     {'machine_id': 5, 'server_user_id': 3}),
+    ('/policy/sudo/remove', 'sudo_manager', 'remove_policy',
+     {'machine_id': 5, 'server_user_id': 3}),
+    ('/policy/sftp/remove', 'sftp_manager', 'remove_policy',
+     {'machine_id': 5, 'server_user_id': 3}),
+    ('/policy/rollback', 'sudo_manager', 'rollback_policy',
+     {'machine_id': 9, 'deployment_id': 3}),
+]
+IDS = ['sudo-deploy', 'sftp-deploy', 'sudo-remove', 'sftp-remove', 'rollback']
+LECTURES = [('/policy/sudo/audit', 'sudo_manager'), ('/policy/sftp/audit', 'sftp_manager')]
+SECRET = 'Traceback interne : mot de passe=XYZ'
+
+
+def _leve(monkeypatch, module, fonction, exc):
+    def f(*a, **k):
+        raise exc
+    monkeypatch.setattr(getattr(pol, module), fonction, f)
+
+
+@pytest.mark.parametrize('chemin, module, fonction, corps', GESTES, ids=IDS)
+def test_l_erreur_du_gestionnaire_remonte_au_client(chemin, module, fonction, corps, appli,
+                                                   api_headers, mock_db, base, sessions,
+                                                   monkeypatch):
+    _gestionnaire(monkeypatch, module, fonction,
+                  {'success': False, 'target_path': '/x', 'error': 'visudo -cf : syntaxe refusee'})
+    r = _poste(appli, api_headers, chemin, corps)
+    assert r.status_code in (400, 502)
+    j = r.get_json()
+    assert j['success'] is False
+    assert 'visudo -cf : syntaxe refusee' in j['message']
+    assert 'etat_intermediaire' not in j
+
+
+@pytest.mark.parametrize('chemin, module, fonction, corps', GESTES, ids=IDS)
+def test_l_erreur_est_bornee(chemin, module, fonction, corps, appli, api_headers, mock_db,
+                             base, sessions, monkeypatch):
+    _gestionnaire(monkeypatch, module, fonction, {'success': False, 'error': 'e' * 5000})
+    r = _poste(appli, api_headers, chemin, corps)
+    assert len(r.get_json()['message']) <= pol._ERREUR_MAX
+
+
+@pytest.mark.parametrize('chemin, module, fonction, corps', GESTES, ids=IDS)
+def test_un_etat_intermediaire_est_dit_a_part(chemin, module, fonction, corps, appli,
+                                              api_headers, mock_db, base, sessions,
+                                              monkeypatch):
+    _gestionnaire(monkeypatch, module, fonction,
+                  {'success': False, 'restaure': False, 'error': 'reload ssh echoue'})
+    r = _poste(appli, api_headers, chemin, corps)
+    j = r.get_json()
+    assert j['success'] is False and j['etat_intermediaire'] is True
+    assert j['message'].startswith('Etat intermediaire')
+    assert 'reload ssh echoue' in j['message']
+
+
+@pytest.mark.parametrize('chemin, module, fonction, corps', GESTES, ids=IDS)
+def test_temoin_un_echec_restaure_n_est_pas_intermediaire(chemin, module, fonction, corps,
+                                                         appli, api_headers, mock_db, base,
+                                                         sessions, monkeypatch):
+    """Seule la variable `restaure` change par rapport au cas precedent."""
+    _gestionnaire(monkeypatch, module, fonction,
+                  {'success': False, 'restaure': True, 'error': 'reload ssh echoue'})
+    j = _poste(appli, api_headers, chemin, corps).get_json()
+    assert 'etat_intermediaire' not in j and j['message'] == 'reload ssh echoue'
+
+
+@pytest.mark.parametrize('chemin, module, fonction, corps', GESTES, ids=IDS)
+def test_value_error_rend_400_avec_le_motif(chemin, module, fonction, corps, appli,
+                                            api_headers, mock_db, base, sessions, monkeypatch):
+    _leve(monkeypatch, module, fonction, ValueError("Nom d'utilisateur invalide : 'a;b'"))
+    r = _poste(appli, api_headers, chemin, corps)
+    assert r.status_code == 400
+    assert r.get_json() == {'success': False, 'message': "Nom d'utilisateur invalide : 'a;b'"}
+    # Aucun geste : rien n'est ecrit au journal des deploiements.
+    assert base.lit("SELECT COUNT(*) AS n FROM policy_deployments")[0]['n'] == 3
+
+
+@pytest.mark.parametrize('chemin, module, fonction, corps', GESTES, ids=IDS)
+def test_runtime_error_rend_502_sans_le_texte(chemin, module, fonction, corps, appli,
+                                              api_headers, mock_db, base, sessions,
+                                              monkeypatch):
+    _leve(monkeypatch, module, fonction, RuntimeError(SECRET))
+    r = _poste(appli, api_headers, chemin, corps)
+    assert r.status_code == 502
+    j = r.get_json()
+    assert j['success'] is False and j['etat_illisible'] is True
+    assert 'XYZ' not in r.get_data(as_text=True)
+    assert base.lit("SELECT COUNT(*) AS n FROM policy_deployments")[0]['n'] == 3
+
+
+@pytest.mark.parametrize('chemin, module', LECTURES, ids=['sudo', 'sftp'])
+@pytest.mark.parametrize('exc, statut', [(ValueError('nom refuse'), 400),
+                                         (RuntimeError(SECRET), 502)], ids=['value', 'runtime'])
+def test_lecture_traduit_les_exceptions(chemin, module, exc, statut, appli, api_headers, mock_db,
+                                        base, sessions, monkeypatch):
+    _leve(monkeypatch, module, 'audit_policy', exc)
+    r = _poste(appli, api_headers, chemin, {'machine_id': 5, 'server_user_id': 3})
+    assert r.status_code == statut
+    assert 'XYZ' not in r.get_data(as_text=True)
+
+
+@pytest.mark.parametrize('chemin, module', LECTURES, ids=['sudo', 'sftp'])
+def test_temoin_lecture_reussie(chemin, module, appli, api_headers, mock_db, base, sessions,
+                                monkeypatch):
+    monkeypatch.setattr(getattr(pol, module), 'audit_policy', lambda *a, **k: (True, 'x'))
+    r = _poste(appli, api_headers, chemin, {'machine_id': 5, 'server_user_id': 3})
+    assert r.status_code == 200 and r.get_json()['exists'] is True
+
+
+def test_une_exception_de_session_ne_part_pas_au_client(appli, api_headers, mock_db, base,
+                                                       monkeypatch):
+    """La session SSH, elle, reste traduite par la route (500, texte fixe)."""
+    @contextlib.contextmanager
+    def session(*a, **k):
+        raise OSError(SECRET)
+        yield  # pragma: no cover
+    monkeypatch.setattr(pol, 'ssh_session', session)
+    monkeypatch.setattr(pol, '_resolve_ssh_creds',
+                        lambda data: ('192.0.2.5', 22, 'u', 'p', 'r', False, 5, None))
+    r = _poste(appli, api_headers, '/policy/sudo/remove', {'machine_id': 5, 'server_user_id': 3})
+    assert r.status_code == 500 and 'XYZ' not in r.get_data(as_text=True)
