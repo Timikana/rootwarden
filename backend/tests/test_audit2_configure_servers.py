@@ -232,3 +232,15 @@ def test_preset_none_retire_le_sudo_au_lieu_de_le_deployer(monkeypatch):
     user['sudo_policies'] = {7: {'preset': 'read_logs'}}
     conf.configure_user(object(), user)
     assert gestes and gestes[0][0] == 'add', gestes
+
+
+def test_add_to_sudoers_preset_none_retire_le_fichier(monkeypatch):
+    """La garde propre a `add_to_sudoers` (dominee par `configure_user`) : appelee
+    directement avec `none`, elle RETIRE et n'ecrit rien."""
+    retraits, commandes = [], []
+    monkeypatch.setattr(cs, 'remove_from_sudoers', lambda ch, u, logger=None: retraits.append(u))
+    monkeypatch.setattr(cs, 'execute_command_as_root',
+                        lambda ch, c, logger=None, **k: commandes.append(c) or '')
+    cs.add_to_sudoers(object(), 'alice', policy={'preset': 'none'})
+    assert retraits == ['alice']
+    assert commandes == [], commandes
