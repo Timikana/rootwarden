@@ -28,6 +28,7 @@ import sys
 import logging
 import string
 import secrets
+import shlex
 import time
 import argparse
 import functools
@@ -584,9 +585,13 @@ def user_exists(channel, username: str, logger=None) -> bool:
 # une ligne qui ne commence pas par un algorithme (donc qui porterait une option
 # `command=` ou `from=`) n'est jamais ecrite dans `authorized_keys`.
 #
-# Audit n°2, L1-24 : `ssh-dss` est RETIRE. OpenSSH le refuse par defaut depuis
-# la 7.0 et ne le compile plus depuis la 9.8 : une cle DSA posee n'ouvrait deja
-# plus rien sur le parc, la refuser ici ne retire donc aucun acces effectif.
+# Audit n°2, L1-24 : `ssh-dss` n'est plus dans cette liste. OpenSSH le refuse
+# par defaut depuis la 7.0 et ne le compile plus depuis la 9.8 ; le portail le
+# refuse a l'enregistrement (L4-13). Une cle DSA n'est donc plus jamais posee
+# sur une machine qui ne la porte pas deja. Celle qui y est DEJA y reste (voir
+# `cles_pour_machine`) : la retirer couperait un acces qu'un administrateur a
+# pu rouvrir expres (`PubkeyAcceptedAlgorithms +ssh-dss` sur un OpenSSH < 9.8).
+_ALGO_DSA = 'ssh-dss'
 _ALGOS_SSH = (
     'ssh-rsa', 'ssh-ed25519',
     'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521',
@@ -599,6 +604,25 @@ _ALGOS_SSH = (
 # alerte plutot que refus quand un refus casserait le parc).
 RSA_BITS_MINIMUM = 1024
 RSA_BITS_RECOMMANDES = 2048
+
+
+def _algo_du_blob(cle: str):
+    """L'algorithme que le blob base64 ANNONCE (son premier champ), ou None s'il est illisible.
+
+    sshd compare ce champ au prefixe de la ligne et ignore la cle s'ils
+    different : une telle ligne n'ouvre rien, l'ecrire ne fait que tromper
+    celui qui lit `authorized_keys` (L4-13, la meme verification cote portail).
+    """
+    import base64 as _b64
+    import struct
+    try:
+        blob = _b64.b64decode(cle.split()[1], validate=True)
+        (n,) = struct.unpack('>I', blob[:4])
+        if n == 0 or n > 64 or len(blob) < 4 + n:
+            return None
+        return blob[4:4 + n].decode('ascii')
+    except Exception:
+        return None
 
 
 def _bits_rsa(cle: str):
@@ -619,13 +643,18 @@ def _bits_rsa(cle: str):
         return None
 
 
-def cles_pour_machine(user: dict, machine_id, logger=None) -> list:
+def cles_pour_machine(user: dict, machine_id, logger=None, dsa_deja_posee=None) -> list:
     """Les lignes `authorized_keys` du compte SUR CETTE MACHINE, dans l'ordre d'ajout.
 
     Migration 067 : un compte a plusieurs cles, chacune posee sur toutes ses
     machines (`toutes`) ou seulement sur celles de `machines`. La portee
     RESTREINT : le compte doit de toute facon avoir acces a la machine pour que
     cette fonction soit appelee.
+
+    `dsa_deja_posee(cle) -> bool` dit si une cle `ssh-dss` est DEJA dans
+    l'`authorized_keys` de la machine. Seule une cle DSA deja posee est
+    reecrite (avec une alerte) ; sans sonde, ou si la sonde echoue, la cle DSA
+    n'est pas ecrite — une NOUVELLE cle DSA n'est jamais deployee.
     """
     lignes = []
     for c in user.get('ssh_keys') or []:
@@ -634,10 +663,31 @@ def cles_pour_machine(user: dict, machine_id, logger=None) -> list:
             continue
         if not (c.get('toutes') or machine_id in (c.get('machines') or ())):
             continue
-        if cle.split()[0] not in _ALGOS_SSH or '\n' in cle or '\r' in cle:
+        algo = cle.split()[0]
+        if algo not in _ALGOS_SSH + (_ALGO_DSA,) or '\n' in cle or '\r' in cle:
             if logger:
                 logger.error(f"[{user.get('name')}] cle ignoree : forme refusee ({cle[:30]}...)")
             continue
+        if _algo_du_blob(cle) != algo:
+            if logger:
+                logger.error(f"[{user.get('name')}] cle ignoree : le blob n'annonce pas "
+                             f"l'algorithme {algo} du prefixe (sshd l'ignorerait)")
+            continue
+        if algo == _ALGO_DSA:
+            try:
+                deja = bool(dsa_deja_posee and dsa_deja_posee(cle))
+            except Exception as e:
+                deja = False
+                if logger:
+                    logger.error(f"[{user.get('name')}] sonde DSA echouee ({type(e).__name__})")
+            if not deja:
+                if logger:
+                    logger.error(f"[{user.get('name')}] cle DSA NON deployee : algorithme "
+                                 f"retire, et absente de cette machine")
+                continue
+            if logger:
+                logger.warning(f"[{user.get('name')}] cle DSA conservee (deja posee sur cette "
+                               f"machine) : algorithme retire d'OpenSSH, a remplacer")
         if cle.split()[0] == 'ssh-rsa':
             bits = _bits_rsa(cle)
             if bits is None or bits < RSA_BITS_MINIMUM:
@@ -675,7 +725,19 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
     # --- Gestion des cles SSH (migration 067 : plusieurs, chacune avec sa portee) ---
     import base64 as _b64
     authorized_keys_path = f"/home/{username}/.ssh/authorized_keys"
-    lignes = cles_pour_machine(user, machine_id, logger=logger)
+    authorized_keys_path_q = shlex.quote(authorized_keys_path)
+
+    def _dsa_deja_posee(cle: str) -> bool:
+        # Lue SOUS L'IDENTITE DU COMPTE, comme l'ecriture (SEC-PY-1). Le
+        # marqueur est assemble par concatenation shell : l'echo PTY de la
+        # commande ne le contient pas (voir `_absence_verifiee`).
+        sonde = (f"awk -v b={shlex.quote(cle.split()[1])} "
+                 f"'$1 == \"ssh-dss\" && $2 == b {{ t = 1 }} END {{ exit !t }}' "
+                 f"{authorized_keys_path_q} && echo \"__RW_\"\"DSA_POSEE__\"")
+        sortie = execute_command_as_root(channel, en_tant_que(username, sonde), logger=logger) or ''
+        return any(l.strip() == '__RW_DSA_POSEE__' for l in str(sortie).splitlines())
+
+    lignes = cles_pour_machine(user, machine_id, logger=logger, dsa_deja_posee=_dsa_deja_posee)
     contenu = '\n'.join(lignes) + '\n' if lignes else ''
     # ══ SOUS L'IDENTITE DU COMPTE, JAMAIS EN ROOT (audit 2026-11-24, SEC-PY-1) ══
     #

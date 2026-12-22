@@ -4,6 +4,9 @@ Audit n°2, lot C — `configure_servers` (L1-24, et le prereglage `none`).
 L1-24  `connect` rejouait quatre fois un echec d'authentification (fail2ban) ;
        `add_to_sudoers` annoncait « Sudoers deploye » sans verifier le `mv` ;
        `cles_pour_machine` acceptait `ssh-dss` et du RSA de toute taille.
+L4-13  (aligne sur le portail) une NOUVELLE cle DSA n'est plus posee, celle deja
+       presente sur la machine est conservee ; le blob doit annoncer l'algorithme
+       du prefixe.
 §3     la mutation « preset none traite comme un preset a deployer » survivait.
 """
 import base64
@@ -66,9 +69,103 @@ def _compte(*cles):
     return {'name': 'alice', 'ssh_keys': [{'cle': c, 'toutes': True} for c in cles]}
 
 
-def test_ssh_dss_n_est_plus_ecrit():
-    dss = 'ssh-dss AAAAB3NzaC1kc3MAAACBAP test'
-    assert cs.cles_pour_machine(_compte(dss), 1) == []
+def _chaine(b):
+    return struct.pack('>I', len(b)) + b
+
+
+def _cle(prefixe, algo_du_blob=None, corps=b'\x00' * 32):
+    blob = _chaine((algo_du_blob or prefixe).encode()) + _chaine(corps)
+    return f'{prefixe} ' + base64.b64encode(blob).decode() + ' test'
+
+
+ED = _cle('ssh-ed25519')
+DSA = _cle('ssh-dss', corps=b'\x01' * 64)
+
+
+def test_ssh_dss_nouvelle_n_est_pas_ecrite():
+    """Sans sonde (ou sonde « absente ») : une cle DSA n'est jamais posee."""
+    assert cs.cles_pour_machine(_compte(DSA), 1) == []
+    assert cs.cles_pour_machine(_compte(DSA), 1, dsa_deja_posee=lambda c: False) == []
+
+
+def test_ssh_dss_deja_posee_est_conservee_avec_alerte(caplog):
+    """Coordinateur : ne pas retirer une cle deja presente sur la machine."""
+    caplog.set_level(logging.WARNING)
+    vues = []
+    garde = cs.cles_pour_machine(_compte(DSA, ED), 1, logger=logging.getLogger('t'),
+                                 dsa_deja_posee=lambda c: vues.append(c) or True)
+    assert garde == [DSA, ED]
+    assert vues == [DSA], 'la sonde ne vise que la cle DSA'
+    assert 'DSA conservee' in caplog.text
+
+
+def test_ssh_dss_sonde_en_echec_vaut_absente():
+    def casse(c):
+        raise OSError('canal ferme')
+    assert cs.cles_pour_machine(_compte(DSA), 1, dsa_deja_posee=casse) == []
+
+
+@pytest.mark.parametrize('prefixe,blob', [
+    ('ssh-ed25519', 'ssh-rsa'),
+    ('ssh-rsa', 'ssh-ed25519'),
+    ('ecdsa-sha2-nistp256', 'ssh-dss'),
+    ('ssh-ed25519', 'ssh-dss'),
+])
+def test_prefixe_et_blob_doivent_annoncer_le_meme_algorithme(prefixe, blob):
+    assert cs.cles_pour_machine(_compte(_cle(prefixe, blob)), 1,
+                                dsa_deja_posee=lambda c: True) == []
+
+
+@pytest.mark.parametrize('corps', ['AAAA', 'pas-du-base64', 'AAAAB3NzaC1kc3MAAACBAP'])
+def test_blob_illisible_refuse(corps):
+    assert cs.cles_pour_machine(_compte(f'ssh-ed25519 {corps} test'), 1) == []
+
+
+def test_temoin_prefixe_et_blob_concordants():
+    assert cs.cles_pour_machine(_compte(ED), 1) == [ED]
+
+
+# ── la sonde DSA de deploy_user_config, executee pour de vrai ───────────────
+
+def _deployer(monkeypatch, tmp_path, contenu_existant, cles):
+    ak = tmp_path / 'authorized_keys'
+    if contenu_existant is not None:
+        ak.write_text(contenu_existant)
+    ecrit = []
+
+    def fake(channel, command, logger=None, **kw):
+        if 'awk -v b=' in command:
+            import subprocess
+            r = subprocess.run(['sh', '-c', command.replace('/home/alice/.ssh/authorized_keys', str(ak))],
+                               capture_output=True, text=True, timeout=10)
+            return command + '\r\n' + r.stdout       # echo PTY puis sortie reelle
+        ecrit.append(command)
+        return ''
+    monkeypatch.setattr(cs, 'execute_command_as_root', fake)
+    monkeypatch.setattr(cs, 'en_tant_que', lambda u, script: script)
+    cs.deploy_user_config(None, {'name': 'alice', 'active': True,
+                                 'ssh_keys': [{'cle': c, 'toutes': True} for c in cles]},
+                          machine_id=1)
+    payload = [c for c in ecrit if 'base64 -d' in c]
+    if not payload:
+        return None
+    b64 = payload[0].split('printf %s ')[1].split(' ')[0]
+    return base64.b64decode(b64).decode()
+
+
+def test_deploy_conserve_la_dsa_deja_dans_authorized_keys(monkeypatch, tmp_path):
+    autre = DSA.rsplit(' ', 1)[0] + ' ancien-commentaire\n'
+    assert _deployer(monkeypatch, tmp_path, ED + '\n' + autre, [DSA, ED]) == DSA + '\n' + ED + '\n'
+
+
+@pytest.mark.parametrize('existant', [None, '', ED + '\n',
+                                      # meme blob sous un AUTRE algorithme : pas la cle
+                                      'ssh-rsa ' + DSA.split()[1] + '\n',
+                                      # des blobs qui ne font que COMMENCER pareil
+                                      'ssh-dss ' + DSA.split()[1][:-4] + '\n',
+                                      'ssh-dss ' + DSA.split()[1] + 'AAAA\n'])
+def test_deploy_ne_pose_pas_une_dsa_absente(monkeypatch, tmp_path, existant):
+    assert _deployer(monkeypatch, tmp_path, existant, [DSA, ED]) == ED + '\n'
 
 
 @pytest.mark.parametrize('bits', [512, 768, 1023])
