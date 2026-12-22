@@ -1415,6 +1415,32 @@ def dry_run_update():
 # Pending packages - Liste des paquets upgradables sans rien toucher
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Marqueurs coupes en deux chaines shell : l'echo PTY du mode legacy porte
+# `"__RW_MAJ""_RC=$?"`, jamais `__RW_MAJ_RC=0`.
+_LISTE_UPGRADABLES = (
+    'apt-get update -qq >/dev/null 2>&1; echo "__RW_MAJ""_RC=$?"; '
+    'LC_ALL=C apt list --upgradable 2>/dev/null; echo "__RW_LISTE""_RC=$?"'
+)
+_MARQUE_CODE = re.compile(r'__RW_(MAJ|LISTE)_RC=(\d+)')
+# Format exact d'`apt list --upgradable` :
+#   libssl3/stable-security 3.0.15-1~deb12u1 amd64 [upgradable from: 3.0.11-1~deb12u2]
+_LIGNE_UPGRADABLE = re.compile(
+    r'(?P<nom>[A-Za-z0-9][A-Za-z0-9.+\-]*(?::[A-Za-z0-9]+)?)/(?P<source>\S+)\s+'
+    r'(?P<version>\S+)\s+(?P<arch>\S+)'
+    r'(?:\s+\[upgradable from: (?P<avant>[^\]]+)\])?'
+)
+
+
+def _codes_marques(flux):
+    """(code apt-get update, code apt list), lus LIGNE PAR LIGNE ; None si absent."""
+    codes = {}
+    for ligne in flux.splitlines():
+        m = _MARQUE_CODE.fullmatch(ligne.strip())
+        if m:
+            codes[m.group(1)] = int(m.group(2))
+    return codes.get('MAJ'), codes.get('LISTE')
+
+
 @bp.route('/pending_packages', methods=['POST'])
 @require_api_key
 @require_permission('can_update_linux')
@@ -1446,14 +1472,11 @@ def pending_packages():
         ssh_pass  = server_decrypt_password(row['password'], logger=logger)
         root_pass = server_decrypt_password(row['root_password'], logger=logger)
 
-        packages = []
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            # apt update silencieux puis liste des upgradables
-            cmd = "apt-get update -qq 2>/dev/null; apt list --upgradable 2>/dev/null | grep -v '^Listing'"
             # ══ E-461 : MEME DEFAUT, ET IL SE VOIT MOINS ══════════════════════
             #
             # `execute_as_root_stream` cede des FRAGMENTS de 4096 octets, pas des
-            # lignes. La boucle ci-dessous parse chaque element comme une ligne de
+            # lignes. La boucle d'analyse parsait chaque element comme une ligne de
             # paquet (`nom/source version arch`) : appliquee a un fragment qui en
             # contient des dizaines, `split('/')` ne rend que le PREMIER nom et
             # colle tout le reste.
@@ -1462,38 +1485,47 @@ def pending_packages():
             # le code rendait 1 paquet. **Sans aucun message.** Un exploitant lisant
             # cette page croyait qu'un paquet attendait une mise a jour quand trois
             # en attendaient — dont, le cas echeant, des correctifs de securite.
-            flux = ''.join(execute_as_root_stream(client, cmd, root_pass, logger=logger))
+            commande = _LISTE_UPGRADABLES
+            morceaux, code = _vide_generateur(
+                execute_as_root_stream(client, commande, root_pass, logger=logger))
+        flux = ''.join(morceaux)
 
-            for line in flux.splitlines():
-                line = line.strip()
-                if not line or 'Listing' in line:
-                    continue
-                # Format: package/source version_new arch [upgradable from: version_old]
-                parts = line.split('/')
-                if len(parts) >= 2:
-                    pkg_name = parts[0].strip()
-                    rest = '/'.join(parts[1:])
-                    # Extract versions
-                    available = ''
-                    current = ''
-                    tokens = rest.split()
-                    if len(tokens) >= 2:
-                        available = tokens[1]
-                    from_idx = rest.find('from:')
-                    if from_idx >= 0:
-                        current = rest[from_idx + 5:].strip().rstrip(']')
-                    packages.append({
-                        'name': pkg_name,
-                        'current': current,
-                        'available': available,
-                    })
+        # ══ Audit 2026-11-24, BUG-PY-19 : UNE LISTE ILLISIBLE N'EST PAS VIDE ══
+        #
+        # Une elevation refusee ou un `apt list` en echec rendait un flux sans
+        # aucune ligne de paquet, donc `success: true, count: 0` : « rien a
+        # mettre a jour ». Le code du flux et les deux marqueurs disent
+        # maintenant ce qui a vraiment tourne, et seules les lignes au format
+        # exact d'`apt list` sont comptees.
+        rc_maj, rc_liste = _codes_marques(flux)
+        if code != 0 or rc_liste is None or rc_liste != 0:
+            raison = (f"code {code}" if code != 0 else
+                      'marqueur absent' if rc_liste is None else f"apt list code {rc_liste}")
+            logger.warning("[pending_packages] liste illisible machine_id=%s (%s)", machine_id, raison)
+            return jsonify({'success': False,
+                            'message': f"La liste des paquets en attente n'a pas pu etre lue ({raison}).",
+                            'machine_id': machine_id}), 500
 
-        return jsonify({
+        packages = []
+        for line in flux.splitlines():
+            m = _LIGNE_UPGRADABLE.fullmatch(line.strip())
+            if m:
+                packages.append({
+                    'name': m.group('nom'),
+                    'current': (m.group('avant') or '').strip(),
+                    'available': m.group('version'),
+                })
+
+        reponse = {
             'success': True,
             'packages': packages,
             'count': len(packages),
             'machine_id': machine_id,
-        })
+        }
+        if rc_maj != 0:
+            reponse['avertissement'] = (
+                f"apt-get update a echoue (code {rc_maj}) : la liste peut etre perimee.")
+        return jsonify(reponse)
 
     except Exception as e:
         logger.error("[pending_packages] Erreur: %s", e)
