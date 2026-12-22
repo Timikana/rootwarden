@@ -12,7 +12,6 @@ import ast
 import importlib
 import importlib.util
 import logging
-import os
 import pathlib
 import sys
 
@@ -95,15 +94,9 @@ def test_server_branche_ses_handlers_meme_apres_server_checks(monkeypatch, tmp_p
             self.chemin_demande = str(chemin)
             super().__init__(str(tmp_path / pathlib.Path(chemin).name), *a, **k)
     monkeypatch.setattr(logging, 'FileHandler', _FH)
-    # Meme raison pour le dossier : `server.py` cree /app/logs a l'import. Il
-    # existe dans le conteneur, pas sur le runner de la CI (PermissionError).
-    vrai_makedirs = os.makedirs
-
-    def _makedirs(chemin, *a, **k):
-        if str(chemin).startswith('/app'):
-            return None
-        return vrai_makedirs(chemin, *a, **k)
-    monkeypatch.setattr(os, 'makedirs', _makedirs)
+    # Le dossier aussi : `server.py` y cree ses journaux a l'import. /app/logs
+    # existe dans le conteneur, pas sur le runner de la CI.
+    monkeypatch.setenv('LOG_DIR', str(tmp_path))
 
     racine = logging.getLogger()
     avant_h, avant_n = racine.handlers[:], racine.level
