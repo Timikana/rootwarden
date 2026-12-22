@@ -648,6 +648,71 @@ scenario('JS-5', 'une restauration qui echoue le dit et rend le bouton', async (
         JSON.stringify(p.rw('bashrc-ecriture-etat').textContent));
 });
 
+/** Une page bashrc dont les cases portent leur NOM, comme la vraie vue. */
+function pageBashrcNommee() {
+    return page(`
+        ${ilot('bashrc-textes', libellesDe('bashrc.js'))}
+        <p data-rw="bashrc-compteur"></p>
+        <label><input type="checkbox" data-rw="bashrc-cible-1" value="1"><span>srv-a</span></label>
+        <label><input type="checkbox" data-rw="bashrc-cible-2" value="2"><span>srv-prod</span></label>
+        <p data-rw="bashrc-comptes-etat"></p>
+        <div data-rw="bashrc-comptes" hidden><table><tbody data-rw="bashrc-comptes-corps"></tbody></table></div>
+        <button data-rw="bashrc-apercu">apercu</button>
+        <div data-rw="bashrc-apercu-panneau" hidden><pre data-rw="bashrc-apercu-contenu"></pre></div>
+        <button data-rw="bashrc-deployer">deployer</button>
+        <p data-rw="bashrc-ecriture-etat"></p>`, 'bashrc.js');
+}
+async function bashrcPretADeployer() {
+    const p = pageBashrcNommee();
+    p.rw('bashrc-cible-1').click();
+    p.dernier('/bashrc/users').repond(reponse(200, { success: true, users: [compte('alice'), compte('bob')] }));
+    await laisse();
+    p.fenetre.document.querySelectorAll('[data-rw="bashrc-comptes-corps"] input[type="checkbox"]').forEach((c) => { c.checked = true; });
+    return p;
+}
+
+scenario('L6-11', 'bashrc : `success: true` avec des comptes en echec n\'annonce pas « termine »', async () => {
+    const p = await bashrcPretADeployer();
+    p.rw('bashrc-deployer').click();
+    const d = p.dernier('/bashrc/deploy');
+    verifie('temoin : le deploiement part', !! d && d.corps.users.length === 2, d && JSON.stringify(d.corps));
+    if (! d) { return; }
+    d.repond(reponse(200, { success: true, mode: 'merge', summary: { total: 2, ok: 1, failed: 1 },
+        results: [{ user: 'alice', ok: true }, { user: 'bob', ok: false, error: 'home non conforme' }] }));
+    await laisse();
+    const e = p.rw('bashrc-ecriture-etat');
+    verifie('pas d\'annonce « deploy_fait »', e.textContent !== 'deploy_fait', e.textContent);
+    verifie('le compte en echec est nomme, avec sa raison', e.textContent.includes('bob') && e.textContent.includes('home non conforme'), e.textContent);
+    verifie('l\'annonce est dans le ton d\'un echec', e.className.includes('rw-aide--alerte'), e.className);
+});
+
+scenario('L6-11', 'bashrc : temoin — tous les comptes ecrits, « termine »', async () => {
+    const p = await bashrcPretADeployer();
+    p.rw('bashrc-deployer').click();
+    p.dernier('/bashrc/deploy').repond(reponse(200, { success: true, results: [{ user: 'alice', ok: true }, { user: 'bob', ok: true, skipped: true }] }));
+    await laisse();
+    verifie('« deploy_fait »', p.rw('bashrc-ecriture-etat').textContent === 'deploy_fait', p.rw('bashrc-ecriture-etat').textContent);
+});
+
+scenario('L6-20', 'bashrc : la confirmation du deploiement NOMME la machine', async () => {
+    const p = await bashrcPretADeployer();
+    p.reponseConfirm = false;
+    p.rw('bashrc-deployer').click();
+    const q = p.confirmations[p.confirmations.length - 1] || '';
+    verifie('la question nomme srv-a', q.includes('srv-a'), q);
+    verifie('refuser n\'envoie rien', p.appels.filter((a) => a.url.endsWith('/bashrc/deploy')).length === 0);
+});
+
+scenario('L6-19', 'bashrc : un double clic sur « Deployer » n\'envoie qu\'un deploiement', async () => {
+    const p = await bashrcPretADeployer();
+    p.rw('bashrc-deployer').click();
+    p.rw('bashrc-deployer').disabled = false;
+    p.rw('bashrc-deployer').click();
+    await laisse();
+    verifie('un seul POST', p.appels.filter((a) => a.url.endsWith('/bashrc/deploy')).length === 1,
+        p.appels.filter((a) => a.url.endsWith('/bashrc/deploy')).length);
+});
+
 scenario('JS-10', 'bashrc : la liste des comptes de A ne s\'affiche pas sous B', async () => {
     const p = pageBashrc();
     p.rw('bashrc-cible-1').click();
@@ -1775,6 +1840,28 @@ scenario('L6-23', 'cle de plateforme : temoin — un 502 muet reste « sans verd
     p.dernier('/deploy_platform_key').repond(reponse(502, '<html>bad gateway</html>', { type: 'text/html' }));
     await laisse();
     verifie('l\'incertitude est dite', journalCle(p).includes('geste_sans_verdict'), journalCle(p));
+});
+
+/* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */
+
+scenario('L6-25', 'toute classe `rw-*` posee par un script existe dans rw.css', async () => {
+    const { readdirSync } = await import('node:fs');
+    const classes = new Map();
+    for (const f of readdirSync(JS).filter((x) => x.endsWith('.js'))) {
+        readFileSync(join(JS, f), 'utf8').split('\n').forEach((l, i) => {
+            if (! /className|classList|class=/.test(l)) { return; }
+            for (const lit of l.matchAll(/'([^'\\]*)'/g)) {
+                for (const m of lit[1].matchAll(/(?:^|\s)(rw-[a-z0-9]+(?:(?:-|--|__)[a-z0-9]+)*)(?=\s|$)/g)) {
+                    if (! classes.has(m[1])) { classes.set(m[1], f + ':' + (i + 1)); }
+                }
+            }
+        });
+    }
+    // TEMOIN : l'extraction trouve des classes connues, sinon « rien ne manque » ne voudrait rien dire.
+    verifie('temoin : l\'extraction voit des classes (rw-annonce--ok, rw-bouton)', classes.has('rw-annonce--ok') && classes.has('rw-bouton')
+        && classes.size > 50, classes.size);
+    const sansRegle = [...classes].filter(([c]) => ! new RegExp('\\.' + c.replace(/-/g, '\\-') + '(?![a-z0-9_-])').test(FEUILLE));
+    verifie('aucune classe posee sans regle', sansRegle.length === 0, sansRegle.map(([c, ou]) => c + ' (' + ou + ')').join(', '));
 });
 
 /* ═══ L'execution ══════════════════════════════════════════════════════════ */
