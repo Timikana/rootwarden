@@ -24,6 +24,19 @@ from iptables_garde_ssh import laisse_le_ssh_ouvert
 
 bp = Blueprint('iptables', __name__)
 
+# Ce que `get_iptables_rules` rend a la place du contenu de `rules.v6` absent.
+_SENTINELLE_V6 = 'No IPv6 rules'
+
+
+def _jeu_v6_effectif(rules_v6):
+    """Le jeu IPv6 a appliquer, ou None s'il n'y en a pas (vide ou sentinelle)."""
+    if not isinstance(rules_v6, str):
+        return None
+    texte = rules_v6.strip()
+    if texte == '' or texte == _SENTINELLE_V6:
+        return None
+    return rules_v6
+
 
 def _archive_puis_applique(client, root_password, data, mid,
                            rules_v4=None, rules_v6=None,
@@ -108,19 +121,40 @@ def _archive_puis_applique(client, root_password, data, mid,
     # lequel RootWarden la joint.
     # Un port lu en base peut arriver en chaine selon le pilote : un entier ou rien.
     port_ssh = int(port_ssh) if str(port_ssh or '').isdigit() else None
-    ouvert = laisse_le_ssh_ouvert(rules_v4, port_ssh)
-    if ouvert is not True:
-        logger.warning("[iptables:apply] machine_id=%s : jeu refuse, SSH port %s %s",
-                       mid, port_ssh, 'coupe' if ouvert is False else 'indecidable')
+
+    # ══ Audit n°2 (L2-01) : IPv6 PASSE LA MEME GARDE ══════════════════════════
+    #
+    # `rules_v6` etait applique par `ip6tables-restore` sans jamais etre juge.
+    # Une machine jointe en IPv6 perdait SSH par ce chemin-la, et rien ne le
+    # disait. On ne sait pas d'ici par quelle famille RootWarden joint la
+    # machine : un jeu IPv6 FOURNI doit donc prouver lui aussi qu'il laisse SSH
+    # ouvert.
+    #
+    # « Fourni » exclut la sentinelle `No IPv6 rules` : c'est ce que
+    # `get_iptables_rules` ecrit quand `rules.v6` n'existe pas, et elle finit
+    # archivee (historique) ou copiee (`iptables_rules`). Envoyee a
+    # `ip6tables-restore`, elle echouait APRES l'application d'IPv4 ; elle vaut
+    # « pas de jeu IPv6 ».
+    rules_v6 = _jeu_v6_effectif(rules_v6)
+    familles = [('IPv4', rules_v4)] + ([('IPv6', rules_v6)] if rules_v6 else [])
+    for famille, jeu in familles:
+        ouvert = laisse_le_ssh_ouvert(jeu, port_ssh)
+        if ouvert is True:
+            continue
+        logger.warning("[iptables:apply] machine_id=%s : jeu %s refuse, SSH port %s %s",
+                       mid, famille, port_ssh, 'coupe' if ouvert is False else 'indecidable')
         message_refus = (
-            "Refuse : ces regles fermeraient le port SSH %s. RootWarden ne pourrait plus "
-            "joindre la machine, ni revenir en arriere." % port_ssh
+            "Refuse : ces regles %s fermeraient le port SSH %s. RootWarden ne pourrait plus "
+            "joindre la machine, ni revenir en arriere." % (famille, port_ssh)
             if ouvert is False else
-            "Refuse : impossible de prouver que ces regles laissent le port SSH %s ouvert "
-            "(regle -I, chaine inconnue, ACCEPT limite a une source ou une interface, "
-            "port nomme inconnu). Ajoutez un ACCEPT explicite sur ce port." % port_ssh
+            "Refuse : impossible de prouver que ces regles %s laissent le port SSH %s ouvert "
+            "(table *filter absente ou double, regle -I, chaine inconnue, ACCEPT limite a une "
+            "source, une destination ou une interface, option non reconnue, sortie OUTPUT non "
+            "ouverte a la reponse, table raw/mangle/nat qui peut couper). Ajoutez un ACCEPT "
+            "explicite sur ce port." % (famille, port_ssh)
         )
-        return jsonify({"success": False, "ssh_ouvert": ouvert, "message": message_refus}), 409
+        return jsonify({"success": False, "ssh_ouvert": ouvert, "famille": famille,
+                        "message": message_refus}), 409
 
     # Save history before apply
     # ⚠ CE QUE LA REPONSE DOIT DIRE, ET NE DISAIT PAS.

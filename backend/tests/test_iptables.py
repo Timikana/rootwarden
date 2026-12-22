@@ -6,6 +6,12 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
+# Un jeu que la garde anti-coupure SSH accepte : les trois chaines integrees
+# DECLAREES, comme les ecrit `iptables-save`. Sans `:OUTPUT`, iptables-restore
+# garderait la politique OUTPUT en place, que le texte ne dit pas : la garde
+# rendrait « indecidable » (audit n°2, L2-01).
+JEU_OUVERT = '*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n'
+
 
 class TestManageIptables:
     """POST /iptables - charger les regles."""
@@ -127,7 +133,7 @@ class TestLesDeuxPortesArchivent:
     CORPS = {
         'server_ip': '10.0.0.1', 'server_port': 22, 'ssh_user': 'admin',
         'ssh_password': 'enc', 'root_password': 'enc', 'machine_id': 3,
-        'action': 'apply', 'rules_v4': '*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n', 'rules_v6': '',
+        'action': 'apply', 'rules_v4': JEU_OUVERT, 'rules_v6': '',
     }
 
     def _harnais(self, monkeypatch):
@@ -244,7 +250,7 @@ class TestRestoreEtRollbackArchivent:
                 if 'FROM users' in s:
                     return {'name': 'rw-test-admin'} if self._d else ('rw-test-admin',)
                 if 'FROM iptables_rules' in s:
-                    return {'rules_v4': '*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n', 'rules_v6': ''}
+                    return {'rules_v4': JEU_OUVERT, 'rules_v6': ''}
                 if 'iptables_history h JOIN machines m' in s:
                     return ligne_historique
                 return None
@@ -316,7 +322,7 @@ class TestRestoreEtRollbackArchivent:
 
     def test_rollback_ARCHIVE_l_etat_quitte(self, client, admin_headers, mock_db, monkeypatch):
         ligne = {
-            'id': 7, 'server_id': 3, 'rules_v4': '*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n', 'rules_v6': '',
+            'id': 7, 'server_id': 3, 'rules_v4': JEU_OUVERT, 'rules_v6': '',
             'ip': '10.0.0.1', 'port': 22, 'user': 'admin', 'password': 'enc',
             'root_password': 'enc', 'service_account_deployed': 0,
             'platform_key_deployed': 0,
@@ -356,7 +362,7 @@ class TestLaReponseDitSiLArchiveAEuLieu:
     CORPS = {
         'server_ip': '10.0.0.1', 'server_port': 22, 'ssh_user': 'admin',
         'ssh_password': 'enc', 'root_password': 'enc', 'machine_id': 3,
-        'action': 'apply', 'rules_v4': '*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n', 'rules_v6': '',
+        'action': 'apply', 'rules_v4': JEU_OUVERT, 'rules_v6': '',
     }
 
     def _harnais(self, monkeypatch, base_ko=False, etat_precedent='*filter\n-A INPUT -j DROP\nCOMMIT\n'):
