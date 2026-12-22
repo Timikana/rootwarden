@@ -337,6 +337,87 @@ function pageWazuh() {
         <p data-rw="wazuh-options-annonce"></p>`, 'wazuh.js');
 }
 
+function pageWazuhRegles() {
+    const p = page(`
+        ${ilot('wazuh-libelles', libellesDe('wazuh.js', { suppr_question: 'supprimer :nom ?' }))}
+        <div data-rw="wazuh-regles"></div>
+        <input data-rw="wazuh-regle-nom"><select data-rw="wazuh-regle-type"><option value="rules">r</option></select>
+        <textarea data-rw="wazuh-regle-contenu"></textarea>
+        <button data-rw="wazuh-regle-nouvelle">n</button><button data-rw="wazuh-regle-enregistrer">e</button>
+        <button data-rw="wazuh-regle-supprimer">s</button><p data-rw="wazuh-regle-annonce"></p>
+        <div data-rw="wazuh-suppr-panneau" hidden><p data-rw="wazuh-suppr-question"></p>
+            <button data-rw="wazuh-suppr-annuler">non</button><button data-rw="wazuh-suppr-confirmer">oui</button></div>`, 'wazuh.js');
+    return p;
+}
+async function listeReglesWazuh(p) {
+    const l = p.appels.filter((a) => a.url.endsWith('/wazuh/rules') && ! a.regle).pop();
+    if (l) { l.repond(reponse(200, { success: true, rules: [{ name: 'regle-a', rule_type: 'rules' }, { name: 'regle-b', rule_type: 'rules' }] })); }
+    await laisse();
+    return [...p.fenetre.document.querySelectorAll('[data-rw="wazuh-regle-ouvrir"]')];
+}
+const regleWazuh = (nom) => reponse(200, { success: true, rule: { name: nom, rule_type: 'rules', content: '<x/>' } });
+
+scenario('L6-09', 'wazuh : ouvrir une autre regle question posee ne supprime pas une regle non nommee', async () => {
+    const p = pageWazuhRegles();
+    const [ouvrirA, ouvrirB] = await listeReglesWazuh(p);
+    verifie('temoin : la liste porte deux regles', !! ouvrirA && !! ouvrirB);
+    if (! ouvrirB) { return; }
+    ouvrirA.click();
+    p.dernier('/wazuh/rules/regle-a').repond(regleWazuh('regle-a'));
+    await laisse();
+    p.rw('wazuh-regle-supprimer').click();
+    verifie('temoin : la question nomme regle-a', p.rw('wazuh-suppr-question').textContent.includes('regle-a'));
+    ouvrirB.click();
+    p.dernier('/wazuh/rules/regle-b').repond(regleWazuh('regle-b'));
+    await laisse();
+    p.rw('wazuh-suppr-confirmer').click();
+    await laisse();
+    const suppr = p.appels.filter((a) => a.methode === 'DELETE');
+    verifie('aucune regle n\'est supprimee sans avoir ete nommee', suppr.length === 0, suppr.map((a) => a.url).join(', '));
+    verifie('la question s\'est refermee', p.rw('wazuh-suppr-panneau').hidden);
+});
+
+scenario('L6-09', 'wazuh : temoin — la regle nommee par la question est celle qui part', async () => {
+    const p = pageWazuhRegles();
+    const [ouvrirA] = await listeReglesWazuh(p);
+    if (! ouvrirA) { verifie('temoin : liste', false); return; }
+    ouvrirA.click();
+    p.dernier('/wazuh/rules/regle-a').repond(regleWazuh('regle-a'));
+    await laisse();
+    p.rw('wazuh-regle-supprimer').click();
+    p.rw('wazuh-suppr-confirmer').click();
+    p.rw('wazuh-suppr-confirmer').click();     // double clic : une seule suppression (L6-19)
+    await laisse();
+    const d = p.appels.filter((a) => a.methode === 'DELETE');
+    verifie('un seul DELETE, sur regle-a', d.length === 1 && d[0].url.endsWith('/wazuh/rules/regle-a'), d.map((a) => a.url).join(', '));
+});
+
+scenario('L6-22', 'wazuh : la lecture de A arrivee apres celle de B ne remplit pas l\'editeur', async () => {
+    const p = pageWazuhRegles();
+    const [ouvrirA, ouvrirB] = await listeReglesWazuh(p);
+    if (! ouvrirB) { verifie('temoin : liste', false); return; }
+    ouvrirA.click();
+    ouvrirB.click();
+    p.dernier('/wazuh/rules/regle-b').repond(regleWazuh('regle-b'));
+    await laisse();
+    p.dernier('/wazuh/rules/regle-a').repond(regleWazuh('regle-a'));
+    await laisse();
+    verifie('l\'editeur porte regle-b, la derniere choisie', p.rw('wazuh-regle-nom').value === 'regle-b', p.rw('wazuh-regle-nom').value);
+});
+
+scenario('L6-23', 'wazuh : un enregistrement sans `success: true` ne s\'annonce pas reussi', async () => {
+    const p = pageWazuhRegles();
+    p.rw('wazuh-regle-nom').value = 'r1';
+    p.rw('wazuh-regle-enregistrer').click();
+    await laisse();
+    const e = p.appels.find((a) => a.methode === 'POST');
+    verifie('temoin : l\'ecriture part', !! e);
+    if (! e) { return; }
+    e.repond(reponse(200, { success: 'non' }));
+    await laisse();
+    verifie('pas d\'annonce « enr_ok »', p.rw('wazuh-regle-annonce').textContent !== 'enr_ok', p.rw('wazuh-regle-annonce').textContent);
+});
+
 const OPTIONS_A = { success: true, options: { log_format: 'json', syscheck_frequency: 600,
     fim_paths: ['/etc-de-A'], active_response_enabled: true, sca_enabled: false, rootcheck_enabled: false } };
 
@@ -811,8 +892,81 @@ function pageGroupes() {
     return p;
 }
 
+function pageGroupesFormulaire() {
+    const p = page(`
+        ${ilot('groupes-libelles', { portee_filtres: 'filtres :liste', portee_aucun_filtre: 'PARC ENTIER' })}
+        <p data-rw="groupes-annonce"></p><div data-rw="groupes-liste"></div>
+        <form data-rw="groupes-formulaire">
+            <input data-rw="groupes-nom"><input data-rw="groupes-desc">
+            <input type="radio" name="g-type" value="dynamic" checked><input type="radio" name="g-type" value="static">
+            <div data-rw="groupes-filtres"><input type="checkbox" class="gf" data-col="environment" value="DEV"></div>
+            <div data-rw="groupes-membres"></div><p data-rw="groupes-form-message"></p>
+        </form>
+        <button data-rw="groupes-enregistrer">enr</button>
+        <div data-rw="groupes-panneau" hidden>
+            <h2 data-rw="groupes-panneau-titre"></h2><p data-rw="groupes-panneau-texte"></p>
+            <ul data-rw="groupes-panneau-effets"></ul><a data-rw="groupes-panneau-legacy">legacy</a>
+            <button data-rw="groupes-panneau-fermer">fermer</button>
+            <button data-rw="groupes-panneau-confirmer" hidden>confirmer</button>
+        </div>`, 'groupes.js');
+    p.dernier('/groups').repond(reponse(200, { success: true, groups: [] }));
+    return p;
+}
+
+scenario('L6-10', 'groupes : le groupe enregistre est celui que le panneau a annonce, une seule fois', async () => {
+    const p = pageGroupesFormulaire();
+    await laisse();
+    p.rw('groupes-nom').value = 'g-dev';
+    p.q('.gf').click();
+    p.rw('groupes-enregistrer').click();
+    const annonce = p.rw('groupes-panneau-effets').textContent;
+    verifie('temoin : le panneau annonce le filtre DEV', annonce.includes('DEV') && ! annonce.includes('PARC ENTIER'), annonce);
+    // Panneau ouvert : on change le nom et on DECOCHE le seul critere (= parc entier).
+    p.rw('groupes-nom').value = 'g-tout';
+    p.q('.gf').click();
+    p.rw('groupes-panneau-confirmer').click();
+    p.rw('groupes-panneau-confirmer').disabled = false;   // le second clic ne doit pas dependre du seul bouton
+    p.rw('groupes-panneau-confirmer').click();
+    await laisse();
+    const posts = p.appels.filter((a) => a.methode === 'POST' && a.url.endsWith('/groups'));
+    verifie('un seul POST', posts.length === 1, posts.length);
+    const c = posts[0] && posts[0].corps;
+    verifie('le nom et les filtres sont ceux annonces', !! c && c.name === 'g-dev' && JSON.stringify(c.filters) === '{"environment":["DEV"]}',
+        c && JSON.stringify(c));
+});
+
 const MEMBRES = { success: true, members: [{ id: 5, name: 'm5', environment: 'DEV' }] };
 const nieme = (p, ancre, i) => p.fenetre.document.querySelectorAll('[data-rw="' + ancre + '"]')[i];
+
+scenario('L6-23', 'groupes : une derive « lancee » ne s\'annonce pas sans `success: true`', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-derive', 0).click();
+    p.dernier('/groups/1/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    p.rw('groupes-panneau-confirmer').click();
+    const run = p.dernier('/groups/1/run');
+    verifie('temoin : la derive part', !! run);
+    if (! run) { return; }
+    run.repond(reponse(200, { queued: 3 }));
+    await laisse();
+    verifie('pas d\'annonce « der_lance »', p.rw('groupes-annonce').textContent !== 'der_lance', p.rw('groupes-annonce').textContent);
+});
+
+scenario('L6-19', 'groupes : un double clic sur « Supprimer » n\'envoie qu\'un DELETE', async () => {
+    const p = pageGroupes();
+    await laisse();
+    nieme(p, 'groupes-supprimer', 0).click();
+    p.dernier('/groups/1/members').repond(reponse(200, MEMBRES));
+    await laisse();
+    const c = p.rw('groupes-panneau-confirmer');
+    c.click();
+    c.disabled = false;
+    c.click();
+    await laisse();
+    verifie('un seul DELETE', p.appels.filter((x) => x.methode === 'DELETE').length === 1,
+        p.appels.filter((x) => x.methode === 'DELETE').length);
+});
 
 scenario('JS-7', 'groupes : le panneau CVE ouvert apres la derive n\'offre pas « Lancer »', async () => {
     const p = pageGroupes();
