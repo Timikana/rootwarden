@@ -69,6 +69,14 @@ implicitement : un test declare ce qu'il accorde, et seulement cela.
    faire passer, le temps de les migrer, des tests ecrits contre l'ancien
    banc ; elle emet un DeprecationWarning. Ne pas l'employer dans un test neuf.
        pytestmark = pytest.mark.usefixtures('acces_total_deprecie')
+
+7. PIEGE DES ANCIENS SIMULACRES. `sys.modules['db_backup'].list_backups
+   .return_value = [...]` ne leve rien sur une VRAIE fonction : l'attribut est
+   pose, sans effet, et le test passe pour une autre raison. Le banc le detecte
+   et fait echouer le test (`ReglageDeSimulacreInerte`). Remplacer la fonction
+   la ou elle est lue : `monkeypatch.setattr(routes.cve, 'scan_server', faux)`
+   si la route l'a importee par son nom, `monkeypatch.setattr(db_backup,
+   'list_backups', faux)` si elle l'importe a l'appel.
 """
 
 import errno
@@ -120,6 +128,35 @@ class ReseauInterditEnTest(OSError):
 
 class PlanificateurInterditEnTest(RuntimeError):
     """`scheduler.start_scheduler` appele pendant un test."""
+
+
+class ReglageDeSimulacreInerte(AssertionError):
+    """Un test a pose `return_value` / `side_effect` sur une VRAIE fonction."""
+
+
+# Les modules que l'ancien banc remplacait par des MagicMock : un test ecrit
+# contre lui peut encore y poser des reglages de simulacre, sans effet.
+_ANCIENS_SIMULACRES = ('db_migrate', 'ssh_key_manager', 'scheduler', 'encryption',
+                       'ssh_utils', 'server_checks', 'db_backup', 'cve_scanner',
+                       'mail_utils', 'webhooks', 'iptables_manager')
+_ATTRIBUTS_DE_SIMULACRE = ('return_value', 'side_effect')
+
+
+def _reglages_inertes():
+    """Rend [(module.fonction, attribut)] et RETIRE ces attributs."""
+    import types
+    trouves = []
+    for nom in _ANCIENS_SIMULACRES:
+        module = sys.modules.get(nom)
+        if module is None:
+            continue
+        for attr, valeur in list(vars(module).items()):
+            if isinstance(valeur, types.FunctionType):
+                for reglage in _ATTRIBUTS_DE_SIMULACRE:
+                    if reglage in valeur.__dict__:
+                        trouves.append((f'{nom}.{attr}', reglage))
+                        del valeur.__dict__[reglage]
+    return trouves
 
 
 TENTATIVES_RESEAU = []
@@ -463,6 +500,12 @@ def base_simulee(request, monkeypatch, tmp_path_factory, _cle_plateforme_session
     monkeypatch.setattr(scheduler, 'start_scheduler', _planificateur_interdit)
     yield _BASE
     _BASE = BaseSimulee()
+    inertes = _reglages_inertes()
+    if inertes:
+        raise ReglageDeSimulacreInerte(
+            f'reglage(s) de simulacre pose(s) sur de VRAIES fonctions, sans effet : {inertes}. '
+            'Remplacer la fonction avec monkeypatch.setattr la ou la route la lit '
+            '(voir le guide en tete de conftest.py, point 7).')
 
 
 @pytest.fixture

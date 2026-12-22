@@ -80,8 +80,7 @@ class TestCveResults:
         assert resp.status_code == 400
 
     def test_cve_results_success(self, client, admin_headers, mock_db):
-        import cve_scanner
-        cve_scanner.get_last_scan_results.return_value = None
+        # Le vrai cve_scanner.get_last_scan_results lit la base simulee (vide).
         resp = client.get('/cve_results?machine_id=1', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
@@ -100,8 +99,7 @@ class TestCveHistory:
         assert resp.status_code == 400
 
     def test_cve_history_success(self, client, admin_headers, mock_db):
-        import cve_scanner
-        cve_scanner.get_scan_history.return_value = []
+        # Le vrai cve_scanner.get_scan_history lit la base simulee (vide).
         resp = client.get('/cve_history?machine_id=1', headers=admin_headers)
         assert resp.status_code == 200
         data = resp.get_json()
