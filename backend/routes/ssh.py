@@ -1876,18 +1876,51 @@ def regenerate_platform_key_route():
                         else "Action deja en attente d'approbation par un 2e administrateur."),
         }), 202
 
-    from ssh_key_manager import regenerate_platform_key
-    regenerate_platform_key()
+    # ══ AUDIT N°2, L8-05 : LA ROTATION EST INSCRITE DANS LA CHAINE ══════════
+    #
+    # Le geste le plus large du backend (il invalide l'acces de la plateforme
+    # a TOUT le parc) ne laissait aucune ligne dans `user_logs`. On inscrit
+    # qui, quand, et les EMPREINTES des deux cles publiques — jamais la cle
+    # privee ni la cle publique entiere. L'echec est inscrit aussi : une
+    # rotation tentee et avortee est un fait a retrouver.
+    from audit_chain import journalise
+    from ssh_key_manager import regenerate_platform_key, get_platform_public_key
+    try:
+        ancienne = _empreinte_publique(get_platform_public_key())
+    except Exception:
+        ancienne = 'illisible'
+    try:
+        regenerate_platform_key()
+    except Exception as e:
+        journalise(_uid, f"[ssh] regenerate_platform_key ECHOUEE ({type(e).__name__}) : "
+                         f"cle plateforme {ancienne} inchangee ou archivee")
+        raise
     # Marquer tous les serveurs comme non-deployes
     conn = get_db_connection()
     try:
         cur = conn.cursor()
         cur.execute("UPDATE machines SET platform_key_deployed = FALSE, platform_key_deployed_at = NULL")
         conn.commit()
+        marquees = getattr(cur, 'rowcount', None)
     finally:
         conn.close()
-    from ssh_key_manager import get_platform_public_key
-    return jsonify({'success': True, 'message': 'Keypair regeneree - re-deploiement requis', 'public_key': get_platform_public_key()})
+    publique = get_platform_public_key()
+    journalise(_uid, f"[ssh] regenerate_platform_key : cle plateforme remplacee "
+                     f"(ancienne {ancienne}, nouvelle {_empreinte_publique(publique)}) ; "
+                     f"{marquees if isinstance(marquees, int) and marquees >= 0 else '?'} "
+                     f"machine(s) a redeployer")
+    return jsonify({'success': True, 'message': 'Keypair regeneree - re-deploiement requis', 'public_key': publique})
+
+
+def _empreinte_publique(ligne) -> str:
+    """`SHA256:...` d'une ligne de cle publique OpenSSH (format de `ssh-keygen -l`), ou 'illisible'."""
+    import base64 as _b64
+    import hashlib
+    try:
+        blob = _b64.b64decode(str(ligne).split()[1], validate=True)
+    except Exception:
+        return 'illisible'
+    return 'SHA256:' + _b64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip('=')
 
 
 @bp.route('/server_users_inventory', methods=['GET'])

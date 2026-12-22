@@ -680,3 +680,58 @@ def test_test_platform_key_ferme_son_client_sur_refus(client, admin_headers, moc
         r = client.post('/test_platform_key', headers=admin_headers, json={'machine_id': 7})
     assert r.get_json()['success'] is False
     assert sondes and all(getattr(s, 'ferme', False) for s in sondes)
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# L8-05 — la rotation de la cle plateforme est inscrite dans la chaine d'audit
+# ════════════════════════════════════════════════════════════════════════════
+
+import base64 as _b64  # noqa: E402
+import hashlib as _hashlib  # noqa: E402
+
+_PUB_ANCIENNE = 'ssh-ed25519 ' + _b64.b64encode(b'\x00\x00\x00\x0bssh-ed25519' + b'\x01' * 36).decode()
+_PUB_NOUVELLE = 'ssh-ed25519 ' + _b64.b64encode(b'\x00\x00\x00\x0bssh-ed25519' + b'\x02' * 36).decode()
+
+
+def _fp(pub):
+    blob = _b64.b64decode(pub.split()[1])
+    return 'SHA256:' + _b64.b64encode(_hashlib.sha256(blob).digest()).decode().rstrip('=')
+
+
+@pytest.fixture
+def rotation(client, superadmin_headers, mock_db, monkeypatch):
+    import audit_chain
+    from config import Config
+    monkeypatch.setattr(Config, 'APPROVAL_ENABLED', False)
+    lignes = []
+    monkeypatch.setattr(audit_chain, 'journalise', lambda uid, action, conn=None: lignes.append((uid, action)) or True)
+    skm = sys.modules['ssh_key_manager']
+
+    def lance(echec=None):
+        regen = (lambda: (_ for _ in ()).throw(echec)) if echec else (lambda: None)
+        with patch.object(skm, 'get_platform_public_key', side_effect=[_PUB_ANCIENNE, _PUB_NOUVELLE]), \
+             patch.object(skm, 'regenerate_platform_key', regen):
+            try:
+                r = client.post('/regenerate_platform_key', headers=superadmin_headers)
+            except Exception as e:      # le client de test peut propager la levee
+                r = e
+        return r, lignes
+    return lance
+
+
+def test_la_rotation_laisse_une_ligne_d_audit_sans_secret(rotation):
+    r, lignes = rotation()
+    assert r.status_code == 200, r.get_json()
+    rot = [a for _u, a in lignes if 'regenerate_platform_key' in a]
+    assert len(rot) == 1, lignes
+    assert _fp(_PUB_ANCIENNE) in rot[0] and _fp(_PUB_NOUVELLE) in rot[0], rot[0]
+    assert _PUB_NOUVELLE.split()[1] not in rot[0], 'la cle publique entiere est dans le journal'
+    assert 'PRIVATE' not in rot[0]
+    assert all(u is not None for u, _a in lignes), "l'auteur de la rotation n'est pas inscrit"
+
+
+def test_une_rotation_avortee_est_inscrite_aussi(rotation):
+    _r, lignes = rotation(echec=OSError('disque plein'))
+    rot = [a for _u, a in lignes if 'regenerate_platform_key' in a]
+    assert len(rot) == 1 and 'ECHOUEE' in rot[0], lignes
+    assert 'disque plein' not in rot[0]
