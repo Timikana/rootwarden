@@ -1225,7 +1225,7 @@ scenario('JS-7', 'groupes : une derive illisible apres un panneau arme ne garde 
     verifie('aucune confirmation sur une portee illisible', p.rw('groupes-panneau-confirmer').hidden);
 });
 
-function pageAuditSsh() {
+function pageAuditSsh(planifParMachine) {
     const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
         'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
     return page(`
@@ -1234,9 +1234,13 @@ function pageAuditSsh() {
             <option value="1">srv-a</option><option value="2">srv-b</option></select>
         <button data-rw="audit-ssh-relever">relever</button><button data-rw="audit-ssh-config">config</button>
         <button data-rw="audit-ssh-parc">parc</button>
-        <input data-rw="audit-ssh-planif-nom"><select data-rw="audit-ssh-planif-portee"><option value="all">all</option></select>
+        <input data-rw="audit-ssh-planif-nom"><select data-rw="audit-ssh-planif-portee"><option value="all">all</option>
+            ${planifParMachine ? '<option value="machines">machines</option>' : ''}</select>
         <select data-rw="audit-ssh-planif-freq"><option value="0 3 * * *">q</option></select>
-        <input data-rw="audit-ssh-planif-valeur">
+        ${planifParMachine
+        ? `${ilot('audit-ssh-planif-listes', { environment: [], tag: [], machines: [{ id: 1, nom: 'srv-a' }, { id: 2, nom: 'srv-b' }] })}
+           <select data-rw="audit-ssh-planif-valeur"></select>`
+        : '<input data-rw="audit-ssh-planif-valeur">'}
         <button data-rw="audit-ssh-planif-creer">c</button><button data-rw="audit-ssh-planif-annuler">a</button>
         <button data-rw="audit-ssh-planif-valider">v</button>
         ${ancres.map((a) => `<div data-rw="audit-ssh-${a}"></div>`).join('')}
@@ -1248,6 +1252,18 @@ function pageAuditSsh() {
             <button data-rw="audit-ssh-panneau-confirmer" hidden>confirmer</button>
         </div>`, 'audit-ssh.js');
 }
+
+scenario('L6-20', 'audit SSH : la planification sur une machine nomme la machine dans le panneau', async () => {
+    const p = pageAuditSsh(true);
+    p.rw('audit-ssh-planif-creer').click();
+    p.saisit(p.rw('audit-ssh-planif-nom'), 'nuit');
+    p.choisit(p.rw('audit-ssh-planif-portee'), 'machines');
+    p.choisit(p.rw('audit-ssh-planif-valeur'), '2');
+    p.rw('audit-ssh-planif-valider').click();
+    const effets = p.rw('audit-ssh-panneau-effets').textContent;
+    verifie('temoin : le panneau est ouvert', ! p.rw('audit-ssh-panneau').hidden);
+    verifie('il nomme srv-b', effets.includes('srv-b'), effets);
+});
 
 scenario('JS-7', 'audit SSH : le panneau « parc » ouvert apres « Relever » n\'offre rien a confirmer', async () => {
     const p = pageAuditSsh();

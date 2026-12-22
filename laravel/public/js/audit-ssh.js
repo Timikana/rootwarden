@@ -662,7 +662,14 @@
         if (type === 'all') { return t('planif_cible_parc'); }
         if (type === 'tag') { return t('planif_cible_tag', { valeur: valeur }); }
         if (type === 'environment') { return t('planif_cible_env', { valeur: valeur }); }
-        return t('planif_cible_machines', { n: 1 });
+        // Audit n°2 (L6-20, C10) : « 1 serveur(s) designe(s) » ne disait pas
+        // LEQUEL. Le nom est celui de l'option choisie, lue dans la liste.
+        var nomMachine = '';
+        var options = planifValeur && planifValeur.options ? planifValeur.options : [];
+        for (var i = 0; i < options.length; i++) {
+            if (options[i].value === String(valeur)) { nomMachine = (options[i].textContent || '').trim(); }
+        }
+        return t('planif_cible_machines', { n: 1 }) + (nomMachine ? ' — ' + nomMachine : '');
     }
 
     if (planifValider) {

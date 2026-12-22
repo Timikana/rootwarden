@@ -170,6 +170,9 @@ class Noeud {
             if (i === -1) { this._aucun = true; }
             return;
         }
+        // Une <option> porte sa valeur dans son ATTRIBUT, comme dans un
+        // navigateur : `o.value = '2'` puis `o.value` rend '2', pas son texte.
+        if (this.localName === 'option') { this.setAttribute('value', v == null ? '' : String(v)); return; }
         this._valeur = v == null ? '' : String(v);
     }
 
