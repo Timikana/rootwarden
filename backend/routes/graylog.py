@@ -270,6 +270,13 @@ def get_config():
 @threaded_route
 def save_config():
     data = request.get_json(silent=True) or {}
+    # Audit n°2, L2-23 : `.strip()`/`.lower()` sur un nombre et `int()` des
+    # limites hors de tout `try` levaient : 500 HTML au lieu d'un 400.
+    non_textuels = [c for c in ('server_host', 'protocol', 'tls_ca_path')
+                    if data.get(c) is not None and not isinstance(data.get(c), str)]
+    if non_textuels:
+        return jsonify({'success': False,
+                        'message': 'Valeur invalide : ' + ', '.join(non_textuels)}), 400
     host = (data.get('server_host') or '').strip()
     try:
         port = int(data.get('server_port') or 514)
@@ -277,8 +284,11 @@ def save_config():
         return jsonify({'success': False, 'message': 'Port invalide'}), 400
     protocol = (data.get('protocol') or 'udp').lower()
     tls_ca = (data.get('tls_ca_path') or '').strip() or None
-    rl_burst = int(data.get('ratelimit_burst') or 0)
-    rl_interval = int(data.get('ratelimit_interval') or 0)
+    try:
+        rl_burst = int(data.get('ratelimit_burst') or 0)
+        rl_interval = int(data.get('ratelimit_interval') or 0)
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'Rate limit invalide'}), 400
 
     if not _HOST_RE.fullmatch(host):
         return jsonify({'success': False, 'message': 'Host invalide'}), 400
@@ -418,30 +428,51 @@ def deploy():
             #   `backend/`. Le `*` du glob est litteral dans la f-string, pas une
             #   valeur interpolee.
             # nosemgrep: rw-shell-fstring-execute-as-root
-            execute_as_root(client, f"rm -f {_RW_CONF_PREFIX}*.conf",
-                            root_pwd, logger=logger, timeout=5)
+            _, _, rm_code = execute_as_root(client, f"rm -f {_RW_CONF_PREFIX}*.conf",
+                                            root_pwd, logger=logger, timeout=5)
 
-            pushed = []
+            # ══ CHAQUE ECRITURE ET LE CONTROLE DE SYNTAXE DECIDENT — L2-08 ═══
+            #
+            # Les codes d'ecriture des modeles etaient JETES et `pushed` complete
+            # quoi qu'il arrive. Le controle `rsyslogd -N1 2>&1 | head -40` est
+            # execute par `sh` sans `pipefail` : son code etait celui de `head`,
+            # donc `syntax_ok` valait TOUJOURS vrai, et `systemctl restart
+            # rsyslog` partait sur une configuration refusee.
+            pushed, modeles_en_echec = [], []
             for tpl in templates:
                 if not _NAME_RE.fullmatch(tpl['name']):
                     continue
                 path = f"{_RW_CONF_PREFIX}{tpl['name']}.conf"
                 b = base64.b64encode((tpl['content'] or '').encode('utf-8')).decode('ascii')
-                execute_as_root(client,
+                _, _, tpl_code = execute_as_root(client,
                     f"printf '%s' '{b}' | base64 -d > {path} && chmod 644 {path}",
                     root_pwd, logger=logger, timeout=10)
-                pushed.append(tpl['name'])
+                (pushed if tpl_code == 0 else modeles_en_echec).append(tpl['name'])
 
-            # Validation syntaxique
-            _, chk_err, chk_code = execute_as_root(client,
-                "rsyslogd -N1 2>&1 | head -40",
+            # Le code rendu est celui de `rsyslogd -N1`, la sortie reste bornee.
+            chk_out, chk_err, chk_code = execute_as_root(client,
+                'out=$(rsyslogd -N1 2>&1); rc=$?; printf \'%s\\n\' "$out" | head -40; exit $rc',
                 root_pwd, logger=logger, timeout=15)
             syntax_ok = (chk_code == 0)
+            ecritures_ok = rm_code == 0 and not modeles_en_echec
 
-            # Redemarrage
-            _, rst_err, rst_code = execute_as_root(client,
-                "systemctl restart rsyslog", root_pwd, logger=logger, timeout=30)
-            restart_ok = (rst_code == 0)
+            if syntax_ok and ecritures_ok:
+                _, rst_err, rst_code = execute_as_root(client,
+                    "systemctl restart rsyslog", root_pwd, logger=logger, timeout=30)
+                restart_ok = (rst_code == 0)
+            else:
+                # PAS de redemarrage sur une configuration refusee ou incomplete :
+                # rsyslog continue avec celle qu'il a chargee. Les fichiers
+                # RootWarden poses sont RETIRES, pour que le prochain demarrage
+                # (redemarrage, reboot) ne charge pas une configuration refusee.
+                restart_ok, rst_err = False, ''
+                # nosemgrep: rw-shell-fstring-execute-as-root
+                _, _, ret_code = execute_as_root(client,
+                    f"rm -f {_RW_FORWARD_CONF} {_RW_CONF_PREFIX}*.conf",
+                    root_pwd, logger=logger, timeout=5)
+                if ret_code != 0:
+                    logger.error("[graylog/deploy] machine_id=%s : fichiers RootWarden "
+                                 "NON retires apres echec (code %s)", row['id'], ret_code)
 
         # ══ L'ETAT PERSISTE SUIT LE VERDICT, IL NE LE PRECEDE PAS ═══════════
         #
@@ -460,6 +491,8 @@ def deploy():
         # `last_deploy_at` n'est pose qu'en cas de succes : une tentative ratee
         # n'est pas un deploiement, et l'afficher comme tel ferait croire que la
         # machine a ete servie a cette date.
+        # `restart_ok` n'est vrai que si le redemarrage a ete TENTE, donc si la
+        # syntaxe et toutes les ecritures etaient bonnes (L2-08).
         actif = bool(syntax_ok and restart_ok)
         etat = {'rsyslog_version': version, 'forward_deployed': actif}
         if actif:
@@ -467,14 +500,16 @@ def deploy():
         _upsert_state(row['id'], **etat)
         _audit(user_id, 'deploy',
                f"machine_id={row['id']} version={version} templates={len(pushed)} "
-               f"syntax={syntax_ok} restart={restart_ok}")
+               f"echecs_modeles={len(modeles_en_echec)} syntax={syntax_ok} "
+               f"restart={restart_ok}")
         return jsonify({
-            'success': restart_ok and syntax_ok,
+            'success': actif,
             'rsyslog_version': version,
             'templates_pushed': pushed,
+            'templates_failed': modeles_en_echec,
             'syntax_ok': syntax_ok,
             'restart_ok': restart_ok,
-            'stderr': (rst_err or chk_err or '')[-1000:] if not (syntax_ok and restart_ok) else '',
+            'stderr': (rst_err or chk_out or chk_err or '')[-1000:] if not actif else '',
         })
     except Exception as e:
         logger.exception("Erreur deploy graylog : %s", e)
