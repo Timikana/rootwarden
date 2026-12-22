@@ -21,7 +21,8 @@ while IFS= read -r df; do
     awk 'toupper($1) == "FROM" && $2 !~ /\$/ && $2 != "builder" { print $2 }' "$RACINE/$df"
 done < "$T/dockerfiles" | sort -u > "$T/attendues"
 awk '$1 == "image:" && $2 ~ /^mysql:/ { print $2 }' "$RACINE/docker-compose.yml" >> "$T/attendues"
-verifie "temoin : au moins 5 images attendues ($(wc -l < "$T/attendues"))" test "$(wc -l < "$T/attendues")" -ge 5
+# 4 depuis que le mock OpenCVE partage la base du backend (audit n°2, L7-28).
+verifie "temoin : au moins 4 images attendues ($(wc -l < "$T/attendues"))" test "$(wc -l < "$T/attendues")" -ge 4
 while IFS= read -r img; do
     verifie "la liste derivee contient ${img}" grep -qxF -- "$img" "$T/images"
 done < "$T/attendues"
@@ -41,5 +42,18 @@ verifie "mock-opencve : un USER non root est declare" \
 verifie "mock-opencve : flask en version fixe" grep -qE 'pip install .*flask==[0-9]' "$M"
 refute "mock-opencve : aucun paquet pip sans version" \
     bash -c 'grep -E "pip install" "$1" | tr " " "\n" | grep -vE "^(RUN|pip|install|--no-cache-dir|\\\\|&&|)$" | grep -v "==" | grep -q .' _ "$M"
+
+# ── Audit n°2, L7-28 / L7-30 : une seule version de Python ───────────────────
+# Le backend fixe la version ; le mock OpenCVE (3.11) et la cible de ruff
+# (py312) etaient restes en arriere.
+py_back=$(awk 'toupper($1) == "FROM" && $2 ~ /^python:/ { sub(/^python:/, "", $2); sub(/-.*/, "", $2); print $2; exit }' "$RACINE/backend/Dockerfile")
+verifie "temoin : version Python du backend lue (${py_back:-aucune})" test -n "$py_back"
+py_mock=$(awk 'toupper($1) == "FROM" && $2 ~ /^python:/ { sub(/^python:/, "", $2); sub(/-.*/, "", $2); print $2; exit }' "$M")
+verifie "mock-opencve : meme Python que le backend (${py_mock} / ${py_back})" test "$py_mock" = "$py_back"
+cible=$(sed -nE 's/^target-version *= *"py([0-9])([0-9]+)".*/\1.\2/p' "$RACINE/backend/ruff.toml")
+verifie "ruff.toml : target-version = Python du backend (${cible:-aucune} / ${py_back})" test "$cible" = "$py_back"
+# FLASK_ENV est sans effet depuis Flask 2.3 et l'application tourne sous hypercorn.
+refute "docker-compose.yml : pas de FLASK_ENV (sans effet)" grep -qE '^[^#]*FLASK_ENV' "$RACINE/docker-compose.yml"
+refute "chart Helm : pas de FLASK_ENV (sans effet)" grep -rqE '^[^#]*FLASK_ENV' "$RACINE/deploy/kubernetes/helm"
 
 bilan

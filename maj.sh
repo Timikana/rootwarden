@@ -76,7 +76,17 @@ for arg in "$@"; do
         --beta) CHANNEL_ARG="beta" ;;
         --release|--main|--stable) CHANNEL_ARG="release" ;;
         --channel=*) CHANNEL_ARG="${arg#*=}" ;;
-        *) echo -e "${YELLOW}[maj]${NC} Option inconnue : ${arg}" ;;
+        # ⛔ UNE OPTION INCONNUE ARRETE TOUT, AVANT LE MOINDRE GESTE (audit n°2,
+        # L7-01). Elle ne faisait qu'un avertissement : `--chek` (pour `--check`)
+        # construisait, redemarrait et concluait « [maj] OK ». Une faute de
+        # frappe sur l'option de simulation lancait donc le deploiement reel.
+        -h|--help)
+            sed -n '/^# Usage :/,/^#$/p' "$0"
+            exit 0 ;;
+        *)
+            echo -e "${RED}[maj]${NC} Option inconnue : ${arg} — rien n'a ete fait." >&2
+            echo -e "  Options : --beta --release --channel=<beta|release> --no-pull --no-build --check --sans-etiquette" >&2
+            exit 2 ;;
     esac
 done
 
@@ -335,9 +345,13 @@ if conteneur_en_marche rootwarden_python; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo -e "${CYAN}  [dry-run]${NC} docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py'"
     else
-        run docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py' || {
-            echo -e "${YELLOW}[maj]${NC} Migration en live a echoue - sera retentee au demarrage."
-        }
+        # Un echec ne coupe pas la suite (le redemarrage la retente, via
+        # l'entrypoint), mais il est COMPTE : le resume final ne dit plus « OK »
+        # apres une migration ratee (audit n°2, L7-02).
+        if ! run docker exec rootwarden_python sh -c 'cd /app && python db_migrate.py'; then
+            echo -e "  ${RED}!${NC} Migration en direct ECHOUEE - retentee au redemarrage, a verifier."
+            ECHECS_MAJ+=("migration de la base echouee en direct (voir docker logs rootwarden_python)")
+        fi
     fi
 else
     echo -e "  ${YELLOW}!${NC} Container python pas encore demarre - migrations au prochain start."
@@ -403,8 +417,10 @@ if conteneur_en_marche rootwarden_laravel; then
         [ -n "$N_OPS" ] || echo -e "  ${YELLOW}!${NC} sortie de composer non reconnue : on installe par precaution"
         echo -e "  ${CYAN}>${NC} composer install (${N_OPS:-?} operation(s))"
         if docker exec -w /var/www/html rootwarden_laravel composer install ${COMPOSER_OPTS}; then
-            ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart laravel >/dev/null 2>&1 || \
-                echo -e "  ${YELLOW}!${NC} restart laravel a ECHOUE"
+            if ! ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart laravel >/dev/null 2>&1; then
+                echo -e "  ${RED}!${NC} restart laravel a ECHOUE"
+                ECHECS_MAJ+=("redemarrage de laravel echoue apres composer install")
+            fi
             # VERIFIER apres le geste, pas croire la commande : on redemande.
             APRES=$(docker exec -w /var/www/html rootwarden_laravel \
                         composer install --dry-run ${COMPOSER_OPTS} 2>&1 || true)
@@ -460,8 +476,12 @@ fi
 # ⚠ `php` n'est plus redemarre : il part avec `patchs-en-attente/07`.
 if [ "$DRY_RUN" -eq 0 ]; then
     echo -e "${GREEN}[maj]${NC} Redemarrer le backend Python (workers sans rechargement)..."
-    ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart python >/dev/null 2>&1 || \
-        echo -e "  ${YELLOW}!${NC} Restart python a ECHOUE — le code commite n'est PAS en service."
+    # L'echec est COMPTE (audit n°2, L7-02) : ce script l'ecrivait lui-meme
+    # (« le code commite n'est PAS en service ») puis concluait « [maj] OK ».
+    if ! ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} restart python >/dev/null 2>&1; then
+        echo -e "  ${RED}!${NC} Restart python a ECHOUE — le code commite n'est PAS en service."
+        ECHECS_MAJ+=("redemarrage du backend python echoue : l'ancien code est en service")
+    fi
 fi
 
 # ── Etape 5c : bootstrap proxy-internal-legacy si env API_KEY orpheline ─────

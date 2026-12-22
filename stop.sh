@@ -34,6 +34,18 @@ fi
 
 cd "${SCRIPT_DIR}"
 
+# ── Memes fichiers et meme environnement que start.sh et maj.sh ──────────────
+# Audit n°2, L7-21 : `down` partait sans `--env-file` ni les fichiers du
+# durcissement. compose lisait alors `.env` (absent) au lieu de srv-docker.env :
+# une variable d'interpolation du projet (COMPOSE_PROJECT_NAME, COMPOSE_PROFILES,
+# ...) posee dans srv-docker.env n'etait pas vue, et l'arret ne visait pas
+# forcement le projet que start.sh avait demarre.
+source "${SCRIPT_DIR}/scripts/compose-durci.sh"
+_DURCI=$(drapeaux_compose_durci "${ENV_FILE}" "${SCRIPT_DIR}")
+[ -z "$_DURCI" ] || DC="${DC} ${_DURCI}"
+ENVF=()
+[ ! -f "${ENV_FILE}" ] || ENVF=(--env-file "${ENV_FILE}")
+
 # ── Detection profile preprod si actif ───────────────────────────────────────
 PROFILE_FLAG=""
 if [ -f "${ENV_FILE}" ]; then
@@ -57,15 +69,15 @@ case "${1:-}" in
             exit 0
         fi
         echo -e "${YELLOW}[stop]${NC} Arret + suppression des volumes..."
-        ${DC} ${PROFILE_FLAG} down -v
+        ${DC} "${ENVF[@]}" ${PROFILE_FLAG} down -v
         ;;
     --rmi)
         echo -e "${YELLOW}[stop]${NC} Arret + suppression des images..."
-        ${DC} ${PROFILE_FLAG} down --rmi local
+        ${DC} "${ENVF[@]}" ${PROFILE_FLAG} down --rmi local
         ;;
     *)
         echo -e "${GREEN}[stop]${NC} Arret des conteneurs..."
-        ${DC} ${PROFILE_FLAG} down "$@"
+        ${DC} "${ENVF[@]}" ${PROFILE_FLAG} down "$@"
         ;;
 esac
 

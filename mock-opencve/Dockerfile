@@ -4,7 +4,8 @@
 # sans version — chaque construction tirait la derniere publiee. Versions
 # FIXEES (les memes que backend/requirements.txt) et utilisateur sans
 # privilege : le service n'ecrit rien et ecoute sur 9090 (> 1024).
-FROM python:3.11-slim
+# Base alignee sur le backend (python:3.13-slim), audit n°2 L7-28.
+FROM python:3.13-slim
 WORKDIR /app
 RUN pip install --no-cache-dir flask==3.1.3 werkzeug==3.1.9 \
  && useradd --system --no-create-home --shell /usr/sbin/nologin mock

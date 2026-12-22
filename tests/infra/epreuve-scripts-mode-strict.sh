@@ -8,6 +8,10 @@ installe_faux_docker
 # ── 1. Le mode strict est declare ; les fichiers SOURCES n'en posent aucun ───
 for s in maj.sh start.sh stop.sh scripts/env-merge.sh; do
     verifie "${s} : set -euo pipefail" grep -qx 'set -euo pipefail' "$RACINE/$s"
+    # Audit n°2, mutant M19 : un `set +eu` juste apres restait vert. Aucune
+    # option n'est relachee ensuite, nulle part dans le script.
+    refute "${s} : aucune option du mode strict relachee (set +e, +u, +o pipefail)" \
+        grep -nE '^[^#]*\bset +(\+[a-z]*[eu]|\+o +pipefail)' "$RACINE/$s"
 done
 for s in compose-durci.sh sauvegarde-avant-changement-db.sh compte-operations-composer.sh secrets-par-defaut.sh; do
     refute "scripts/${s} (source) ne pose aucune option du shell appelant" \
@@ -82,6 +86,16 @@ esac
 exec "$T/bin/docker" "\$@"
 FAUX
 chmod +x "$T/bin2/docker"
+# Audit n°2, L7-26 / M21 : le dump porte TOUTE la base ; il doit naitre en 600
+# (umask 077), pas seulement finir en 600. Ce faux gzip note le mode du fichier
+# dans lequel il ECRIT, au moment ou il y ecrit, puis laisse faire le vrai.
+GZIP_REEL=$(command -v gzip)
+cat > "$T/bin2/gzip" <<FAUX
+#!/usr/bin/env bash
+if [ \$# -eq 0 ]; then stat -L -c %a /proc/self/fd/1 >> "$T/gzip.modes"; fi
+exec "$GZIP_REEL" "\$@"
+FAUX
+chmod +x "$T/bin2/gzip"
 conteneur_env MYSQL_ROOT_PASSWORD=racine-de-l-epreuve
 (
     set -euo pipefail   # le regime de maj.sh
@@ -94,6 +108,11 @@ verifie "sauvegarde : le dump verifie est en place" \
     bash -c 'ls "$1"/avant-changement-image-db_*.sql.gz >/dev/null 2>&1' _ "$T/sauvegardes"
 verifie "sauvegarde : temoin, le dump depasse bien 64 Kio une fois decompresse" \
     bash -c 'test "$(zcat "$1"/avant-changement-image-db_*.sql.gz | wc -c)" -gt 65536' _ "$T/sauvegardes"
+verifie "sauvegarde : le dump final est en 600 (vu $(stat -c %a "$T"/sauvegardes/avant-changement-image-db_*.sql.gz))" \
+    test "$(stat -c %a "$T"/sauvegardes/avant-changement-image-db_*.sql.gz)" = 600
+verifie "temoin : le faux gzip a vu l'ecriture du dump ($(wc -l < "$T/gzip.modes" 2>/dev/null || echo 0))" test -s "$T/gzip.modes"
+verifie "sauvegarde : le dump NAIT en 600, pendant l'ecriture (vu $(tr '\n' ' ' < "$T/gzip.modes" 2>/dev/null))" \
+    test "$(sort -u "$T/gzip.modes" 2>/dev/null)" = 600
 # Temoin inverse : un dump sans aucune table est toujours refuse.
 sed -i 's/^echo "CREATE TABLE.*$/: pas de table/' "$T/conteneur/bin/mysqldump"
 (

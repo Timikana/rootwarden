@@ -15,8 +15,12 @@ ETIQUETTE="${1:-$(git -C "$RACINE" rev-parse --short HEAD)}"
 REGISTRE="${REGISTRE:-}"
 
 echo "[images] etiquette : ${ETIQUETTE}"
-DOCKER_BUILDKIT=1 docker build -f "$RACINE/laravel/Dockerfile" -t "rootwarden-laravel-base:${ETIQUETTE}" "$RACINE"
-DOCKER_BUILDKIT=1 docker build -t "rootwarden-python-base:${ETIQUETTE}" "$RACINE/backend"
+# `--pull` sur les images de BASE (audit n°2, L7-25) : sans lui, `php:8.5-apache`
+# et `python:3.13-slim` deja presents sur l'hote sont reutilises tels quels, et
+# leurs correctifs de securite n'arrivent jamais (meme motif que maj.sh, etape 3).
+# Les images Kubernetes ci-dessous partent de ces bases LOCALES : pas de --pull.
+DOCKER_BUILDKIT=1 docker build --pull -f "$RACINE/laravel/Dockerfile" -t "rootwarden-laravel-base:${ETIQUETTE}" "$RACINE"
+DOCKER_BUILDKIT=1 docker build --pull -t "rootwarden-python-base:${ETIQUETTE}" "$RACINE/backend"
 
 DOCKER_BUILDKIT=1 docker build -f "$RACINE/deploy/kubernetes/images/laravel.Dockerfile" \
     --build-arg "IMAGE_BASE=rootwarden-laravel-base:${ETIQUETTE}" \

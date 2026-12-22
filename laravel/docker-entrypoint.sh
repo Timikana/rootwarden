@@ -129,17 +129,29 @@ export SERVER_NAME SERVER_ADMIN
 # il ne sert qu'a construire la redirection HTTP -> HTTPS.
 LARAVEL_HTTPS_PORT="${LARAVEL_HTTPS_PORT:-8443}"
 
-# HSTS_MAX_AGE est lu par Apache (`zz-rootwarden-securite.conf`). ⚠ SANS
-# DEFINITION, APACHE NE DEMARRE PAS (AH00111, cf. ci-dessus) : le defaut est
-# donc pose ICI, pour les deux modes TLS. Une valeur non numerique retombe sur
-# le defaut, en le disant, plutot que d'emettre un en-tete invalide.
-HSTS_MAX_AGE="${HSTS_MAX_AGE:-86400}"
+# HSTS : Apache lit `HSTS_VALEUR` (`zz-rootwarden-securite.conf`). ⚠ SANS
+# DEFINITION, APACHE NE DEMARRE PAS (AH00111, cf. ci-dessus) : elle est donc
+# posee ICI, pour les deux modes TLS. Une valeur non numerique retombe sur le
+# defaut, en le disant, plutot que d'emettre un en-tete invalide.
+# Defaut : UN AN (audit n°2, L7-06 ; il etait de 86400, sous ASVS 3.4.1).
+# `HSTS_MAX_AGE` reste reglable VERS LE BAS (voir apache-securite.conf).
+HSTS_DEFAUT=31536000
+HSTS_MAX_AGE="${HSTS_MAX_AGE:-$HSTS_DEFAUT}"
 case "$HSTS_MAX_AGE" in
     ''|*[!0-9]*)
-        echo "[laravel] ⚠ HSTS_MAX_AGE='${HSTS_MAX_AGE}' n'est pas un nombre - defaut 86400" >&2
-        HSTS_MAX_AGE=86400 ;;
+        echo "[laravel] ⚠ HSTS_MAX_AGE='${HSTS_MAX_AGE}' n'est pas un nombre - defaut ${HSTS_DEFAUT}" >&2
+        HSTS_MAX_AGE=$HSTS_DEFAUT ;;
 esac
-export HSTS_MAX_AGE
+if [ "$HSTS_MAX_AGE" -lt "$HSTS_DEFAUT" ]; then
+    echo "[laravel] ⚠ HSTS_MAX_AGE=${HSTS_MAX_AGE} : sous un an (minimum ASVS 3.4.1), a reserver a une transition" >&2
+fi
+HSTS_VALEUR="max-age=${HSTS_MAX_AGE}"
+# `includeSubDomains` sur DEMANDE seulement (HSTS_SOUS_DOMAINES=true) : il
+# engage, pour la meme duree, tout hote dont le nom finit par celui du portail.
+case "${HSTS_SOUS_DOMAINES:-false}" in
+    true|1|oui|yes) HSTS_VALEUR="${HSTS_VALEUR}; includeSubDomains" ;;
+esac
+export HSTS_MAX_AGE HSTS_VALEUR
 
 if [ "$SSL_MODE" = "disabled" ]; then
     # Choix EXPLICITE, pour un deploiement derriere un frontal qui termine le TLS.

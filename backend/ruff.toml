@@ -2,7 +2,7 @@
 # https://docs.astral.sh/ruff/configuration/
 
 line-length = 140
-target-version = "py312"
+target-version = "py313"  # = l'image (python:3.13-slim), audit n°2 L7-30
 
 [lint]
 select = ["E", "F", "W"]

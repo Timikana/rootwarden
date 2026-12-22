@@ -113,9 +113,19 @@ class CspScriptsTest extends TestCase
         $csp = $m[1][0];
 
         $this->assertMatchesRegularExpression("/(^|;)\s*script-src 'self'\s*(;|$)/", $csp);
-        $this->assertStringNotContainsString('unsafe-inline', $csp);
-        $this->assertStringNotContainsString('unsafe-eval', $csp);
-        foreach (["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"] as $d) {
+        // `'unsafe-*'` interdit partout SAUF dans `style-src` : depuis l'audit n°2,
+        // `default-src 'self'` s'applique aussi aux styles, et les vues portent
+        // encore des attributs `style=` (ecart CSP-05 documente dans
+        // apache-securite.conf). Ce qui protege de l'EXECUTION reste strict.
+        foreach (array_map('trim', explode(';', $csp)) as $directive) {
+            if (str_starts_with($directive, 'style-src')) {
+                $this->assertStringNotContainsString('unsafe-eval', $directive);
+                continue;
+            }
+            $this->assertStringNotContainsString('unsafe-', $directive, "directive trop permissive : $directive");
+        }
+        // Audit n°2 (L6-16, L7-11) : `default-src 'self'` et `base-uri 'none'`.
+        foreach (["default-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"] as $d) {
             $this->assertStringContainsString($d, $csp, "directive perdue : $d");
         }
     }

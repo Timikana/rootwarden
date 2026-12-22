@@ -78,6 +78,11 @@ export async function login(page, user = SUPERADMIN_USER, pass = SUPERADMIN_PASS
     // TOTP si demande (le champ s'appelle "2fa_code")
     const totpInput = await page.$('input[name="2fa_code"]');
     if (totpInput) {
+        // Audit n°2, L8-14 : un secret vide engendrait un code faux, et la
+        // suite continuait sur la page du second facteur.
+        if (!TOTP_SECRET) {
+            throw new Error('login : second facteur demande et E2E_TOTP_SECRET absent — rien ne peut se connecter');
+        }
         const code = generateTOTP();
         await page.evaluate((c) => {
             document.querySelector('input[name="2fa_code"]').value = c;
@@ -104,6 +109,20 @@ export async function login(page, user = SUPERADMIN_USER, pass = SUPERADMIN_PASS
         }
     }
 
+    // Audit n°2, L8-14 : L'ISSUE EST VERIFIEE. Avant, `login` rendait la page
+    // quelle qu'elle soit : un mot de passe refuse laissait la suite jouer ses
+    // assertions sur la page de connexion, et des `if (btn) assert` y
+    // passaient a vide.
+    const restes = await page.evaluate(() => ({
+        motDePasse: !!document.querySelector('input[name="password"]'),
+        secondFacteur: !!document.querySelector('input[name="2fa_code"]'),
+        erreur: (document.querySelector('.error, .alert-danger, [role="alert"]') || {}).textContent || '',
+    }));
+    const url = page.url();
+    if (url.includes('/auth/login.php') || restes.motDePasse || restes.secondFacteur) {
+        throw new Error(`login : connexion de « ${user} » NON etablie (page ${url}`
+            + `${restes.erreur ? `, message « ${restes.erreur.trim().slice(0, 120)} »` : ''})`);
+    }
     return page;
 }
 

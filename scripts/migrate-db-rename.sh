@@ -19,6 +19,12 @@
 # =============================================================================
 
 set -euo pipefail
+# Ce script ne prend AUCUNE option : un argument est une faute, pas un reglage
+# ignore (audit n°2, L7-01).
+if [ "$#" -gt 0 ]; then
+    echo "migrate-db-rename.sh ne prend aucune option (recu : $*). Rien n'a ete fait." >&2
+    exit 2
+fi
 # Le dump de sauvegarde contient toute la base (hashes, secrets chiffres) : il
 # etait cree en 0644, lisible par tout compte de l'hote (audit 2026-11-24, INF-4).
 umask 077
@@ -53,10 +59,13 @@ echo "  ssh_user → rootwarden_user"
 echo "============================================"
 echo ""
 
-# Verifier que le conteneur tourne
-if ! docker ps --format '{{.Names}}' | grep -q "^${CONTAINER}$"; then
+# Verifier que le conteneur tourne. Le releve de `docker ps` est lu EN ENTIER
+# avant d'etre filtre : sous `pipefail`, `docker ps | grep -q` peut tuer docker
+# (SIGPIPE) et faire echouer le tube a tort (audit n°2, L7-22).
+NOMS_CONTENEURS=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+if ! grep -qx -- "${CONTAINER}" <<< "${NOMS_CONTENEURS}"; then
     # Fallback : ancien nom de conteneur
-    if docker ps --format '{{.Names}}' | grep -q "^gestion_ssh_key_db$"; then
+    if grep -qx 'gestion_ssh_key_db' <<< "${NOMS_CONTENEURS}"; then
         CONTAINER="gestion_ssh_key_db"
         warn "Conteneur detecte avec l'ancien nom : ${CONTAINER}"
     else

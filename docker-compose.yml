@@ -83,21 +83,14 @@ services:
       # Le defaut doit rester EGAL a celui de l'entrypoint, qui construit la
       # redirection HTTP -> HTTPS avec ce port.
       #
-      # ⚠⚠ AU 2026-09-06 CETTE EGALITE EST ROMPUE, ET LE RATTRAPER EST UN PREALABLE
-      #    A LA RECREATION. `laravel/docker-entrypoint.sh:86` porte encore
-      #    `LARAVEL_HTTPS_PORT="${LARAVEL_HTTPS_PORT:-8446}"`. Le fichier est sous
-      #    GEL (LOT 4 en cours) : le correctif est prepare, pas applique.
-      #
-      #    Ce que l'oubli produirait n'est PAS une panne : un conteneur demarre
-      #    sans la variable batirait sa redirection HTTP -> HTTPS vers `:8446` —
-      #    port que le LEGACY occupe desormais. **Un operateur se connectant au
-      #    portage serait silencieusement depose sur l'ANCIEN portail**, qui
-      #    fonctionne et qui accepte ses identifiants. Aucun message d'erreur.
+      # (Rattrape : laravel/docker-entrypoint.sh porte `${LARAVEL_HTTPS_PORT:-8443}`,
+      # le meme defaut ; l'ancien avertissement sur 8446 est perime, audit n°2
+      # L7-29.)
       - "${LARAVEL_HTTPS_PORT:-8443}:443"
     volumes:
       - ./laravel:/var/www/html
-      # Certificats : MEME volume que le service `php`, donc meme certificat pour
-      # les deux portails. Rien a generer — et si le repertoire est vide, c'est
+      # Certificats : repertoire ./certs de l'hote (le commentaire citait un
+      # service `php` retire). Rien a generer — et si le repertoire est vide, c'est
       # l'entrypoint qui produit un auto-signe, avec le nommage du legacy.
       - ./certs:/var/www/certs
       # ══ LE MONTAGE DE version.txt EST RETIRÉ, ET IL N'A PAS DE REMPLAÇANT ══
@@ -167,7 +160,8 @@ services:
 
   # ─────────────────────────────────────────────────────────────
   # Backend Python (Flask) - réseau interne uniquement
-  # Le frontend PHP le contacte via http://python:5000 (réseau Docker).
+  # Le portail le contacte en HTTPS via https://python:5000 (réseau Docker ;
+  # BACKEND_INTERNAL_URL, laravel/config/rootwarden.php).
   # Ne pas exposer ce port sur l'hôte en production.
   # Pour déboguer en local, ajoutez : ports: ["5000:5000"]
   # ─────────────────────────────────────────────────────────────
@@ -193,7 +187,7 @@ services:
     expose:
       - "5000"
     # ⚠️  NE PAS exposer le port 5000 en production !
-    # Le backend Python est accessible uniquement via le réseau Docker interne (php → python:5000).
+    # Le backend Python est accessible uniquement via le réseau Docker interne (laravel → python:5000).
     # Décommenter UNIQUEMENT pour le debug local (API directe sans proxy PHP) :
     # ports:
     #   - "${PYTHON_PORT:-5000}:5000"
@@ -201,7 +195,8 @@ services:
       - srv-docker.env
     environment:
       <<: [*secrets_racine_mysql, *secrets_banc]
-      FLASK_ENV: production
+      # FLASK_ENV retire (audit n°2, L7-30) : sans effet depuis Flask 2.3, et
+      # l'application est servie par hypercorn, pas par `flask run`.
       PYTHONUNBUFFERED: "1"
       FLASK_APP: server.py
     depends_on:

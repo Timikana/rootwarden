@@ -87,6 +87,11 @@
     SSLCipherSuite ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20:!aNULL:!MD5:!DSS
     SSLHonorCipherOrder on
     SSLCompression off
+    # Tickets de session TLS coupes (audit n°2, L7-13) : la cle qui les chiffre
+    # vit tout le processus Apache, et sa fuite dechiffrerait les sessions
+    # passees — elle annulerait la confidentialite persistante d'ECDHE. Le cache
+    # de session cote serveur (mod_ssl) reste actif.
+    SSLSessionTickets off
 
     # ⚠ NI HSTS NI CSP ICI, ET C'EST DELIBERE — une absence sans raison ecrite
     # est indiscernable d'un oubli.

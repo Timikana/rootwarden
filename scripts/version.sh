@@ -241,8 +241,8 @@ case "${1:-}" in
         #    2026-09-08 : `laravel/version.txt` etait `-rw-r--r-- root:root` et
         #    l'utilisateur de l'hote ne pouvait PAS y ecrire. `mv` n'exige que
         #    l'ecriture sur LE REPERTOIRE, que l'utilisateur possede.
-        #    Sans ce changement `ecrire-version.sh` echouerait — et `maj.sh:214`
-        #    comme `start.sh:139` l'appellent avec `|| true`, donc l'echec serait
+        #    Sans ce changement `ecrire-version.sh` echouerait — et maj.sh comme
+        #    start.sh l'appellent avec `|| true`, donc l'echec serait
         #    AVALE et le pied de page afficherait « Version inconnue » en silence.
         #
         # `mv` sur le meme systeme de fichiers reste un `rename(2)` : remplacement

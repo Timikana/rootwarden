@@ -12,7 +12,9 @@
 #     de travail (pas de venv sur l'hote).
 #
 # Versions FIXEES, comme requirements.txt. ruff sert aussi a
-# tests/test_patchs_geles.py.
+# tests/test_patchs_geles.py. pyyaml sert a tests/test_invariant_semgrep_motifs.py
+# (lecture des regles .semgrep/) : sans lui, deux tests sautaient en CI.
 pytest==9.0.3
 pytest-cov==7.1.0
 ruff==0.17.5
+pyyaml==6.0.3

@@ -85,4 +85,55 @@ FAUX_PS=rootwarden_laravel joue_maj && rc=0 || rc=$?
 verifie "maj.sh (APP_ENV=local) : composer appele (temoin)" grep -q -- 'install --dry-run' "$T/composer.journal"
 refute "maj.sh (APP_ENV=local) : dependances de dev gardees" grep -q -- '--no-dev' "$T/composer.journal"
 
+# ── 4. Audit n°2, L8-18 : tinker (et psysh) hors de la production ───────────
+# `laravel/tinker` etait dans `require` : `composer install --no-dev` posait un
+# REPL PHP (psysh) dans l'image de production. Le verrou doit suivre : ses
+# paquets de production sont la FERMETURE de `require`, et son content-hash
+# est celui de composer.json (calcule comme Composer, Locker::getContentHash).
+python3 - "$RACINE/laravel/composer.json" "$RACINE/laravel/composer.lock" > "$T/composer.verdicts" <<'PY2'
+import collections, hashlib, json, sys
+OD = collections.OrderedDict
+cj = json.load(open(sys.argv[1]), object_pairs_hook=OD)
+lock = json.load(open(sys.argv[2]), object_pairs_hook=OD)
+def dit(ok, l): print(('OK' if ok else 'ECHEC') + '\t' + l)
+DEV = ('laravel/tinker', 'psy/psysh')
+for n in DEV:
+    dit(n not in cj.get('require', {}), f'composer.json : {n} absent de require')
+dit('laravel/tinker' in cj.get('require-dev', {}), 'composer.json : laravel/tinker en require-dev (temoin)')
+prod = {p['name'] for p in lock['packages']}
+dev = {p['name'] for p in lock['packages-dev']}
+for n in DEV:
+    dit(n not in prod, f'composer.lock : {n} hors des paquets de production')
+dit('laravel/tinker' in dev, 'composer.lock : laravel/tinker dans packages-dev (temoin)')
+# Fermeture de `require` dans le verrou.
+tous = lock['packages'] + lock['packages-dev']
+fournit = {}
+for p in tous:
+    for n in [p['name'], *p.get('provide', {}), *p.get('replace', {})]:
+        fournit.setdefault(n, set()).add(p['name'])
+plate = lambda n: n == 'php' or n.split('-')[0] in ('ext', 'lib') or n.startswith('composer-')
+vu, pile = set(), [n for n in cj['require'] if not plate(n)]
+while pile:
+    for nom in fournit.get(pile.pop(), ()):
+        if nom not in vu:
+            vu.add(nom)
+            pile += [r for r in next(p for p in tous if p['name'] == nom).get('require', {}) if not plate(r)]
+dit(vu == prod, f'composer.lock : packages = fermeture de require (en trop {sorted(prod - vu)}, manquants {sorted(vu - prod)})')
+def vide(v):
+    if isinstance(v, dict):
+        return [] if not v else OD((k, vide(x)) for k, x in v.items())
+    return [vide(x) for x in v] if isinstance(v, list) else v
+CLES = ['name', 'version', 'require', 'require-dev', 'conflict', 'replace', 'provide',
+        'minimum-stability', 'prefer-stable', 'repositories', 'extra']
+r = OD((k, cj[k]) for k in CLES if k in cj)
+if 'platform' in cj.get('config', {}):
+    r['config'] = {'platform': cj['config']['platform']}
+h = hashlib.md5(json.dumps(vide(OD(sorted(r.items()))), separators=(',', ':')).replace('/', '\\/').encode()).hexdigest()
+dit(h == lock['content-hash'], f'composer.lock : content-hash = composer.json ({lock["content-hash"]} / {h})')
+PY2
+while IFS=$'\t' read -r verdict libelle; do
+    if [ "$verdict" = OK ]; then reussit "$libelle"; else echoue "$libelle"; fi
+done < "$T/composer.verdicts"
+verifie "temoin : des verdicts composer ont ete produits" test -s "$T/composer.verdicts"
+
 bilan

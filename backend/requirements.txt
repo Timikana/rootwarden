@@ -9,21 +9,25 @@
 # requirements-dev.txt et n'entrent pas dans l'image de production
 # (audit 2026-11-24, INF-14).
 #
-# Idealement : passer a pip-tools (requirements.in -> requirements.txt
-# avec --generate-hashes) en suivi de ce ticket.
+# Chaque paquet ici est IMPORTE par le code (ou lance : hypercorn), et chaque
+# module tiers importe est ici : tests/infra/epreuve-dependances-python.sh.
+# Audit n°2 (L7-08) : flask-cors, marshmallow, paramiko-expect, quart et
+# quart-cors, jamais importes, sont retires ; packaging (routes/supervision.py)
+# n'arrivait dans l'image qu'avec pytest, il est declare.
+#
+# Hashes : la procedure pip-compile --generate-hashes est dans OPERATIONS.md
+# (« Verrouillage des dependances Python »). Elle exige le reseau ; tant
+# qu'elle n'est pas jouee, ce fichier fixe les versions directes, pas les
+# transitives.
 
 flask==3.1.3
-flask-cors==6.0.2
 werkzeug==3.1.9
 mysql-connector-python==9.6.0
 paramiko==5.0.0
 pycryptodome==3.23.0
 cryptography==50.0.0
-marshmallow==4.3.0
 hypercorn==0.18.0
-paramiko-expect==0.3.5
 pynacl==1.6.2
 requests==2.33.1
 croniter==6.2.2
-quart==0.20.0
-quart-cors==0.8.0
+packaging==26.3

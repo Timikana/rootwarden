@@ -41,7 +41,9 @@ spec:
         {{- include "rw.etiquettes" . | nindent 8 }}
         app.kubernetes.io/component: laravel
     spec:
-      {{- include "rw.pod-securite" . | nindent 6 }}
+      {{- /* Apache ecoute 80 et 443 en www-data : le sysctl « sur » ci-dessous
+             l'autorise sans capacite (admis par le profil restricted). */}}
+      {{- include "rw.pod-securite" (dict "utilisateur" .Values.laravel.utilisateur "sysctls" (list (dict "name" "net.ipv4.ip_unprivileged_port_start" "value" "0"))) | nindent 6 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
@@ -56,6 +58,9 @@ spec:
             {{- include "rw.env-vides" (printf "%s %s %s" (include "rw.secrets.racine-mysql" .) (include "rw.secrets.backend-seul" .) (include "rw.secrets.banc" .)) | trim | nindent 12 }}
             - { name: SSL_MODE, value: {{ .Values.laravel.sslMode | quote }} }
             - { name: LARAVEL_HTTPS_PORT, value: {{ .Values.laravel.httpsPort | quote }} }
+            {{- with .Values.laravel.trustedProxies }}
+            - { name: TRUSTED_PROXIES, value: {{ . | quote }} }
+            {{- end }}
             {{- if eq .Values.laravel.sslMode "custom" }}
             - { name: SSL_CERT_PATH, value: /var/www/certs/tls.crt }
             - { name: SSL_KEY_PATH, value: /var/www/certs/tls.key }
@@ -65,8 +70,11 @@ spec:
             {{- if $tls }}
             - { name: https, containerPort: 443 }
             {{- end }}
+          # Non-root, sans capacite (deploy/kubernetes/images/laravel.Dockerfile).
+          # Racine NON en lecture seule : l'entrypoint ecrit le vhost TLS et
+          # Laravel ecrit dans storage/ (sessions, vues compilees).
           securityContext:
-            {{- include "rw.securite" (dict "ajout" (list "NET_BIND_SERVICE" "CHOWN" "SETUID" "SETGID" "DAC_OVERRIDE" "FOWNER")) | nindent 12 }}
+            {{- include "rw.securite" (dict) | nindent 12 }}
           # /up : la route de sante de Laravel. Le kubelet ne verifie pas le
           # certificat d'une sonde HTTPS : l'auto-signe convient.
           startupProbe:
