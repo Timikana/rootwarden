@@ -28,9 +28,32 @@ from fail2ban_manager import (
     restart_fail2ban, get_config_file, get_fail2ban_logs,
     detect_services, enable_jail, disable_jail,
     manage_whitelist, JAIL_TEMPLATES, geoip_lookup,
+    motif_refus_ban, Fail2banEchec,
 )
 
 bp = Blueprint('fail2ban', __name__)
+
+
+def _texte(data, cle, defaut=''):
+    """Valeur TEXTE du corps, ou None si elle n'en est pas une.
+
+    Audit n°2, L2-23 : `data.get('ip', '').strip()` levait sur un nombre ou une
+    liste, hors de tout `try` : page HTML 500. Une faute de la requete se
+    refuse en 400.
+    """
+    valeur = data.get(cle, defaut)
+    if valeur is None:
+        valeur = defaut
+    return valeur.strip() if isinstance(valeur, str) else None
+
+
+def _refus_type(cle):
+    return jsonify({'success': False, 'message': f'{cle} doit etre une chaine'}), 400
+
+
+# Audit n°2, L2-16 : les gestes de PARC n'atteignent pas une machine archivee —
+# la regle du selecteur de la page, et celle d'`install_all` wazuh.
+_NON_ARCHIVEE = "(m.lifecycle_status IS NULL OR m.lifecycle_status <> 'archived')"
 
 
 # ── Helper : resolution credentials SSH ────────────────────────────────────
@@ -63,7 +86,8 @@ def _update_status_cache(machine_id: int, status: dict):
         conn.commit()
         conn.close()
     except Exception as e:
-        logger.debug("fail2ban status cache update failed: %s", e)
+        # Audit n°2, L2-17 : WARNING, pas DEBUG — invisible en exploitation.
+        logger.warning("fail2ban status cache update failed: %s", e)
 
 
 def _auteur():
@@ -78,7 +102,13 @@ def _auteur():
 
 
 def _log_ban_action(machine_id: int, jail: str, ip: str, action: str, user: str = 'admin'):
-    """Insere une ligne dans fail2ban_history."""
+    """Insere une ligne dans fail2ban_history, et le geste dans la chaine d'audit.
+
+    Audit n°2, L2-17 : `fail2ban_history` est une table de TABLEAU DE BORD, hors
+    de la chaine `user_logs` ; et ses echecs d'ecriture etaient journalises en
+    DEBUG, invisibles en exploitation. Le geste est desormais AUSSI ecrit dans
+    la chaine d'audit (`audit_chain.journalise`), et tout echec l'est en WARNING.
+    """
     if not machine_id:
         return
     try:
@@ -90,7 +120,13 @@ def _log_ban_action(machine_id: int, jail: str, ip: str, action: str, user: str 
         conn.commit()
         conn.close()
     except Exception as e:
-        logger.debug("fail2ban history insert failed: %s", e)
+        logger.warning("fail2ban history insert failed: %s", e)
+    try:
+        from audit_chain import journalise
+        uid = int(user) if str(user).isdigit() else 0
+        journalise(uid, f"[fail2ban] {action} ip={ip} jail={jail} machine_id={int(machine_id)}")
+    except Exception as e:
+        logger.warning("fail2ban : journal d'audit non ecrit (%s) : %s", action, e)
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -112,6 +148,9 @@ def fail2ban_status():
             status = get_status(client, root_pass)
             _update_status_cache(mid, status)
             return jsonify({'success': True, **status})
+    except Fail2banEchec as e:
+        # Audit n°2, L2-18 : un etat illisible n'ecrit PAS le cache.
+        return jsonify({'success': False, 'message': str(e)})
     except Exception as e:
         logger.error("[fail2ban/status] %s", e)
         return erreur_interne(e)
@@ -125,7 +164,9 @@ def fail2ban_status():
 def fail2ban_jail():
     """Detail d'un jail : IPs bannies + config."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', 'sshd')
+    jail = _texte(data, 'jail', 'sshd')
+    if jail is None:
+        return _refus_type('jail')
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -176,8 +217,10 @@ def fail2ban_install_route():
 def fail2ban_ban():
     """Ban une IP dans un jail."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', 'sshd')
-    target_ip = data.get('ip', '').strip()
+    jail = _texte(data, 'jail', 'sshd')
+    target_ip = _texte(data, 'ip')
+    if jail is None or target_ip is None:
+        return _refus_type('jail/ip')
     if not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
 
@@ -187,6 +230,11 @@ def fail2ban_ban():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
+            # Audit n°2, L2-02 : garde anti-coupure, sur la session meme.
+            motif = motif_refus_ban(client, target_ip)
+            if motif:
+                logger.warning("[fail2ban/ban] refuse machine_id=%s : %s", mid, motif)
+                return jsonify({'success': False, 'message': motif, 'garde': 'anti-coupure'}), 409
             out, stderr, rc = ban_ip(client, root_pass, jail, target_ip)
             # ══ UNE REUSSITE SE VERIFIE, ELLE NE S'ANNONCE PAS ═══════════
             #
@@ -229,8 +277,10 @@ def fail2ban_ban():
 def fail2ban_unban():
     """Debannit une IP d'un jail."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', 'sshd')
-    target_ip = data.get('ip', '').strip()
+    jail = _texte(data, 'jail', 'sshd')
+    target_ip = _texte(data, 'ip')
+    if jail is None or target_ip is None:
+        return _refus_type('jail/ip')
     if not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
 
@@ -383,7 +433,9 @@ def fail2ban_services():
 def fail2ban_enable_jail():
     """Active un jail avec configuration personnalisee."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', '').strip()
+    jail = _texte(data, 'jail')
+    if jail is None:
+        return _refus_type('jail')
     try:
         maxretry = int(data.get('maxretry', 5))
         bantime = int(data.get('bantime', 3600))
@@ -402,6 +454,9 @@ def fail2ban_enable_jail():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             msg = enable_jail(client, root_pass, jail, maxretry, bantime, findtime)
             return jsonify({'success': True, 'message': msg})
+    except Fail2banEchec as e:
+        # Audit n°2, L2-14 : une etape ratee n'est plus annoncee reussie.
+        return jsonify({'success': False, 'message': f"Jail {jail} NON activee : {e}"})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -417,7 +472,9 @@ def fail2ban_enable_jail():
 def fail2ban_disable_jail():
     """Desactive un jail."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', '').strip()
+    jail = _texte(data, 'jail')
+    if jail is None:
+        return _refus_type('jail')
     if not jail:
         return jsonify({'success': False, 'message': 'Jail requis'}), 400
 
@@ -429,6 +486,8 @@ def fail2ban_disable_jail():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             msg = disable_jail(client, root_pass, jail)
             return jsonify({'success': True, 'message': msg})
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': f"Jail {jail} NON desactivee : {e}"})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -447,7 +506,11 @@ def fail2ban_whitelist():
     """Gere la whitelist ignoreip (list/add/remove)."""
     data = request.get_json(silent=True) or {}
     action = data.get('action', 'list')
-    target_ip = data.get('ip', '').strip()
+    target_ip = _texte(data, 'ip')
+    if target_ip is None:
+        return _refus_type('ip')
+    if action not in ('list', 'add', 'remove'):
+        return jsonify({'success': False, 'message': 'action invalide'}), 400
 
     if action in ('add', 'remove') and not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
@@ -460,6 +523,8 @@ def fail2ban_whitelist():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             result = manage_whitelist(client, root_pass, action, target_ip)
             return jsonify(result)
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': f"Liste blanche NON modifiee : {e}"})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -477,7 +542,9 @@ def fail2ban_whitelist():
 def fail2ban_unban_all():
     """Debannit toutes les IPs d'un jail."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', 'sshd')
+    jail = _texte(data, 'jail', 'sshd')
+    if jail is None:
+        return _refus_type('jail')
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -513,12 +580,14 @@ def fail2ban_unban_all():
 def fail2ban_ban_all_servers():
     """Ban une IP sur tous les serveurs avec fail2ban actif."""
     data = request.get_json(silent=True) or {}
-    jail = data.get('jail', 'sshd')
-    target_ip = data.get('ip', '').strip()
+    jail = _texte(data, 'jail', 'sshd')
+    target_ip = _texte(data, 'ip')
+    if jail is None or target_ip is None:
+        return _refus_type('jail/ip')
     if not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
 
-    # Recuperer tous les serveurs avec fail2ban actif
+    # Recuperer tous les serveurs avec fail2ban actif (hors archives, L2-16)
     try:
         conn = get_db_connection()
         cur = conn.cursor(dictionary=True)
@@ -527,8 +596,7 @@ def fail2ban_ban_all_servers():
                    m.service_account_deployed
             FROM machines m
             INNER JOIN fail2ban_status f ON m.id = f.server_id
-            WHERE f.running = 1
-        """)
+            WHERE f.running = 1 AND """ + _NON_ARCHIVEE)
         machines = cur.fetchall()
         conn.close()
     except Exception as e:
@@ -555,6 +623,13 @@ def fail2ban_ban_all_servers():
                 # et cette fois le correctif partiel etait le notre.
                 #
                 # `/install_all` et `/restart`, eux, testaient deja `rc`.
+                # Audit n°2, L2-02 : la garde anti-coupure, machine par machine
+                # (l'adresse de RootWarden vue par chacune peut differer).
+                motif = motif_refus_ban(client, target_ip)
+                if motif:
+                    results.append({'server': m['name'], 'success': False,
+                                    'error': motif, 'garde': 'anti-coupure'})
+                    continue
                 out, stderr, rc = ban_ip(client, root_pass, jail, target_ip)
                 if rc != 0:
                     results.append({'server': m['name'], 'success': False,
@@ -690,17 +765,40 @@ def fail2ban_stats():
 @require_permission('can_manage_fail2ban')  # E-152
 @threaded_route
 def fail2ban_install_all():
-    """Installe fail2ban sur tous les serveurs qui ne l'ont pas."""
+    """Installe fail2ban sur les serveurs qui ne l'ont pas.
+
+    Audit n°2, L2-16. Les machines ARCHIVEES sont exclues. `machine_ids`
+    (liste d'entiers), quand il est fourni, BORNE le geste aux machines
+    designees. Son absence garde le perimetre historique (tout le parc non
+    archive) : la page l'appelle aujourd'hui avec un corps vide, et le refuser
+    casserait son bouton. Le rendre obligatoire, comme `wazuh/install_all`
+    (E-224), suppose que la page envoie la liste qu'elle affiche deja.
+    """
+    data = request.get_json(silent=True) or {}
+    machine_ids = data.get('machine_ids')
+    if machine_ids is not None:
+        if not isinstance(machine_ids, list) or not machine_ids:
+            return jsonify({'success': False,
+                            'message': 'machine_ids doit etre une liste non vide'}), 400
+        try:
+            machine_ids = [int(x) for x in machine_ids]
+        except (TypeError, ValueError):
+            return jsonify({'success': False,
+                            'message': "machine_ids doit etre une liste d'entiers"}), 400
     try:
         conn = get_db_connection()
         cur = conn.cursor(dictionary=True)
-        cur.execute("""
+        requete = ("""
             SELECT m.id, m.name, m.ip, m.port, m.user, m.password, m.root_password,
                    m.service_account_deployed
             FROM machines m
             LEFT JOIN fail2ban_status f ON m.id = f.server_id
-            WHERE f.installed IS NULL OR f.installed = 0
-        """)
+            WHERE (f.installed IS NULL OR f.installed = 0) AND """ + _NON_ARCHIVEE)
+        params = []
+        if machine_ids is not None:
+            requete += " AND m.id IN (" + ','.join(['%s'] * len(machine_ids)) + ")"
+            params = machine_ids
+        cur.execute(requete, params)
         machines = cur.fetchall()
         conn.close()
     except Exception as e:
@@ -749,7 +847,9 @@ def fail2ban_install_all():
 def fail2ban_geoip():
     """Lookup GeoIP pour une IP."""
     data = request.get_json(silent=True) or {}
-    target_ip = data.get('ip', '').strip()
+    target_ip = _texte(data, 'ip')
+    if target_ip is None:
+        return _refus_type('ip')
     if not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
 

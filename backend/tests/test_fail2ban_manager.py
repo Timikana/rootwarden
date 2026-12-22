@@ -282,7 +282,9 @@ class ExecutionRootFactice:
 
     def __call__(self, client, commande, mot_de_passe, timeout=None):
         self.commandes.append(commande)
-        if 'ignoreip' in commande and commande.startswith('grep'):
+        # La LECTURE de la liste : `grep` (avant l'audit n°2) ou `sed -n` borne
+        # a la section `[DEFAULT]` (L2-15).
+        if 'ignoreip' in commande and commande.startswith(('grep', 'sed -n')):
             return (self.ligne_ignoreip, '', 0)
         return ('', '', 0)
 
