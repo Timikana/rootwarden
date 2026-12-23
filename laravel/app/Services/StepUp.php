@@ -167,6 +167,13 @@ class StepUp
         'cle_ssh_basculer',
         // Ajouter SA cle SSH, ou en elargir la portee, depuis le profil.
         'profil_cle_ssh',
+        // Creer un compte de role 2 ou 3 : son mot de passe est affiche, donc
+        // c'est un compte d'administrateur de plus, tout de suite utilisable.
+        'compte_creer',
+        // Importer un fichier qui porte un role 2 ou 3, ou `sudo=1`.
+        'compte_importer',
+        // Creer une cle d'API : un acces durable au nom de l'auteur.
+        'cle_api_creer',
     ];
 
     /**
@@ -177,9 +184,9 @@ class StepUp
      * qu'on puisse oublier de l'y declarer — c'est l'oubli qui a produit le
      * quatrieme defaut du legacy.
      */
-    public function actionPour(string $chemin): ?string
+    public function actionPour(string $chemin, ?string $methode = null): ?string
     {
-        return RoutesBackend::actionStepUp($chemin);
+        return RoutesBackend::actionStepUp($chemin, $methode);
     }
 
     /**

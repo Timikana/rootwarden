@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Services\JetonMemorisation;
+use App\Support\AppelDeScript;
 use App\Support\DecisionRestauration;
 use Closure;
 use Illuminate\Http\Request;
@@ -60,6 +61,13 @@ class RestaureMemorisation
             return $suite($requete);
         }
 
+        // Un script ne sait pas presenter un second facteur : il recevrait cet
+        // ecran en 200. `session.authentifiee` lui dit que la session a expire ;
+        // la prochaine NAVIGATION restaurera, le cookie est intact.
+        if (AppelDeScript::est($requete)) {
+            return $suite($requete);
+        }
+
         return match ($this->jetons->decide($cookie)) {
             /*
              * Le compte porte un second facteur : on lui rend le droit de le
@@ -73,8 +81,7 @@ class RestaureMemorisation
              * NETTOIE — `decide()` reste sans effet de bord
              * pour rester verrouillable a sec, donc le menage est ici — puis on
              * laisse `session.authentifiee` decider. Ne pas nettoyer laisserait
-             * une ligne morte ressusciter au prochain cookie portant le meme
-             * identifiant.
+             * une ligne morte ressusciter.
              */
             DecisionRestauration::Refus => $this->oublie($requete, $suite),
         };
@@ -109,13 +116,15 @@ class RestaureMemorisation
         return redirect()->route($route);
     }
 
-    /** Retire le jeton et le cookie, puis rend la main. */
+    /**
+     * Efface le cookie, et le jeton SEULEMENT s'il est mort ou s'il est le sien.
+     *
+     * Un appareil evince revient avec un vieux cookie : retirer la ligne du compte
+     * detruisait le jeton valide de l'appareil qui l'a remplace.
+     */
     private function oublie(Request $requete, Closure $suite): Response
     {
-        $id = $this->jetons->idDuCookie($requete->cookie(JetonMemorisation::COOKIE));
-        if ($id !== null) {
-            $this->jetons->revoque($id);
-        }
+        $this->jetons->nettoieApresRefus((string) $requete->cookie(JetonMemorisation::COOKIE));
 
         /** @var Response $reponse */
         $reponse = $suite($requete);

@@ -77,6 +77,7 @@ return [
     // Each message says what was NOT done: retrying blindly can revoke access.
     'err_aucune_machine' => 'No machine selected.',
     'err_backend_injoignable' => 'The deployment service is unreachable. Nothing was deployed.',
+    'err_issue_inconnue' => "Unknown outcome: the request was sent, but the service did not answer in time. The deployment may have started. Open the log before running it again.",
     'err_preflight_refuse' => 'The pre-deployment check was refused. Nothing was deployed.',
     'err_preflight_sans_resultat' => 'The pre-deployment check returned no result. Nothing was deployed.',
     'preflight_machine_sans_resultat' => 'no check result for this machine, unknown or removed',

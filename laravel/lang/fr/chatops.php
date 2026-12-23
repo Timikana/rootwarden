@@ -21,10 +21,17 @@ return [
     'mappings_title' => 'Correspondances',
     'f_platform'     => 'Plateforme',
     'f_chat_id'      => 'Identifiant chat',
-    'f_user'         => 'Compte RootWarden',
+    'f_user'         => 'Votre compte',
     'f_label'        => 'Libellé',
     'btn_add'        => 'Ajouter',
-    'tip_add'        => 'Associe cet identifiant de chat au compte choisi.',
+    'tip_add'        => 'Associe cet identifiant de chat à votre compte.',
+
+    'mappings_aide' => 'Chacun associe son propre compte. Saisissez uniquement un identifiant qui vous appartient : la personne qui le détient approuvera des demandes en votre nom. Un superadministrateur peut retirer toutes les associations, mais n\'en pose que pour lui.',
+    'col_etat' => 'État',
+    'confirmee' => 'Active',
+    'a_confirmer' => 'Sans effet : confirmez si cet identifiant est le vôtre, supprimez-la sinon.',
+    'a_confirmer_titulaire' => 'Sans effet : à confirmer par le titulaire du compte.',
+    'btn_confirmer' => 'Confirmer',
 
     'col_platform' => 'Plateforme',
     'col_chat_id'  => 'Identifiant chat',
@@ -32,7 +39,7 @@ return [
     'col_label'    => 'Libellé',
 
     'loading'  => 'Chargement…',
-    'empty'    => 'Aucune correspondance. Associez un identifiant chat à un compte.',
+    'empty'    => 'Aucune correspondance. Associez votre identifiant de chat à votre compte.',
     'enabled'  => 'ChatOps actif',
     'disabled' => 'ChatOps désactivé',
     'delete'   => 'Supprimer',

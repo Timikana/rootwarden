@@ -58,14 +58,17 @@ return [
     'erreur_code_deja_utilise'  => 'This code has already been used. Wait for the next one.',
     'erreur_trop_de_tentatives' => 'Too many attempts. Wait one minute.',
     'erreur_trop_d_echecs'      => 'Too many failures from this address. Try again in a few minutes.',
+    'erreur_cle_secrete'         => "The server encryption key (SECRET_KEY) is missing or malformed: the second factor was not saved. Tell the portal administrator. It must be 64 hexadecimal characters.",
     'erreur_sans_secret'        => 'No second factor is configured on this account.',
     // This banner sent the user away, 48 lines above the form that does the
     // job — see the note in `lang/fr/auth.php`. Fifth occurrence of the
     // signature defect: losing a button SHOWS; sending someone elsewhere while
     // the button is right there DOES NOT.
     'changement_requis'         => 'Your password must be changed. The form is on this page, just below.',
+    'changement_expire'          => "Your password has expired. Choose a new one to continue: the form is on this page, just below.",
 
     // JS-6: refusals returned to a SCRIPT (fetch) instead of a redirect.
+    'session_fermee'                => "Your session has expired or was closed. Sign in again.",
     'script_session_absente'        => 'Your session has expired or was closed: nothing was done. Sign in again, then retry.',
     'script_mot_de_passe_a_changer' => 'Your password must be changed before any other action: nothing was done.',
 

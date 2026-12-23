@@ -49,9 +49,13 @@
         </table>
     </div>
 
-    <p class="rw-annonce" id="task-annonce" role="status" aria-live="polite" data-rw="annonce"></p>
+    {{-- L'HEURE N'EST PAS ANNONCEE. Reecrite toutes les cinq secondes, elle
+         interrompait sans fin un lecteur d'ecran. La zone annoncee est a part, et
+         le script n'y ecrit que ce qui a CHANGE. --}}
+    <p class="rw-annonce" id="task-annonce" data-rw="annonce"></p>
+    <p class="rw-visuellement-cache" id="task-etat" role="status" aria-live="polite" data-rw="taches-etat"></p>
 
-    @php($libelles = ['st_running' => __('tasks.st_running'), 'st_success' => __('tasks.st_success'), 'st_error' => __('tasks.st_error'), 'st_pending' => __('tasks.st_pending'), 'sum_running_now' => __('tasks.sum_running_now'), 'sum_success_24h' => __('tasks.sum_success_24h'), 'sum_error_24h' => __('tasks.sum_error_24h'), 'sum_total_24h' => __('tasks.sum_total_24h'), 'sum_running_aide' => __('tasks.sum_running_aide'), 'sum_success_aide' => __('tasks.sum_success_aide'), 'sum_error_aide' => __('tasks.sum_error_aide'), 'sum_total_aide' => __('tasks.sum_total_aide'), 'empty' => __('tasks.empty'), 'empty_aide' => __('tasks.empty_aide'), 'empty_filtre' => __('tasks.empty_filtre'), 'empty_filtre_aide' => __('tasks.empty_filtre_aide'), 'err_load' => __('tasks.err_load'), 'err_filtre' => __('tasks.err_filtre'), 'err_stats' => __('tasks.err_stats'), 'derniere_maj' => __('tasks.derniere_maj')])
+    @php($libelles = ['st_running' => __('tasks.st_running'), 'st_success' => __('tasks.st_success'), 'st_error' => __('tasks.st_error'), 'st_pending' => __('tasks.st_pending'), 'sum_running_now' => __('tasks.sum_running_now'), 'sum_success_24h' => __('tasks.sum_success_24h'), 'sum_error_24h' => __('tasks.sum_error_24h'), 'sum_total_24h' => __('tasks.sum_total_24h'), 'sum_running_aide' => __('tasks.sum_running_aide'), 'sum_success_aide' => __('tasks.sum_success_aide'), 'sum_error_aide' => __('tasks.sum_error_aide'), 'sum_total_aide' => __('tasks.sum_total_aide'), 'empty' => __('tasks.empty'), 'empty_aide' => __('tasks.empty_aide'), 'empty_filtre' => __('tasks.empty_filtre'), 'empty_filtre_aide' => __('tasks.empty_filtre_aide'), 'err_load' => __('tasks.err_load'), 'err_filtre' => __('tasks.err_filtre'), 'err_stats' => __('tasks.err_stats'), 'derniere_maj' => __('tasks.derniere_maj'), 'etat_liste' => __('tasks.etat_liste')])
     {{-- @json sur UNE SEULE ligne : multiligne, il casse le PHP compile. --}}
     <script id="task-libelles" type="application/json">@json($libelles)</script>
 

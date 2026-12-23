@@ -351,7 +351,15 @@
 
             return;
         }
-        annonce(r.reseau ? L.err_reseau : ((r.corps && r.corps.message) || L.err_save), 'echec');
+        annonce(motifEchec(r), 'echec');
+    }
+
+    /** Le delai depasse n'est ni un echec ni un « rien n'est parti » : la fenetre a
+        peut-etre ete enregistree. */
+    function motifEchec(r) {
+        if (r.reseau) return L.err_reseau;
+        if (r.corps && r.corps.incertain === true) return L.issue_inconnue;
+        return (r.corps && r.corps.message) || L.err_save;
     }
 
     async function bascule(f, bouton) {
@@ -365,7 +373,7 @@
         });
         bouton.disabled = false;
         if (r.ok && r.corps && r.corps.success === true) { charge(); return; }
-        annonce(r.reseau ? L.err_reseau : L.err_save, 'echec');
+        annonce(motifEchec(r), 'echec');
     }
 
     async function supprime(f, bouton, ligne) {
@@ -380,7 +388,7 @@
 
             return;
         }
-        annonce(r.reseau ? L.err_reseau : L.err_save, 'echec');
+        annonce(motifEchec(r), 'echec');
     }
 
     function ouvre() { formulaire.hidden = false; }

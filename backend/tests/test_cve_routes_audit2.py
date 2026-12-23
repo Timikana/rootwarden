@@ -113,6 +113,14 @@ def test_L3_05_temoin_une_cause_de_connexion_ssh_reste_dite():
     assert '192.0.2.1:22 injoignable' in ev[-1]['message']
 
 
+def test_P4_03_une_machine_injoignable_garde_sa_tentative_echouee():
+    """Audit n°3 : sans ligne `failed`, la page garde la vieille date sans rien dire."""
+    with patch('routes.cve.enregistre_tentative_echouee') as note:
+        ev = _flux(OSError('injoignable'))
+    assert ev[-1]['type'] == 'error'
+    assert note.call_args_list == [((1, 7.0),)]
+
+
 def test_L3_05_cron_preview_ne_relaie_pas_l_exception(client):
     with _banc().branche(), patch('routes.cve._refus_cron', side_effect=RuntimeError('/srv/secret')):
         r = client.get('/cron_preview?expr=0%203%20*%20*%20*', headers=ADMIN)
@@ -192,6 +200,26 @@ def test_L3_18_temoin_entrees_valides(client, admin_headers, mock_db):
     r = client.post('/cve_whitelist', headers=admin_headers, json={
         'cve_id': 'CVE-2024-12345', 'reason': 'r', 'machine_id': 1, 'expires_at': '2027-01-31'})
     assert r.status_code == 200
+
+
+# ── Audit n°3, P5-04 : la portee « machines » est une liste, des deux cotes ─
+
+@pytest.mark.parametrize('valeur,statut', [('[1, 2]', 200), ('3', 400), ('[]', 400), ('x', 400)])
+def test_P5_04_portee_machines_a_la_creation(client, admin_headers, mock_db, valeur, statut):
+    r = client.post('/cve_schedules', headers=admin_headers, json={
+        'name': 'nuit', 'cron_expression': '0 3 * * *', 'target_type': 'machines', 'target_value': valeur})
+    assert r.status_code == statut, r.get_json()
+
+
+@pytest.mark.parametrize('corps,statut', [
+    ({'target_value': '3'}, 400), ({'target_value': '[3]'}, 200), ({'name': 'autre'}, 200)])
+def test_P5_04_portee_machines_a_la_modification(client, corps, statut):
+    banc = _banc(reponses={'from cve_scan_schedules': [
+        {'id': 1, 'target_type': 'machines', 'target_value': '[1]', 'enabled': 1,
+         'cron_expression': '0 3 * * *'}]})
+    with banc.branche():
+        r = client.put('/cve_schedules/1', headers=ADMIN, json=corps)
+    assert r.status_code == statut, r.get_json()
 
 
 # ── R02 : comparaison bornee a la machine ───────────────────────────────────

@@ -147,13 +147,13 @@
 
     /*
      * ⚠ « LE SERVEUR A REFUSE » ET « LE SERVEUR N'A PAS REPONDU » NE SONT PAS
-     * LA MEME NOUVELLE, et la seconde porte une information que la premiere
-     * n'a pas : **rien n'a ete enregistre**. Les confondre laisse quelqu'un
-     * devant un ecran qui ne dit pas si son geste a pris.
+     * LA MEME NOUVELLE. Sans reponse — reseau coupe, ou `incertain` rendu par la
+     * passerelle sur delai —, la demande est partie : on ne sait pas si elle a
+     * ete enregistree, et l'ecran le dit au lieu de l'affirmer.
      */
     function verdictEcriture(r) {
         if (r.interdit) { return { ok: false, texte: t('enr_echec') }; }
-        if (r.reseau) { return { ok: false, texte: t('enr_reseau') }; }
+        if (r.reseau || (r.corps && r.corps.incertain === true)) { return { ok: false, texte: t('enr_reseau') }; }
         if (r.corps && r.corps.success === true) { return { ok: true, texte: t('enr_ok') }; }
         var m = r.corps && r.corps.message ? String(r.corps.message) : '';
         return {
@@ -332,7 +332,7 @@
 
             var thead = document.createElement('thead');
             var tr = document.createElement('tr');
-            ['col_agent_id', 'col_status', 'col_version', 'col_group', 'col_environment'].forEach(function (c) {
+            ['col_server', 'col_agent_id', 'col_status', 'col_version', 'col_group', 'col_environment'].forEach(function (c) {
                 var th = document.createElement('th');
                 th.textContent = t(c);
                 tr.appendChild(th);
@@ -350,15 +350,21 @@
                  * `machines LEFT JOIN wazuh_agents` : les colonnes d'agent sont
                  * VIDES quand la machine n'en a pas. Rendre « etat inconnu »
                  * dans ce cas ferait croire a un agent dont on ignore l'etat,
-                 * alors qu'il n'y en a aucun — et `wazuh_agents` porte zero
-                 * ligne sur ce parc. On distingue donc les deux.
+                 * alors qu'il n'y en a aucun. On distingue donc les deux.
+                 *
+                 * LA PRESENCE SE JUGE SUR LE STATUT OU LA VERSION, pas sur le seul
+                 * identifiant : un agent releve sans identifiant lisible existe.
+                 * `never_connected` seul est ce qu'une desinstallation verifiee
+                 * laisse derriere elle.
                  */
-                var aAgent = s.agent_id !== null && s.agent_id !== undefined && s.agent_id !== '';
+                var aAgent = !! (s.agent_id || s.version
+                    || (s.status && s.status !== 'never_connected'));
                 var etat = ! aAgent
                     ? t('sans_agent')
                     : (s.status ? t('status_' + String(s.status).toLowerCase()) : t('status_unknown'));
                 [
                     String(s.name || '—'),
+                    String(s.agent_id || '—'),
                     etat,
                     String(s.version || '—'),
                     String(s.group_name || '—'),

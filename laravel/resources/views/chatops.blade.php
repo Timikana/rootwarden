@@ -32,6 +32,7 @@
         <div class="rw-section__entete">
             <h2 class="rw-sous-titre-fort">{{ __('chatops.mappings_title') }}</h2>
         </div>
+        <p class="rw-aide rw-prose">{{ __('chatops.mappings_aide') }}</p>
 
     <div class="rw-barre-filtres">
         <div class="rw-champ">
@@ -51,12 +52,8 @@
                    data-rw="chatops-chatid">
         </div>
         <div class="rw-champ">
-            <label class="rw-etiquette" for="m-user">{{ __('chatops.f_user') }}</label>
-            <select class="rw-saisie" id="m-user" data-rw="chatops-utilisateur">
-                @foreach ($comptes as $c)
-                    <option value="{{ $c->id }}">{{ $c->name }}</option>
-                @endforeach
-            </select>
+            <span class="rw-etiquette">{{ __('chatops.f_user') }}</span>
+            <strong data-rw="chatops-compte">{{ $compte }}</strong>
         </div>
         <div class="rw-champ">
             <label class="rw-etiquette" for="m-label">{{ __('chatops.f_label') }}</label>
@@ -74,16 +71,18 @@
                     <th>{{ __('chatops.col_chat_id') }}</th>
                     <th>{{ __('chatops.col_user') }}</th>
                     <th>{{ __('chatops.col_label') }}</th>
+                    <th>{{ __('chatops.col_etat') }}</th>
                     <th></th>
                 </tr>
             </thead>
             <tbody data-rw="chatops-corps">
-                <tr><td colspan="5" class="rw-vide">{{ __('chatops.loading') }}</td></tr>
+                <tr><td colspan="6" class="rw-vide">{{ __('chatops.loading') }}</td></tr>
             </tbody>
         </table>
     </div>
 
     <p class="rw-annonce" data-rw="chatops-message" role="status" aria-live="polite"></p>
+    @include('composants.step-up', ['prefixe' => 'chatops', 'aide' => 'panneau_aide_acces'])
     </section>
 
     <script type="application/json" id="chatops-libelles">@json(__('chatops'))</script>

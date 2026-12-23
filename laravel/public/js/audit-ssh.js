@@ -392,6 +392,11 @@
 
         ecris('/ssh-audit/scan', { machine_id: Number(mid) }).then(function (r) {
             fermePanneau();
+            if (r.corps && r.corps.incertain === true) {
+                annonceReleve(t('issue_inconnue'), true);
+
+                return;
+            }
             /*
              * TROIS ISSUES SEPAREES, comme pour A3 : un refus n'est pas un
              * echec de releve, et aucun des deux n'est une reussite muette.
@@ -680,7 +685,7 @@
 
             // LES DEUX REFUS SONT DES TEXTES, jamais un blocage muet.
             if (! nom) {
-                dis(planifMessage, t('planif_nom_requis'));
+                annoncePlanif(t('planif_nom_requis'), true);
                 if (planifNom) { planifNom.focus(); }
                 return;
             }
@@ -691,7 +696,7 @@
              * une valeur manquante.
              */
             if (! type || (type !== 'all' && ! valeur)) {
-                dis(planifMessage, t('planif_valeur_requise'));
+                annoncePlanif(t('planif_valeur_requise'), true);
                 return;
             }
             dis(planifMessage, '');
@@ -731,11 +736,20 @@
             cron_expression: planifFreq ? planifFreq.value : '',
             target_type: type,
         };
-        if (type !== 'all') { corps.target_value = valeur; }
+        // « machines » s'enregistre en LISTE : c'est la forme que le planificateur
+        // lit, et la seule que la route accepte.
+        if (type !== 'all') {
+            corps.target_value = type === 'machines' ? JSON.stringify([Number(valeur)]) : valeur;
+        }
 
         ecris('/ssh-audit/schedules', corps).then(function (r) {
             var ok = r.ok && r.corps && r.corps.success === true;
             fermePanneau();
+            if (r.corps && r.corps.incertain === true) {
+                annoncePlanif(t('issue_inconnue'), true);
+                chargePlanifs();
+                return;
+            }
             if (! ok) {
                 annoncePlanif(t('planif_echec', {
                     message: (r.corps && r.corps.message) || '',
@@ -773,7 +787,7 @@
         lis('/ssh-audit/results?machine_id=' + encodeURIComponent(id)).then(function (r) {
             if (mienne !== lectureHisto) { return; }
             if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hoteHisto, t('historique_err'), true); return; }
-            var releves = r.corps.results || r.corps.history || [];
+            var releves = r.corps.results || [];
             if (! releves.length) { vide(hoteHisto, t('historique_vide')); return; }
 
             hoteHisto.textContent = '';
@@ -796,7 +810,7 @@
                     Number(x.high_count || 0) + ' ' + t('sev_haute'),
                     Number(x.medium_count || 0) + ' ' + t('sev_moyenne'),
                     Number(x.low_count || 0) + ' ' + t('sev_basse'),
-                    t('le') + ' ' + String(x.scan_date || x.created_at || '').slice(0, 16),
+                    t('le') + ' ' + String(x.audited_at || '').slice(0, 16),
                 ].join(' · ');
 
                 ligne.appendChild(g);
@@ -831,11 +845,13 @@
 
                 var n = document.createElement('span');
                 n.className = 'rw-liste-etats__nom';
-                n.textContent = String(p.directive || p.rule_key || '');
+                n.textContent = String(p.directive || '');
 
                 var e = document.createElement('span');
-                var audite = p.audit === undefined ? p.enabled : p.audit;
-                var bout = audite ? t('politique_auditee') : t('politique_ignoree');
+                // La route rend `policy: 'audit' | 'ignore'`. Toute autre valeur
+                // n'est ni l'une ni l'autre : elle se montre telle quelle.
+                var bout = p.policy === 'audit' ? t('politique_auditee')
+                    : (p.policy === 'ignore' ? t('politique_ignoree') : String(p.policy));
                 if (p.reason) { bout += ' — ' + t('politique_motif') + ' : ' + String(p.reason); }
                 e.textContent = bout;
 
@@ -863,7 +879,7 @@
         hoteFlotte.textContent = t('chargement');
         lis('/ssh-audit/fleet').then(function (r) {
             if (! r.ok || ! r.corps || r.corps.success !== true) { vide(hoteFlotte, t('flotte_err'), true); return; }
-            var lignes = r.corps.fleet || r.corps.servers || [];
+            var lignes = r.corps.results || [];
             if (! lignes.length) { vide(hoteFlotte, t('flotte_vide')); return; }
 
             hoteFlotte.textContent = '';
@@ -891,7 +907,7 @@
                     m.score == null ? '—' : String(m.score),
                     String(m.grade || '—'),
                     m.critical_count == null ? '—' : String(m.critical_count),
-                    String(m.last_scan || m.scan_date || '—').slice(0, 16),
+                    String(m.last_scan || '—').slice(0, 16),
                 ].forEach(function (v) {
                     var td = document.createElement('td');
                     td.textContent = v;
@@ -938,7 +954,13 @@
         if (type === 'environment' && valeur) { return t('planif_cible_env', { valeur: String(valeur) }); }
         if (type === 'machines' && valeur) {
             var n = 0;
-            try { var ids = JSON.parse(valeur); n = Array.isArray(ids) ? ids.length : 0; } catch (e) { n = 0; }
+            try {
+                var ids = JSON.parse(valeur);
+                // `3` seul : une ligne enregistree avant la correction, que le
+                // planificateur lit comme `[3]`.
+                n = Array.isArray(ids) ? ids.length : (typeof ids === 'number' ? 1 : 0);
+            } catch (e) { n = 0; }
+            if (n === 0) { return t('planif_cible_inconnue'); }
             return t('planif_cible_machines', { n: n });
         }
         if (type === 'all') { return t('planif_cible_parc'); }
@@ -1095,6 +1117,11 @@
         annoncePlanif(t('chargement'), false);
         basculePlanif(p.id).then(function (r) {
             delete basculesEnVol[p.id];
+            if (r.corps && r.corps.incertain === true) {
+                annoncePlanif(t('issue_inconnue'), true);
+                chargePlanifs();
+                return;
+            }
             if (r.reseau || ! r.ok || ! r.corps || r.corps.success !== true) {
                 annoncePlanif(t('planif_bascule_echec', {
                     message: (r.corps && r.corps.message) || t('planifs_err'),
@@ -1111,6 +1138,11 @@
         annoncePlanif(t('chargement'), false);
         supprimePlanif(p.id).then(function (r) {
             fermePanneau();
+            if (r.corps && r.corps.incertain === true) {
+                annoncePlanif(t('issue_inconnue'), true);
+                chargePlanifs();
+                return;
+            }
             if (r.reseau || ! r.ok || ! r.corps || r.corps.success !== true) {
                 annoncePlanif(t('planif_suppr_echec', {
                     message: (r.corps && r.corps.message) || t('planifs_err'),

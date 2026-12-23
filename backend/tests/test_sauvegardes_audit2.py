@@ -115,7 +115,7 @@ def base(monkeypatch):
 def test_L3_14_un_dump_sans_empreinte_n_est_pas_restaure(db, base):
     chemin = _dump(db, empreinte=False)
     r = db.restore_backup(chemin.name, sans_sauvegarde_securite=True)
-    assert r['success'] is False and 'Empreinte' in r['error']
+    assert r['success'] is False and 'Empreinte' in r['error'] and r['empreinte_absente'] is True
     assert not any(s.startswith('INSERT') for s in base['journal'])
 
 
@@ -191,3 +191,11 @@ def test_B11_la_rotation_ne_supprime_que_les_dumps_perimes(db, monkeypatch):
     db.cleanup_old_backups()
     assert not vieux.exists() and not (db.BACKUP_DIR / (vieux.name + '.sha256')).exists()
     assert recent.exists() and (db.BACKUP_DIR / (recent.name + '.sha256')).exists()
+
+
+@pytest.mark.accorde('can_admin_portal')
+def test_la_route_dit_qu_il_manque_l_empreinte(db, base, client, superadmin_headers, mock_db):
+    """Audit n°3, P5-17 : l'ecran s'en sert pour offrir la demande explicite."""
+    chemin = _dump(db, empreinte=False)
+    r = client.post('/admin/backups/restore', headers=superadmin_headers, json={'filename': chemin.name})
+    assert r.status_code == 409 and r.get_json()['empreinte_absente'] is True

@@ -418,6 +418,42 @@ class PasserelleTest extends TestCase
         $this->assertSame(['policy_sudo_deploy'], $stepUp->demandes);
     }
 
+    /** @return iterable<string, array{string, string, list<string>}> chemin, action, chemins de RETRAIT */
+    public static function gestesQuiOuvrentUnAcces(): iterable
+    {
+        yield 'accorder une permission temporaire' => ['/admin/temp_permissions', 'permission_temporaire', '/admin/temp_permissions/4'];
+        yield 'associer un identifiant de chat' => ['/chatops/users', 'chatops_associer', '/chatops/users/slack/U1'];
+    }
+
+    #[Test]
+    #[DataProvider('gestesQuiOuvrentUnAcces')]
+    public function accorder_exige_un_code_et_nomme_l_action(string $chemin, string $action, string $retrait): void
+    {
+        $reponse = $this->connecte(3)->appelle($chemin, 'POST', ['a' => 1]);
+
+        $reponse->assertStatus(403)->assertJson(['step_up_required' => true, 'action' => $action]);
+        Http::assertNothingSent();
+        $this->assertNotNull(RoutesBackend::cheminStepUp($action), 'le portail doit accepter un code pour cette action');
+    }
+
+    #[Test]
+    #[DataProvider('gestesQuiOuvrentUnAcces')]
+    public function avec_sa_marque_l_octroi_part(string $chemin, string $action, string $retrait): void
+    {
+        $this->stepUpAccordant([$action]);
+        $this->connecte(3)->appelle($chemin, 'POST', ['a' => 1])->assertOk();
+        Http::assertSentCount(1);
+    }
+
+    #[Test]
+    #[DataProvider('gestesQuiOuvrentUnAcces')]
+    public function lire_et_retirer_ne_demandent_aucun_code(string $chemin, string $action, string $retrait): void
+    {
+        $this->connecte(3)->appelle($chemin, 'GET')->assertOk();
+        $this->connecte(3)->appelle($retrait, 'DELETE')->assertOk();
+        Http::assertSentCount(2);
+    }
+
     #[Test]
     public function le_refus_ne_dit_RIEN_de_plus_que_l_action_a_faire_valider(): void
     {
@@ -483,7 +519,8 @@ class PasserelleTest extends TestCase
     #[Test]
     public function un_backend_injoignable_rend_502_et_non_une_erreur_de_serveur(): void
     {
-        $this->reponseBackend = fn () => throw new \RuntimeException('connexion refusee');
+        // L'exception que le client HTTP leve reellement quand rien n'ecoute.
+        $this->reponseBackend = Http::failedConnection();
 
         $reponse = $this->connecte(3)->appelle('/list_machines');
 

@@ -59,3 +59,63 @@ class TestTicketDedup:
         resp = client.post('/tickets', headers=admin_headers,
                            json={'source': 'cve', 'ref': 'CVE-2026-3', 'machine_id': 2})
         assert resp.status_code == 200
+
+
+# ── Audit n°3, P4-18 : un repli local se dit, et se retente ─────────────────
+
+class TestRepliLocal:
+    DDL = """CREATE TABLE tickets (id INTEGER PRIMARY KEY, source TEXT, ref TEXT, machine_id INT, provider TEXT,
+        external_id TEXT, external_url TEXT, summary TEXT, created_by INT);"""
+
+    @pytest.fixture
+    def itsm(self, monkeypatch, mock_db):
+        """Une vraie table, et un fournisseur dont le test regle l'etat."""
+        import types
+
+        import routes.tickets as rt
+        import ticketing
+        from tests.base_sqlite import BaseSqlite
+        base = BaseSqlite(self.DDL)
+        etat = types.SimpleNamespace(actif=True, en_panne=False, recus=[], base=base)
+
+        def cree(resume, description):
+            if etat.en_panne:
+                raise ticketing.TicketError('HTTP 503')
+            etat.recus.append(resume)
+            return 'jira', f'OPS-{len(etat.recus)}', 'https://itsm.example.com/OPS'
+        monkeypatch.setattr(rt, 'get_db_connection', base.connexion)
+        monkeypatch.setattr(ticketing, 'is_enabled', lambda: etat.actif)
+        monkeypatch.setattr(ticketing, 'create_ticket', cree)
+        return etat
+
+    CORPS = {'source': 'cve', 'ref': 'CVE-2024-1111', 'machine_id': 2, 'summary': 's'}
+
+    def _cree(self, client, headers):
+        return client.post('/tickets', headers=headers, json=self.CORPS).get_json()
+
+    def test_un_fournisseur_en_panne_se_dit_puis_le_ticket_part(self, client, admin_headers, itsm):
+        itsm.en_panne = True
+        r = self._cree(client, admin_headers)
+        assert (r['provider'], r['repli'], r['deduped']) == ('local', True, False)
+        r = self._cree(client, admin_headers)
+        assert (r['repli'], r['deduped'], r['transmis']) == (True, True, False)
+
+        itsm.en_panne = False
+        r = self._cree(client, admin_headers)
+        assert (r['provider'], r['repli'], r['transmis']) == ('jira', False, True)
+        assert self._cree(client, admin_headers)['transmis'] is False
+        assert itsm.recus == ['s'], 'transmis une seule fois'
+        lignes = itsm.base.lit('SELECT provider, external_id FROM tickets')
+        assert lignes == [{'provider': 'jira', 'external_id': 'OPS-1'}]
+
+    def test_temoin_sans_fournisseur_un_ticket_local_n_est_pas_un_repli(self, client, admin_headers, itsm):
+        itsm.actif = False
+        r = self._cree(client, admin_headers)
+        assert (r['provider'], r['repli'], r['deduped']) == ('local', False, False)
+        r = self._cree(client, admin_headers)
+        assert (r['repli'], r['deduped'], r['transmis']) == (False, True, False)
+
+    def test_apres_un_echec_le_fournisseur_n_est_plus_sollicite(self, itsm):
+        from routes.tickets import create_or_get_ticket
+        r = create_or_get_ticket('cve', 'CVE-2024-2', 2, 's', 'd', None, distant=False)
+        assert r['repli'] is True and itsm.recus == []

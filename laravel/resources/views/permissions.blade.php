@@ -129,21 +129,7 @@
         @endforelse
     </section>
 
-    <div class="rw-panneau-decision" data-rw="perms-panneau-stepup" hidden>
-        <p class="rw-panneau-decision__texte">{{ __('perms.step_up_titre') }}</p>
-        <p class="rw-aide">{{ __('perms.step_up_aide') }}</p>
-        <label class="rw-champ">
-            <span class="rw-champ__etiquette">{{ __('perms.step_up_code') }}</span>
-            <input type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
-                   class="rw-saisie rw-saisie--code" data-rw="perms-stepup-code">
-        </label>
-        <div class="rw-panneau-decision__actions">
-            <button type="button" class="rw-bouton rw-bouton--discret"
-                    data-rw="perms-stepup-annuler">{{ __('perms.annuler') }}</button>
-            <button type="button" class="rw-bouton"
-                    data-rw="perms-stepup-valider">{{ __('perms.step_up_valider') }}</button>
-        </div>
-    </div>
+    @include('composants.step-up', ['prefixe' => 'perms', 'aide' => 'panneau_aide_geste'])
 
     @foreach ($comptes as $c)
         {{-- QUI A TOUS LES DROITS PAR SON ROLE N'A PAS DE CASES. Le rôle 3 passe

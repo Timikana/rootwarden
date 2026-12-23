@@ -147,7 +147,8 @@ final class Onboarding
                 ->whereNull('revoked_at')->count(),
 
             'releves' => (int) DB::table('ssh_audit_results')->count()
-                + (int) DB::table('cve_scans')->count(),
+                // Un scan echoue n'est pas un premier releve : il laisse une ligne `failed`.
+                + (int) DB::table('cve_scans')->where('status', 'completed')->count(),
         ];
     }
 

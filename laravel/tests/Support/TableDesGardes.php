@@ -30,22 +30,25 @@ namespace Tests\Support;
  * C'est le cas de TOUS les step-up du depot. Releve du 2026-09-06, numeros
  * de ligne remis a jour le 2026-12-17 :
  *
- *     ComptesController:359      compte_mot_de_passe     (audit n°2, L4-04)
- *     ComptesController:414      compte_lien_acces       (audit n°2, L4-04)
- *     ComptesController:532      compte_role             (audit n°2, L4-04)
- *     ComptesController:568      compte_sudo_global      (audit n°2, a l'octroi)
- *     ComptesController:720      compte_supprimer
- *     ComptesController:745      compte_anonymiser
- *     ComptesController:774      compte_second_facteur   (audit n°2, L4-04)
+ *     ClesApiController:45        cle_api_creer          (audit n°3, P1-03)
+ *     ComptesController:166        compte_importer        (audit n°3, role >= 2 ou sudo=1)
+ *     ComptesController:193        compte_creer           (audit n°3, role >= 2)
+ *     ComptesController:374      compte_mot_de_passe     (audit n°2, L4-04)
+ *     ComptesController:429      compte_lien_acces       (audit n°2, L4-04)
+ *     ComptesController:547      compte_role             (audit n°2, L4-04)
+ *     ComptesController:583      compte_sudo_global      (audit n°2, a l'octroi)
+ *     ComptesController:746      compte_supprimer
+ *     ComptesController:773      compte_anonymiser
+ *     ComptesController:804      compte_second_facteur   (audit n°2, L4-04)
  *     PermissionsController:184  permission_definir
  *     PermissionsController:245  acces_sudo              (audit n°2, prereglage != none)
  *     PermissionsController:317  cle_ssh_basculer        (audit n°2, a la pose)
  *     PermissionsController:362  cle_ssh_poser
  *     PortailController:191      profil_cle_ssh          (audit n°2, L4-05)
  *     PortailController:314      profil_effacement      (E-449)
- *     PasserelleController:114   generique, action DERIVEE du chemin
+ *     PasserelleController:115   generique, action DERIVEE du chemin
  *
- * Quatorze sites (six avant l'audit n°2), treize actions nommees du portage et
+ * Dix-sept sites (six avant l'audit n°2), seize actions nommees du portage et
  * une garde generique de passerelle. Depuis l'audit n°2, ces gardes sont aussi
  * mesurees par COMPORTEMENT (`StepUpGestesAdministrationTest`), et plus
  * seulement par ce recensement. **Une route de cette table peut donc etre plus gardee qu'elle n'y

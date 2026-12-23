@@ -210,12 +210,12 @@ def last_reboot():
         if not row:
             return jsonify({'success': False, 'message': 'Machine introuvable'}), 404
         ssh_password = server_decrypt_password(row['password'], logger=logger)
-        reboot_required = False
         with ssh_session(row['ip'], row['port'], row['user'], ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
             stdin, stdout, stderr = client.exec_command("uptime -s", timeout=15)
             output = stdout.read().decode('utf-8', errors='replace')
             stdin2, stdout2, stderr2 = client.exec_command("test -f /var/run/reboot-required && echo YES || echo NO", timeout=10)
-            reboot_required = stdout2.read().decode().strip() == 'YES'
+            # Ni YES ni NO : on ne sait pas, et « non » serait une affirmation.
+            reboot_required = {'YES': True, 'NO': False}.get(stdout2.read().decode().strip())
         lines = output.strip().split("\n")
         valid_lines = [line.strip() for line in lines if re.match(r"\d{4}-\d{2}-\d{2}", line.strip())]
         if not valid_lines:

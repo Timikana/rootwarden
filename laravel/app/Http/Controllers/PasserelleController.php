@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Droits;
 use App\Services\StepUp;
+use App\Support\IssueBackend;
 use App\Support\RelaisFlux;
 use App\Support\RoutesBackend;
 use Illuminate\Http\Request;
@@ -110,7 +111,7 @@ class PasserelleController extends Controller
          * faire valider — et rien d'autre : ni la duree restante, ni l'etat des
          * autres actions.
          */
-        $action = $this->stepUp->actionPour($chemin);
+        $action = $this->stepUp->actionPour($chemin, $requete->method());
         if ($action !== null && ! $this->stepUp->valide($idCompte, $action)) {
             return response()->json([
                 'success'          => false,
@@ -171,7 +172,17 @@ class PasserelleController extends Controller
         } catch (\Throwable $e) {
             Log::error('passerelle: backend injoignable', ['chemin' => $chemin, 'erreur' => $e->getMessage()]);
 
-            return $this->refus(502, 'passerelle.backend_injoignable');
+            if (IssueBackend::rienNEstParti($e)) {
+                return $this->refus(502, 'passerelle.backend_injoignable');
+            }
+
+            // Contrat lu par les scripts : `incertain` se teste AVANT `success`.
+            return response()->json([
+                'success' => false,
+                'incertain' => true,
+                'message' => __(in_array($methode, ['GET', 'HEAD'], true)
+                    ? 'passerelle.lecture_trop_longue' : 'passerelle.issue_inconnue'),
+            ], 504);
         }
 
         if ($enFlux) {

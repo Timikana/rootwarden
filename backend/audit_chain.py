@@ -71,6 +71,7 @@ import hashlib
 import hmac
 import logging
 import os
+import random
 import time
 
 logger = logging.getLogger(__name__)
@@ -139,87 +140,145 @@ def signature_ancre(jusqua: int, tete: str) -> str:
     return hmac.new(cle, message.encode('utf-8'), hashlib.sha256).hexdigest()
 
 
+#: Ligne d'`audit_chain_settings` (migration 071) verrouillee AVANT de lire la
+#: tete. Meme ligne que `JournalAudit::VERROU` : c'est le verrou commun aux deux
+#: langages.
+#:
+#: Un verrou de LIGNE plutot qu'un `GET_LOCK` : il vit exactement aussi longtemps
+#: que la transaction. Un verrou nomme relache avant le COMMIT de l'appelant
+#: laisserait l'ecrivain suivant attendre la tete en le tenant, et un verrou nomme
+#: garde jusqu'a la fermeture bloquerait tout le monde pendant une notification ;
+#: et InnoDB ne voit pas un interblocage qui passe par un verrou nomme.
+VERROU = 'sha256_legacy_max_id'
+
+#: Tentatives en transaction propre, sur interblocage ou attente depassee.
+TENTATIVES = 3
+
+_TABLE_ABSENTE = 1146
+_ERREURS_DE_CONCURRENCE = (1205, 1213)
+
+
+def _lit_si_table(cur, sql, params=()):
+    """Premiere colonne de la premiere ligne, ou None. Une table ABSENTE (migration
+    pas encore jouee) vaut None ; toute autre erreur remonte : avalee, elle ferait
+    ecrire la ligne sur une mauvaise tete."""
+    try:
+        cur.execute(sql, params)
+        ligne = cur.fetchone()
+    except Exception as e:
+        if getattr(e, 'errno', None) == _TABLE_ABSENTE:
+            return None
+        raise
+    return ligne[0] if ligne and ligne[0] else None
+
+
+def _verrouille(cur):
+    """Serialise les ecrivains du journal jusqu'a la fin de la transaction."""
+    _lit_si_table(cur, "SELECT value FROM audit_chain_settings WHERE name = %s FOR UPDATE", (VERROU,))
+
+
+def _tete(cur) -> str:
+    """`prev_hash` de la prochaine ligne, lu sous `_verrouille()`.
+
+    Les lignes nues sont sautees. Aucune ligne scellee : la derniere purge a tout
+    emporte, et la chaine reprend a la tete que son ancre a gardee.
+
+    `FOR UPDATE` partout : dans une transaction deja commencee, une lecture simple
+    rendrait la photo prise a son debut, donc une tete perimee.
+    """
+    return (_lit_si_table(cur, "SELECT self_hash FROM user_logs "
+                               "WHERE self_hash IS NOT NULL ORDER BY id DESC LIMIT 1 FOR UPDATE")
+            or _lit_si_table(cur, "SELECT head_hash FROM user_logs_anchors "
+                                  "ORDER BY purged_through_id DESC, id DESC LIMIT 1 FOR UPDATE")
+            or GENESE)
+
+
+def _insere(conn, user_id: int, action: str):
+    """Pose la ligne dans la transaction courante de `conn`."""
+    ts = int(time.time())
+    cur = conn.cursor()
+    if _cle() is None:
+        # Pas de cle : la ligne est ecrite HORS CHAINE plutot que signee
+        # par une constante publique. La trace n'est pas perdue.
+        _signale_absence_de_cle()
+        cur.execute(
+            "INSERT INTO user_logs (user_id, action, created_at) "
+            "VALUES (%s, %s, FROM_UNIXTIME(%s))",
+            (user_id, action, ts)
+        )
+        return
+
+    # Le compte D'ABORD : la cle etrangere le verrouillera de toute facon a
+    # l'insertion. Pris apres le verrou du journal, il croiserait une transaction
+    # qui modifie ce compte puis trace son geste : interblocage a chaque fois.
+    cur.execute("SELECT id FROM users WHERE id = %s FOR SHARE", (user_id,))
+    cur.fetchone()
+    _verrouille(cur)
+    precedent = _tete(cur)
+    # `created_at` est pose DEPUIS `ts` : l'egalite avec
+    # `UNIX_TIMESTAMP(created_at)` devient structurelle au lieu d'etre une
+    # coincidence entre deux horloges (celle de Python et celle de MySQL).
+    cur.execute(
+        "INSERT INTO user_logs (user_id, action, created_at, prev_hash, self_hash) "
+        "VALUES (%s, %s, FROM_UNIXTIME(%s), %s, %s)",
+        (user_id, action, ts, precedent, empreinte(precedent, user_id, action, ts))
+    )
+
+
 def journalise(user_id: int, action: str, conn=None) -> bool:
     """Ecrit une ligne CHAINEE dans `user_logs`. Rend True si la ligne est posee.
 
-    :param conn: connexion existante a reutiliser. Si elle est fournie, ce
-        module **ne valide pas** — l'appelant garde la main sur sa transaction.
-        Sinon une connexion est ouverte, validee et refermee ici.
+    :param conn: connexion a reutiliser (autocommit desactive). La ligne est alors
+        dans la transaction de l'appelant, qui la valide : un echec d'ecriture
+        LEVE, pour que le geste ne soit pas valide sans sa trace. Une nouvelle
+        tentative n'aurait pas de sens ici, un interblocage ayant deja annule
+        toute la transaction. Sans `conn`, une connexion est ouverte, validee et
+        refermee ici ; une erreur de concurrence est rejouee, et un echec final
+        est journalise en ERROR et rend False.
 
-    ⚠ LE VERROU N'EST PAS UN ORNEMENT. Deux ecritures concurrentes qui lisent la
-    tete sans `FOR UPDATE` obtiennent le MEME `prev_hash` et produisent deux
-    lignes soeurs : la chaine fourche, et la verification signale une rupture
-    la ou il n'y a eu qu'une concurrence. `FOR UPDATE` serialise la lecture de
-    la tete avec l'insertion qui la remplace.
-
-    ⚠ ET L'ECHEC NE SE TAIT PAS. Les insertions nues qu'on remplace etaient
-    toutes enveloppees d'un `except` muet (`pass`, ou `debug`) : c'est pourquoi
-    1484 lignes ont pu se poser hors chaine sans que personne ne le voie
-    pendant des mois. Ici l'echec est journalise en WARNING avec sa cause.
+    ⚠ L'appelant qui passe `conn` doit valider sans tarder : les autres ecrivains
+    du journal attendent la fin de sa transaction.
     """
     action = (action or '')[:ACTION_MAX]
-    ts = int(time.time())
-    propre = None
-    externe = conn is not None
 
-    try:
-        if conn is None:
-            from routes.helpers import get_db_connection
-            conn = get_db_connection()
-
-        cur = conn.cursor()
-
-        if _cle() is None:
-            # Pas de cle : la ligne est ecrite HORS CHAINE plutot que signee
-            # par une constante publique. La trace n'est pas perdue.
-            _signale_absence_de_cle()
-            cur.execute(
-                "INSERT INTO user_logs (user_id, action, created_at) "
-                "VALUES (%s, %s, FROM_UNIXTIME(%s))",
-                (int(user_id), action, ts)
-            )
-            if not externe:
-                conn.commit()
-            return True
-
-        # La tete SAUTE les lignes nues : c'est la semantique deja inscrite en
-        # base, et la reproduire est ce qui rend la chaine verifiable par le
-        # portail sans traitement particulier.
-        cur.execute(
-            "SELECT self_hash FROM user_logs "
-            "WHERE self_hash IS NOT NULL ORDER BY id DESC LIMIT 1 FOR UPDATE"
-        )
-        ligne = cur.fetchone()
-        precedent = (ligne[0] if ligne and ligne[0] else GENESE)
-
-        propre = empreinte(precedent, int(user_id), action, ts)
-
-        # `created_at` est pose DEPUIS `ts` : l'egalite avec
-        # `UNIX_TIMESTAMP(created_at)` devient structurelle au lieu d'etre une
-        # coincidence entre deux horloges (celle de Python et celle de MySQL).
-        cur.execute(
-            "INSERT INTO user_logs (user_id, action, created_at, prev_hash, self_hash) "
-            "VALUES (%s, %s, FROM_UNIXTIME(%s), %s, %s)",
-            (int(user_id), action, ts, precedent, propre)
-        )
-
-        if not externe:
-            conn.commit()
+    if conn is not None:
+        try:
+            _insere(conn, int(user_id), action)
+        except Exception as e:
+            logger.error("audit_chain: ligne NON journalisee, geste a annuler "
+                         "(user_id=%s action=%.60r) : %s", user_id, action, e)
+            raise
         return True
 
-    except Exception as e:
-        logger.warning(
-            "audit_chain: ligne NON journalisee (user_id=%s action=%.60r) : %s",
-            user_id, action, e
-        )
-        return False
+    for essai in range(1, TENTATIVES + 1):
+        propre = None
+        try:
+            from routes.helpers import get_db_connection
+            propre = get_db_connection()
+            _insere(propre, int(user_id), action)
+            propre.commit()
+            return True
+        except Exception as e:
+            if getattr(e, 'errno', None) in _ERREURS_DE_CONCURRENCE and essai < TENTATIVES:
+                # Fermer avant d'attendre : les verrous tombent avec la connexion.
+                _ferme(propre)
+                propre = None
+                time.sleep(random.uniform(0.01, 0.05) * essai)
+                continue
+            logger.error("audit_chain: ligne NON journalisee (user_id=%s action=%.60r) : %s",
+                         user_id, action, e)
+            return False
+        finally:
+            _ferme(propre)
+    return False
 
-    finally:
-        if conn is not None and not externe:
-            try:
-                conn.close()
-            except Exception:
-                pass
+
+def _ferme(conn):
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception as e:
+            logger.debug("audit_chain: fermeture de connexion : %s", e)
 
 
 def purge_ancree(cur, avant) -> int:
@@ -237,23 +296,19 @@ def purge_ancree(cur, avant) -> int:
     3. L'ancre est signee AVANT la suppression : sans cle, on ne purge pas
        (une coupe non ancree romprait la chaine pour toujours).
 
-    Le verrou `FOR UPDATE` sur la tete serialise avec `journalise()`.
+    `_verrouille()` serialise avec `journalise()`, comme tout ecrivain.
     """
     if _cle() is None:
         logger.error("audit_chain: purge de user_logs REFUSEE, aucune cle HMAC pour ancrer la chaine")
         return 0
 
+    _verrouille(cur)
     cur.execute("SELECT MAX(id) FROM user_logs WHERE created_at < %s", (avant,))
     ligne = cur.fetchone()
     jusqua = ligne[0] if ligne else None
     if not jusqua:
         return 0
     jusqua = int(jusqua)
-
-    cur.execute(
-        "SELECT self_hash FROM user_logs WHERE self_hash IS NOT NULL ORDER BY id DESC LIMIT 1 FOR UPDATE"
-    )
-    cur.fetchone()
 
     cur.execute(
         "SELECT self_hash FROM user_logs WHERE self_hash IS NOT NULL AND id <= %s "

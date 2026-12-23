@@ -138,6 +138,13 @@ def _joue(portee, valeur=None):
             'target_type': portee, 'target_value': valeur}
 
 
+def _execute(planif):
+    """Le parc simule est VIDE : l'execution refuse donc toujours de finir en
+    reussite (audit n°3, P4-16). Ce qui se mesure ici est la REQUETE emise."""
+    with pytest.raises(RuntimeError, match='aucune machine'):
+        scheduler._run_scheduled_ssh_audit(planif)
+
+
 def _selection(espion):
     """La requete de SELECTION DES MACHINES — la premiere `SELECT … FROM machines`.
 
@@ -165,7 +172,7 @@ class TestLeRepliRefuseAuLieuDeToutPrendre:
         `None` et `''` sont les deux formes FAUSSES au sens de Python, donc les
         seules que `and schedule.get('target_value')` rejette. Les blancs sont
         mesures a part, ci-dessous, et ils ne se comportent PAS pareil."""
-        scheduler._run_scheduled_ssh_audit(_joue(portee, valeur))
+        _execute(_joue(portee, valeur))
 
         requete, _ = _selection(espion)
         assert requete is not None, "aucune selection de machines n'a eu lieu"
@@ -197,7 +204,7 @@ class TestLeRepliRefuseAuLieuDeToutPrendre:
         elle basculerait si cette recherche devenait un `LIKE` ou recevait un
         repli. Transmis comme tel, non corrige.
         """
-        scheduler._run_scheduled_ssh_audit(_joue(portee, blanc))
+        _execute(_joue(portee, blanc))
 
         requete, params = _selection(espion)
         assert PARC_ENTIER not in requete, (
@@ -208,7 +215,7 @@ class TestLeRepliRefuseAuLieuDeToutPrendre:
             "doit etre remplace par la regle retenue")
 
     def test_un_type_INCONNU_ne_scanne_rien(self, espion):
-        scheduler._run_scheduled_ssh_audit(_joue('tout-le-parc', 'x'))
+        _execute(_joue('tout-le-parc', 'x'))
 
         requete, _ = _selection(espion)
         assert AUCUNE in requete
@@ -219,7 +226,7 @@ class TestLeRepliRefuseAuLieuDeToutPrendre:
         `test_ssh_audit_planification.py` le mesure comme une FRONTIERE. Ici on
         verifie l'autre bout : le planificateur, lui, la resout en zero machine.
         Les deux couches se lisent ensemble."""
-        scheduler._run_scheduled_ssh_audit(_joue('machines', '[]'))
+        _execute(_joue('machines', '[]'))
 
         requete, _ = _selection(espion)
         assert AUCUNE in requete
@@ -227,7 +234,7 @@ class TestLeRepliRefuseAuLieuDeToutPrendre:
     def test_une_liste_ILLISIBLE_ne_scanne_rien(self, espion):
         """`json.loads` leve, `ids` retombe a `[]`. Un JSON casse ne doit pas
         valoir « tout »."""
-        scheduler._run_scheduled_ssh_audit(_joue('machines', 'pas du json'))
+        _execute(_joue('machines', 'pas du json'))
 
         requete, _ = _selection(espion)
         assert AUCUNE in requete
@@ -237,7 +244,7 @@ class TestLeRepliRefuseAuLieuDeToutPrendre:
         parc vide. Le journal doit nommer le type ET dire si la valeur etait la —
         c'est ce qui permet a l'exploitant de comprendre sa planification."""
         with caplog.at_level('ERROR'):
-            scheduler._run_scheduled_ssh_audit(_joue('tag', ''))
+            _execute(_joue('tag', ''))
 
         trace = caplog.text
         assert 'portee illisible' in trace
@@ -273,7 +280,7 @@ class TestLaCasseNEstPasNormalisee:
 
     @pytest.mark.parametrize('variante', ('ALL', 'All', 'aLL'))
     def test_all_dans_une_autre_casse_est_un_type_inconnu(self, espion, variante):
-        scheduler._run_scheduled_ssh_audit(_joue(variante))
+        _execute(_joue(variante))
 
         requete, _ = _selection(espion)
         assert AUCUNE in requete, self.ARBITRE
@@ -283,7 +290,7 @@ class TestLaCasseNEstPasNormalisee:
     def test_tag_dans_une_autre_casse_est_un_type_inconnu(self, espion, variante):
         """Le cas qui montre pourquoi la stricte est la bonne : si l'on
         normalisait pour accepter `'ALL'`, on accepterait AUSSI ceci."""
-        scheduler._run_scheduled_ssh_audit(_joue(variante, 'production'))
+        _execute(_joue(variante, 'production'))
 
         requete, _ = _selection(espion)
         assert AUCUNE in requete, self.ARBITRE
@@ -302,7 +309,7 @@ class TestLesPorteesQuiDoiventEncoreABOUTIR:
         definition du parc pour un GESTE (les archivees sont selectionnables
         ailleurs, mais on n'ouvre pas de session SSH sur une machine
         decommissionnee — E-242)."""
-        scheduler._run_scheduled_ssh_audit(_joue('all'))
+        _execute(_joue('all'))
 
         requete, _ = _selection(espion)
         assert PARC_ENTIER in requete
@@ -310,7 +317,7 @@ class TestLesPorteesQuiDoiventEncoreABOUTIR:
         assert "!= 'archived'" in requete
 
     def test_un_tag_RENSEIGNE_selectionne_par_le_tag(self, espion):
-        scheduler._run_scheduled_ssh_audit(_joue('tag', 'production'))
+        _execute(_joue('tag', 'production'))
 
         requete, params = _selection(espion)
         assert 'machine_tags' in requete
@@ -319,7 +326,7 @@ class TestLesPorteesQuiDoiventEncoreABOUTIR:
         assert "!= 'archived'" in requete
 
     def test_un_environnement_RENSEIGNE_selectionne_par_l_environnement(self, espion):
-        scheduler._run_scheduled_ssh_audit(_joue('environment', 'PROD'))
+        _execute(_joue('environment', 'PROD'))
 
         requete, params = _selection(espion)
         assert 'environment = %s' in requete
@@ -327,18 +334,26 @@ class TestLesPorteesQuiDoiventEncoreABOUTIR:
         assert "!= 'archived'" in requete
 
     def test_une_liste_de_machines_VALIDE_selectionne_ces_machines(self, espion):
-        scheduler._run_scheduled_ssh_audit(_joue('machines', '[2, 3]'))
+        _execute(_joue('machines', '[2, 3]'))
 
         requete, params = _selection(espion)
         assert AUCUNE not in requete
         assert 'id IN' in requete
         assert list(params) == [2, 3]
 
+    def test_une_ancienne_ligne_en_nombre_seul_vise_cette_machine(self, espion):
+        """Audit n°3, P5-04 : l'ecran enregistrait `3` au lieu de `[3]`."""
+        _execute(_joue('machines', '3'))
+
+        requete, params = _selection(espion)
+        assert AUCUNE not in requete
+        assert list(params) == [3]
+
     def test_les_identifiants_ne_sont_JAMAIS_interpoles(self, espion):
         """Les quatre branches passent par des paramETRES. Une valeur de tag
         vient de la base, qui la tient d'un formulaire : l'interpoler ferait de
         la table `ssh_audit_schedules` un vecteur d'injection differee."""
-        scheduler._run_scheduled_ssh_audit(_joue('tag', "'; DROP TABLE machines --"))
+        _execute(_joue('tag', "'; DROP TABLE machines --"))
 
         requete, params = _selection(espion)
         assert 'DROP TABLE' not in requete, "la valeur a ete interpolee dans le SQL"

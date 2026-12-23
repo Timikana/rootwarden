@@ -193,6 +193,24 @@ class JetonMemorisation
         ];
     }
 
+    /**
+     * Apres un REFUS : retire la ligne du compte si elle est expiree, ou si c'est
+     * bien ce cookie-ci qu'elle porte (compte suspendu, ou sans second facteur).
+     * Sinon elle appartient a un autre appareil, et elle reste.
+     */
+    public function nettoieApresRefus(string $cookie): void
+    {
+        $id = $this->idDuCookie($cookie);
+        $ligne = $id === null ? null : $this->depot->pour($id);
+        if ($ligne === null) {
+            return;
+        }
+        $expiree = strtotime((string) $ligne->expires_at) <= time();
+        if ($expiree || password_verify(explode(':', $cookie, 2)[1], $ligne->token_hash)) {
+            $this->depot->retire($id);
+        }
+    }
+
     /** L'identifiant porte par un cookie, sans rien decider. Pour le nettoyage. */
     public function idDuCookie(?string $cookie): ?int
     {

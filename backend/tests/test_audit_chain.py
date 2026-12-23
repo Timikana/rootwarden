@@ -9,7 +9,7 @@ Audit n°2 :
 - L8-04 : la purge de retention rompait la chaine pour toujours.
 
 La base est un vrai SQLite (fichier), derriere un adaptateur minimal qui
-traduit les deux tournures MySQL employees (`%s`, `FOR UPDATE`). Les lignes
+traduit les tournures MySQL employees (`%s`, `FOR UPDATE`, `FOR SHARE`). Les lignes
 sont RELUES par une autre connexion : une ecriture non validee n'y est pas.
 
 LA CONCORDANCE PHP <-> PYTHON est portee par un fichier de vecteurs partage,
@@ -59,7 +59,7 @@ class _Curseur:
         self._cur = cur
 
     def execute(self, sql, params=()):
-        sql = sql.replace('%s', '?').replace(' FOR UPDATE', '')
+        sql = sql.replace('%s', '?').replace(' FOR UPDATE', '').replace(' FOR SHARE', '')
         params = tuple(p.strftime('%Y-%m-%d %H:%M:%S') if isinstance(p, datetime) else p
                        for p in (params or ()))
         self._cur.execute(sql, params)
@@ -97,6 +97,9 @@ def base(tmp_path, monkeypatch):
     chemin = str(tmp_path / 'audit.sqlite')
     c = sqlite3.connect(chemin)
     c.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY);
+        CREATE TABLE audit_chain_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO audit_chain_settings VALUES ('sha256_legacy_max_id', '0');
         CREATE TABLE user_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INT NOT NULL,
             action TEXT NOT NULL, created_at TEXT, prev_hash TEXT, self_hash TEXT);
         CREATE TABLE user_logs_anchors (id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -378,6 +381,117 @@ def _scenario(ac, base, monkeypatch):
 
 def test_le_scenario_de_purge_est_celui_que_le_portail_relit(ac, base, monkeypatch):
     assert _scenario(ac, base, monkeypatch) == _vecteurs()['scenario_purge']
+
+
+# ── Audit n°3, P6-06 : une purge qui emporte TOUT ───────────────────────────
+
+def test_apres_une_purge_totale_la_chaine_reprend_a_l_ancre(ac, base, monkeypatch):
+    t0 = 1_766_000_000
+    for k in range(3):
+        _ecrit_a(ac, monkeypatch, t0 + k, f'geste {k}')
+    conn = _Connexion(base)
+    assert ac.purge_ancree(conn.cursor(), _depuis_unix(t0 + 100)) == 3
+    conn.commit()
+    conn.close()
+    assert _lignes(base) == [], 'temoin : la purge a tout emporte'
+
+    _ecrit_a(ac, monkeypatch, t0 + 200, 'premier geste apres la purge')
+    _ecrit_a(ac, monkeypatch, t0 + 201, 'le suivant')
+
+    assert _verifie(base) == (True, None)
+
+
+# ── Audit n°3, P6-05 : aucune ligne perdue en silence ───────────────────────
+
+class _Concurrence(Exception):
+    """Ce que `mysql.connector` leve : une exception qui porte `errno`."""
+    def __init__(self, errno):
+        super().__init__(f'{errno} (40001): Deadlock found when trying to get lock')
+        self.errno = errno
+
+
+class _Defaillante(_Connexion):
+    """Leve `errno` a l'insertion."""
+    def __init__(self, chemin, errno):
+        super().__init__(chemin)
+        self._errno = errno
+
+    def cursor(self, *a, **k):
+        cur, errno = super().cursor(), self._errno
+        vrai = cur.execute
+
+        def execute(sql, params=()):
+            if sql.startswith('INSERT INTO user_logs'):
+                raise _Concurrence(errno)
+            vrai(sql, params)
+        cur.execute = execute
+        return cur
+
+
+@pytest.mark.parametrize('errno', [1213, 1205])
+def test_une_erreur_de_concurrence_est_rejouee(ac, base, monkeypatch, errno):
+    import routes.helpers as helpers
+    connexions = [_Defaillante(base, errno), _Defaillante(base, errno), _Connexion(base)]
+    monkeypatch.setattr(helpers, 'get_db_connection', lambda: connexions.pop(0))
+
+    assert ac.journalise(7, 'geste') is True
+
+    assert connexions == []
+    assert [l[2] for l in _lignes(base)] == ['geste']
+
+
+def test_un_echec_en_transaction_propre_est_rendu_et_crie(ac, base, monkeypatch, caplog):
+    import routes.helpers as helpers
+    ouvertes = []
+    monkeypatch.setattr(helpers, 'get_db_connection',
+                        lambda: ouvertes.append(1) or _Defaillante(base, 1452))
+    with caplog.at_level(logging.ERROR, logger='audit_chain'):
+        assert ac.journalise(7, 'geste') is False
+    assert len(ouvertes) == 1, 'une cle etrangere refusee ne se rejoue pas'
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+def test_un_echec_dans_la_transaction_de_l_appelant_leve(ac, base):
+    with pytest.raises(_Concurrence):
+        ac.journalise(7, 'geste', conn=_Defaillante(base, 1213))
+
+
+def test_une_erreur_en_lisant_la_tete_n_ecrit_pas_sur_genesis(ac, base):
+    """Un interblocage avale a la lecture ferait repartir la chaine de GENESIS."""
+    ac.journalise(7, 'premier')
+    conn = _Connexion(base)
+    vrai_curseur = conn.cursor
+
+    def cursor(*a, **k):
+        cur = vrai_curseur()
+        vrai = cur.execute
+
+        def execute(sql, params=()):
+            if 'FROM user_logs' in sql:
+                raise _Concurrence(1213)
+            vrai(sql, params)
+        cur.execute = execute
+        return cur
+    conn.cursor = cursor
+    with pytest.raises(_Concurrence):
+        ac.journalise(7, 'geste', conn=conn)
+
+
+def test_table_de_verrou_absente_la_ligne_s_ecrit_quand_meme(ac, base):
+    """Portail et backend mis a jour avant la migration 071 : pas de journal coupe."""
+    class _SansTable(_Connexion):
+        def cursor(self, *a, **k):
+            cur = super().cursor()
+            vrai = cur.execute
+
+            def execute(sql, params=()):
+                if 'audit_chain_settings' in sql:
+                    raise _Concurrence(1146)
+                vrai(sql, params)
+            cur.execute = execute
+            return cur
+    conn = _SansTable(base)
+    assert ac.journalise(7, 'geste', conn=conn) is True
 
 
 # ── A04, A05 : les routes journalisent pour de vrai ────────────────────────

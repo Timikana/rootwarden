@@ -28,38 +28,62 @@ bp = Blueprint('tickets', __name__)
 _REF_MAX = 64   # tickets.ref VARCHAR(64), migration 060
 
 
-def create_or_get_ticket(source, ref, machine_id, summary, description, user_id):
-    """Cree un ticket (ou retourne l'existant via dedup). Tente le fournisseur
-    configure ; en cas d'echec/desactivation, retombe sur un ticket 'local'.
-    Retourne (ticket_id, provider, deduped)."""
+def _chez_le_fournisseur(summary, description):
+    """(provider, id externe, url) du ticket cree chez le fournisseur, ou None en cas d'echec."""
+    try:
+        return ticketing.create_ticket(summary, description)
+    except Exception as e:
+        logger.warning("Ticketing : echec fournisseur (%s), ticket local. %s",
+                       getattr(__import__('config').Config, 'TICKETING_PROVIDER', '?'), e)
+        return None
+
+
+def create_or_get_ticket(source, ref, machine_id, summary, description, user_id, distant=True):
+    """Cree un ticket, ou rend l'existant (dedup). Rend un dict :
+
+        id, provider
+        deduped   le ticket existait deja
+        repli     un fournisseur est actif mais n'a pas repondu : le ticket n'est
+                  que LOCAL, personne ne l'a recu
+        transmis  un ticket local existant vient de partir chez le fournisseur
+
+    Un ticket LOCAL se RETENTE quand le fournisseur est actif : le dedoublonnage le
+    rendait indefiniment, et le ticket externe n'etait jamais cree (audit n°3,
+    P4-18). `distant=False` : ne pas solliciter un fournisseur qui vient d'echouer.
+    """
+    actif = bool(ticketing.is_enabled())
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
         # Dedup (source, ref, machine_id)
         cur.execute(
-            "SELECT id, provider FROM tickets WHERE source=%s AND (ref <=> %s) AND (machine_id <=> %s)",
+            "SELECT id, provider, summary FROM tickets WHERE source=%s AND (ref <=> %s) AND (machine_id <=> %s)",
             (source, ref, machine_id))
         existing = cur.fetchone()
-        if existing:
-            return existing['id'], existing['provider'], True
+    if existing and (existing['provider'] != 'local' or not actif):
+        return {'id': existing['id'], 'provider': existing['provider'], 'deduped': True,
+                'repli': False, 'transmis': False}
 
-    provider, ext_id, ext_url = 'local', None, None
-    try:
-        if ticketing.is_enabled():
-            provider, ext_id, ext_url = ticketing.create_ticket(summary, description)
-    except Exception as e:
-        logger.warning("Ticketing : echec fournisseur (%s), ticket local. %s",
-                       getattr(__import__('config').Config, 'TICKETING_PROVIDER', '?'), e)
-        provider = 'local'
+    # Le resume ENREGISTRE part pour un ticket existant : c'est de lui qu'il s'agit.
+    cree = _chez_le_fournisseur((existing or {}).get('summary') or summary, description) \
+        if actif and distant else None
+    provider, ext_id, ext_url = cree or ('local', None, None)
 
     with get_db_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO tickets (source, ref, machine_id, provider, external_id, external_url, summary, created_by) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-            (source, ref, machine_id, provider, ext_id, ext_url, summary[:255], user_id))
+        if existing:
+            tid = existing['id']
+            if cree:
+                cur.execute("UPDATE tickets SET provider=%s, external_id=%s, external_url=%s WHERE id=%s",
+                            (provider, ext_id, ext_url, tid))
+        else:
+            cur.execute(
+                "INSERT INTO tickets (source, ref, machine_id, provider, external_id, external_url, summary, created_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                (source, ref, machine_id, provider, ext_id, ext_url, summary[:255], user_id))
+            tid = cur.lastrowid
         conn.commit()
-        tid = cur.lastrowid
-    return tid, provider, False
+    return {'id': tid, 'provider': provider, 'deduped': bool(existing),
+            'repli': actif and not cree, 'transmis': bool(existing and cree)}
 
 
 @bp.route('/tickets', methods=['GET'])
@@ -133,5 +157,5 @@ def create_ticket_route():
         description = summary
 
     user_id, _ = get_current_user()
-    tid, provider, deduped = create_or_get_ticket(source, ref, machine_id, summary, description, user_id)
-    return jsonify({'success': True, 'id': tid, 'provider': provider, 'deduped': deduped})
+    ticket = create_or_get_ticket(source, ref, machine_id, summary, description, user_id)
+    return jsonify({'success': True, **ticket})

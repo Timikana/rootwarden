@@ -387,7 +387,12 @@ class TestReconfiguration:
         """Le dechiffrement rate ne se journalisait QUE cote serveur : l'ecran
         annoncait une reconfiguration reussie avec l'ANCIENNE PSK toujours en
         place. C'est le meme defaut qu'E-90 sur une etape qui n'a pas de code de
-        sortie — d'ou le libelle `illisible` a la place d'un nombre."""
+        sortie — d'ou le libelle `illisible` a la place d'un nombre.
+
+        La configuration calculee EMPLOIE la cle : sans TLS par PSK, une cle
+        illisible ne sert a rien et n'arrete pas le geste (audit n°3, P5-12)."""
+        monkeypatch.setattr(sup, '_build_config_lines',
+                            lambda *a, **k: {'Server': '10.0.0.1', 'TLSConnect': 'psk'})
         monkeypatch.setattr(sup, '_get_global_config',
                             lambda *a, **k: {'agent_type': 'zabbix-agent2',
                                              'agent_version': '7.0',

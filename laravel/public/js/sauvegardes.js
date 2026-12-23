@@ -29,6 +29,17 @@
     const estSuperadmin = JSON.parse(document.getElementById('backup-superadmin').textContent) === true;
 
     let dernierChargement = 0;
+    /** L'operation que le serveur dit en cours : 'sauvegarde', 'restauration' ou null. */
+    let enCours = null;
+    const RELECTURE_MS = 10000;
+
+    /**
+     * L'issue est inconnue : la passerelle a cesse d'attendre, ou la reponse n'est
+     * pas arrivee. L'operation tourne peut-etre encore : ne pas la dire echouee.
+     */
+    function issueInconnue(res) {
+        return ! res.corps || res.corps.incertain === true;
+    }
 
     function jetonCsrf() {
         return document.querySelector('meta[name="csrf-token"]')?.content || '';
@@ -103,6 +114,7 @@
      * fait, et rien n'empechait de recommencer distraitement.
      */
     function ouvreRestauration(tr, sauvegarde) {
+        if (enCours) return;
         if (tr.nextElementSibling?.dataset.rw === 'restauration-panneau') return;
 
         const ligne = document.createElement('tr');
@@ -217,6 +229,7 @@
                 restaurer.textContent = libelles.restore;
                 restaurer.title = libelles.tip_restore;
                 restaurer.dataset.rw = 'restaurer';
+                restaurer.disabled = enCours !== null;
                 restaurer.addEventListener('click', () => ouvreRestauration(tr, b));
                 groupeActions.appendChild(restaurer);
             }
@@ -233,11 +246,22 @@
         if (numero !== dernierChargement) return;
 
         if (!res.ok || !res.corps || res.corps.success !== true) {
+            // Pendant une restauration, le portail lui-meme peut ne pas repondre.
+            if (enCours) { setTimeout(charge, RELECTURE_MS); return; }
             message(libelles.err_load);
             dit(libelles.err_load, 'echec');
             return;
         }
+        const avant = enCours;
+        enCours = res.corps.en_cours || null;
+        if (boutonCreer) boutonCreer.disabled = enCours !== null;
         rend(res.corps.backups || []);
+        if (enCours) {
+            dit(enCours === 'restauration' ? libelles.en_cours_restauration : libelles.en_cours_sauvegarde, 'attention');
+            setTimeout(charge, RELECTURE_MS);
+        } else if (avant) {
+            dit(libelles.operation_finie, 'attention');
+        }
     }
 
     async function cree(bouton) {
@@ -247,10 +271,12 @@
         const res = await appelle('/admin/backups', { method: 'POST', body: '{}' });
 
         bouton.disabled = false;
-        if (res.ok && res.corps && res.corps.success === true) {
+        if (issueInconnue(res)) {
+            dit(libelles.issue_inconnue, 'attention');
+        } else if (res.ok && res.corps.success === true) {
             dit(libelles.created, 'ok');
         } else {
-            dit((res.corps && res.corps.message) || libelles.err_create, 'echec');
+            dit(res.corps.message || libelles.err_create, 'echec');
         }
         await charge();
     }
@@ -265,7 +291,12 @@
         });
 
         bouton.disabled = false;
-        const c = res.corps || {};
+        if (issueInconnue(res)) {
+            // Rien n'a ete lu jusqu'au bout : ce n'est pas un verdict sur le fichier.
+            dit(libelles.verify_sans_reponse, 'attention');
+            return;
+        }
+        const c = res.corps;
 
         if (!res.ok || c.success !== true || !c.valid) {
             dit(`${libelles.verify_fail} — ${c.error || c.message || ''}`.trim(), 'echec');
@@ -281,20 +312,45 @@
             c.sha_ok === false ? 'echec' : 'ok');
     }
 
-    async function restaure(fichier, bouton, ligne) {
+    /**
+     * Le serveur refuse : cette sauvegarde n'a pas d'empreinte. Le panneau le dit et
+     * offre un AUTRE bouton. Le nom du fichier est deja retape, le geste reste nomme.
+     */
+    function proposeSansEmpreinte(fichier, bouton, ligne) {
+        const aide = ligne.querySelector('.rw-aide');
+        if (aide) aide.textContent = libelles.sans_empreinte_aide;
+        const quandMeme = document.createElement('button');
+        quandMeme.type = 'button';
+        quandMeme.className = 'rw-bouton rw-bouton--danger';
+        quandMeme.dataset.rw = 'restauration-sans-empreinte';
+        quandMeme.textContent = libelles.sans_empreinte_confirmer;
+        quandMeme.addEventListener('click', () => restaure(fichier, quandMeme, ligne, true));
+        bouton.replaceWith(quandMeme);
+    }
+
+    async function restaure(fichier, bouton, ligne, sansEmpreinte) {
         bouton.disabled = true;
         dit(libelles.restoring);
 
+        const demande = { filename: fichier };
+        if (sansEmpreinte) demande.sans_empreinte = true;
         const res = await appelle('/admin/backups/restore', {
             method: 'POST',
-            body: JSON.stringify({ filename: fichier }),
+            body: JSON.stringify(demande),
         });
 
-        if (res.ok && res.corps && res.corps.success === true) {
+        if (issueInconnue(res)) {
+            // Le bouton ne revient pas : la restauration tourne peut-etre encore.
+            dit(libelles.issue_inconnue, 'attention');
+        } else if (res.ok && res.corps.success === true) {
             dit(`${libelles.restore_ok} (${res.corps.statements || 0} ${libelles.instructions})`, 'ok');
             ligne.remove();
         } else {
-            dit((res.corps && res.corps.message) || libelles.err_restore, 'echec');
+            dit(res.corps.message || libelles.err_restore, 'echec');
+            if (res.corps.empreinte_absente === true) {
+                proposeSansEmpreinte(fichier, bouton, ligne);
+                return;
+            }
             bouton.disabled = false;
         }
         await charge();

@@ -71,6 +71,7 @@ return [
     'planif_cible_inconnue' => 'incomplete target: skipped when due',
 
     // ── Buttons and decision panel ───────────────────────────────────────
+    'issue_inconnue' => 'Unknown outcome: the server did not answer in time. Check the list or the history before trying again.',
     'btn_relever' => 'Read this server',
     'btn_config'  => 'View sshd_config',
     'btn_parc'    => 'Read the whole fleet',

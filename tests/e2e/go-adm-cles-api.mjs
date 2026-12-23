@@ -327,8 +327,20 @@ async function creeParLeFormulaire(page, nom, portee) {
     const bouton = await form.$('button[type="submit"]');
     if (! bouton) return { emis: false, motif: 'bouton absent' };
 
-    const nav = page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 25000 });
+    const nav = page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 60000 });
     await bouton.click();
+    if (CIBLE === 'laravel') {
+        // Creer une cle demande un code recent : le panneau s'ouvre, puis le
+        // formulaire part de lui-meme. Fenetre TOTP NEUVE : celui de la connexion
+        // est consomme, l'anti-rejeu est par compte.
+        await dors(1500);
+        const code = await page.$('[data-rw="cles-stepup-code"]');
+        if (code && await code.evaluate((e) => e.getClientRects().length > 0)) {
+            await dors((31 - Math.floor(Date.now() / 1000) % 30) * 1000);
+            await code.type(totp(SECRET), { delay: 8 });
+            await page.click('[data-rw="cles-stepup-valider"]');
+        }
+    }
     try { await nav; } catch { /* certaines cibles redirigent */ }
     await dors(700);
 

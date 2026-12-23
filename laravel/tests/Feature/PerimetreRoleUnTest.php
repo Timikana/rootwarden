@@ -87,6 +87,13 @@ class PerimetreRoleUnTest extends TestCase
         $this->connecte(2, ['can_manage_fail2ban'])->get('/fail2ban')->assertSee('autre-compte-du-portail');
     }
 
+    /** Le backend reserve la geolocalisation au role 2 : la page ne l'offre pas au role 1. */
+    public function test_fail2ban_la_geolocalisation_suit_le_role(): void
+    {
+        $this->connecte(1, ['can_manage_fail2ban'])->get('/fail2ban')->assertSee('data-geo="0"', false);
+        $this->connecte(2, ['can_manage_fail2ban'])->get('/fail2ban')->assertSee('data-geo="1"', false);
+    }
+
     public function test_fail2ban_la_portee_relue_est_bornee(): void
     {
         $r = $this->connecte(1, ['can_manage_fail2ban'])->getJson('/fail2ban/portee')->assertOk();
@@ -176,5 +183,31 @@ class PerimetreRoleUnTest extends TestCase
         // Role 2 : tout le parc, sans lecture.
         $this->assertNull(PerimetreMachines::identifiants(2, 0));
         $this->assertTrue(PerimetreMachines::accede(2, 0, self::PAS_A_MOI));
+    }
+
+    /**
+     * Audit n°3, P1-11 : les gestes que le backend refuse sous le role 2 ne sont
+     * offerts qu'a partir du role 2 ; ce qui reste permis au role 1 est toujours la.
+     */
+    public function test_le_role_1_ne_se_voit_offrir_que_ce_qui_lui_est_permis(): void
+    {
+        $gestes = ['cle-deployer-', 'cle-compte-service-poser-', 'cle-effacer-', 'cle-ressaisir-', 'cle-parc-deployer'];
+        // Tous les etats de machine, donc tous les boutons, sont presents.
+        DB::table('machines')->update(['platform_key_deployed' => 0]);
+        $admin = $this->connecte(2, ['can_manage_platform_key'])->get('/cle-plateforme')->assertOk();
+        $admin->assertSee('data-rw="cle-deployer-', false)->assertSee('data-rw="cle-parc-deployer"', false);
+
+        $lecteur = $this->connecte(1, ['can_manage_platform_key'])->get('/cle-plateforme')->assertOk();
+        foreach ($gestes as $geste) {
+            $lecteur->assertDontSee('data-rw="' . $geste, false);
+        }
+        $lecteur->assertSee(__('plateforme.parc_reserve'))->assertDontSee(__('plateforme.parc_rien'));
+        $lecteur->assertSee('data-rw="cle-tester-', false);
+
+        $this->connecte(2, ['can_update_linux'])->get('/mises-a-jour')->assertSee('id="reboot-btn"', false)
+            ->assertSee('<script id="maj-admin" type="application/json">true</script>', false);
+        $this->connecte(1, ['can_update_linux'])->get('/mises-a-jour')->assertDontSee('id="reboot-btn"', false)
+            ->assertSee('<script id="maj-admin" type="application/json">false</script>', false)
+            ->assertSee('id="security-update-btn"', false);
     }
 }

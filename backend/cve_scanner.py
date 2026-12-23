@@ -481,38 +481,99 @@ def get_opencve_client() -> OpenCVEClient:
 # Cache TTL 7 jours par defaut : les CPE d'une CVE bougent peu, on evite de
 # bombarder NVD a chaque scan.
 
+_EPOCH_RE = re.compile(r'^\d+:')
+# Marques de reempaquetage Debian (`1.2.13.dfsg`, `4.13+dfsg1`, `1.0~ds2`) : le
+# code amont est le meme, elles ne comptent pas dans la version.
+_REEMPAQUETAGE_RE = re.compile(r'[.+~-](?:dfsg|ds|repack|debian)(?=[\d.+~-]|$).*$')
+# Paquet natif reconstruit pour une version stable (`1.2~deb12u1`).
+_RECONSTRUCTION_RE = re.compile(r'~(?:deb|bpo|ubuntu)\d.*$')
+_PREVERSIONS = frozenset({'alpha', 'beta', 'rc', 'pre', 'preview', 'dev'})
+
+
+def version_amont(version: str) -> str:
+    """La version AMONT d'un paquet Debian (`[epoque:]amont[-revision]`).
+
+    NVD ne connait que l'amont. Laisser la revision (`8.5.0-2`) faisait juger
+    `8.5.0-2` superieur a `8.5.0` : une CVE « jusqu'a 8.5.0 inclus », ou donnee
+    pour 8.5.0 exactement, etait ecartee.
+
+        8.5.0-2                 -> 8.5.0
+        1:9.2p1-2+deb12u3       -> 9.2p1
+        1:1.2.13.dfsg-1         -> 1.2.13
+        2.0.0~rc1-1             -> 2.0.0~rc1     (AVANT 2.0.0 : le ~ est garde)
+        1:2.7.0+really2.6.1-1   -> 2.6.1         (la vraie version installee)
+        12.4+deb12u5            -> 12.4          (paquet natif, sans revision)
+    """
+    v = _EPOCH_RE.sub('', (version or '').strip())
+    if '-' in v:
+        v = v.rsplit('-', 1)[0]
+    reelle = re.search(r'\+really(\d.*)$', v)
+    if reelle:
+        v = reelle.group(1)
+    v = _REEMPAQUETAGE_RE.sub('', v)
+    v = _RECONSTRUCTION_RE.sub('', v)
+    v = re.sub(r'\+.*$', '', v)
+    return v or version
+
+
 class _VersionTuple:
     """
     Parser de version "tolerant" pour comparaisons CPE.
 
-    Linux/Debian/upstream produisent des versions tres heterogenes :
-        '6.1.0-18-amd64', '3.0.11-1~deb12u2', '1:9.2p1', '2.31', '4.32.1f'.
+    Les deux cotes sont des versions AMONT (voir `version_amont`), tres
+    heterogenes : '6.1.76', '9.2p1', '2.31', '1.1.1n', '2.0.0~rc1'.
 
     On extrait la sequence numerique principale (entiers + suffixes alpha) et
-    on compare lexicographiquement par tuples. Approximatif mais robuste : si
+    on compare champ par champ ; le plus court est complete par des zeros
+    (`12` = `12.0`). Une preversion (`rc`, `beta`...) passe AVANT la version
+    finale, un autre suffixe (`p1`, `n`) APRES. Approximatif mais robuste : si
     on peut pas parser, on retombe sur la comparaison string.
     """
-    _SPLIT_RE = re.compile(r'(\d+|[A-Za-z]+)')
+    _SPLIT_RE = re.compile(r'(\d+|[A-Za-z]+|~)')
+    _ZERO = (0, 0)
 
     def __init__(self, raw: str):
         self.raw = raw or ''
-        # Strip epoch Debian (1:9.2p1 -> 9.2p1) et suffixe distro (-deb12u3)
-        cleaned = _EPOCH_RE.sub('', self.raw)
-        cleaned = _DISTRO_RE.sub('', cleaned)
+        cleaned = re.sub(r'\+.*$', '', _EPOCH_RE.sub('', self.raw))
+        jetons = [j.lower() for j in self._SPLIT_RE.findall(cleaned)]
         parts = []
-        for tok in self._SPLIT_RE.findall(cleaned):
-            if tok.isdigit():
+        for i, tok in enumerate(jetons):
+            if tok == '~':
+                # `~rc1` vaut `rc1` ; tout autre `~x` precede aussi la version.
+                if i + 1 >= len(jetons) or jetons[i + 1] not in _PREVERSIONS:
+                    parts.append((-2, ''))
+            elif tok.isdigit():
                 parts.append((0, int(tok)))
             else:
-                # alpha < digit dans CPE (ex: rc1 < 1) : on prefixe 1 pour mettre apres
-                parts.append((1, tok.lower()))
+                parts.append((-1 if tok in _PREVERSIONS else 1, tok))
         self.parts = tuple(parts) if parts else ((1, cleaned.lower()),)
 
-    def __lt__(self, other): return self.parts < other.parts
-    def __le__(self, other): return self.parts <= other.parts
-    def __gt__(self, other): return self.parts > other.parts
-    def __ge__(self, other): return self.parts >= other.parts
-    def __eq__(self, other): return self.parts == other.parts
+    def _compare(self, other) -> int:
+        n = max(len(self.parts), len(other.parts))
+        a = self.parts + (self._ZERO,) * (n - len(self.parts))
+        b = other.parts + (self._ZERO,) * (n - len(other.parts))
+        return (a > b) - (a < b)
+
+    def __lt__(self, other): return self._compare(other) < 0
+    def __le__(self, other): return self._compare(other) <= 0
+    def __gt__(self, other): return self._compare(other) > 0
+    def __ge__(self, other): return self._compare(other) >= 0
+    def __eq__(self, other): return self._compare(other) == 0
+
+
+def _version_exacte(installed: '_VersionTuple', version: str, maj: str) -> bool:
+    """La version installee est-elle celle, EXACTE, d'un CPE (champs version et update) ?
+
+    NVD range `9.2p1` en `9.2` + `p1`, et `2.0.0-rc1` en `2.0.0` + `rc1`. Une
+    preversion ne vaut que pour elle : `2.0.0:rc1` ne dit rien de `2.0.0`.
+    """
+    maj = re.sub(r'^patch(?=\d)', 'p', (maj or '').replace('\\', '').lower())
+    if maj in ('', '*', '-'):
+        return installed == _VersionTuple(version)
+    if installed == _VersionTuple(version + maj):
+        return True
+    preversion = re.match(r'[a-z]*', maj).group(0) in _PREVERSIONS
+    return not preversion and installed == _VersionTuple(version)
 
 
 def _version_matches_cpe_range(installed: str, cpe_match: dict) -> bool:
@@ -541,7 +602,7 @@ def _version_matches_cpe_range(installed: str, cpe_match: dict) -> bool:
     if len(parts) >= 6:
         cpe_version = parts[5]
         if cpe_version not in ('*', '-', '', 'ANY'):
-            return _VersionTuple(cpe_version) == inst
+            return _version_exacte(inst, cpe_version, parts[6] if len(parts) > 6 else '')
 
     # 2) Range check
     has_range = False
@@ -829,17 +890,13 @@ def cve_applies_to_version(cve_id: str, product: str, installed_version: str,
 # Récupération des packages via SSH
 # ────────────────────────────────────────────────────────────────────────────
 
-_EPOCH_RE   = re.compile(r'^\d+:')
-_DISTRO_RE  = re.compile(r'[+~].*$')
-
-
 def get_installed_packages(ssh_client) -> list[dict]:
     """
     Liste les packages installés via dpkg-query (ne nécessite pas root).
     Retourne [{name, version, clean_version}] dédupliqués par nom.
     """
     stdin, stdout, stderr = ssh_client.exec_command(
-        "dpkg-query -W -f='${Package}\\t${Version}\\n'",
+        "dpkg-query -W -f='${Package}\\t${Version}\\t${db:Status-Status}\\n'",
         timeout=30,
     )
     output = stdout.read().decode('utf-8', errors='replace')
@@ -854,22 +911,25 @@ def get_installed_packages(ssh_client) -> list[dict]:
             f"dpkg-query a echoue (code {code}) : {detail or 'aucun paquet liste'}")
     seen = {}  # Déduplique par nom (ex: libc6:amd64 et libc6:i386 → un seul libc6)
     for line in output.strip().splitlines():
-        parts = line.split('\t', 1)
-        if len(parts) != 2:
+        parts = [p.strip() for p in line.split('\t')]
+        if len(parts) < 2:
             continue
-        name, version = parts[0].strip(), parts[1].strip()
+        name, version = parts[0], parts[1]
+        # Un paquet desinstalle mais non purge (`config-files`) n'a plus que ses
+        # fichiers de configuration. Tout autre etat, `unpacked` ou
+        # `triggers-pending` compris, a son code sur le disque ; un etat vide
+        # (dpkg trop ancien pour ce champ) ne fait rien disparaitre.
+        if len(parts) > 2 and parts[2] in ('config-files', 'not-installed'):
+            continue
         if not name or not version or version in ('<none>', ''):
             continue
         clean_name = name.split(':')[0]  # retirer :amd64 etc.
         if clean_name in seen:
             continue  # Déjà vu - skip le doublon multiarch
-        # Nettoyer le numéro de version (epoch + suffixe Debian)
-        clean = _EPOCH_RE.sub('', version)
-        clean = _DISTRO_RE.sub('', clean)
         seen[clean_name] = {
             'name':          clean_name,
             'version':       version,
-            'clean_version': clean,
+            'clean_version': version_amont(version),
         }
     return list(seen.values())
 
@@ -1002,10 +1062,10 @@ def get_system_components(ssh_client) -> list[dict]:
             "openssl version 2>/dev/null | head -1", timeout=10
         )
         ssl_raw = stdout.read().decode().strip()
-        # OpenSSL 3.0.11 → 3.0.11
+        # OpenSSL 3.0.11 → 3.0.11 ; 1.1.1n → 1.1.1n (la lettre EST la version)
         if ssl_raw and 'OpenSSL' in ssl_raw:
             import re as _re
-            match = _re.search(r'OpenSSL\s+(\d+\.\d+\.\d+)', ssl_raw)
+            match = _re.search(r'OpenSSL\s+(\d+\.\d+\.\d+[a-z]{0,2})\b', ssl_raw)
             if match:
                 components.append({
                     'name': 'openssl',
@@ -1055,7 +1115,8 @@ _ERREURS_SOURCE_CONSECUTIVES_MAX = 5
 
 
 def scan_server(ssh_client, machine_id: int, machine_name: str,
-                min_cvss: float = 0.0, scan_source: str = 'hybrid'):
+                min_cvss: float = 0.0, scan_source: str = 'hybrid', ip: str = '',
+                nouvelles_seulement: bool = False):
     """
     Générateur qui scanne un serveur et yield des dicts d'événements.
 
@@ -1064,6 +1125,10 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
       - 'hybrid'  : composants systeme via NVD direct, paquets dpkg via OpenCVE,
                     filtre version NVD applique partout. Defaut. Bon compromis.
       - 'precise' : NVD direct partout (tres lent sans cle, max precision).
+
+    nouvelles_seulement : ne prevenir (courriel, notifications) que des CVE jamais
+    vues sur cette machine. Pour le scan PLANIFIE, qui repeterait chaque nuit, pour
+    chaque machine, un rapport identique.
     """
     if scan_source not in SCAN_SOURCES:
         scan_source = 'hybrid'
@@ -1124,6 +1189,8 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         # (il ne devient pas « le dernier scan », cf. ScansCve::dernierScanComplet)
         # et ne resout AUCUNE remediation.
         erreurs_source = 0
+        sources_ko = set()   # les sources a NOMMER a l'ecran
+        delai_depasse = False
         consecutives = 0
         abandon = None
         plafond = Config.CVE_SCAN_MAX_SECONDS
@@ -1136,6 +1203,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             if _hors_delai():
                 abandon = (f"plafond de duree atteint ({plafond} s) apres {i} "
                            f"composant(s) sur {total}")
+                delai_depasse = True
                 break
             pct = round(((i + 1) / total) * 100) if total > 0 else 0
             comp_type = pkg.get('component_type', 'package')
@@ -1173,6 +1241,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                              machine_name, pkg['name'], pkg_err)
                 skipped += 1
                 erreurs_source += 1
+                sources_ko.add('NVD' if use_nvd_direct else 'OpenCVE')
                 consecutives += 1
                 if consecutives >= _ERREURS_SOURCE_CONSECUTIVES_MAX:
                     abandon = (f"{consecutives} erreurs consecutives de la source CVE "
@@ -1187,6 +1256,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                     # lui seul depasser le plafond sur un gros composant.
                     abandon = (f"plafond de duree atteint ({plafond} s) pendant "
                                f"{pkg['name']}")
+                    delai_depasse = True
                     break
                 score = best_cvss(cve.get('cvss') or cve.get('metrics') or {})
                 if score < min_cvss:
@@ -1279,15 +1349,20 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             if Config.TICKETING_AUTO_KEV:
                 try:
                     from routes.tickets import create_or_get_ticket
+                    # Un fournisseur muet coute 15 s par ticket : au premier echec,
+                    # les suivants restent locaux et seront retentes au prochain scan.
+                    distant = True
                     for f in actifs(findings):
                         if f.get('kev'):
                             summ = f"[CVE/KEV] {f['cve_id']} sur {machine_name} ({f['package']})"
                             desc = (f"CVE {f['cve_id']} activement exploitee (CISA KEV). "
                                     f"Paquet {f['package']} {f.get('version')}, CVSS {f.get('cvss')}, "
                                     f"EPSS {f.get('epss_score')}.")
-                            create_or_get_ticket('cve', f['cve_id'], machine_id, summ, desc, None)
+                            ticket = create_or_get_ticket('cve', f['cve_id'], machine_id, summ,
+                                                          desc, None, distant=distant)
+                            distant = distant and not ticket['repli']
                 except Exception as tk_err:
-                    _log.debug("auto-ticket KEV skipped: %s", tk_err)
+                    _log.warning("Tickets automatiques KEV non crees (%s) : %s", machine_name, tk_err)
 
         # Tri final : KEV d'abord, puis priorite decroissante, puis severite/CVSS
         findings.sort(key=lambda x: (
@@ -1297,7 +1372,8 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             -x['cvss'],
         ))
 
-        # Persistance en base
+        # Persistance en base (les CVE deja vues se lisent AVANT : ce scan en serait une)
+        deja_vues = _cves_deja_vues(machine_id) if nouvelles_seulement and not incomplet else set()
         scan_id = _save_scan(machine_id, findings, total, min_cvss,
                              status='failed' if incomplet else 'completed')
 
@@ -1314,58 +1390,16 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                 notify_cve_scan(machine_name, len(comptes), counts['CRITICAL'], counts['HIGH'], counts['MEDIUM'], total)
             except Exception as wh_err:
                 _log.debug("Webhook notification skipped: %s", wh_err)
-
-        # Auto-resolution des remediations : les CVE non detectees passent en 'resolved'
-        #
-        # BUG-PY-3 : seulement si le scan est COMPLET, et seulement pour une CVE
-        # que CE scan pouvait voir. Avant, une panne d'OpenCVE (0 CVE partout)
-        # resolvait toutes les remediations du parc ; et une remediation ouverte
-        # a un seuil 4.0 etait resolue par un scan planifie a 7.0 qui ne pouvait
-        # pas la voir. Le CVSS d'une CVE est pris dans les findings deja
-        # enregistres pour la machine ; une CVE dont on ne connait aucun score
-        # n'est pas resolue (on ne sait pas si ce scan pouvait la voir).
-        if not incomplet:
             try:
-                found_cve_ids = {f['cve_id'] for f in findings}
-                conn_rem = mysql.connector.connect(**Config.DB_CONFIG)
-                cur_rem = conn_rem.cursor(dictionary=True)
-                cur_rem.execute(
-                    "SELECT id, cve_id FROM cve_remediation WHERE machine_id = %s AND status IN ('open','in_progress')",
-                    (machine_id,)
-                )
-                open_remediations = cur_rem.fetchall()
-                absentes = sorted({r['cve_id'] for r in open_remediations
-                                   if r['cve_id'] not in found_cve_ids})
-                scores = {}
-                if absentes:
-                    fmt = ','.join(['%s'] * len(absentes))
-                    # `fmt` ne contient que des placeholders `%s` : les valeurs
-                    # passent toutes en parametres.
-                    # nosemgrep: rw-sql-fstring-execute
-                    cur_rem.execute(
-                        "SELECT cve_id, MAX(cvss_score) AS cvss FROM cve_findings "
-                        f"WHERE machine_id = %s AND cve_id IN ({fmt}) GROUP BY cve_id",
-                        (machine_id, *absentes)
-                    )
-                    scores = {r['cve_id']: r['cvss'] for r in cur_rem.fetchall()}
-                auto_resolved = 0
-                for rem in open_remediations:
-                    cvss = scores.get(rem['cve_id'])
-                    visible = cvss is not None and float(cvss) >= float(min_cvss)
-                    if rem['cve_id'] not in found_cve_ids and visible:
-                        cur_rem.execute(
-                            "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
-                            "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
-                            "WHERE id = %s",
-                            (rem['id'],)
-                        )
-                        auto_resolved += 1
-                if auto_resolved > 0:
-                    conn_rem.commit()
-                    _log.info("Auto-resolved %d CVE remediations for %s", auto_resolved, machine_name)
-                conn_rem.close()
-            except Exception as rem_err:
-                _log.info("CVE auto-resolution skipped (%s): %s", machine_name, rem_err)
+                from notify import previent_scan_cve
+                previent_scan_cve(machine_id, machine_name, ip,
+                                  [f for f in findings if f['cve_id'] not in deja_vues], min_cvss,
+                                  nouvelles=nouvelles_seulement)
+            except Exception as nt_err:
+                _log.warning("Notification du scan CVE de %s non emise : %s", machine_name, nt_err)
+
+        _suit_remediations(machine_id, machine_name, {f['cve_id'] for f in findings},
+                           min_cvss, complet=not incomplet)
 
         yield {
             'type':             'done',
@@ -1379,11 +1413,97 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             'status':           'failed' if incomplet else 'completed',
             'incomplete':       incomplet,
             'source_errors':    erreurs_source,
+            'sources_failed':   sorted(sources_ko),
+            'timed_out':        delai_depasse,
         }
 
     except Exception as e:
         _log.error("scan_server (%s) : %s", machine_name, e, exc_info=True)
+        enregistre_tentative_echouee(machine_id, min_cvss)
         yield {'type': 'error', 'machine_id': machine_id, 'message': _message_public(e)}
+
+
+def _cves_deja_vues(machine_id: int) -> set:
+    """Les CVE des scans COMPLETS gardes de cette machine. Vide si la lecture echoue :
+    mieux vaut prevenir une fois de trop que se taire. Un scan incomplet n'a prevenu
+    personne : ce qu'il a vu reste a annoncer."""
+    try:
+        conn = mysql.connector.connect(**Config.DB_CONFIG)
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT DISTINCT f.cve_id FROM cve_scans s JOIN cve_findings f ON f.scan_id = s.id "
+                        "WHERE s.machine_id = %s AND s.status = 'completed'", (machine_id,))
+            return {r['cve_id'] for r in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("CVE deja vues illisibles (machine %s) : %s", machine_id, e)
+        return set()
+
+
+def _suit_remediations(machine_id: int, machine_name: str, detectees: set,
+                       min_cvss: float, complet: bool) -> None:
+    """Accorde `cve_remediation` avec ce que le scan vient de voir. Ne leve pas.
+
+    ROUVRE toute remediation `resolved` dont la CVE est de nouveau detectee,
+    meme par un scan incomplet : une CVE vue est vue. Sans cela elle gardait son
+    badge « Resolu », sans suivi ni ticket possibles, et la conformite la
+    comptait corrigee.
+
+    RESOUT une remediation ouverte dont la CVE a disparu, seulement si le scan
+    est COMPLET et pouvait la voir (audit 2026-11-24, BUG-PY-3) : une panne
+    d'OpenCVE resolvait tout le parc, et un scan a 7.0 resolvait une remediation
+    ouverte a 4.0. Le CVSS vient des findings deja enregistres pour la machine ;
+    sans score connu, on ne sait pas si ce scan pouvait la voir : rien n'est resolu.
+    """
+    try:
+        conn = mysql.connector.connect(**Config.DB_CONFIG)
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT id, cve_id, status FROM cve_remediation WHERE machine_id = %s "
+                "AND status IN ('open','in_progress','resolved')", (machine_id,))
+            suivies = cur.fetchall()
+
+            a_rouvrir = [r['id'] for r in suivies
+                         if r['status'] == 'resolved' and r['cve_id'] in detectees]
+            for rid in a_rouvrir:
+                cur.execute(
+                    "UPDATE cve_remediation SET status = 'open', resolved_at = NULL, "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Rouverte : detectee de nouveau au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "WHERE id = %s", (rid,))
+
+            absentes = [r for r in suivies
+                        if r['status'] != 'resolved' and r['cve_id'] not in detectees]
+            a_resoudre = []
+            if complet and absentes:
+                noms = sorted({r['cve_id'] for r in absentes})
+                fmt = ','.join(['%s'] * len(noms))
+                # `fmt` ne contient que des placeholders `%s` : les valeurs
+                # passent toutes en parametres.
+                # nosemgrep: rw-sql-fstring-execute
+                cur.execute(
+                    "SELECT cve_id, MAX(cvss_score) AS cvss FROM cve_findings "
+                    f"WHERE machine_id = %s AND cve_id IN ({fmt}) GROUP BY cve_id",
+                    (machine_id, *noms))
+                scores = {r['cve_id']: r['cvss'] for r in cur.fetchall()}
+                a_resoudre = [r['id'] for r in absentes
+                              if scores.get(r['cve_id']) is not None
+                              and float(scores[r['cve_id']]) >= float(min_cvss)]
+            for rid in a_resoudre:
+                cur.execute(
+                    "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "WHERE id = %s", (rid,))
+
+            if a_rouvrir or a_resoudre:
+                conn.commit()
+                _log.info("Remediations CVE de %s : %d rouverte(s), %d resolue(s)",
+                          machine_name, len(a_rouvrir), len(a_resoudre))
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("Suivi des remediations CVE non mis a jour (%s) : %s", machine_name, e)
 
 
 # Causes rendues telles quelles au portail : connexion SSH (par NOM, comme
@@ -1402,6 +1522,20 @@ def _message_public(e) -> str:
 # ────────────────────────────────────────────────────────────────────────────
 # Persistance MySQL
 # ────────────────────────────────────────────────────────────────────────────
+
+def enregistre_tentative_echouee(machine_id: int, min_cvss: float) -> None:
+    """Garde la trace d'un scan qui n'a RIEN pu lire (SSH, dpkg, erreur interne).
+
+    Sans cette ligne, une machine dont tous les scans echouent restait « jamais
+    scannee », ou gardait sa vieille date sans rien dire. Statut `failed` : elle
+    ne devient jamais « le dernier scan ». Ne leve pas : l'echec d'origine prime.
+    """
+    try:
+        _save_scan(machine_id, [], 0, min_cvss, status='failed')
+    except Exception as e:
+        _log.warning("Tentative de scan echouee non enregistree (machine %s) : %s",
+                     machine_id, e)
+
 
 def _save_scan(machine_id: int, findings: list[dict],
                packages_scanned: int, min_cvss: float,

@@ -16,6 +16,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.banc_maj_secu import planifie
+
 MACHINE = {'ip': '10.0.0.5', 'port': 22, 'user': 'u', 'password': 'p',
            'root_password': 'r', 'service_account_deployed': False}
 
@@ -122,7 +124,9 @@ class TestPlanification:
         requetes = []
         executer = mock_cursor.execute
         mock_cursor.execute = lambda q, p=None: (requetes.append(q), executer(q, p))
-        resp = _poste(client, headers, mock_cursor, '/schedule_advanced_security_update', self.CORPS, faux)
+        mock_cursor._results = [MACHINE]
+        resp, _, _ = planifie(client, headers, {'machine_id': 5, **self.CORPS},
+                              root=lambda c: faux(None, c, None))
         return resp, [q for q in requetes if 'maj_secu_date' in q]
 
     @pytest.mark.parametrize('fragment', ['base64 -d', 'chmod 0644'])

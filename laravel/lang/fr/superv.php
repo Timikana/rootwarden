@@ -60,6 +60,9 @@ return [
     'profil_colonne' => 'Profil',
     'profil_aucun'   => 'Aucun profil',
     'profil_aucun_catalogue' => 'Aucun profil pour cette plateforme',
+    'profil_non_lu' => 'Zabbix uniquement',
+    'profils_sans_effet' => "Seul le déploiement Zabbix lit les profils : un profil :plateforme peut être enregistré, mais il ne change rien sur les serveurs.",
+    'profil_inconnu' => "Issue inconnue : la réponse n'est pas arrivée. Rechargez la page pour voir le profil enregistré pour :nom.",
     'profil_rattache' => "Le serveur :nom porte maintenant le profil « :profil » sur :plateforme.",
     'profil_detache'  => "Le serveur :nom ne porte plus de profil sur :plateforme.",
     'profil_echec'    => "Le rattachement n'a pas pu être enregistré. :message",
@@ -226,6 +229,10 @@ return [
     'override_psk_identite' => 'Identité PSK',
     'override_psk_identite_aide' => "Nom de la clé partagée. La clé elle-même vient de la configuration globale.",
 
+    // La demande est partie, la reponse n'est pas revenue : on ne sait pas.
+    'issue_inconnue' => "Issue inconnue : la réponse n'est pas arrivée, l'opération est peut-être encore en cours sur :nom. Vérifiez l'état du serveur avant de relancer.",
+    'releve_inconnu' => "Issue inconnue : la réponse n'est pas arrivée. Vérifiez dans le centre de tâches si le relevé tourne avant de relancer.",
+
     // ── Reconfiguration ──────────────────────────────────────────────────
     'reconf_bouton' => 'Reconfigurer',
     'reconf_titre' => "Reconfigurer l'agent d'un serveur",
@@ -235,6 +242,9 @@ return [
     'reconf_cout' => 'Reconfigurer :nom remplacera les réglages connus dans :chemin sur ce serveur.',
     'reconf_effet_sauvegarde' => "une copie datée du fichier actuel est créée avant toute écriture",
     'reconf_effet_fusion' => "seules les clés gérées par le portail sont remplacées dans :chemin ; les autres lignes survivent (l'éditeur, lui, réécrit tout le fichier)",
+    'reconf_cout_remplace' => 'Reconfigurer :nom réécrira :chemin en entier sur ce serveur.',
+    'reconf_effet_remplace' => "le fichier :chemin est remplacé en entier : une ligne ajoutée à la main disparaît (elle reste dans la copie datée)",
+    'reconf_effet_extra' => "les lignes supplémentaires de la configuration globale sont remplacées, dans leur propre bloc",
     'reconf_effet_psk' => "la clé partagée est réécrite sur le serveur, dans un fichier à part",
     'reconf_effet_redemarrage' => "l'agent est redémarré pour prendre la nouvelle configuration",
     'reconf_annuler' => 'Annuler',

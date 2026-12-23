@@ -182,4 +182,19 @@ class NotificationsPorteeTest extends TestCase
         $this->assertSame(0, $this->service()->compte(self::ADMIN_B, 2, $f('read')));
         $this->assertSame(1, $this->service()->compte(self::ADMIN_B, 2, $f('unread')));
     }
+
+    /**
+     * Audit n°3, P4-19 : trois preferences ne declenchaient rien, et l'ecran ne le
+     * disait pas. Chaque type propose doit avoir un emetteur dans le backend.
+     */
+    public function test_chaque_preference_proposee_est_emise_par_le_backend(): void
+    {
+        $emis = [];
+        foreach (['notify.py', 'scheduler.py', 'approvals.py', 'routes/ssh_audit.py'] as $fichier) {
+            preg_match_all("/event_type='([a-z_]+)'/", (string) file_get_contents(base_path('../backend/' . $fichier)), $m);
+            $emis = array_merge($emis, $m[1]);
+        }
+        $this->assertContains('cve_scan', $emis, 'temoin : la lecture du backend');
+        $this->assertSame([], array_values(array_diff(\App\Services\Notifications::TYPES_REGLABLES, $emis)));
+    }
 }

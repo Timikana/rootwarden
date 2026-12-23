@@ -175,6 +175,41 @@ class ScansCve
     }
 
     /**
+     * La derniere tentative ECHOUEE de chaque machine, si elle est plus recente
+     * que son dernier scan termine. Indexee par machine ; rien pour une machine
+     * dont le dernier scan a reussi.
+     *
+     * `failed` couvre le scan incomplet (source CVE muette) et celui qui n'a rien
+     * pu lire (machine injoignable).
+     *
+     * @param  list<int>  $machineIds
+     * @return array<int,object>
+     */
+    public function tentativesEchouees(array $machineIds): array
+    {
+        if ($machineIds === []) {
+            return [];
+        }
+
+        $parMachine = [];
+        $lignes = DB::table('cve_scans as s')
+            ->joinSub(
+                DB::table('cve_scans')->selectRaw('machine_id, MAX(id) as dernier')
+                    ->whereIn('machine_id', $machineIds)
+                    ->whereIn('status', ['completed', 'failed'])
+                    ->groupBy('machine_id'),
+                'd', fn ($j) => $j->on('s.id', '=', 'd.dernier')
+            )
+            ->where('s.status', 'failed')
+            ->get(['s.machine_id', 's.scan_date']);
+        foreach ($lignes as $l) {
+            $parMachine[(int) $l->machine_id] = $l;
+        }
+
+        return $parMachine;
+    }
+
+    /**
      * Le resume de parc, BORNE aux machines donnees.
      *
      * ECART VOULU AVEC LE LEGACY (E-47). `index.php:196-207` n'est joint NI a

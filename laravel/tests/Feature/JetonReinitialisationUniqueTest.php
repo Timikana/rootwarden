@@ -232,4 +232,23 @@ class JetonReinitialisationUniqueTest extends TestCase
         $this->assertSame(3, DB::table('password_reset_tokens')->where('user_id', self::UID)->count(),
             'des liens en serie vers un meme compte, depuis plusieurs adresses');
     }
+
+    /**
+     * Audit n°3 : dans la transaction de la reinitialisation, une trace impossible
+     * etait avalee. Si l'erreur avait deja tout annule en base (interblocage), la
+     * page annoncait « mot de passe pose » pour un mot de passe inchange.
+     */
+    public function test_sans_trace_ni_mot_de_passe_ni_jeton_ne_changent(): void
+    {
+        $jeton = $this->service()->emet(self::UID, '127.0.0.1');
+        $avant = $this->hache();
+        Schema::rename('user_logs', 'user_logs_absente');
+
+        $this->applique($jeton)->assertStatus(500);
+
+        $this->assertSame($avant, $this->hache());
+        Schema::rename('user_logs_absente', 'user_logs');
+        $this->applique($jeton)->assertRedirect(route('connexion'));
+        $this->assertTrue(password_verify(self::NOUVEAU, $this->hache()), 'le jeton sert encore');
+    }
 }

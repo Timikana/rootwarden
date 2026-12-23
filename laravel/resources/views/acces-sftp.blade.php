@@ -175,6 +175,9 @@
         </p>
     @endif
 
+    {{-- PRESENTE DES LE CHARGEMENT : une zone creee avec son texte n'est pas
+         annoncee par un lecteur d'ecran. --}}
+    <p class="rw-annonce" data-rw="sftp-annonce" role="status" aria-live="polite"></p>
     <div class="rw-resultat" data-rw="sftp-resultat" hidden>
         <p class="rw-resultat__titre">{{ __('sftp.resultat') }}</p>
         <pre class="rw-code rw-code--fichier" data-rw="sftp-sortie"></pre>

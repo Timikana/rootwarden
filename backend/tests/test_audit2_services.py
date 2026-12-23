@@ -59,12 +59,13 @@ def test_temoin_une_unite_ordinaire_reste_pilotable_par_un_role_1():
 
 def test_le_gestionnaire_refuse_aussi_sans_le_role(monkeypatch):
     appels = []
-    monkeypatch.setattr(sm, 'execute_as_root', lambda *a, **k: appels.append(a) or ('', '', 0))
+    monkeypatch.setattr(sm, 'execute_as_root', lambda *a, **k: appels.append(a) or (
+        'Id=networking.service\nNames=networking.service', '', 0))
     with pytest.raises(ValueError):
         sm.stop_service(object(), 'pw', 'networking', role=1)
     assert appels == []
     sm.stop_service(object(), 'pw', 'networking', role=2)
-    assert len(appels) == 1
+    assert appels[-1][1] == 'systemctl stop -- networking'
 
 
 def test_l_inventaire_marque_le_reseau_selon_le_role(monkeypatch):
@@ -100,9 +101,11 @@ def test_le_gestionnaire_refuse_une_option_avant_tout_geste(fonction, nom, monke
 def test_le_nom_suit_un_separateur_d_options(fonction, verbe, monkeypatch):
     commandes = []
     monkeypatch.setattr(sm, 'execute_as_root',
-                        lambda c, cmd, *a, **k: commandes.append(cmd) or ('', '', 0))
+                        lambda c, cmd, *a, **k: commandes.append(cmd) or (
+                            'Id=nginx.service\nNames=nginx.service', '', 0))
     getattr(sm, fonction)(object(), 'pw', 'nginx', role=3)
-    assert shlex.split(commandes[0]) == ['systemctl', verbe, '--', 'nginx']
+    assert shlex.split(commandes[0])[-2:] == ['--', 'nginx']     # l'identite d'abord
+    assert shlex.split(commandes[-1]) == ['systemctl', verbe, '--', 'nginx']
 
 
 def test_le_statut_detaille_aussi(monkeypatch):

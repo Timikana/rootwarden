@@ -46,4 +46,5 @@ return [
     'done'       => 'Décision enregistrée.',
     'err_load'   => "Les demandes n'ont pas pu être chargées.",
     'err_decide' => "La décision n'a pas pu être enregistrée.",
+    'err_inconnue' => "Issue inconnue : la réponse n'est pas arrivée. La liste a été relue : vérifiez l'état de la demande avant de recommencer.",
 ];

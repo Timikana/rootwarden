@@ -177,6 +177,39 @@ class MotDePasse
         return true;
     }
 
+    /**
+     * Pourquoi ce compte doit changer son mot de passe avant toute autre action :
+     * `force` (remis par un tiers, ou publie), `expire` (echeance depassee), ou
+     * `null`. Lu en base a chaque requete par `ChangementMotDePasseExige`.
+     */
+    public function changementExige(int $idCompte): ?string
+    {
+        $compte = DB::table('users')->where('id', $idCompte)->where('active', 1)
+            ->first(['force_password_change', 'password_expires_at', 'password_expiry_override']);
+        if ($compte === null) {
+            return null;
+        }
+        if ((int) $compte->force_password_change === 1) {
+            return 'force';
+        }
+
+        return self::echu($compte) ? 'expire' : null;
+    }
+
+    /**
+     * L'echeance est-elle passee ? Le dernier jour compte encore. Une echeance
+     * restee en base ne vaut plus rien si l'expiration a ete desactivee depuis.
+     */
+    private static function echu(object $compte): bool
+    {
+        $jours = $compte->password_expiry_override === null
+            ? (int) config('rootwarden.mot_de_passe.expiration_jours', 0)
+            : (int) $compte->password_expiry_override;
+
+        return $jours > 0 && $compte->password_expires_at !== null
+            && substr((string) $compte->password_expires_at, 0, 10) < now()->toDateString();
+    }
+
     private function expirationApres(int $idCompte): ?string
     {
         $override = DB::table('users')->where('id', $idCompte)->value('password_expiry_override');
@@ -230,23 +263,29 @@ class MotDePasse
      * distingue pas d'une mise a niveau qui n'a jamais ete ecrite* — et c'est
      * exactement le defaut que le commentaire du legacy raconte avoir corrige.
      *
-     * @return bool le hache a-t-il ete remplace
+     * @return string le hache EN BASE apres l'appel. La suite de la connexion en
+     *                tire l'empreinte de la demi-connexion : calculee sur l'ancien,
+     *                elle faisait echouer le second facteur.
      */
-    public function rehacheSiNecessaire(int $idCompte, string $hacheActuel, string $clair): bool
+    public function rehacheSiNecessaire(int $idCompte, string $hacheActuel, string $clair): string
     {
         if (! password_needs_rehash($hacheActuel, PASSWORD_BCRYPT, ['cost' => $this->cout()])) {
-            return false;
+            return $hacheActuel;
         }
 
         try {
-            DB::table('users')->where('id', $idCompte)->update([
-                'password' => password_hash($clair, PASSWORD_BCRYPT, ['cost' => $this->cout()]),
+            $nouveau = password_hash($clair, PASSWORD_BCRYPT, ['cost' => $this->cout()]);
+            // Conditionnelle : un mot de passe change entre-temps n'est pas ecrase.
+            $ecrit = DB::table('users')->where('id', $idCompte)->where('password', $hacheActuel)->update([
+                'password' => $nouveau,
+                // La colonne porte `ON UPDATE CURRENT_TIMESTAMP` : sans valeur, elle bougerait.
+                'password_updated_at' => DB::raw('password_updated_at'),
             ]);
         } catch (\Throwable $e) {
             Log::warning('[mot de passe] remise a niveau du cout impossible pour le compte '
                 . $idCompte . ' : ' . $e->getMessage());
 
-            return false;
+            return $hacheActuel;
         }
 
         /*
@@ -259,7 +298,7 @@ class MotDePasse
          * le mot de passe reste le meme. Y ecrire le ferait refuser a son
          * proprietaire au prochain changement.
          */
-        return true;
+        return $ecrit === 1 ? $nouveau : $hacheActuel;
     }
 
     /**
@@ -616,43 +655,22 @@ class MotDePasse
              * pas dans cette table. Faire echouer un changement de mot de passe
              * parce qu'on n'a pas pu fermer des sessions d'un portail qu'on
              * demonte serait un mauvais echange.
+             *
+             * Sauf dans la transaction de l'appelant (reinitialisation) : une
+             * erreur peut l'avoir deja annulee, et poursuivre annoncerait un mot
+             * de passe pose qui ne l'est pas.
              */
+            if (DB::transactionLevel() > 0) {
+                throw $e;
+            }
             Log::warning('purge active_sessions', ['erreur' => $e->getMessage()]);
         }
 
-        /*
-         * LE JOURNAL S'ECRIT NU, comme partout ailleurs. `user_logs` porte
-         * `prev_hash` et `self_hash`, mais la chaine n'est PAS calculee a
-         * l'insertion : elle l'est par un scellement separe
-         * (`legacy/adm/api/audit_seal.php`). Mesure du 2026-08-23 : 3368 lignes,
-         * dont 757 sans empreinte. Calculer la chaine ici, seul, la casserait.
-         */
-        /*
-         * ⚠ CETTE ECRITURE ETAIT NUE, ET C'ETAIT UN CHOIX DOCUMENTE — REVERSE
-         * SUR ARBITRAGE DE L'EXPLOITANT LE 2026-09-05.
-         *
-         * Elle inserait sans `prev_hash`, donc HORS de la chaine de hachage.
-         * Une ligne non chainee ne se rattrape JAMAIS : la tete se calcule en
-         * sautant les lignes nues, et les y remettre exigerait de reecrire
-         * l'empreinte de toutes les autres.
-         *
-         * `ajoute()` lit la tete sous `lockForUpdate()` : sans ce verrou, deux
-         * ecritures concurrentes obtiennent le meme `prev_hash` et la chaine
-         * FOURCHE.
-         *
-         * LE `catch` RESTE, et il n'est pas decoratif : le changement de mot de
-         * passe a DEJA eu lieu quand on arrive ici. Faire echouer le geste parce
-         * que sa trace echoue laisserait un mot de passe change et un utilisateur
-         * qui croit le contraire.
-         */
-        try {
-            // `app()` plutot qu'une injection : `MotDePasse` n'a AUCUN constructeur,
-            // et lui en donner un changerait ses trois sites d'instanciation.
-            // `JournalAudit` n'a pas de dependance — le conteneur le rend seul.
-            app(\App\Services\JournalAudit::class)->ajoute($idCompte, $actionJournal);
-        } catch (\Throwable $e) {
-            Log::warning('journalisation du changement de mot de passe', ['erreur' => $e->getMessage()]);
-        }
+        // Hors transaction, le mot de passe est deja change : `ajoute` signale un
+        // echec sans lever. Dans celle de l'appelant (reinitialisation), elle leve
+        // et tout est annule, jeton compris.
+        // `app()` : `MotDePasse` n'a aucun constructeur.
+        app(\App\Services\JournalAudit::class)->ajoute($idCompte, $actionJournal);
 
         return self::OK;
     }

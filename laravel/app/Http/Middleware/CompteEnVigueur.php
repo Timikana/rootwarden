@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\SessionsActives;
+use App\Support\AppelDeScript;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,6 +88,10 @@ class CompteEnVigueur
             $this->sessions->ferme($requete->session()->getId());
             $requete->session()->invalidate();
             $requete->session()->regenerateToken();
+            // Un script suivrait la redirection et lirait la page de connexion en 200.
+            if (AppelDeScript::est($requete)) {
+                return AppelDeScript::sessionAbsente();
+            }
 
             return redirect()->route('connexion', ['expiree' => 1]);
         }

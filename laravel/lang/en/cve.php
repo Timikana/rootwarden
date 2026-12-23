@@ -96,6 +96,7 @@ return [
     'reprio_annuler' => 'Cancel',
     'reprio_encours' => 'Refreshing EPSS / KEV...',
     'reprio_ok' => 'Enrichment refreshed — :kev known exploited, :epss EPSS scores updated',
+    'reprio_incertain' => 'Unknown outcome: the server did not answer in time. Reload the page to see the priorities before trying again.',
     'reprio_echec' => 'Refreshing the enrichment failed',
     // ── The scan (sub-batch S7a) ────────────────────────────────────────────
     'scan' => 'Scan',
@@ -113,7 +114,13 @@ return [
     'scan_demarre' => 'Initializing...',
     'scan_paquet' => ':paquet (:courant/:total)',
     'scan_termine' => 'Scan finished: :paquets packages, :cve CVEs',
+    'scan_incomplet' => 'Incomplete scan: :cause This result does not replace the previous one and no vulnerability is considered fixed. Run the scan again later.',
+    'scan_incomplet_source' => ':sources did not answer, :nombre component(s) not checked.',
+    'scan_incomplet_delai' => 'the maximum duration was reached before the end.',
+    'scan_incomplet_autre' => 'some components could not be checked.',
+    'tentative_echouee' => 'Last attempt on :date: failed or incomplete. The result shown is older. Run a scan again to see the cause.',
+    'tentative_echouee_seule' => 'Last attempt on :date: failed or incomplete. This server has no complete scan. Run a scan again to see the cause.',
     'scan_erreur' => 'The scan failed: :message',
     'scan_refuse' => 'The scan was refused by the server (code :statut)',
-    'scan_interrompu' => 'The scan stream ended without a conclusion: the result is uncertain',
+    'scan_interrompu' => 'The scan stream ended without a conclusion: the result is uncertain. Check the date of the last scan before running it again.',
 ];

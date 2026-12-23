@@ -29,6 +29,12 @@ AUTRE = 'une-autre-cle-active-du-banc'
 _ACTIVE = cle(1, AUTRE)
 
 
+@pytest.fixture(autouse=True)
+def cle_du_portail(monkeypatch):
+    """La cle du banc est celle de l'environnement : elle relaie `X-User-ID`."""
+    monkeypatch.setattr(Config, 'API_KEY', CLE)
+
+
 @pytest.fixture(scope='module')
 def app_banc():
     app = Flask('banc_gardes')

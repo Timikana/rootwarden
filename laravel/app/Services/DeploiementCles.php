@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\IssueBackend;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -163,15 +164,19 @@ class DeploiementCles
     /**
      * Relaie le déploiement. **Inappelable sans un preflight concluant.**
      *
-     * @return array{success: bool, message: ?string}
+     * `incertain` : la demande est partie sans reponse, le deploiement a pu
+     * commencer. Ne jamais l'annoncer comme « rien n'a ete deploye ».
+     *
+     * @return array{success: bool, message: ?string, incertain?: bool}
      */
     public function deploie(PreflightConcluant $concluant, int $idCompte, int $role, array $permissions): array
     {
+        $incertain = false;
         $reponse = $this->appelle('/deploy', ['machines' => $concluant->machines],
-                                  $idCompte, $role, $permissions);
+                                  $idCompte, $role, $permissions, $incertain);
 
         if ($reponse === null) {
-            return ['success' => false, 'message' => null];
+            return ['success' => false, 'message' => null, 'incertain' => $incertain];
         }
 
         return [
@@ -186,7 +191,7 @@ class DeploiementCles
      * Les clés de configuration sont celles de `PasserelleController:121-131` :
      * une seconde source d'adresse finirait par diverger de la première.
      */
-    private function appelle(string $chemin, array $corps, int $idCompte, int $role, array $permissions): ?array
+    private function appelle(string $chemin, array $corps, int $idCompte, int $role, array $permissions, bool &$incertain = false): ?array
     {
         $base = rtrim((string) config('rootwarden.backend.url'), '/');
 
@@ -209,6 +214,7 @@ class DeploiementCles
 
             return $reponse->json() ?? [];
         } catch (\Throwable $e) {
+            $incertain = ! IssueBackend::rienNEstParti($e);
             Log::error('deploiement de cles : backend injoignable', [
                 'chemin' => $chemin,
                 'erreur' => $e->getMessage(),

@@ -97,6 +97,7 @@ class ScanCveController extends Controller
             'tags'          => $role >= 2 ? $this->planifs->tagsDisponibles() : [],
             'machines'   => $machines,
             'derniers'   => $derniers,
+            'echecs'     => $this->scans->tentativesEchouees($ids),
             'facettes'   => $facettes,
             // UNE REGLE APPLIQUEE PAR LE BACKEND SE REND VISIBLE. `POST /tickets`
             // exige `can_admin_portal` ; sans elle, le bouton est DESACTIVE avec
@@ -146,6 +147,7 @@ class ScanCveController extends Controller
             'reprio_encours' => __('cve.reprio_encours'),
             'reprio_ok' => __('cve.reprio_ok', ['kev' => '{kev}', 'epss' => '{epss}']),
             'reprio_echec' => __('cve.reprio_echec'),
+            'reprio_incertain' => __('cve.reprio_incertain'),
             // LA RE-PRIORISATION PASSE PAR LA PASSERELLE, et pour la meme raison
             // que le ticket de S5 : elle interroge deux services EXTERNES
             // (FIRST.org pour l'EPSS, le catalogue CISA pour le KEV). La
@@ -159,6 +161,10 @@ class ScanCveController extends Controller
                 'paquet' => '{paquet}', 'courant' => '{courant}', 'total' => '{total}',
             ]),
             'scan_termine' => __('cve.scan_termine', ['paquets' => '{paquets}', 'cve' => '{cve}']),
+            'scan_incomplet' => __('cve.scan_incomplet', ['cause' => '{cause}']),
+            'scan_incomplet_source' => __('cve.scan_incomplet_source', ['sources' => '{sources}', 'nombre' => '{nombre}']),
+            'scan_incomplet_delai' => __('cve.scan_incomplet_delai'),
+            'scan_incomplet_autre' => __('cve.scan_incomplet_autre'),
             'scan_erreur' => __('cve.scan_erreur', ['message' => '{message}']),
             'scan_refuse' => __('cve.scan_refuse', ['statut' => '{statut}']),
             'scan_interrompu' => __('cve.scan_interrompu'),
@@ -205,6 +211,9 @@ class ScanCveController extends Controller
             'ticket_refuse' => __('suivi.ticket_refuse'),
             'ticket_cree' => __('suivi.ticket_cree'),
             'ticket_existant' => __('suivi.ticket_existant'),
+            'ticket_repli' => __('suivi.ticket_repli'),
+            'ticket_transmis' => __('suivi.ticket_transmis'),
+            'ticket_incertain' => __('suivi.ticket_incertain'),
             'ticket_echec' => __('suivi.ticket_echec'),
             'enregistre' => __('suivi.enregistre'),
             'err_reseau' => __('suivi.err_reseau'),

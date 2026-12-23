@@ -4,6 +4,8 @@ fail2ban_manager.py - Helpers SSH pour la gestion Fail2ban sur serveurs distants
 Fonctions pures qui prennent un client Paramiko + root_password et executent
 des commandes fail2ban-client via execute_as_root().
 """
+import base64
+import hashlib
 import re
 import shlex
 import ipaddress
@@ -22,8 +24,13 @@ class Fail2banEchec(RuntimeError):
     Audit n°2, L2-14 et L2-18 : les codes retour de `sed`, de l'ajout de bloc, du
     `systemctl restart` et des lectures d'etat etaient JETES. La route rendait
     « Jail X active » et le cache disait « installe » sur un sudo refuse. Le
-    message nomme l'ETAPE et son code : il ne porte aucune sortie distante.
+    message nomme l'ETAPE et son code. Le seul texte distant qu'il porte est le
+    motif de `fail2ban-client -t`, borne : c'est lui qui dit quoi corriger.
     """
+
+
+class Fail2banRefus(Fail2banEchec):
+    """Le geste est refuse AVANT toute ecriture : la machine n'a pas change."""
 
 
 def _etape(client, root_password: str, commande: str, etape: str, timeout: int = 10) -> str:
@@ -129,6 +136,14 @@ def install_fail2ban(client, root_password: str) -> tuple[str, str, int]:
 
 # ── Statut global ───────────────────────────────────────────────────────────
 
+def _noms_des_jails(sortie: str) -> list:
+    """Les noms de la ligne « Jail list: » de `fail2ban-client status`."""
+    for ligne in sortie.splitlines():
+        if 'Jail list:' in ligne:
+            return [j.strip() for j in ligne.split(':', 1)[1].split(',') if j.strip()]
+    return []
+
+
 def get_status(client, root_password: str) -> dict:
     """
     Retourne le statut global de fail2ban :
@@ -155,14 +170,9 @@ def get_status(client, root_password: str) -> dict:
     out = _etape(client, root_password, 'fail2ban-client status 2>/dev/null',
                  'lecture de la liste des jails')
 
-    jails = []
-    for line in out.splitlines():
-        if 'Jail list:' in line:
-            names = line.split(':', 1)[1].strip()
-            jails = [j.strip() for j in names.split(',') if j.strip()]
-            break
+    jails = _noms_des_jails(out)
 
-    # Nombre de bans par jail
+    # Nombre de bans par jail ; None quand il n'a pas pu etre lu.
     jail_stats = []
     for jail in jails:
         try:
@@ -172,8 +182,9 @@ def get_status(client, root_password: str) -> dict:
                 'currently_banned': info.get('currently_banned', 0),
                 'total_banned': info.get('total_banned', 0),
             })
-        except Exception:
-            jail_stats.append({'name': jail, 'currently_banned': 0, 'total_banned': 0})
+        except Fail2banEchec as e:
+            _log.warning("jail %s : %s", jail, e)
+            jail_stats.append({'name': jail, 'currently_banned': None, 'total_banned': None})
 
     return {'installed': True, 'running': True, 'jails': jail_stats}
 
@@ -186,9 +197,9 @@ def get_jail_status(client, root_password: str, jail: str) -> dict:
       {jail, currently_banned, total_banned, banned_ips[], file_list[]}
     """
     jail = _validate_jail(jail)
-    out, _, _ = execute_as_root(
-        client, f'fail2ban-client status {shlex.quote(jail)} 2>/dev/null',
-        root_password, timeout=10)
+    out = _etape(client, root_password,
+                 f'fail2ban-client status {shlex.quote(jail)} 2>/dev/null',
+                 f'lecture de la jail {jail}')
 
     result = {
         'jail': jail,
@@ -324,152 +335,452 @@ def unban_ip(client, root_password: str, jail: str, ip: str) -> tuple[str, str, 
         root_password, timeout=10)
 
 
-def restart_fail2ban(client, root_password: str) -> tuple[str, str, int]:
-    """Redémarre le service fail2ban."""
-    return execute_as_root(
-        client, 'systemctl restart fail2ban',
-        root_password, timeout=30)
+def restart_fail2ban(client, root_password: str) -> None:
+    """Redemarre fail2ban et constate qu'il repond ; leve `Fail2banEchec` sinon.
+
+    La configuration est controlee AVANT : la relancer fautive arreterait une
+    protection qui, elle, tourne encore.
+    """
+    _execute_controle(client, root_password, _SCRIPT_REDEMARRAGE)
 
 
 # ── Configuration ───────────────────────────────────────────────────────────
 
 def get_config_file(client, root_password: str) -> str:
     """Lit le contenu de /etc/fail2ban/jail.local."""
-    out, _, _ = execute_as_root(
-        client,
-        'cat /etc/fail2ban/jail.local 2>/dev/null || echo "[FICHIER ABSENT]"',
-        root_password, timeout=10)
-    return out
+    return _etape(
+        client, root_password,
+        'if [ -e /etc/fail2ban/jail.local ]; then cat /etc/fail2ban/jail.local; '
+        'else echo "[FICHIER ABSENT]"; fi',
+        'lecture de jail.local')
+
+
+# ── Fichiers jail.* : lecture et edition ──────────────────────────────────────
+#
+# jail.local est ecrit a la main par des humains : virgules, noms d'hote,
+# valeurs sur plusieurs lignes, commentaires. On l'EDITE donc sur place, option
+# par option, sans jamais le recomposer : ce qui n'est pas touche ne peut pas
+# etre perdu. Le decoupage suit celui de `configparser`, que fail2ban emploie
+# avec `;` comme commentaire de fin de ligne.
+
+_DOSSIER = '/etc/fail2ban'
+_ENTETE_RE = re.compile(r'\[(.+)\]')
+
+
+class _Option:
+    """Une option d'un fichier : sa section, son nom, et ou sa valeur est ecrite."""
+
+    def __init__(self, section, nom, morceau):
+        self.section, self.nom, self.morceaux = section, nom, [morceau]
+
+
+def _fin_utile(ligne: str) -> int:
+    """La colonne ou commence le commentaire (ou la fin de la ligne)."""
+    if ligne.lstrip()[:1] in ('#', ';'):
+        return 0
+    m = re.search(r'(?:^|(?<=\s));', ligne)
+    return m.start() if m else len(ligne)
+
+
+def _retrait(ligne: str) -> int:
+    return len(ligne) - len(ligne.lstrip())
+
+
+def _analyse(lignes: list):
+    """Rend (options, en-tetes) : les options dans l'ordre, et la derniere ligne
+    d'en-tete de chaque section."""
+    options, entetes = [], {}
+    section = courante = None
+    retrait = 0
+    for n, ligne in enumerate(lignes):
+        fin = _fin_utile(ligne)
+        utile = ligne[:fin].strip()
+        if not utile:
+            continue
+        if courante is not None and _retrait(ligne) > retrait:
+            courante.morceaux.append((n, 0, fin))
+            continue
+        retrait = _retrait(ligne)
+        courante = None
+        entete = _ENTETE_RE.match(utile)
+        if entete:
+            section = entete.group(1)
+            entetes[section] = n
+            continue
+        separateur = re.search(r'[=:]', ligne[:fin])
+        if section is None or separateur is None:
+            continue
+        courante = _Option(section, ligne[:separateur.start()].strip().lower(),
+                           (n, separateur.end(), fin))
+        options.append(courante)
+    return options, entetes
+
+
+def _derniere(options: list, section: str, nom: str):
+    """L'option qui s'applique : a doublon, fail2ban retient la derniere."""
+    trouvees = [o for o in options if o.section == section and o.nom == nom]
+    return trouvees[-1] if trouvees else None
+
+
+def _mots(lignes: list, option) -> list:
+    """Les mots d'une valeur, avec leur place : [(ligne, debut, fin, texte)].
+    Meme separateurs que fail2ban : blancs, virgules, sauts de ligne."""
+    return [(n, a + m.start(), a + m.end(), m.group())
+            for n, a, b in option.morceaux
+            for m in re.finditer(r'[^\s,]+', lignes[n][a:b])]
+
+
+def _valeurs(texte: str) -> dict:
+    """{(section, option): [mots]} — sert a prouver qu'une edition n'a rien touche d'autre."""
+    lignes = texte.split('\n')
+    options, _ = _analyse(lignes)
+    return {(o.section, o.nom): [m[3] for m in _mots(lignes, o)] for o in options}
+
+
+def _verifie_edition(avant: str, apres: str, attendues: dict):
+    """Refuse d'ecrire un fichier dont une AUTRE valeur aurait change."""
+    if _valeurs(apres) != {**_valeurs(avant), **attendues}:
+        raise Fail2banRefus(
+            "la forme de jail.local n'a pas été comprise : rien n'a été écrit. "
+            "Modifiez ce fichier sur la machine.")
+
+
+def _insere(lignes: list, entetes: dict, section: str, nouvelles: list):
+    """Pose des options juste sous l'en-tete de la section, creee en fin de fichier
+    si elle manque. Le retrait de la section est repris : une option moins en retrait
+    que la suivante l'avalerait comme une suite de sa valeur."""
+    if section not in entetes:
+        while lignes and not lignes[-1].strip():
+            lignes.pop()
+        lignes += ([''] if lignes else []) + [f'[{section}]'] + nouvelles + ['']
+        return
+    n = entetes[section] + 1
+    suivante = next((l for l in lignes[n:] if l[:_fin_utile(l)].strip()), '')
+    marge = '' if _ENTETE_RE.match(suivante.strip()) else suivante[:_retrait(suivante)]
+    lignes[n:n] = [marge + x for x in nouvelles]
+
+
+def _regle_options(texte: str, section: str, valeurs: dict) -> str:
+    """Pose `valeurs` dans une section ; toutes ses autres options restent."""
+    lignes = texte.split('\n')
+    options, entetes = _analyse(lignes)
+    absentes, effacees = [], []
+    for nom, valeur in valeurs.items():
+        option = _derniere(options, section, nom)
+        if option is None:
+            absentes.append(f'{nom} = {valeur}')
+            continue
+        n, a, b = option.morceaux[0]
+        ligne = lignes[n]
+        reste = ligne[a:b][len(ligne[a:b].rstrip()):] + ligne[b:]
+        lignes[n] = f'{ligne[:a]} {valeur}{reste}'
+        effacees += [m[0] for m in option.morceaux[1:]]
+    if absentes:
+        _insere(lignes, entetes, section, absentes)
+        # Les lignes a effacer sont apres l'en-tete ou avant : recalees.
+        if section in entetes:
+            effacees = [n + len(absentes) if n > entetes[section] else n for n in effacees]
+    for n in sorted(effacees, reverse=True):
+        del lignes[n]
+    apres = '\n'.join(lignes)
+    _verifie_edition(texte, apres, {(section, k): re.findall(r'[^\s,]+', str(v))
+                                    for k, v in valeurs.items()})
+    return apres
+
+
+def _lit_config(client, root_password: str) -> list:
+    """Les fichiers jail.* DANS L'ORDRE ou fail2ban les lit : [(chemin, texte)].
+
+    jail.conf, jail.d/*.conf, jail.local, jail.d/*.local : le dernier l'emporte.
+    En base64 : `execute_as_root` retire les blancs de bord, or le fichier doit
+    revenir a l'octet pres.
+    """
+    d = shlex.quote(_DOSSIER)
+    out = _etape(
+        client, root_password,
+        f"d={d}\n"
+        'for f in "$d"/jail.conf "$d"/jail.d/*.conf "$d"/jail.local "$d"/jail.d/*.local; do\n'
+        '  [ -e "$f" ] || continue\n'
+        '  c=$(base64 < "$f") || exit 3\n'
+        "  printf '@%s\\n%s\\n' \"${f#\"$d\"/}\" \"$c\"\n"
+        'done\n'
+        'echo @@FIN',
+        'lecture de la configuration de fail2ban')
+    if not out.rstrip().endswith('@@FIN'):
+        raise Fail2banEchec('lecture de la configuration de fail2ban : réponse incomplète')
+    fichiers = {}
+    for bloc in re.split(r'^@', out, flags=re.M)[1:-1]:
+        chemin, _, contenu = bloc.partition('\n')
+        fichiers[chemin.strip()] = base64.b64decode(contenu).decode('utf-8', 'surrogateescape')
+
+    def rang(chemin):
+        return (chemin.endswith('.local'), chemin.startswith('jail.d/'), chemin)
+    return [(c, fichiers[c]) for c in sorted(fichiers, key=rang)]
+
+
+def _option_appliquee(fichiers: list, section: str, nom: str):
+    """(chemin, mots) de l'option retenue par fail2ban, ou (None, None)."""
+    for chemin, texte in reversed(fichiers):
+        lignes = texte.split('\n')
+        option = _derniere(_analyse(lignes)[0], section, nom)
+        if option is not None:
+            return chemin, [m[3] for m in _mots(lignes, option)]
+    return None, None
+
+
+def _apres_jail_local(chemin) -> bool:
+    """Ce fichier est-il lu APRES jail.local, et donc prioritaire sur lui ?"""
+    return bool(chemin) and chemin.startswith('jail.d/') and chemin.endswith('.local')
+
+
+# ── Ecriture controlee et redemarrage ───────────────────────────────────────
+#
+# Un seul script distant : controle, redemarrage, et remise du fichier precedent
+# en cas d'echec. Une coupure de la session ne peut donc pas laisser la machine
+# entre deux etapes.
+#
+# `systemctl restart` ne suffit pas a conclure : l'unite de Debian est
+# `Type=simple`, il sort en 0 meme si fail2ban meurt aussitot. Seule sa reponse
+# (`fail2ban-client ping`) prouve qu'il tourne.
+
+_SCRIPT_COMMUN = r"""trap '' HUP
+remis=sans_objet
+issue() {
+  [ -z "$sauvegarde" ] || rm -f "$sauvegarde"
+  printf 'RW_ISSUE=%s REMIS=%s
+' "$1" "$remis"
+  printf '%s
+' "$2" | tail -n 6
+  exit 0
+}
+controle() {
+  # Une version sans `--test` n'est pas controlable : le redemarrage tranchera.
+  fail2ban-client --help 2>&1 | grep -q -- '--test' || return 0
+  motif=$(fail2ban-client -t 2>&1)
+}
+relance() {
+  motif=$(systemctl restart fail2ban 2>&1) || return 1
+  essai=0
+  while [ "$essai" -lt 20 ]; do
+    if fail2ban-client ping >/dev/null 2>&1; then return 0; fi
+    case "$(systemctl is-active fail2ban 2>/dev/null)" in failed|inactive) return 1 ;; esac
+    essai=$((essai + 1)); sleep 1
+  done
+  return 2
+}
+"""
+
+_SCRIPT_REDEMARRAGE = _SCRIPT_COMMUN + r"""sauvegarde=
+controle || issue controle "$motif"
+relance
+case $? in 0) issue ok ;; 1) issue arrete "$motif" ;; *) issue muet ;; esac
+"""
+
+_SCRIPT_ECRITURE = _SCRIPT_COMMUN + r"""f="$d/jail.local"
+sauvegarde=; t=
+empreinte() { if [ -e "$1" ]; then sha256sum < "$1" | cut -d' ' -f1; else echo absent; fi; }
+remet() {
+  if [ -n "$sauvegarde" ]; then mv -f "$sauvegarde" "$f"; else rm -f "$f"; fi
+  if [ "$(empreinte "$f")" = "$avant" ]; then remis=oui; sauvegarde=; else remis=non; fi
+}
+[ "$(empreinte "$f")" = "$avant" ] || issue change
+if [ -e "$f" ]; then
+  sauvegarde=$(mktemp "$d/.jail.local.XXXXXX") && cp -p "$f" "$sauvegarde" || issue ecriture
+fi
+t=$(mktemp "$d/.jail.local.XXXXXX") || issue ecriture
+if [ -n "$sauvegarde" ]; then cp -p "$f" "$t"; else chmod 644 "$t"; fi &&
+  printf '%s' "$contenu" | base64 -d > "$t" && [ "$(empreinte "$t")" = "$apres" ] &&
+  mv -f "$t" "$f" || { rm -f "$t"; issue ecriture; }
+controle || { m=$motif; remet; issue controle "$m"; }
+relance
+case $? in
+  0) issue ok ;;
+  1) m=$motif; remet; if relance; then issue arrete "$m"; else issue tout_arrete "$m"; fi ;;
+  *) issue muet ;;
+esac
+"""
+
+
+def _motif_lisible(texte: str) -> str:
+    """Le motif de fail2ban, sans son horodatage ni sa ligne de conclusion."""
+    lignes = [re.sub(r'^\S+ \S+ fail2ban\S*\s+\[\d+\]:\s+\w+\s+', '', l).strip()
+              for l in (texte or '').splitlines()]
+    lignes = [l for l in lignes if l and 'test configuration failed' not in l]
+    return re.sub(r'[^\x20-\x7e\u00a0-\uffff]', ' ', ' ; '.join(lignes[-3:]))[:300]
+
+
+def _execute_controle(client, root_password: str, script: str):
+    """Lance un des deux scripts ci-dessus ; leve en disant ce qui s'est passe."""
+    out, _err, rc = execute_as_root(client, script, root_password, timeout=120)
+    m = re.search(r'^RW_ISSUE=(\w+) REMIS=(\w+)$', out or '', re.M)
+    if rc != 0 or m is None:
+        raise Fail2banEchec(f"issue inconnue (code {rc}) : relevez l'état avant de recommencer")
+    issue, remis = m.groups()
+    if issue == 'ok':
+        return
+    motif = _motif_lisible(out[m.end():])
+    motif = f' : {motif}' if motif else ''
+    etat = {'oui': ' Le fichier jail.local précédent est remis.',
+            'non': " ATTENTION : le fichier jail.local précédent n'a PAS pu être remis."}.get(remis, '')
+    raise Fail2banEchec({
+        'controle': f"fail2ban refuse cette configuration{motif}. Il n'a pas été redémarré.{etat}",
+        'change': "jail.local a été modifié entre-temps : rien n'a été écrit, recommencez.",
+        'ecriture': "jail.local n'a pas pu être écrit : il n'a pas changé.",
+        'arrete': f"fail2ban n'a pas redémarré{motif}.{etat}"
+                  + (' Il tourne de nouveau avec ce fichier.' if remis == 'oui' else ''),
+        'tout_arrete': f"fail2ban n'a pas redémarré{motif}.{etat} IL EST ARRÊTÉ : aucune adresse "
+                       "n'est plus bannie sur cette machine.",
+        'muet': "fail2ban a été relancé mais n'a pas répondu en 20 secondes : relevez son état.",
+    }.get(issue, f'issue inconnue ({issue})'))
+
+
+def _ecrit_jail_local(client, root_password: str, fichiers: list, nouveau: str):
+    """Pose jail.local, controle et redemarre ; remet le precedent en cas d'echec."""
+    ancien = dict(fichiers).get('jail.local')
+    octets = nouveau.encode('utf-8', 'surrogateescape')
+    avant = ('absent' if ancien is None else
+             hashlib.sha256(ancien.encode('utf-8', 'surrogateescape')).hexdigest())
+    _execute_controle(client, root_password, (
+        f"d={shlex.quote(_DOSSIER)}\n"
+        f"avant={avant}\n"
+        f"apres={hashlib.sha256(octets).hexdigest()}\n"
+        f"contenu='{base64.b64encode(octets).decode()}'\n") + _SCRIPT_ECRITURE)
 
 
 # ── Whitelist (ignoreip) ─────────────────────────────────────────────────────
+
+_BLANCHE_PAR_DEFAUT = ['127.0.0.1/8', '::1']
+
+
+def _est_l_adresse(mot: str, ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(mot) == ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+
+
+def _ajoute_mot(lignes: list, option, mot: str):
+    n, a, b = option.morceaux[-1]
+    pos = a + len(lignes[n][a:b].rstrip())
+    lignes[n] = f'{lignes[n][:pos]} {mot}{lignes[n][pos:]}'
+
+
+def _retire_mots(lignes: list, option, ip: str):
+    """Retire l'adresse et UN separateur ; les autres mots gardent leur ecriture."""
+    videes = []
+    for rang, (n, a, b) in enumerate(option.morceaux):
+        fin_utile = b
+        while True:
+            mots = [(a + m.start(), a + m.end(), m.group())
+                    for m in re.finditer(r'[^\s,]+', lignes[n][a:fin_utile])]
+            i = next((i for i, m in enumerate(mots) if _est_l_adresse(m[2], ip)), None)
+            if i is None:
+                break
+            deb, fin, _texte = mots[i]
+            if i + 1 < len(mots):
+                fin = mots[i + 1][0]
+            else:
+                deb = mots[i - 1][1] if i else a
+            lignes[n] = lignes[n][:deb] + lignes[n][fin:]
+            fin_utile -= fin - deb
+            if rang and not lignes[n].strip():
+                videes.append(n)
+    for n in reversed(videes):
+        del lignes[n]
+
 
 def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> dict:
     """
     Gere la whitelist ignoreip dans jail.local [DEFAULT].
     action: 'list' | 'add' | 'remove'
+
+    Aucune entree n'est jamais retiree hors celle qui est demandee : un nom
+    d'hote, `%(variable)s` ou une forme inconnue de RootWarden reste en place.
     """
-    # Lire ignoreip actuel
-    # Audit n°2, L2-15 : la ligne lue est celle de la section `[DEFAULT]`, pas
-    # le premier `ignoreip` venu (une jail peut porter le sien).
-    out, _, _ = execute_as_root(
-        client,
-        "sed -n '/^\\[DEFAULT\\]/,/^\\[/p' /etc/fail2ban/jail.local 2>/dev/null "
-        "| grep -E '^ignoreip\\s*=' | head -1 || echo ''",
-        root_password, timeout=10)
+    if action != 'list':
+        ip = _validate_ip(ip)
+    fichiers = _lit_config(client, root_password)
 
     # ══ DIRE SI LA LISTE EST LUE OU SUPPOSEE ═════════════════════════════
-    #
-    # Quand le fichier distant n'a aucune ligne `ignoreip`, cette fonction en
-    # SUPPOSE une. Elle rendait jusqu'ici la meme forme dans les deux cas :
-    # l'interface affichait donc une liste blanche qui n'existe nulle part sur la
-    # machine, sans pouvoir le savoir ni le dire (E-168, mesure le 2026-08-27).
-    #
-    # `lue` porte la difference. C'est la seule facon honnete pour une interface
-    # de distinguer les deux — le deviner reviendrait a comparer la liste au
-    # defaut, donc a supposer a son tour.
-    current_line = out.strip()
-    lue = current_line.startswith('ignoreip')
-    if lue:
-        current_ips = [x.strip() for x in current_line.split('=', 1)[1].strip().split() if x.strip()]
-    else:
-        current_ips = ['127.0.0.1/8', '::1']
+    # `lue` est faux quand aucun fichier ne porte d'`ignoreip` : l'ecran ne doit
+    # pas montrer comme ecrite une liste qui n'existe nulle part (E-168).
+    source, appliquees = _option_appliquee(fichiers, 'DEFAULT', 'ignoreip')
+    lue = source is not None
+    actuelles = appliquees if lue else list(_BLANCHE_PAR_DEFAUT)
 
     if action == 'list':
-        return {'success': True, 'ips': current_ips, 'lue': lue}
+        return {'success': True, 'ips': actuelles, 'lue': lue, 'source': source or 'jail.local'}
+
+    if _apres_jail_local(source):
+        raise Fail2banRefus(
+            f"la liste appliquée est celle de {_DOSSIER}/{source}, lu après jail.local : "
+            "modifiez ce fichier sur la machine, rien n'a été écrit")
+
+    presente = any(_est_l_adresse(x, ip) for x in actuelles)
+    if action == 'add' and presente and lue:
+        return {'success': True, 'ips': actuelles, 'lue': True, 'source': source,
+                'modifiee': False,
+                'message': f"{ip} est déjà dans la liste blanche : rien n'a été modifié"}
+    if action == 'remove' and not presente:
+        raise Fail2banRefus(f"{ip} n'est pas dans la liste blanche : rien n'a été modifié")
 
     if action == 'add':
-        ip = _validate_ip(ip)
-        if ip not in current_ips:
-            current_ips.append(ip)
-    elif action == 'remove':
-        ip = _validate_ip(ip)
-        current_ips = [x for x in current_ips if x != ip]
+        voulues = actuelles + ([] if presente else [ip])
+    else:
+        voulues = [x for x in actuelles if not _est_l_adresse(x, ip)]
 
-    # ══ E-174, LA BRANCHE JUMELLE ════════════════════════════════════════
-    #
-    # `ban_ip` n'etait pas le seul vecteur, et celui-ci est PIRE : la ligne
-    # composee ci-dessous part dans un `sed -i '/\[DEFAULT\]/a\<ligne>'`, ou
-    # une apostrophe FERME l'argument de sed. Mesure du 2026-08-27, charge
-    # `fe80::1%';echo … $(id -u);'` : le `sed` meurt sur « no input files » et
-    # la commande injectee s'execute — `uid=0`.
-    #
-    # Deux verrous, et il en faut DEUX parce que la liste n'a pas qu'une
-    # source : ce que le client envoie passe par `_validate_ip`, mais le reste
-    # est RELU dans le fichier distant. Une charge posee avant ce correctif, ou
-    # a la main, reviendrait par la relecture. Valider aux deux bouts (V10a).
-    ecartees = [x for x in current_ips if not _entree_whitelist_sure(x)]
-    if ecartees:
-        _log.warning(
-            "Whitelist : %d entree(s) illisible(s) ecartee(s) de jail.local sur %s",
-            len(ecartees), 'la machine visee')
-    current_ips = [x for x in current_ips if _entree_whitelist_sure(x)]
+    texte = dict(fichiers).get('jail.local') or ''
+    lignes = texte.split('\n')
+    options, entetes = _analyse(lignes)
+    option = _derniere(options, 'DEFAULT', 'ignoreip')
+    if option is None:
+        # La liste vient d'un fichier lu AVANT (jail.conf, jail.d/*.conf), ou des
+        # valeurs par defaut : jail.local la masquera, elle y est donc reprise entiere.
+        ligne = 'ignoreip = ' + ' '.join(voulues)
+        if 'DEFAULT' in entetes:
+            _insere(lignes, entetes, 'DEFAULT', [ligne])
+        else:
+            lignes[0:0] = ['[DEFAULT]', ligne]
+    elif action == 'add':
+        _ajoute_mot(lignes, option, ip)
+    else:
+        _retire_mots(lignes, option, ip)
+    nouveau = '\n'.join(lignes)
+    _verifie_edition(texte, nouveau, {('DEFAULT', 'ignoreip'): voulues})
 
-    # Ecrire la nouvelle ligne ignoreip
-    new_line = 'ignoreip = ' + ' '.join(current_ips)
-
-    # Garde FAIL-CLOSED, et elle n'est pas decorative : elle rend la propriete
-    # verifiable au lieu d'etre deduite des deux filtres ci-dessus. Si un jour
-    # un troisieme chemin alimente `current_ips`, c'est ici que ca s'arrete.
-    if not re.fullmatch(r'ignoreip = [0-9a-fA-F:./ ]*', new_line):
-        raise ValueError(
-            "Composition de la liste blanche refusee : caractere inattendu")
-
-    import base64
-    # La section posee en tete quand `[DEFAULT]` manque. Calculee HORS de la
-    # f-string : le saut de ligne y etait ecrit double-echappe, il valait donc
-    # une barre oblique inverse suivie d'un `n`, et `jail.local` recevait
-    # `[DEFAULT]`, `ignoreip` et la fin de ligne sur UNE SEULE ligne — une
-    # section que fail2ban ne reconnait pas.
-    entete_b64 = base64.b64encode(('[DEFAULT]\n' + new_line + '\n').encode()).decode()
-    # Supprimer l'ancienne ligne ignoreip et ajouter la nouvelle dans [DEFAULT].
-    #
-    # Audit n°2, L2-15 : `sed -i '/^ignoreip/d'` effacait les `ignoreip` de
-    # TOUTES les sections, jails comprises, et l'insertion `/\[DEFAULT\]/a\`
-    # n'etait pas ancree (un commentaire citant `[DEFAULT]` la recevait aussi).
-    # L'effacement est borne a la section `[DEFAULT]` (de son en-tete au
-    # suivant), l'insertion ancree en debut de ligne. `if/then/else` plutot que
-    # `A && B || C` : un `sed` d'insertion rate ne declenche plus l'ajout d'une
-    # SECONDE section `[DEFAULT]` en tete.
-    cmds = [
-        ("sed -i '/^\\[DEFAULT\\]/,/^\\[/{/^ignoreip/d}' /etc/fail2ban/jail.local 2>/dev/null; "
-         "touch /etc/fail2ban/jail.local"),
-        # Ajouter apres [DEFAULT] ou en debut de fichier
-        f"if grep -q '^\\[DEFAULT\\]' /etc/fail2ban/jail.local; then "
-        f"sed -i '0,/^\\[DEFAULT\\]/s||&\\n{new_line}|' /etc/fail2ban/jail.local; else "
-        # Fichier temporaire par `mktemp` DANS /etc/fail2ban (SEC-PY-10, audit
-        # 2026-11-24) : `/tmp/f2b_tmp`, chemin fixe dans un dossier ouvert a
-        # tous, pouvait etre pre-cree par un compte local, qui le modifiait
-        # entre l'ecriture et le `mv` — et devenait proprietaire de
-        # `jail.local`, dont les actions s'executent en root. Cree par root
-        # dans un dossier de root : 0644 root:root apres `chmod`, comme avant.
-        # Accolades : sans elles, `A && B || C && D` lance D meme quand A && B
-        # a reussi (le `mv` de l'ancienne forme tournait apres un `sed` reussi).
-        f"t=$(mktemp /etc/fail2ban/.jail.local.XXXXXX) && "
-        f"printf '%s\\n' '{entete_b64}' | base64 -d | cat - /etc/fail2ban/jail.local > \"$t\" && "
-        f"chmod 644 \"$t\" && mv -f \"$t\" /etc/fail2ban/jail.local ; fi",
-    ]
-    # Audit n°2, L2-14 : chaque etape est DECISIVE. Une ecriture ou un
-    # redemarrage rate ne rend plus « Whitelist mise a jour ».
-    etapes = ("retrait de l'ancienne liste blanche", "ecriture de la liste blanche")
-    for cmd, etape in zip(cmds, etapes):
-        _etape(client, root_password, cmd, etape)
-
-    _o, _e, rc_restart = restart_fail2ban(client, root_password)
-    if rc_restart != 0:
-        raise Fail2banEchec(f"redemarrage de fail2ban : echec (code {rc_restart})")
-
-    # Apres une ecriture, la liste EST dans le fichier : elle n'est plus supposee.
-    return {'success': True, 'ips': current_ips, 'lue': True,
-            'message': f'Whitelist mise a jour ({action} {ip})'}
+    _ecrit_jail_local(client, root_password, fichiers, nouveau)
+    return {'success': True, 'ips': voulues, 'lue': True, 'source': 'jail.local',
+            'modifiee': True,
+            'message': (f'{ip} ajoutée à la liste blanche' if action == 'add'
+                        else f'{ip} retirée de la liste blanche')}
 
 
-def unban_all(client, root_password: str, jail: str) -> tuple[str, str, int]:
-    """Debannit toutes les IPs d'un jail."""
+def unban_all(client, root_password: str, jail: str) -> dict:
+    """Debannit les adresses d'une jail, puis RELIT la jail pour le constater.
+
+    `unbanip --all` n'existe pas : fail2ban y lit une adresse nommee « --all »,
+    ne la trouve pas, et sort en 0. Rend {avant, debannies, restantes, nouvelles}.
+    """
     jail = _validate_jail(jail)
-    return execute_as_root(
-        client, f'fail2ban-client set {shlex.quote(jail)} unbanip --all 2>&1',
-        root_password, timeout=10)
+    avant = get_jail_status(client, root_password, jail)['banned_ips']
+    # Une adresse bannie peut etre un reseau ; rien d'autre ne part en commande.
+    visees = [x for x in avant if _entree_whitelist_sure(x)]
+    for i in range(0, len(visees), 200):
+        lot = ' '.join(shlex.quote(x) for x in visees[i:i + 200])
+        execute_as_root(client, f'fail2ban-client set {shlex.quote(jail)} unbanip {lot}',
+                        root_password, timeout=60)
+    apres = set(get_jail_status(client, root_password, jail)['banned_ips']) if avant else set()
+    restantes = [x for x in visees if x in apres]
+    if restantes:
+        # Avant fail2ban 0.11, une commande ne prend qu'une adresse.
+        lot = ' '.join(shlex.quote(x) for x in restantes)
+        execute_as_root(
+            client, f'for ip in {lot}; do fail2ban-client set {shlex.quote(jail)} '
+                    'unbanip "$ip"; done', root_password, timeout=100)
+        apres = set(get_jail_status(client, root_password, jail)['banned_ips'])
+    restantes = [x for x in avant if x in apres]
+    return {'avant': len(avant), 'debannies': len(avant) - len(restantes),
+            'restantes': restantes, 'nouvelles': len(apres - set(avant))}
 
 
 def get_fail2ban_logs(client, root_password: str, lines: int = 50) -> str:
@@ -482,9 +793,12 @@ def get_fail2ban_logs(client, root_password: str, lines: int = 50) -> str:
     #   `shlex.quote` sur un int n'ajouterait rien — c'est le TYPE qui neutralise.
     #   (`backend/routes/fail2ban.py:600` documente que la borne vit ici.)
     # nosemgrep: rw-shell-fstring-execute-as-root
-    out, _, _ = execute_as_root(
-        client, f'tail -n {lines} /var/log/fail2ban.log 2>/dev/null || echo "[LOG ABSENT]"',
+    out, _, rc = execute_as_root(
+        client, 'if [ -e /var/log/fail2ban.log ]; then '
+                f'tail -n {lines} /var/log/fail2ban.log; else echo "[LOG ABSENT]"; fi',
         root_password, timeout=10)
+    if rc != 0:
+        raise Fail2banEchec(f'lecture du journal de fail2ban : echec (code {rc})')
     return out
 
 
@@ -598,15 +912,10 @@ def detect_services(client, root_password: str) -> list[dict]:
     Retourne une liste de dicts : {service, installed, jails: [{name, available, enabled}]}
     """
     # Récupérer les jails actifs actuels
-    active_jails = set()
-    out, _, _ = execute_as_root(
-        client, 'fail2ban-client status 2>/dev/null',
-        root_password, timeout=10)
-    for line in out.splitlines():
-        if 'Jail list:' in line:
-            names = line.split(':', 1)[1].strip()
-            active_jails = {j.strip() for j in names.split(',') if j.strip()}
-            break
+    # (`|| true` : fail2ban arrete n'a aucune jail active, ce n'est pas un echec)
+    active_jails = set(_noms_des_jails(_etape(
+        client, root_password, 'fail2ban-client status 2>/dev/null || true',
+        'lecture de la liste des jails')))
 
     results = []
     for service, (check_cmd, jail_names, log_path) in KNOWN_SERVICES.items():
@@ -621,6 +930,8 @@ def detect_services(client, root_password: str) -> list[dict]:
         out, _, _ = execute_as_root(
             client, f'{check_cmd} >/dev/null 2>&1 && echo INSTALLED || echo MISSING',
             root_password, timeout=5)
+        if 'INSTALLED' not in out and 'MISSING' not in out:
+            raise Fail2banEchec(f'detection du service {service} : etat indetermine')
         installed = 'INSTALLED' in out
 
         jails = []
@@ -640,67 +951,70 @@ def detect_services(client, root_password: str) -> list[dict]:
     return results
 
 
+def _port_ssh_vu(client):
+    """Le port sur lequel la MACHINE recoit cette session, ou None."""
+    try:
+        _in, sortie, _err = client.exec_command('printf %s "$SSH_CONNECTION"', timeout=10)
+        return int(sortie.read().decode('utf-8', 'replace').split()[3])
+    except Exception as e:
+        _log.warning("port SSH vu par la machine illisible (%s)", type(e).__name__)
+        return None
+
+
+def _regle_jail(client, root_password: str, jail: str, valeurs: dict) -> dict:
+    """Pose des options dans la section [jail] de jail.local, sans toucher aux autres.
+
+    Refuse si un fichier lu APRES jail.local fixe une de ces options a une autre
+    valeur : le reglage serait ecrit, annonce, et sans effet.
+    """
+    fichiers = _lit_config(client, root_password)
+    for nom, valeur in valeurs.items():
+        source, mots = _option_appliquee(fichiers, jail, nom)
+        if _apres_jail_local(source) and mots != [str(valeur)]:
+            raise Fail2banRefus(
+                f"« {nom} » est fixé par {_DOSSIER}/{source}, lu après jail.local : "
+                "modifiez ce fichier sur la machine, rien n'a été écrit")
+    if jail == 'sshd' and valeurs.get('enabled') == 'true':
+        # La jail d'usine surveille le port 22. Ailleurs, elle bannirait sur un
+        # port ou personne n'ecoute. Un port choisi par l'exploitant est respecte.
+        source, _mots_port = _option_appliquee(fichiers, jail, 'port')
+        port = _port_ssh_vu(client)
+        if source in (None, 'jail.conf') and port not in (None, 22):
+            valeurs = {**valeurs, 'port': f'ssh,{port}'}
+    texte = dict(fichiers).get('jail.local') or ''
+    _ecrit_jail_local(client, root_password, fichiers, _regle_options(texte, jail, valeurs))
+    return valeurs
+
+
 def enable_jail(client, root_password: str, jail: str,
                 maxretry: int = 5, bantime: int = 3600, findtime: int = 600) -> str:
-    """
-    Active un jail dans jail.local et redémarre fail2ban.
-    Crée le fichier jail.local si absent. Ajoute/remplace la section [jail].
-    """
+    """Active une jail dans jail.local, redemarre fail2ban et constate qu'elle tourne."""
     jail = _validate_jail(jail)
     maxretry = max(1, min(100, int(maxretry)))
     bantime = max(60, int(bantime))
     findtime = max(60, int(findtime))
 
-    jail_block = (
-        f"\n[{jail}]\n"
-        f"enabled = true\n"
-        f"maxretry = {maxretry}\n"
-        f"bantime = {bantime}\n"
-        f"findtime = {findtime}\n"
-    )
+    posees = _regle_jail(client, root_password, jail, {
+        'enabled': 'true', 'maxretry': maxretry, 'bantime': bantime, 'findtime': findtime})
 
-    # Supprimer l'ancien bloc s'il existe, puis ajouter le nouveau
-    # On utilise sed pour supprimer le bloc [jail] existant
-    remove_cmd = (
-        f"sed -i '/^\\[{jail}\\]/,/^\\[/{{/^\\[{jail}\\]/d;/^\\[/!d}}' "
-        f"/etc/fail2ban/jail.local 2>/dev/null; "
-        f"touch /etc/fail2ban/jail.local"
-    )
-    # Audit n°2, L2-14 : chaque etape est decisive (voir `Fail2banEchec`).
-    _etape(client, root_password, remove_cmd, f"retrait de l'ancien bloc [{jail}]")
-
-    # Ajouter le nouveau bloc via base64 pour éviter les problemes d'echappement
-    import base64
-    encoded = base64.b64encode(jail_block.encode()).decode()
-    add_cmd = f"printf '%s' '{encoded}' | base64 -d >> /etc/fail2ban/jail.local"
-    _etape(client, root_password, add_cmd, f"ajout du bloc [{jail}]")
-
-    # Restart
-    _o, _e, rc = restart_fail2ban(client, root_password)
+    # fail2ban repond avant d'avoir lance toutes ses jails : on l'attend.
+    _o, _e, rc = execute_as_root(
+        client, f'i=0; until fail2ban-client status {shlex.quote(jail)} >/dev/null 2>&1; do '
+                'i=$((i+1)); [ "$i" -lt 10 ] || exit 1; sleep 1; done',
+        root_password, timeout=60)
     if rc != 0:
-        raise Fail2banEchec(f"redemarrage de fail2ban : echec (code {rc})")
-    return f"Jail {jail} active (maxretry={maxretry}, bantime={bantime}s, findtime={findtime}s)"
+        raise Fail2banEchec("le réglage est écrit et fail2ban tourne, mais cette jail "
+                            "n'apparaît pas : consultez le journal de fail2ban")
+    port = f", port={posees['port']}" if 'port' in posees else ''
+    return (f"Jail {jail} active (maxretry={maxretry}, bantime={bantime}s, "
+            f"findtime={findtime}s{port})")
 
 
 def disable_jail(client, root_password: str, jail: str) -> str:
-    """Desactive un jail en mettant enabled=false dans jail.local."""
+    """Pose enabled=false dans jail.local ; les autres reglages de la jail restent."""
     jail = _validate_jail(jail)
-
-    jail_block = f"\n[{jail}]\nenabled = false\n"
-
-    remove_cmd = (
-        f"sed -i '/^\\[{jail}\\]/,/^\\[/{{/^\\[{jail}\\]/d;/^\\[/!d}}' "
-        f"/etc/fail2ban/jail.local 2>/dev/null; "
-        f"touch /etc/fail2ban/jail.local"
-    )
-    _etape(client, root_password, remove_cmd, f"retrait de l'ancien bloc [{jail}]")
-
-    import base64
-    encoded = base64.b64encode(jail_block.encode()).decode()
-    add_cmd = f"printf '%s' '{encoded}' | base64 -d >> /etc/fail2ban/jail.local"
-    _etape(client, root_password, add_cmd, f"ajout du bloc [{jail}]")
-
-    _o, _e, rc = restart_fail2ban(client, root_password)
-    if rc != 0:
-        raise Fail2banEchec(f"redemarrage de fail2ban : echec (code {rc})")
-    return f"Jail {jail} desactive"
+    _regle_jail(client, root_password, jail, {'enabled': 'false'})
+    out = _etape(client, root_password, 'fail2ban-client status', 'relecture des jails')
+    if jail in _noms_des_jails(out):
+        raise Fail2banEchec('fail2ban a redémarré, mais cette jail tourne encore')
+    return f"Jail {jail} desactivee"

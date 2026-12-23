@@ -71,6 +71,7 @@ return [
     'planif_cible_inconnue' => "cible incomplète : ignorée à l'échéance",
 
     // ── Les boutons et le panneau de decision ────────────────────────────
+    'issue_inconnue' => "Issue inconnue : le serveur n'a pas répondu à temps. Vérifiez la liste ou l'historique avant de relancer.",
     'btn_relever' => 'Relever ce serveur',
     'btn_config'  => 'Voir sshd_config',
     'btn_parc'    => 'Relever tout le parc',

@@ -121,13 +121,16 @@ const C = CIBLE === 'laravel'
         webhook: '[data-rw="chatops-webhook"]',
         plateforme: '[data-rw="chatops-plateforme"]',
         chatid: '[data-rw="chatops-chatid"]',
-        utilisateur: '[data-rw="chatops-utilisateur"]',
+        /** Le portage NOMME le compte connecte : on n'associe que le sien. */
+        utilisateur: '[data-rw="chatops-compte"]',
         etiquette: '[data-rw="chatops-etiquette"]',
         ajouter: '[data-rw="chatops-ajouter"]',
         corps: '[data-rw="chatops-corps"]',
         supprimer: '[data-rw="chatops-supprimer"]',
         /** Le portage confirme EN PAGE : pas de boite native. */
         confirmerEnPage: '[data-rw="chatops-confirmer"]',
+        stepUpCode: '[data-rw="chatops-stepup-code"]',
+        stepUpValider: '[data-rw="chatops-stepup-valider"]',
         webhookPost: '/chatops/webhook',
         cgu: /\/cgu/, accepte: '[data-rw="cgu-accepter"]',
     }
@@ -437,6 +440,15 @@ try {
         await champEt.type(ETIQUETTE, { delay: 10 });
         await s.page.click(C.ajouter);
         await dors(1500);
+        if (CIBLE !== 'legacy') {
+            /* Associer un identifiant exige un code. Une fenetre TOTP NEUVE : le
+             * code de la connexion est consomme, l'anti-rejeu est par compte. */
+            verifie('sans code, rien n\'est ecrit', correspondancesEpreuve() === 0, `${correspondancesEpreuve()}`);
+            await dors((31 - Math.floor(Date.now() / 1000) % 30) * 1000);
+            await (await s.page.$(C.stepUpCode)).type(totp(SECRET), { delay: 8 });
+            await s.page.click(C.stepUpValider);
+            await dors(2000);
+        }
         const enBase = correspondancesEpreuve();
         constate('correspondances d\'epreuve en base', `${enBase}`);
         verifie('l\'ajout ecrit UNE correspondance', enBase === 1, `${enBase}`);

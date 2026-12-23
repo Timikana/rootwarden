@@ -33,6 +33,9 @@
     const annonce = document.getElementById('maj-annonce');
     const libelles = JSON.parse(document.getElementById('maj-libelles').textContent);
 
+    /** Le backend refuse au role 1 le statut et le redemarrage : ne pas les offrir. */
+    const estAdmin = JSON.parse(document.getElementById('maj-admin')?.textContent || 'false') === true;
+
     let parc = JSON.parse(document.getElementById('maj-parc').textContent) || [];
     let dernierChargement = 0;
 
@@ -72,6 +75,9 @@
 
         let corpsJson = null;
         try { corpsJson = await r.json(); } catch (e) { /* reponse non JSON */ }
+        // Delai depasse : la machine travaille peut-etre encore. Ni reussite, ni
+        // « a echoue » : relancer sans verifier jouerait le geste deux fois.
+        if (corpsJson && corpsJson.incertain === true) corpsJson.message = libelles.issue_inconnue;
         return { ok: r.ok, statut: r.status, corps: corpsJson };
     }
 
@@ -241,8 +247,9 @@
             tdActions.append(menuLigne(id, m.name ?? '', [
                 boutonReleve(libelles.btn_version, libelles.tip_version, 'version-' + id,
                              (b) => releveVersion(id, tr, b)),
-                boutonReleve(libelles.btn_statut, libelles.tip_statut, 'statut-' + id,
-                             (b) => releveStatut(id, tr, b)),
+                // Refuse sous le role 2 : ne pas l'offrir.
+                ...(estAdmin ? [boutonReleve(libelles.btn_statut, libelles.tip_statut, 'statut-' + id,
+                             (b) => releveStatut(id, tr, b))] : []),
                 boutonReleve(libelles.btn_reboot, libelles.tip_reboot, 'reboot-' + id,
                              (b) => releveRedemarrage(id, tr, b)),
                 boutonReleve(libelles.btn_planifier_secu, libelles.tip_planifier_secu,
@@ -261,7 +268,10 @@
             const execution = document.createElement('span');
             execution.className = 'rw-tableau__sous-ligne';
             execution.append(`${libelles.planif_execution || ''} `,
-                sousValeur(horodatage(m.maj_secu_last_exec_date) || libelles.aucune, 'maj-secu-lastexec-date'));
+                // Planifiee mais jamais relevee : « aucune » affirmerait qu'elle n'a
+                // pas eu lieu. Le panneau de planification la relit sur la machine.
+                sousValeur(horodatage(m.maj_secu_last_exec_date)
+                    || (m.maj_secu_date ? libelles.execution_non_relevee : libelles.aucune), 'maj-secu-lastexec-date'));
             tdPlanif.append(sousValeur(horodatage(m.maj_secu_date) || libelles.aucune, 'maj-secu-date'), execution);
             tr.appendChild(tdPlanif);
 
@@ -368,8 +378,9 @@
             dit((res.corps && res.corps.message) || libelles.err_releve, 'echec');
             return;
         }
-        apres(res.corps);
-        dit(libelles.releve_ok, 'ok');
+        // `apres` rend un avertissement quand le releve en porte un.
+        const alerte = apres(res.corps);
+        dit(alerte || libelles.releve_ok, alerte ? 'attention' : 'ok');
     }
 
     function releveVersion(id, tr, bouton) {
@@ -390,7 +401,16 @@
     function releveRedemarrage(id, tr, bouton) {
         return releve(bouton,
             () => appelle('/last_reboot', { method: 'POST', body: JSON.stringify({ machine_id: id }) }),
-            (c) => { if (c.last_reboot) ecrit(tr, 'last-reboot', horodatage(c.last_reboot)); });
+            (c) => {
+                if (c.last_reboot) ecrit(tr, 'last-reboot', horodatage(c.last_reboot));
+                if (c.reboot_required !== true) return null;
+                const s = document.createElement('span');
+                s.className = 'rw-badge rw-badge--attention';
+                s.textContent = libelles.redemarrage_requis;
+                tr.querySelector('.last-reboot')?.append(' ', s);
+                return libelles.redemarrage_requis_aide
+                    .replace(':machine', () => tr.querySelector('.server-name')?.textContent || '');
+            });
     }
 
     /* ═════════════════════════════════════════════════════════════════════
@@ -399,7 +419,7 @@
        CE QUE FAIT LA ROUTE, LU DANS `backend/routes/updates.py` AVANT DE
        CLIQUER. `/pending_packages` ouvre une session SSH et lance, en root :
 
-           apt-get update -qq 2>/dev/null; apt list --upgradable
+           apt-get update ; apt list --upgradable
 
        Elle n'installe RIEN et ne supprime rien. Elle n'est pas pour autant
        sans effet sur la machine : `apt-get update` REECRIT l'index local des
@@ -411,10 +431,9 @@
        permet de porter ce constat-ci alors que la simulation, qui diffuse son
        flux tel quel, reste au legacy — voir PARITE.md, E-17.
 
-       Le POINT-VIRGULE entre les deux commandes, et la stderr jetee, font
-       qu'un echec du rafraichissement passe inapercu : la reponse vaut alors
-       « 0 paquet » sans distinguer « la machine est a jour » de « je n'ai pas
-       pu regarder ». L'etat vide ne promet donc pas que la machine est a jour.
+       Un depot qui ne repond pas laisse une liste PERIMEE : la route le dit dans
+       `avertissement`, et l'ecran ne presente alors ni « 0 paquet » ni la liste
+       comme un constat sur.
        ═════════════════════════════════════════════════════════════════════ */
 
     /**
@@ -481,6 +500,7 @@
         dit(libelles.paquets_en_cours);
 
         let echecs = 0;
+        let perimes = 0;
 
         // En SERIE : chaque machine ouvre une session SSH et lance un
         // `apt-get update`. Les lancer toutes de front n'accelere rien et rend
@@ -501,6 +521,14 @@
             }
 
             const nombre = c.count || 0;
+            if (c.avertissement) {
+                perimes++;
+                journal(c.avertissement, 'error', m.nom);
+            }
+            if (!nombre && c.avertissement) {
+                journal(libelles.paquets_aucun_perime, 'info', m.nom);
+                continue;
+            }
             if (!nombre) {
                 journal(libelles.paquets_aucun, 'ok', m.nom);
                 journal(libelles.paquets_aucun_reserve, 'info', m.nom);
@@ -516,10 +544,9 @@
 
         boutonPaquets.disabled = false;
         boutonPaquets.textContent = initial;
-        dit(echecs
-            ? libelles.paquets_fin_partielle.replace(':nombre', () => echecs)
-            : libelles.paquets_fin.replace(':nombre', () => choix.length),
-            echecs ? 'echec' : 'ok');
+        if (echecs) dit(libelles.paquets_fin_partielle.replace(':nombre', () => echecs), 'echec');
+        else if (perimes) dit(libelles.paquets_fin_perimee.replace(':nombre', () => perimes), 'attention');
+        else dit(libelles.paquets_fin.replace(':nombre', () => choix.length), 'ok');
     }
 
     /* ═════════════════════════════════════════════════════════════════════
@@ -541,9 +568,9 @@
        `/schedule_advanced_update`, et personne ne l'appelle. Voir PARITE.md,
        E-18.
 
-       LA RECURRENCE NE VEUT PAS DIRE CE QUE SON NOM LAISSE CROIRE (E-19) :
-       cron n'a pas de champ ANNEE, donc « ne pas repeter » revient chaque
-       annee ; et la planification generale ecrit l'hebdomadaire le LUNDI
+       LA RECURRENCE NE VOULAIT PAS DIRE CE QUE SON NOM LAISSE CROIRE (E-19) :
+       « ne pas repeter » revenait chaque annee — le backend garde desormais
+       l'annee et retire le fichier ; et la planification generale ecrit l'hebdomadaire le LUNDI
        (`* * 1`) et le mensuel le PREMIER du mois (`1 * *`), quelle que soit la
        date choisie — la planification de securite, elle, suit la date. Le
        formulaire montre l'expression reellement ecrite AVANT le geste.
@@ -590,26 +617,23 @@
         const jourCron = jourJs === 0 ? 7 : jourJs;   // Python : weekday() + 1
 
         if (recurrence === 'daily') {
-            return { cron: `${mm} ${hh} * * *`, texte: planif.apercu_daily, reserve: '' };
+            return { cron: `${mm} ${hh} * * *`, texte: planif.apercu_daily };
         }
         if (recurrence === 'weekly') {
             return {
                 cron: `${mm} ${hh} * * ${jourCron}`,
                 texte: planif.apercu_weekly.replace(':jour', () => planif.jours[jourCron - 1]),
-                reserve: '',
             };
         }
         if (recurrence === 'monthly') {
             return {
                 cron: `${mm} ${hh} ${jour} * *`,
                 texte: planif.apercu_monthly.replace(':jour', () => jour),
-                reserve: '',
             };
         }
         return {
             cron: `${mm} ${hh} ${jour} ${mois} *`,
             texte: planif.apercu_none.replace(':jour', () => jour).replace(':mois', () => mois),
-            reserve: planif.reserve_annuel,
         };
     }
 
@@ -625,8 +649,8 @@
         }
         const r = calculeCron(d, h, champRecurrence.value);
         const heureTexte = r.texte.replace(':heure', () => h);
-        zoneApercu.textContent = heureTexte + '  —  ' + r.cron + (r.reserve ? '  ' + r.reserve : '');
-        zoneApercu.className = 'rw-apercu' + (r.reserve ? ' rw-apercu--reserve' : '');
+        zoneApercu.textContent = heureTexte + '  —  ' + r.cron;
+        zoneApercu.className = 'rw-apercu';
         boutonEnregistrer.disabled = false;
     }
 
@@ -691,17 +715,46 @@
                 .replace(':message', () => (c && c.message) || String(res.statut)));
             return;
         }
-        rendPlanifications(id, nom, (c.planifications || []).filter((p) => p.present));
+        rendPlanifications(id, nom, (c.planifications || []).filter((p) => p.present), phraseExecution(c));
+
+        // Le backend vient d'inscrire cette date en base : la colonne la suit.
+        const faite = c.derniere_execution;
+        const tr = corps.querySelector(`tr[data-machine-id="${id}"]`);
+        if (tr && faite && faite.code === 0) ecrit(tr, 'maj-secu-lastexec-date', horodatage(faite.le));
     }
 
-    function rendPlanifications(id, nom, presentes) {
+    /**
+     * Ce que la MACHINE dit de sa derniere mise a jour de securite, ou '' s'il n'y a
+     * rien a en dire. Une planification posee avant le suivi ne laisse aucune trace :
+     * le dire, plutot que « jamais executee ».
+     */
+    function phraseExecution(c) {
+        const e = c.derniere_execution;
+        if (e) {
+            return (e.code === 0 ? planif.execution_ok : planif.execution_echec)
+                .replace(':date', () => new Date(e.le).toLocaleString())
+                .replace(':code', () => String(e.code));
+        }
+        const secu = (c.planifications || []).find((p) => p.fichier === 'auto_security_update_advanced');
+        if (!secu || !secu.present) return '';
+        return c.suivi ? planif.execution_aucune : planif.execution_non_suivie;
+    }
+
+    function rendPlanifications(id, nom, presentes, execution) {
         listeExistantes.replaceChildren();
-        if (!presentes.length) {
+        if (!presentes.length && !execution) {
             ecritEtatExistantes(planif.existantes_aucune);
             listeExistantes.hidden = true;
             return;
         }
-        ecritEtatExistantes('');
+        ecritEtatExistantes(presentes.length ? '' : planif.existantes_aucune);
+        if (execution) {
+            const li = document.createElement('li');
+            li.className = 'rw-planifs-machine__ligne';
+            li.dataset.rw = 'planif-derniere-execution';
+            li.textContent = execution;
+            listeExistantes.append(li);
+        }
         for (const p of presentes) {
             const li = document.createElement('li');
             li.className = 'rw-planifs-machine__ligne';
@@ -816,7 +869,6 @@
         }
 
         journal(planif.sched_pose.replace(':cron', () => attendu.cron), 'ok', nom);
-        if (attendu.reserve) journal(attendu.reserve, 'info', nom);
 
         fermePlanification();
 
@@ -1005,8 +1057,9 @@
        CE QUE FONT LES ROUTES, LU DANS `backend/routes/updates.py` AVANT DE
        CLIQUER.
 
-       `/dry_run_update` : `apt-get update && apt-get upgrade --dry-run`.
-       N'installe rien. Reecrit l'index local des paquets.
+       `/dry_run_update` : `apt-get update`, puis `apt-get -s dist-upgrade`, la meme
+       resolution que la mise a jour complete. N'installe rien. Reecrit l'index
+       local des paquets.
 
        `/security_updates` : `apt-get update && apt-get upgrade --with-new-pkgs
        --only-upgrade -y`. INSTALLE. Et, si elle trouve apt ou dpkg deja en
@@ -1063,6 +1116,7 @@
             try {
                 const corpsJson = await reponse.json();
                 if (corpsJson && corpsJson.message) messageErreur = corpsJson.message;
+                if (corpsJson && corpsJson.incertain === true) messageErreur = libelles.issue_inconnue;
             } catch (e) { /* reponse non JSON */ }
             journal(messageErreur, 'error', machine.nom);
             return false;

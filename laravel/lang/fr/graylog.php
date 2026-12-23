@@ -33,14 +33,16 @@ return [
     'tls_ca_aide'    => 'Chemin du fichier d\'autorité sur les machines. Requis seulement en TLS.',
     'rl_burst'       => 'Rafale maximale',
     'rl_interval'    => 'Intervalle de limitation (s)',
-    'rl_aide'        => 'Zéro désactive la limitation de débit de rsyslog.',
+    'rl_aide'        => "Nombre de messages transférés au plus par intervalle ; les autres restent sur la machine. Zéro désactive la limite. Indisponible en RELP.",
     'enregistrer'    => 'Enregistrer',
     'enregistre'     => 'Configuration enregistrée.',
     'err_hote'       => "L'hôte est obligatoire.",
     'err_config'     => 'La configuration n\'a pas pu être enregistrée.',
     'err_charge'     => 'La configuration n\'a pas pu être lue.',
-    'err_reseau'     => 'Le serveur n\'a pas répondu. Rien n\'a été modifié.',
+    'err_reseau'     => "Le serveur n'a pas répondu. Rechargez la page pour voir l'état réel.",
     'gabarits_echec' => 'Gabarits refusés par la machine : :noms',
+    'geste_incertain' => "Issue inconnue : la réponse n'est pas parvenue, le travail continue peut-être sur la machine. Rafraîchissez la liste dans quelques minutes avant de recommencer.",
+    'err_deploiement' => "L'opération a échoué sur cette machine.",
 
     'err_retrait_actif' => "Le retrait a échoué : le transfert est peut-être encore actif sur cette machine. Vérifiez-le.",
 

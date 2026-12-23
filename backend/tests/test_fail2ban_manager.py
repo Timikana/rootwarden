@@ -27,13 +27,12 @@ conteneur.
 │   1. `_validate_ip` refuse le `%`            (la boucle)                      │
 │   2. `_validate_ip` rend une forme NORMALISEE (elle ne rend plus le recu)     │
 │   3. `shlex.quote` a l'interieur de la commande (la ceinture)                 │
-│   4. `_entree_whitelist_sure` filtre aussi la RELECTURE du fichier distant    │
-│   5. la garde fail-closed sur la ligne composee (le dernier rempart)          │
+│   4. le contenu RELU voyage en base64 : il ne passe plus par un shell         │
+│   5. `_verifie_edition` refuse d'ecrire si une AUTRE valeur a change          │
 └───────────────────────────────────────────────────────────────────────────────┘
 
 Ce fichier ne joint aucune machine : `execute_as_root` est remplacee par un
-enregistreur qui retient CHAQUE commande composee. C'est sur ces chaines que
-portent les assertions — pas sur un effet distant, qui demanderait le banc.
+enregistreur, ou par le banc local de `banc_fail2ban` quand l'effet compte.
 """
 
 import ipaddress
@@ -42,6 +41,7 @@ from unittest.mock import patch
 import pytest
 
 import fail2ban_manager as f2b
+from tests.banc_fail2ban import installe
 
 
 # ── Les charges mesurees le 2026-08-27 ───────────────────────────────────────
@@ -267,214 +267,76 @@ class TestPredicatDeListeBlanche:
             assert f2b._entree_whitelist_sure(valeur) in (True, False)
 
 
-class ExecutionRootFactice:
-    """Remplace `execute_as_root`. Retient CHAQUE commande composee.
+CHARGE = "fe80::1%';echo VOLE;'"
 
-    Aucune machine n'est jointe : ce sont les chaines qui sont mesurees. La
-    premiere commande de `manage_whitelist` lit `ignoreip` dans le fichier
-    distant — c'est par sa reponse qu'on injecte l'etat du fichier, donc le
-    chemin de la RELECTURE.
-    """
 
-    def __init__(self, ligne_ignoreip=''):
-        self.commandes = []
-        self.ligne_ignoreip = ligne_ignoreip
-
-    def __call__(self, client, commande, mot_de_passe, timeout=None):
-        self.commandes.append(commande)
-        # La LECTURE de la liste : `grep` (avant l'audit n°2) ou `sed -n` borne
-        # a la section `[DEFAULT]` (L2-15).
-        if 'ignoreip' in commande and commande.startswith(('grep', 'sed -n')):
-            return (self.ligne_ignoreip, '', 0)
-        return ('', '', 0)
-
-    @property
-    def tout(self):
-        return '\n'.join(self.commandes)
-
-    @property
-    def ecritures(self):
-        """Les commandes qui MODIFIENT le fichier — celles ou une charge compte."""
-        return [c for c in self.commandes if 'sed -i' in c or 'base64 -d' in c]
+@pytest.fixture
+def machine(monkeypatch, tmp_path):
+    return installe(monkeypatch, tmp_path)
 
 
 class TestRelectureDuFichierDistant:
-    """LA LECON DE V10a : VALIDER AUX DEUX BOUTS.
+    """La liste blanche a deux sources : ce que le client envoie, valide par
+    `_validate_ip`, et ce qui est RELU dans jail.local, que personne n'a valide.
 
-    La liste blanche n'a pas qu'une source. Ce que le client envoie passe par
-    `_validate_ip` — mais le reste est RELU dans `/etc/fail2ban/jail.local`. Une
-    charge posee a la main, ou ecrite avant le correctif, reviendrait par la
-    relecture et repartirait dans le `sed`.
-
-    Un test qui n'exercerait que l'entree du client serait vert sur un correctif
-    qui ne pose qu'un seul des deux verrous.
+    Le contenu relu ne passe plus par un shell : il voyage en base64. Une entree
+    hostile ou incomprise reste donc ou elle est, sans etre executee ni perdue.
     """
 
-    CHARGE = "fe80::1%';echo VOLE;'"
+    def _pose(self, machine, liste):
+        machine.jail_local.write_text(f'[DEFAULT]\nignoreip = {liste}\n')
 
-    def _appelle(self, action, ip, ligne):
-        execution = ExecutionRootFactice(ligne_ignoreip=ligne)
-        with patch.object(f2b, 'execute_as_root', side_effect=execution), \
-             patch.object(f2b, 'restart_fail2ban', return_value=('', '', 0)):
-            resultat = f2b.manage_whitelist(object(), 'mot-de-passe', action, ip)
-        return resultat, execution
+    @pytest.mark.parametrize('action, ip', [('add', '8.8.8.8'), ('remove', '192.0.2.1')])
+    def test_une_charge_relue_n_est_ni_executee_ni_perdue(self, machine, action, ip):
+        temoin = machine.racine / 'VOLE'
+        charge = f"fe80::1%';touch${{IFS}}{temoin};'$(touch${{IFS}}{temoin})"
+        self._pose(machine, f'127.0.0.1/8 192.0.2.1 {charge} 10.0.0.0/8')
 
-    def test_une_charge_DEJA_dans_le_fichier_ne_repart_pas(self):
-        resultat, execution = self._appelle(
-            'add', '8.8.8.8',
-            f'ignoreip = 127.0.0.1/8 ::1 {self.CHARGE}')
+        vue = f2b.manage_whitelist(object(), 'pw', 'list')['ips']
+        apres = f2b.manage_whitelist(object(), 'pw', action, ip)['ips']
 
-        assert self.CHARGE not in execution.tout, \
-            'la charge relue dans le fichier distant est repartie dans une commande'
-        assert self.CHARGE not in resultat['ips']
-        assert '8.8.8.8' in resultat['ips'], "l'ajout demande doit avoir eu lieu"
+        assert not temoin.exists(), 'la charge relue a ete executee'
+        assert not [c for c in machine.commandes if charge in c]
+        assert [x for x in vue if x not in apres] == ([ip] if action == 'remove' else []), \
+            'une entree montree par la lecture a disparu'
 
-    def test_les_entrees_saines_survivent_au_filtre(self):
-        """Le filtre doit ecarter la charge ET RIEN D'AUTRE. Un filtre trop large
-        viderait la liste blanche d'une machine — ce qui, sur fail2ban, se paie en
-        exclusion de l'exploitant lui-meme."""
-        resultat, _ = self._appelle(
-            'add', '8.8.8.8',
-            f'ignoreip = 127.0.0.1/8 ::1 {self.CHARGE} 10.0.0.0/8')
+    def test_la_lecture_seule_n_ecrit_rien(self, machine):
+        self._pose(machine, '127.0.0.1/8 ::1')
+        avant = machine.jail_local.stat().st_mtime_ns
+        f2b.manage_whitelist(object(), 'pw', 'list')
+        assert machine.jail_local.stat().st_mtime_ns == avant
+        assert machine.redemarrages == 0
 
-        assert resultat['ips'] == ['127.0.0.1/8', '::1', '10.0.0.0/8', '8.8.8.8']
+    def test_le_drapeau_lue_distingue_le_fichier_du_defaut(self, machine):
+        """E-168 : une liste SUPPOSEE ne se presente pas comme une liste lue."""
+        supposee = f2b.manage_whitelist(object(), 'pw', 'list')
+        self._pose(machine, '8.8.8.8')
+        lue = f2b.manage_whitelist(object(), 'pw', 'list')
 
-    def test_un_retrait_filtre_aussi(self):
-        """`remove` recompose la ligne autant qu'`add` : le verrou doit y etre
-        aussi. Chercher la branche jumelle est une regle de ce chantier."""
-        _resultat, execution = self._appelle(
-            'remove', '8.8.8.8',
-            f'ignoreip = 8.8.8.8 {self.CHARGE}')
-
-        assert self.CHARGE not in execution.tout
-
-    def test_la_lecture_seule_n_ecrit_rien(self):
-        _resultat, execution = self._appelle('list', '', 'ignoreip = 127.0.0.1/8 ::1')
-
-        assert execution.ecritures == [], \
-            f'une lecture a compose une commande d\'ecriture : {execution.ecritures}'
-
-    def test_le_drapeau_lue_distingue_le_fichier_du_defaut(self):
-        """E-168. Une liste SUPPOSEE et une liste LUE ne doivent pas se presenter
-        pareil : sans ce drapeau, l'interface affiche une liste blanche qui
-        n'existe sur aucune machine, sans pouvoir le savoir ni le dire."""
-        lue, _ = self._appelle('list', '', 'ignoreip = 8.8.8.8')
-        supposee, _ = self._appelle('list', '', '')
-
-        assert lue['lue'] is True
+        assert lue['lue'] is True and lue['ips'] == ['8.8.8.8']
         assert supposee['lue'] is False
-        assert supposee['ips'] == ['127.0.0.1/8', '::1'], \
-            'le defaut suppose reste celui du module'
+        assert supposee['ips'] == ['127.0.0.1/8', '::1']
 
-    def test_une_charge_envoyee_par_le_client_n_atteint_aucune_commande(self):
-        """Le premier verrou, mesure au niveau de la fonction entiere : le refus
-        doit arriver AVANT toute ecriture. Une exception levee apres le `sed`
-        laisserait la charge partie."""
-        execution = ExecutionRootFactice(ligne_ignoreip='ignoreip = 127.0.0.1/8')
+    def test_une_charge_envoyee_par_le_client_n_atteint_aucune_commande(self, machine):
+        with pytest.raises(ValueError):
+            f2b.manage_whitelist(object(), 'pw', 'add', CHARGE)
+        assert machine.commandes == []
 
-        with patch.object(f2b, 'execute_as_root', side_effect=execution), \
-             patch.object(f2b, 'restart_fail2ban', return_value=('', '', 0)):
-            with pytest.raises(ValueError):
-                f2b.manage_whitelist(object(), 'mot-de-passe', 'add', self.CHARGE)
-
-        assert execution.ecritures == [], \
-            'une charge refusee a quand meme fait composer une ecriture'
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# Verrou 5 — la garde fail-closed sur la ligne composee
-# ═════════════════════════════════════════════════════════════════════════════
 
 class TestGardeFailClosed:
-    """« Si un jour un troisieme chemin alimente `current_ips`, c'est ici que ca
-    s'arrete » — c'est ce que le commentaire du correctif affirme. Une affirmation
-    de commentaire n'est pas une propriete : ce chantier compte cinq en-tetes qui
-    annoncent un acces plus strict que leur code.
+    """`_verifie_edition` : une edition qui toucherait une AUTRE valeur n'est pas ecrite."""
 
-    On la met donc a l'epreuve en NEUTRALISANT les deux filtres qui la precedent,
-    ce qui simule exactement ce troisieme chemin.
-    """
+    def test_une_edition_qui_deborde_est_refusee_sans_ecrire(self, machine, monkeypatch):
+        machine.jail_local.write_text('[DEFAULT]\nbantime = 1h\nignoreip = ::1\n')
 
-    def test_la_composition_est_refusee_si_les_filtres_amont_tombent(self):
-        execution = ExecutionRootFactice(
-            ligne_ignoreip="ignoreip = 127.0.0.1/8 fe80::1%';id;'")
+        def deborde(lignes, option, mot):
+            lignes[1] = f'ignoreip = ::1 {mot}'
+        monkeypatch.setattr(f2b, '_ajoute_mot', deborde)
+        with pytest.raises(f2b.Fail2banRefus):
+            f2b.manage_whitelist(object(), 'pw', 'add', '8.8.8.8')
+        assert 'bantime = 1h' in machine.jail_local.read_text()
 
-        with patch.object(f2b, '_entree_whitelist_sure', return_value=True), \
-             patch.object(f2b, 'execute_as_root', side_effect=execution), \
-             patch.object(f2b, 'restart_fail2ban', return_value=('', '', 0)):
-            with pytest.raises(ValueError, match='refusee'):
-                f2b.manage_whitelist(object(), 'mot-de-passe', 'add', '8.8.8.8')
-
-        assert execution.ecritures == [], \
-            'la garde a leve APRES avoir compose une ecriture : elle arrive trop tard'
-
-    def test_elle_laisse_passer_une_ligne_ordinaire(self):
-        """L'autre moitie : une garde qui refuse tout n'est pas une garde."""
-        execution = ExecutionRootFactice(ligne_ignoreip='ignoreip = 127.0.0.1/8 ::1')
-
-        with patch.object(f2b, 'execute_as_root', side_effect=execution), \
-             patch.object(f2b, 'restart_fail2ban', return_value=('', '', 0)):
-            resultat = f2b.manage_whitelist(object(), 'mot-de-passe', 'add', '8.8.8.8')
-
-        assert resultat['success'] is True
-        assert execution.ecritures, 'un ajout legitime doit composer une ecriture'
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# CE QUI RESTE OUVERT — mesure, non corrige, transmis au Lead
-# ═════════════════════════════════════════════════════════════════════════════
-
-class TestLaLectureEtLEcritureNeDisentPasLaMemeChose:
-    """DEUX LECTURES DE LA MEME DONNEE QUI DIVERGENT.
-
-    `action == 'list'` sort AVANT le filtre : la lecture rend donc la liste
-    BRUTE du fichier, entree illisible comprise. Un `add` ou un `remove`
-    ulterieur la fait disparaitre — journalisee cote serveur, silencieuse pour
-    l'appelant.
-
-    Vu de l'exploitant : une entree est affichee, un geste sans rapport est fait,
-    l'entree n'est plus la. Et le drapeau `lue` continue de dire `true` — il ne
-    ment pas sur l'ORIGINE de la liste, mais il ne dit rien du fait que la liste
-    REECRITE n'est pas celle qui a ete lue.
-
-    Meme famille qu'E-168 (« la liste blanche affichee est SUPPOSEE et non lue »)
-    et que le defaut de D1, ou « Verifier l'integrite » et « Sceller les
-    orphelines » rendaient deux verdicts opposes sur la meme seconde. La regle du
-    chantier est de les faire repondre COTE A COTE : separement, chacun passe.
-
-    ── POURQUOI CE TEST EST EN `xfail(strict)` ET PAS EN ASSERTION ────────────
-    La propriete enoncee ci-dessous — « ce que la lecture montre, l'ecriture le
-    preserve, ou bien elle dit ce qu'elle a retire » — ne prejuge PAS de la forme
-    du correctif : filtrer aussi a la lecture, ou nommer les entrees ecartees
-    dans la reponse, la satisferaient toutes deux. Laquelle retenir touche le
-    CONTRAT de la route, donc le portage : c'est une decision du Lead et de la
-    session qui tient `laravel/`, pas la mienne.
-
-    Le marqueur strict garantit qu'au jour du correctif la suite rougira, et
-    qu'il faudra revenir ecrire la propriete pour de bon — le meme mecanisme qui
-    a fait remonter la moitie restante d'E-164.
-    """
-
-    CHARGE = "fe80::1%';echo VOLE;'"
-
-    @pytest.mark.xfail(strict=True,
-                       reason="action == 'list' sort avant le filtre : la lecture "
-                              "montre une entree que l'ecriture supprime en silence")
-    def test_ce_que_la_lecture_montre_l_ecriture_le_preserve_ou_le_nomme(self):
-        ligne = f'ignoreip = 127.0.0.1/8 {self.CHARGE}'
-
-        def appelle(action, ip):
-            execution = ExecutionRootFactice(ligne_ignoreip=ligne)
-            with patch.object(f2b, 'execute_as_root', side_effect=execution), \
-                 patch.object(f2b, 'restart_fail2ban', return_value=('', '', 0)):
-                return f2b.manage_whitelist(object(), 'mot-de-passe', action, ip)
-
-        vue = appelle('list', '')
-        apres = appelle('add', '8.8.8.8')
-
-        perdues = [x for x in vue['ips'] if x not in apres['ips']]
-
-        assert not perdues or 'ecartees' in apres, (
-            f"la lecture annonce {vue['ips']}, l'ecriture rend {apres['ips']} : "
-            f"{perdues} ont disparu sans que la reponse le dise"
-        )
+    def test_elle_laisse_passer_une_ligne_ordinaire(self, machine):
+        machine.jail_local.write_text('[DEFAULT]\nbantime = 1h\nignoreip = ::1\n')
+        assert f2b.manage_whitelist(object(), 'pw', 'add', '8.8.8.8')['success'] is True
+        assert 'ignoreip = ::1 8.8.8.8' in machine.jail_local.read_text()

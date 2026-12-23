@@ -304,10 +304,17 @@ class TestValeursGenerees:
         assert sessions == []
 
 
+# Les contraintes des migrations 022, 023 et 073 : une colonne `NOT NULL` le reste.
 DDL_CONFIG = """
-CREATE TABLE supervision_config (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT,
-    hostname_pattern TEXT, extra_config TEXT, centreon_host TEXT, centreon_port INTEGER,
-    centreon_tls_insecure INTEGER NOT NULL DEFAULT 0, prometheus_listen TEXT,
+CREATE TABLE supervision_config (id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL DEFAULT 'zabbix',
+    agent_type TEXT NOT NULL DEFAULT 'zabbix-agent2', agent_version TEXT NOT NULL DEFAULT '7.0',
+    zabbix_server TEXT, zabbix_server_active TEXT, listen_port INTEGER NOT NULL DEFAULT 10050,
+    hostname_pattern TEXT NOT NULL DEFAULT '{machine.name}',
+    tls_connect TEXT NOT NULL DEFAULT 'unencrypted', tls_accept TEXT NOT NULL DEFAULT 'unencrypted',
+    tls_psk_identity TEXT, tls_psk_value TEXT, host_metadata_template TEXT,
+    extra_config TEXT, centreon_host TEXT, centreon_port INTEGER DEFAULT 4317,
+    centreon_tls_insecure INTEGER NOT NULL DEFAULT 0, prometheus_listen TEXT DEFAULT ':9100',
     prometheus_collectors TEXT, telegraf_output_url TEXT, telegraf_output_token TEXT,
     telegraf_output_org TEXT, telegraf_output_bucket TEXT, telegraf_inputs TEXT,
     updated_by INTEGER);

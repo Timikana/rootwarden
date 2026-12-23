@@ -61,7 +61,10 @@ def verify_token(provided):
 
 
 def resolve_user(chat_user_id, platform='slack'):
-    """Retourne (user_id, role_id, name) pour un identifiant chat mappe, ou (None, None, None)."""
+    """Retourne (user_id, role_id, name) pour un identifiant chat mappe, ou (None, None, None).
+
+    Une association que son titulaire n'a pas posee ou confirmee lui-meme ne vaut
+    rien : elle a pu etre posee par un autre pour agir en son nom."""
     if not chat_user_id:
         return None, None, None
     try:
@@ -71,7 +74,8 @@ def resolve_user(chat_user_id, platform='slack'):
             cur.execute(
                 "SELECT c.user_id, u.role_id, u.name FROM chatops_users c "
                 "JOIN users u ON u.id = c.user_id "
-                "WHERE c.platform = %s AND c.chat_user_id = %s AND u.active = 1",
+                "WHERE c.platform = %s AND c.chat_user_id = %s AND u.active = 1 "
+                "AND c.confirmed_at IS NOT NULL",
                 (platform, chat_user_id))
             row = cur.fetchone()
         finally:
@@ -249,8 +253,9 @@ def dispatch(text, chat_user_id, platform='slack', identite_prouvee=False):
 
     user_id, role_id, name = resolve_user(chat_user_id, platform)
     if not user_id:
-        return (":lock: Votre compte chat n'est pas associe a un utilisateur RootWarden. "
-                "Demandez a un admin de vous mapper (page ChatOps).")
+        return (":lock: Votre compte chat n'est pas associe a un utilisateur RootWarden, ou "
+                "l'association n'est pas confirmee. Associez-le vous-meme depuis le portail "
+                "(page ChatOps).")
 
     # ══ LES LECTURES SUIVENT L'ACL WEB — audit n°2, L2-20 ═══════════════════
     #

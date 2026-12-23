@@ -43,4 +43,6 @@ return [
     'err_filtre' => "Le filtre « :statut » a échoué côté serveur : la liste est vidée plutôt que de montrer des tâches non filtrées.",
     'err_stats'  => "Les compteurs n'ont pas pu être chargés.",
     'derniere_maj' => "Dernière actualisation à :heure",
+    // Lu par un lecteur d'ecran, et seulement quand un nombre change.
+    'etat_liste' => ":total tâche(s) affichée(s), dont :en_cours en cours et :echecs en échec.",
 ];

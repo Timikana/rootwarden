@@ -209,4 +209,73 @@ class JournalAuditIntegriteTest extends TestCase
         config(['rootwarden.audit.cle_hmac' => 'une-vraie-cle']);
         $this->assertFalse($this->journal()->verifie()['cle_par_defaut']);
     }
+
+    // ── Audit n°3, P6-06 : une purge qui emporte TOUT ─────────────────────
+
+    /** Purge totale, comme `audit_chain.purge_ancree` la laisse en base. */
+    private function purgeTout(): void
+    {
+        Schema::create('user_logs_anchors', function (Blueprint $t) {
+            $t->increments('id');
+            $t->integer('purged_through_id');
+            $t->string('head_hash', 64);
+            $t->string('anchor_hash', 64);
+        });
+        $derniere = DB::table('user_logs')->orderByDesc('id')->first();
+        DB::table('user_logs_anchors')->insert([
+            'purged_through_id' => $derniere->id, 'head_hash' => $derniere->self_hash,
+            'anchor_hash' => $this->journal()->signatureAncre((int) $derniere->id, (string) $derniere->self_hash),
+        ]);
+        DB::table('user_logs')->delete();
+    }
+
+    public function test_apres_une_purge_totale_la_chaine_reprend_a_l_ancre(): void
+    {
+        $this->journal()->ajoute(1, 'ancien');
+        $this->purgeTout();
+
+        $this->journal()->ajoute(1, 'premier geste apres la purge');
+        $this->journal()->ajoute(1, 'le suivant');
+
+        $v = $this->journal()->verifie();
+        $this->assertTrue($v['integre'], json_encode($v['erreur']));
+        $this->assertSame(2, $v['scellees']);
+    }
+
+    // ── Audit n°3, P6-05 : l'echec d'ecriture n'est plus muet ─────────────
+
+    public function test_dans_une_transaction_un_echec_de_trace_annule_le_geste(): void
+    {
+        Schema::create('geste', fn (Blueprint $t) => $t->integer('n'));
+        Schema::drop('user_logs');
+
+        try {
+            DB::transaction(function (): void {
+                DB::table('geste')->insert(['n' => 1]);
+                $this->journal()->ajoute(1, 'trace impossible');
+            });
+            $this->fail('la trace manquante doit remonter');
+        } catch (\Illuminate\Database\QueryException) {
+        }
+
+        $this->assertSame(0, DB::table('geste')->count());
+    }
+
+    public function test_hors_transaction_l_echec_est_rendu_sans_lever(): void
+    {
+        $this->assertTrue($this->journal()->ajoute(1, 'temoin'));
+        Schema::drop('user_logs');
+        Log::spy();
+
+        $this->assertFalse($this->journal()->ajoute(1, 'trace impossible'));
+
+        Log::shouldHaveReceived('error')->once();
+    }
+
+    public function test_le_verrou_est_celui_du_backend(): void
+    {
+        $python = (string) file_get_contents(base_path('../backend/audit_chain.py'));
+        $this->assertSame(1, preg_match("/^VERROU = '([^']+)'$/m", $python, $m));
+        $this->assertSame($m[1], JournalAudit::VERROU);
+    }
 }

@@ -245,7 +245,7 @@ for (const format of LARGEURS) {
     // 6. Tiroir ouvert — n'a de sens qu'en mobile
     if (format.nom === 'mobile') {
         await page.goto(`${BASE}/accueil`, { waitUntil: 'networkidle2' });
-        await page.evaluate(() => { document.getElementById('rw-tiroir').checked = true; });
+        await page.evaluate(() => { document.getElementById('rw-tiroir').showPopover(); });
         await dors(300);
         await prend('08-tiroir');
     }

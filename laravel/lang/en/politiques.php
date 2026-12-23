@@ -93,4 +93,18 @@ return [
     'resultat'          => 'Result',
     'rollback' => 'Roll back',
     'rollback_confirme' => 'Roll this deployment back and rewrite the previous sudoers on the machine? Re-authentication will be requested.',
+
+    // ── What each action gave ──────────────────────────────────────────────
+    'issue_deploy_ok'      => "Sudo policy deployed for :compte on :machine. File written: :chemin.",
+    'issue_deploy_echec'   => "The deployment for :compte on :machine did not complete: the policy is not confirmed on the machine.",
+    'issue_remove_ok'      => "Sudo policy removed for :compte on :machine. The :chemin file is no longer on the machine.",
+    'issue_remove_echec'   => "The removal for :compte on :machine did not complete: the policy may still be in place.",
+    'issue_rollback_ok'    => "Previous version restored for :compte on :machine.",
+    'issue_rollback_echec' => "Restoring the previous version for :compte on :machine did not complete.",
+    'issue_audit_ok'       => "Current content of :chemin on :machine:",
+    'issue_audit_absent'   => "No :chemin file on :machine: this portal grants no sudo right to :compte.",
+    'issue_audit_vide'     => "The :chemin file exists on :machine, but it is empty.",
+    'issue_audit_echec'    => "The file of :compte on :machine could not be read.",
+    'issue_audit_inconnue' => "The read did not answer: the content of the file on :machine is not known.",
+    'issue_inconnue'       => "Outcome unknown: no reply was received. The rights of :compte on :machine may have changed: run “Audit” before trying again.",
 ];

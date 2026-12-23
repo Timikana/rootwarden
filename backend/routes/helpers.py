@@ -106,6 +106,17 @@ def _validate_api_key_from_db(raw_key: str, route_path: str):
             row = cur.fetchone()
             if not row or row.get('revoked_at'):
                 return False, None
+            # Seule la cle de l'environnement est celle du portail : elle relaie
+            # l'identite de chaque utilisateur (`X-User-ID`). Une autre cle agit au
+            # nom de son createur ; sans createur (compte supprime, ancienne
+            # API_KEY), elle ne parle au nom de personne et elle est refusee.
+            du_portail = hmac.compare_digest(raw_key.encode('utf-8'), Config.API_KEY.encode('utf-8'))
+            if not du_portail and not row.get('created_by'):
+                logger.error(
+                    "Cle d'API #%s (%s) refusee : son createur n'existe plus et ce n'est pas "
+                    "l'API_KEY de l'environnement. Revoquez-la, et creez une nouvelle cle.",
+                    row['id'], row.get('name'))
+                return False, row['id']
             # Scope check
             scope = row.get('scope_json')
             if scope:
@@ -142,7 +153,7 @@ def _validate_api_key_from_db(raw_key: str, route_path: str):
                 g._rw_cle_api = {
                     'id': row['id'],
                     'created_by': row.get('created_by'),
-                    'interne': bool(row.get('auto_generated')),
+                    'interne': du_portail,
                 }
             except RuntimeError:
                 pass   # hors contexte de requete (scripts) : rien a memoriser
@@ -312,30 +323,17 @@ def get_current_user():
     #
     # Le role etait relu en base, mais `X-User-ID` venait de l'EN-TETE : une cle
     # pleine portee pouvait annoncer l'id d'un superadmin et agir en role 3 sur
-    # tout le parc. Seule la cle INTERNE du portail (`auto_generated=1`) relaie
-    # l'identite de chaque utilisateur. Une cle au CREATEUR CONNU - toutes celles
-    # creees depuis l'ecran Cles d'API - agit au nom de `created_by`.
-    #
-    # UNE CLE SANS CREATEUR GARDE L'ANCIEN COMPORTEMENT, et c'est delibere. La
-    # cle du PORTAIL LUI-MEME est en base ; si sa ligne est anterieure a la
-    # colonne `auto_generated` sous un autre nom que `proxy-internal-legacy`,
-    # elle porte `auto_generated=0` et aucun createur. La priver d'identite
-    # ferait tomber TOUTES les requetes du portail. On la journalise a la place,
-    # pour qu'elle soit identifiee et marquee interne.
+    # tout le parc. Seule la cle INTERNE du portail (l'API_KEY de l'environnement,
+    # voir `_validate_api_key_from_db`) relaie l'identite de chaque utilisateur.
+    # Toute autre cle agit au nom de `created_by` ; sans createur, de personne.
     cle = getattr(g, '_rw_cle_api', None)
     if cle is not None and not cle.get('interne'):
         createur = int(cle.get('created_by') or 0)
-        if createur:
-            if user_id and user_id != createur:
-                logger.warning(
-                    "X-User-ID=%s ignore : la cle d'API #%s agit au nom de son createur (#%s)",
-                    user_id, cle.get('id'), createur)
-            user_id = createur
-        else:
+        if user_id and user_id != createur:
             logger.warning(
-                "Cle d'API #%s sans createur ni marque interne : X-User-ID cru sur parole. "
-                "La marquer auto_generated=1 si c'est la cle du portail, la revoquer sinon.",
-                cle.get('id'))
+                "X-User-ID=%s ignore : la cle d'API #%s agit au nom de son createur (#%s)",
+                user_id, cle.get('id'), createur)
+        user_id = createur
 
     if user_id <= 0:
         g._rw_user_cache = (0, 0)

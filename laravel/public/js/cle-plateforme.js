@@ -551,6 +551,11 @@ window.RW_CLE_PLATEFORME = true;
             body: JSON.stringify(corps),
         }).then(function (r) {
             return r.json().catch(function () { return null; }).then(function (d) {
+                // La passerelle a coupe sur delai : la machine est peut-etre
+                // encore en cours d'ecriture. Meme sort qu'une requete perdue,
+                // surtout pas « echoue » : `success` y vaut false.
+                if (d && d.incertain === true) { throw new Error(String(r.status)); }
+
                 return { statut: r.status, corps: d };
             });
         });
@@ -596,6 +601,8 @@ window.RW_CLE_PLATEFORME = true;
             return envoie('/remove_ssh_password', { machine_id: cibles.ids[i] })
                 .then(function (rep) {
                     var d = rep.corps;
+                    // Corps illisible : on ne sait rien, donc on s'arrete aussi.
+                    if (! d || typeof d.success !== 'boolean') { throw new Error(String(rep.statut)); }
                     fait += 1;
                     var reussi = d && d.success === true;
                     if (reussi) { ok += 1; }

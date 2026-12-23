@@ -211,8 +211,13 @@
 
             return;
         }
-        /* LE MESSAGE PARAIT MEME SI RIEN N'A REPONDU. C'est la correction. */
-        annonce(r.reseau ? L.err_reseau : ((r.corps && r.corps.message) || L.err_scan), 'echec');
+        if (r.reseau || ! r.corps || r.corps.incertain === true) {
+            // La requete est peut-etre partie : le scan continue peut-etre.
+            annonce(L.scan_incertain, 'attention');
+
+            return;
+        }
+        annonce(r.corps.message || L.err_scan, 'echec');
     }
 
     /*

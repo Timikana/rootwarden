@@ -126,7 +126,10 @@ final class AutorisationsPasserelle
      */
     public function motifsReauthentification(): array
     {
-        return RoutesBackend::MOTIFS_STEP_UP;
+        return [...RoutesBackend::MOTIFS_STEP_UP, ...array_values(array_map(
+            static fn (array $g): string => $g['methode'] . ' ' . $g['chemin'],
+            RoutesBackend::STEP_UP_PAR_METHODE,
+        ))];
     }
 
     /** Les compteurs, chacun sur SA source. */
@@ -141,7 +144,7 @@ final class AutorisationsPasserelle
             'admin_orphelines' => count(array_filter($this->reserveAdmin(), fn ($e) => ! $e['couverte'])),
             'flux'          => count(RoutesBackend::EN_FLUX),
             'flux_hors_liste' => count(array_filter($this->flux(), fn ($e) => ! $e['autorise'])),
-            'motifs_reauth' => count(RoutesBackend::MOTIFS_STEP_UP),
+            'motifs_reauth' => count($this->motifsReauthentification()),
         ];
     }
 

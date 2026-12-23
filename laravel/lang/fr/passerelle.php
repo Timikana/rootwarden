@@ -31,4 +31,6 @@ return [
      */
     'step_up_requis'          => "Cette action exige une re-authentification. Confirmez-la avec votre second facteur.",
     'backend_injoignable'     => 'Le service est momentanément injoignable. Réessayez dans quelques instants.',
+    'lecture_trop_longue'     => "Le service n'a pas répondu à temps. Réessayez dans quelques instants.",
+    'issue_inconnue'          => "Issue inconnue : la demande est partie, mais la réponse n'est pas arrivée à temps. L'action est peut-être encore en cours. Vérifiez son effet avant de la relancer.",
 ];

@@ -88,6 +88,8 @@ return [
     'exp_globale' => 'Follow the global rule',
     'exp_exempte' => 'Exempt this account',
     'exp_pose'    => 'Expiry saved. The due date is recomputed from the last password change.',
+    'exp_pose_echue' => "Expiry saved. The deadline has already passed: this account will have to change its password on its next page.",
+    'exp_pose_echeance' => "Expiry saved. The current password expires after :date: the account will then have to change it before doing anything else.",
     'exp_valeur'  => 'Invalid expiry value: expected a positive duration, zero to exempt, or nothing to follow the global rule.',
     'exp_pas_soi' => "You cannot change the expiry of your own password: ask another superadministrator.",
 
@@ -136,6 +138,8 @@ return [
     'suppr_question' => 'Delete account ":nom"?',
     'suppr_sans_journal' => 'This account carries no audit log line: deleting it takes nothing else with it.',
     'suppr_avec_journal' => "This account carries :nombre audit log line(s): deleting it would break the sealing chain. Anonymise it instead: its personal data is erased, the log is kept.",
+    'suppr_cles_api' => "Its :nombre API key(s) will be revoked: scripts using them will stop working.",
+    'anon_cles_api' => "Its API keys will be revoked: scripts using them will stop working.",
     'suppr_consigne' => 'To confirm, type exactly: :nom',
     'anon_question' => 'Anonymise account ":nom"? Personal data will be erased; the audit log will be kept.',
     'supprime' => 'Account ":nom" deleted.',
@@ -147,10 +151,6 @@ return [
     'err_dernier_sa' => 'This is the last active super administrator: it cannot be removed.',
     'err_journal_present' => 'This account carries :nombre audit log line(s): deleting it would take them along and break the chain. Anonymise it instead.',
     'err_step_up' => 'This action requires confirmation with your second factor.',
-    'step_up_titre' => 'Confirm with your second factor',
-    'step_up_aide' => 'This gesture is irreversible. Type the six-digit code from your authenticator.',
-    'step_up_code' => 'Six-digit code',
-    'step_up_valider' => "Verify code",
     'lien_cles_api' => 'Manage API keys',
     'imp_cle_refusee' => 'SSH key refused, account created without a key: :raison',
     /*

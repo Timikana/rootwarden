@@ -177,6 +177,10 @@ def _audit_log(user_id: int, action: str, details: str):
     journalise(user_id, f"[bashrc] {action} - {details}")
 
 
+class LectureEchouee(RuntimeError):
+    """Une lecture distante a echoue : son resultat est INCONNU, pas vide."""
+
+
 # ── Helpers SSH ──────────────────────────────────────────────────────────────
 
 def _dans_le_home(client, root_password: str, uname: str, cmd: str, timeout: int = 30):
@@ -218,7 +222,7 @@ def _list_users(client, root_password: str):
     out, err, code = _ssh_exec(client, cmd, root_password, as_root=True, timeout=10)
     if code != 0:
         logger.warning("_list_users echec (code=%s) : %s", code, err)
-        return []
+        raise LectureEchouee(f"Les comptes de la machine n'ont pas pu être lus (code {code}).")
     users = []
     for line in out.strip().splitlines():
         parts = line.split(':')
@@ -236,28 +240,31 @@ def _list_users(client, root_password: str):
     return users
 
 
+# `exists: None` : le fichier n'a pas pu etre examine. Ce n'est pas « absent ».
+_ETAT_ILLISIBLE = {'exists': None, 'size': 0, 'mtime': 0, 'sha8': '--------', 'has_custom': False}
+
+
 def _inspect_bashrc(client, root_password: str, home: str, user: str):
     """Inspecte l'etat du .bashrc d'un user : existe, taille, mtime, sha256, custom blocks."""
     if not _safe_home(home):
         logger.warning("bashrc _inspect_bashrc : home non conforme refuse : %r", home)
-        return {'exists': False, 'size': 0, 'mtime': 0, 'sha8': '--------', 'has_custom': False}
+        return dict(_ETAT_ILLISIBLE)
     bashrc = f"{home}/.bashrc"
-    # stat + sha256 + detection blocs custom (entre marqueurs) + content length
+    # `grep -c` ecrit « 0 » ET sort en 1 quand rien ne correspond : son code ne
+    # dit rien ici, et `|| echo 0` ajouterait une seconde ligne.
     cmd = (
         f"if [ -f '{bashrc}' ]; then "
         f"  sz=$(stat -c %s '{bashrc}' 2>/dev/null); "
         f"  mt=$(stat -c %Y '{bashrc}' 2>/dev/null); "
         f"  sha=$(sha256sum '{bashrc}' 2>/dev/null | cut -c1-8); "
-        f"  cust=$(grep -c '>>> USER CUSTOM >>>' '{bashrc}' 2>/dev/null || echo 0); "
+        f"  cust=$(grep -c '>>> USER CUSTOM >>>' '{bashrc}' 2>/dev/null); "
         f"  echo \"EXISTS|$sz|$mt|$sha|$cust\"; "
         f"else echo 'ABSENT|0|0|--------|0'; fi"
     )
     out, _, code = _dans_le_home(client, root_password, user, cmd, timeout=10)
-    if code != 0 or not out.strip():
-        return {'exists': False, 'size': 0, 'mtime': 0, 'sha8': '--------', 'has_custom': False}
-    parts = out.strip().splitlines()[-1].split('|')
-    if len(parts) != 5:
-        return {'exists': False, 'size': 0, 'mtime': 0, 'sha8': '--------', 'has_custom': False}
+    parts = out.strip().splitlines()[-1].split('|') if out.strip() else []
+    if code != 0 or len(parts) != 5:
+        return dict(_ETAT_ILLISIBLE)
     status, sz, mt, sha, cust = parts
     return {
         'exists': status == 'EXISTS',
@@ -268,23 +275,54 @@ def _inspect_bashrc(client, root_password: str, home: str, user: str):
     }
 
 
-def _read_remote_bashrc(client, root_password: str, home: str, uname: str) -> str:
-    """Lit le contenu du .bashrc distant (base64 pour eviter tout encoding issue).
+def _read_remote_bashrc(client, root_password: str, home: str, uname: str):
+    """Le contenu du .bashrc distant, ou None s'il est ABSENT.
+
+    Leve `LectureEchouee` s'il existe sans pouvoir etre lu : le confondre avec
+    un fichier vide le faisait remplacer sans sauvegarde.
 
     Lu sous l'identite du compte : en root, un `.bashrc` lie a `/etc/shadow`
-    faisait afficher `/etc/shadow` dans l'apercu.
+    faisait afficher `/etc/shadow` dans l'apercu. En base64, pour l'encodage.
     """
     if not _safe_home(home):
         logger.warning("bashrc _read_remote_bashrc : home non conforme refuse : %r", home)
-        return ""
-    cmd = f"if [ -f '{home}/.bashrc' ]; then base64 -w0 '{home}/.bashrc'; fi"
-    out, _, code = _dans_le_home(client, root_password, uname, cmd, timeout=15)
-    if code != 0 or not out.strip():
-        return ""
+        raise LectureEchouee('home non conforme')
+    b = f"'{home}/.bashrc'"
+    cmd = (f"if [ ! -e {b} ] && [ ! -L {b} ]; then echo ABSENT; "
+           f"else printf 'LU '; base64 -w0 {b}; fi")
+    out, err, code = _dans_le_home(client, root_password, uname, cmd, timeout=15)
+    out = out.strip()
+    if code == 0 and out == 'ABSENT':
+        return None
+    if code != 0 or not (out + ' ').startswith('LU '):
+        raise LectureEchouee(
+            f"{home}/.bashrc existe mais le compte ne peut pas le lire : corrigez ses droits "
+            f"sur la machine{' (' + err.strip()[:150] + ')' if err.strip() else ''}")
     try:
-        return base64.b64decode(out.strip()).decode('utf-8', errors='replace')
-    except Exception:
-        return ""
+        return base64.b64decode(out[2:].strip(), validate=True).decode('utf-8', errors='replace')
+    except ValueError:
+        raise LectureEchouee(f"{home}/.bashrc : lecture incomplète")
+
+
+def _liste_backups(client, root_password: str, home: str) -> list:
+    """Les sauvegardes d'un compte, la plus recente d'abord.
+
+    Triees sur la date de leur NOM : `cp -a` conserve celle du contenu, si bien
+    qu'un vieux fichier restaure puis sauvegarde passait pour le plus ancien.
+    """
+    cmd = (f"cd {shlex.quote(home)} && for f in .bashrc.bak.*; do "
+           "[ -f \"$f\" ] || continue; stat -c '%s|%Y|%n' \"$f\"; done")
+    out, _, code = _ssh_exec(client, cmd, root_password, as_root=True, timeout=10)
+    if code != 0:
+        raise LectureEchouee(f"Les sauvegardes n'ont pas pu être lues (code {code}).")
+    backups = []
+    for line in out.strip().splitlines():
+        parts = line.split('|')
+        if len(parts) == 3 and _BACKUP_NAME_RE.fullmatch(parts[2]):
+            backups.append({'name': parts[2],
+                            'size': int(parts[0]) if parts[0].isdigit() else 0,
+                            'mtime': int(parts[1]) if parts[1].isdigit() else 0})
+    return sorted(backups, key=lambda b: b['name'], reverse=True)
 
 
 def _extract_custom_blocks(content: str) -> str:
@@ -353,6 +391,8 @@ def list_users():
             'template_sha8': template_sha,
             'users': users,
         })
+    except LectureEchouee as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.exception("Erreur list_users bashrc : %s", e)
         return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
@@ -440,7 +480,11 @@ def preview():
                 if not u:
                     results.append({'user': uname, 'error': 'Utilisateur introuvable'})
                     continue
-                current = _read_remote_bashrc(client, root_pwd, u['home'], uname)
+                try:
+                    current = _read_remote_bashrc(client, root_pwd, u['home'], uname) or ''
+                except LectureEchouee as e:
+                    results.append({'user': uname, 'error': str(e)})
+                    continue
                 effective = template
                 custom = ''
                 if mode == 'merge':
@@ -458,6 +502,8 @@ def preview():
                 })
 
         return jsonify({'success': True, 'mode': mode, 'results': results})
+    except LectureEchouee as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.exception("Erreur preview bashrc : %s", e)
         return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
@@ -466,15 +512,21 @@ def preview():
 def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dry_run, ts):
     """Deploie le .bashrc d'UN utilisateur ; rend son entree de resultat.
 
-    Extrait de `deploy` (2026-11-16), bloc pour bloc : idempotence, simulation,
-    sauvegarde, ecriture en base64, bloc custom, controle `bash -n`.
+    Idempotence, simulation, puis un script unique : controle `bash -n`,
+    sauvegarde, bloc custom, remplacement.
     """
     home = u['home']
     if not _safe_home(home):
         logger.warning("bashrc deploy : home non conforme refuse : %r", home)
         return {'user': uname, 'ok': False, 'error': 'home non conforme'}
     bashrc = f"{home}/.bashrc"
-    current = _read_remote_bashrc(client, root_pwd, home, uname)
+    try:
+        current = _read_remote_bashrc(client, root_pwd, home, uname)
+    except LectureEchouee as e:
+        # Sans le lire, on ne peut ni le sauvegarder ni garder ses blocs personnels.
+        return {'user': uname, 'ok': False, 'error': str(e)}
+    existait = current is not None
+    current = current or ''
     current_sha = hashlib.sha256(current.encode('utf-8')).hexdigest() if current else ''
 
     # Idempotence
@@ -494,7 +546,7 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
     if dry_run:
         return {
             'user': uname, 'ok': True, 'dry_run': True,
-            'would_backup': bool(current),
+            'would_backup': existait,
             'custom_detected': bool(custom),
             'new_bytes': len(effective),
         }
@@ -503,96 +555,59 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
     # `_dans_le_home`) : les fichiers sont crees par lui, le `chown` n'a plus
     # d'objet.
 
-    # Backup (seulement si fichier existant)
     backup_name = f".bashrc.bak.{ts}"
-    if current:
-        bkp_cmd = f"cp -a '{bashrc}' '{home}/{backup_name}' && chmod 600 '{home}/{backup_name}'"
-        _, bkp_err, bkp_code = _dans_le_home(client, root_pwd, uname, bkp_cmd, timeout=10)
-        if bkp_code != 0:
-            return {'user': uname, 'ok': False,
-                            'error': f'Backup echoue : {bkp_err.strip()}'}
-
-    # Deploiement via base64 (pattern securise)
-    # Fichier temporaire PUIS `mv` : remplacement atomique, qui aboutit meme si
-    # l'ancien `.bashrc` appartient a root (seul le dossier, au compte, change).
     b64 = base64.b64encode(effective.encode('utf-8')).decode('ascii')
-    write_cmd = (
-        f"t=$(mktemp '{home}/.bashrc.rw.XXXXXX') && "
-        f"printf %s {b64} | base64 -d > \"$t\" && "
-        f"chmod 644 \"$t\" && "
-        f"mv -f \"$t\" '{bashrc}'"
+    local_b64 = base64.b64encode(
+        (f"# Migre depuis ancien .bashrc le {ts}\n{custom}\n" if custom else '').encode('utf-8')
+    ).decode('ascii')
+    # Un seul script : la syntaxe est controlee sur le TEMPORAIRE, avant toute
+    # ecriture qui compte. Un refus ne laisse donc rien a defaire. Le `mv`
+    # final remplace d'un coup, meme si l'ancien `.bashrc` appartient a root
+    # (seul le dossier, au compte, change).
+    script = (
+        f"b='{bashrc}'; l='{home}/.bashrc.local'; o=\n"
+        f"t=$(mktemp '{home}/.bashrc.rw.XXXXXX') || exit 10\n"
+        "trap 'rm -f \"$t\" \"$o\"' EXIT\n"
+        f"printf %s '{b64}' | base64 -d > \"$t\" && chmod 644 \"$t\" || exit 10\n"
+        "bash -n \"$t\" || exit 11\n"
+        f"[ ! -e \"$b\" ] || {{ cp -a \"$b\" '{home}/{backup_name}' && "
+        f"chmod 600 '{home}/{backup_name}'; }} || exit 12\n"
+        + (
+            "existait=non\n"
+            "if [ -e \"$l\" ]; then existait=oui; "
+            f"o=$(mktemp '{home}/.bashrc.rw.XXXXXX') && cat \"$l\" > \"$o\" || exit 13; fi\n"
+            "defait() { if [ $existait = oui ]; then cat \"$o\" > \"$l\"; else rm -f \"$l\"; fi; }\n"
+            f"printf %s '{local_b64}' | base64 -d >> \"$l\" || {{ defait; exit 13; }}\n"
+            "[ $existait = oui ] || chmod 644 \"$l\"\n"
+            "mv -f \"$t\" \"$b\" || { defait; exit 14; }\n"
+            if custom else "mv -f \"$t\" \"$b\" || exit 14\n")
     )
-    _, wr_err, wr_code = _dans_le_home(client, root_pwd, uname, write_cmd, timeout=15)
-    if wr_code != 0:
-        return {'user': uname, 'ok': False,
-                        'error': f'Ecriture echouee : {wr_err.strip()}'}
-
-    # ══ LE CONTROLE DECIDE, ET UN ECHEC REMET L'ANCIEN — audit n°2, L2-13 ══
-    #
-    # `ok: True` etait rendu meme quand `bash -n` refusait le nouveau fichier,
-    # sans restaurer la sauvegarde : un `.bashrc` invalide restait en place. Le
-    # code d'ecriture de `.bashrc.local` etait jete alors que `custom_migrated`
-    # annoncait la migration. Desormais : un bloc custom non ecrit ou une
-    # syntaxe refusee remettent le fichier precedent (la sauvegarde, ou rien
-    # s'il n'existait pas) et rendent `ok: False`.
-    custom_migrated = False
-    if mode == 'merge' and custom:
-        local_b64 = base64.b64encode(
-            (f"# Migre depuis ancien .bashrc le {ts}\n{custom}\n").encode('utf-8')
-        ).decode('ascii')
-        local_cmd = (
-            f"printf %s {local_b64} | base64 -d >> '{home}/.bashrc.local' && "
-            f"chmod 644 '{home}/.bashrc.local'"
-        )
-        _, loc_err, loc_code = _dans_le_home(client, root_pwd, uname, local_cmd, timeout=10)
-        if loc_code != 0:
-            retabli = _retablit_bashrc(client, root_pwd, uname, home, backup_name, bool(current))
-            return {'user': uname, 'ok': False, 'restored': retabli,
-                    'backup': backup_name if current else None,
-                    'error': f'Bloc personnalise non ecrit : {loc_err.strip()}'}
-        custom_migrated = True
-
-    # Validation syntaxique
-    _, syn_err, syn_code = _dans_le_home(client, root_pwd, uname, f"bash -n '{bashrc}'",
-                                         timeout=10)
-    syntax_ok = (syn_code == 0)
-    if not syntax_ok:
-        retabli = _retablit_bashrc(client, root_pwd, uname, home, backup_name, bool(current))
+    _, err, code = _dans_le_home(client, root_pwd, uname, script, timeout=30)
+    if code != 0:
+        motif = err.strip()[:500]
+        raison = {
+            10: "Le nouveau fichier n'a pas pu être écrit",
+            11: 'bash refuse la syntaxe du gabarit',
+            12: "La sauvegarde de l'ancien fichier a échoué",
+            13: "Les blocs personnels n'ont pas pu être copiés dans ~/.bashrc.local",
+            14: "L'ancien fichier n'a pas pu être remplacé",
+        }.get(code)
+        if raison is None:
+            return {'user': uname, 'ok': False, 'custom_migrated': False,
+                    'error': f'Issue inconnue (code {code}) : relisez les comptes avant de recommencer'}
         return {
-            'user': uname, 'ok': False, 'skipped': False, 'restored': retabli,
-            'backup': backup_name if current else None,
-            'custom_migrated': custom_migrated,
-            'syntax_ok': False, 'syntax_err': syn_err.strip(),
-            'error': 'Syntaxe refusee par bash -n : fichier precedent remis'
-                     if retabli else 'Syntaxe refusee par bash -n : remise en etat ECHOUEE',
+            'user': uname, 'ok': False, 'custom_migrated': False,
+            'syntax_ok': code != 11, 'syntax_err': motif if code == 11 else '',
+            'error': f"{raison} ; rien n'a été modifié" + (f' : {motif}' if motif else ''),
         }
 
     return {
         'user': uname, 'ok': True, 'skipped': False,
-        'backup': backup_name if current else None,
-        'custom_migrated': custom_migrated,
+        'backup': backup_name if existait else None,
+        'custom_migrated': bool(custom),
         'syntax_ok': True,
         'syntax_err': '',
     }
-
-
-def _retablit_bashrc(client, root_pwd, uname, home, backup_name, existait):
-    """Remet le `.bashrc` d'avant le deploiement (audit n°2, L2-13).
-
-    La sauvegarde s'il existait un fichier, sinon le retrait du fichier pose.
-    Sous l'identite du compte, comme le reste du deploiement. `home` a deja
-    passe `_safe_home`, `backup_name` est construit ici (`.bashrc.bak.<ts>`).
-    """
-    bashrc = f"{home}/.bashrc"
-    if existait:
-        cmd = (f"cp -a '{home}/{backup_name}' '{bashrc}.rw-retour' && "
-               f"mv -f '{bashrc}.rw-retour' '{bashrc}'")
-    else:
-        cmd = f"rm -f '{bashrc}'"
-    _, err, code = _dans_le_home(client, root_pwd, uname, cmd, timeout=10)
-    if code != 0:
-        logger.error("bashrc deploy : remise en etat ECHOUEE pour %s : %s", uname, err)
-    return code == 0
 
 
 @bp.route('/bashrc/deploy', methods=['POST'])
@@ -651,6 +666,8 @@ def deploy():
 
         return jsonify({'success': True, 'mode': mode, 'dry_run': dry_run,
                         'summary': summary, 'results': results})
+    except LectureEchouee as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.exception("Erreur deploy bashrc : %s", e)
         return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
@@ -692,23 +709,15 @@ def restore():
                 return jsonify({'success': False, 'message': 'Utilisateur introuvable'}), 404
             home = u['home']
 
-            # Patch CMD-INJ-02 : shlex.quote sur home/backup_path pour
+            # Patch CMD-INJ-02 : shlex.quote sur les chemins, pour
             # eviter injection si /etc/passwd contient un home avec ' ou $().
             # (uname est valide par regex et passe par `en_tant_que`.)
-            home_q = shlex.quote(home)
             if not backup:
-                # Recherche du backup le plus recent
-                cmd = f"ls -1t {home_q}/.bashrc.bak.* 2>/dev/null | head -1"
-                out, _, _ = _ssh_exec(client, cmd, root_pwd, as_root=True, timeout=10)
-                latest = out.strip()
-                if not latest:
+                disponibles = _liste_backups(client, root_pwd, home)
+                if not disponibles:
                     return jsonify({'success': False, 'message': 'Aucun backup disponible'}), 404
-                backup_path = latest
-                backup = os.path.basename(latest)
-                if not _BACKUP_NAME_RE.fullmatch(backup):
-                    return jsonify({'success': False, 'message': 'Nom de backup inattendu'}), 400
-            else:
-                backup_path = f"{home}/{backup}"
+                backup = disponibles[0]['name']
+            backup_path = f"{home}/{backup}"
             backup_q = shlex.quote(backup_path)
             target_q = shlex.quote(f"{home}/.bashrc")
 
@@ -731,6 +740,8 @@ def restore():
                 'user': uname, 'backup': backup,
                 'message': 'Backup restaure.' if ok else f"Echec : {err_out.strip()}",
             }), (200 if ok else 500)
+    except LectureEchouee as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.exception("Erreur restore bashrc : %s", e)
         return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal
@@ -860,27 +871,10 @@ def list_backups():
                 logger.warning("bashrc backups : home non conforme refuse : %r", home)
                 return jsonify({'success': False, 'message': 'home non conforme'}), 400
 
-            cmd = (
-                f"LC_ALL=C ls -la --time-style=+%s '{home}'/.bashrc.bak.* 2>/dev/null "
-                f"| awk '{{print $5\"|\"$6\"|\"$NF}}'"
-            )
-            out, _, _ = _ssh_exec(client, cmd, root_pwd, as_root=True, timeout=10)
-            backups = []
-            for line in out.strip().splitlines():
-                parts = line.split('|')
-                if len(parts) != 3:
-                    continue
-                size, mtime, path = parts
-                name = os.path.basename(path)
-                if not _BACKUP_NAME_RE.fullmatch(name):
-                    continue
-                backups.append({
-                    'name': name,
-                    'size': int(size) if size.isdigit() else 0,
-                    'mtime': int(mtime) if mtime.isdigit() else 0,
-                })
-            backups.sort(key=lambda b: b['mtime'], reverse=True)
+            backups = _liste_backups(client, root_pwd, home)
             return jsonify({'success': True, 'user': uname, 'backups': backups})
+    except LectureEchouee as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.exception("Erreur list_backups bashrc : %s", e)
         return erreur_interne(e)   # audit n°2, L2-11 : le detail reste au journal

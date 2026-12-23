@@ -194,8 +194,6 @@
                  ou cette donnee appartient de toute facon. --}}
             <script id="audit-ssh-planif-listes" type="application/json">@json($planifListes)</script>
 
-            <p class="rw-erreur" data-rw="audit-ssh-planif-message" role="status" aria-live="polite"></p>
-
             <div class="rw-actions">
                 <button type="button" class="rw-bouton rw-bouton--discret"
                         data-rw="audit-ssh-planif-annuler">{{ __('ssh_audit.planif_annuler') }}</button>
@@ -203,6 +201,9 @@
                         data-rw="audit-ssh-planif-valider">{{ __('ssh_audit.planif_valider') }}</button>
             </div>
         </div>
+        {{-- HORS du formulaire, qui se referme apres une creation : le message
+             d'une creation, d'une suspension ou d'une suppression y etait cache. --}}
+        <p class="rw-erreur" data-rw="audit-ssh-planif-message" role="status" aria-live="polite"></p>
         <div data-rw="audit-ssh-planifs">
             <p class="rw-vide__texte"></p>
         </div>

@@ -18,4 +18,6 @@ return [
     // that call these routes.
     'step_up_requis'          => 'This action requires re-authentication. Confirm it with your second factor.',
     'backend_injoignable'     => 'The service is temporarily unreachable. Try again in a moment.',
+    'lecture_trop_longue'     => "The service did not answer in time. Try again in a moment.",
+    'issue_inconnue'          => "Unknown outcome: the request was sent, but the answer did not arrive in time. The action may still be running. Check its effect before running it again.",
 ];

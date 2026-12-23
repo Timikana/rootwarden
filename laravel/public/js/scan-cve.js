@@ -390,7 +390,12 @@
             // JS-6 : `success === true` EXIGE, pas « pas false » — la page de
             // connexion servie en 200 apres une redirection n'a pas de `success`.
             if (rep.ok && d.success === true) {
-                annonce(d.deduped ? (S.ticket_existant || '') : (S.ticket_cree || ''), true);
+                // `repli` : un fournisseur est actif mais n'a rien recu. Pas un succes.
+                if (d.repli) annonce(S.ticket_repli || '', false);
+                else if (d.transmis) annonce(S.ticket_transmis || '', true);
+                else annonce(d.deduped ? (S.ticket_existant || '') : (S.ticket_cree || ''), true);
+            } else if (d.incertain === true) {
+                annonce(S.ticket_incertain || '', false);
             } else {
                 annonce(d.message || S.ticket_echec || '', false);
             }
@@ -448,7 +453,7 @@
                 // l'ordre de tri vient du SQL, il ne se recalcule pas ici.
                 window.location.reload();
             } else {
-                annonce(d.message || L.reprio_echec || '', false);
+                annonce((d.incertain === true ? L.reprio_incertain : d.message) || L.reprio_echec || '', false);
             }
         } catch {
             annonce(L.reprio_echec || '', false);
@@ -505,6 +510,20 @@
         if (j) j.style.width = (pourcent === null ? 0 : Math.max(0, Math.min(100, pourcent))) + '%';
     }
 
+    /** Ce qui a manque a un scan incomplet, et quoi faire. */
+    function texteIncomplet(ev) {
+        const sources = Array.isArray(ev.sources_failed) ? ev.sources_failed.filter(Boolean) : [];
+        let cause = L.scan_incomplet_autre || '';
+        if (sources.length > 0) {
+            cause = (L.scan_incomplet_source || '')
+                .replace('{sources}', () => sources.join(', '))
+                .replace('{nombre}', () => String(ev.source_errors ?? sources.length));
+        } else if (ev.timed_out) {
+            cause = L.scan_incomplet_delai || '';
+        }
+        return (L.scan_incomplet || '{cause}').replace('{cause}', () => cause);
+    }
+
     /** Un evenement du flux. `mid` est celui du scan demande, pas celui de l'evenement. */
     function evenementScan(ev, mid, compte) {
         const cible = ev.machine_id === undefined || ev.machine_id === null ? mid : ev.machine_id;
@@ -529,8 +548,15 @@
                 compte.findings += 1;
                 break;
             case 'done':
-                compte.termine = true;
                 avancement(cible, false);
+                // SEUL `completed` est un scan termine. Un scan incomplet n'a pas
+                // tout verifie : « 0 CVE » y veut dire « on ne sait pas ».
+                if (ev.status !== 'completed') {
+                    compte.incomplet = true;
+                    annonce(texteIncomplet(ev), false);
+                    break;
+                }
+                compte.termine = true;
                 annonce((L.scan_termine || '')
                     .replace('{paquets}', () => String(ev.packages_scanned ?? 0))
                     .replace('{cve}', () => String(ev.total_findings ?? compte.findings)), true);
@@ -555,7 +581,7 @@
         const source = document.getElementById('scan-source-' + mid);
         const libelleRepos = bouton ? bouton.textContent : '';
         if (bouton) { bouton.disabled = true; bouton.textContent = L.scan_en_cours || '…'; }
-        const compte = { findings: 0, termine: false, erreur: false };
+        const compte = { findings: 0, ouvert: false, termine: false, incomplet: false, erreur: false };
 
         try {
             const rep = await fetch(L.url_scan, {
@@ -572,13 +598,14 @@
             // est precisement ce qui le faisait disparaitre.
             if (!rep.ok) {
                 const brut = await rep.text();
-                let message = '';
-                try { message = String(JSON.parse(brut).message || ''); } catch { message = ''; }
-                annonce(message || (L.scan_refuse || '')
+                let refus = {};
+                try { refus = JSON.parse(brut) || {}; } catch { refus = {}; }
+                annonce(refus.incertain === true ? (L.scan_interrompu || '') : refus.message || (L.scan_refuse || '')
                     .replace('{statut}', () => String(rep.status)), false);
                 return;
             }
 
+            compte.ouvert = true;
             const lecteur = rep.body.getReader();
             const decodeur = new TextDecoder();
             let tampon = '';
@@ -601,18 +628,22 @@
             }
             // Un flux qui se termine sans `done` ni `error` n'est pas un succes :
             // le dire, plutot que de laisser la page muette.
-            if (!compte.termine && !compte.erreur) {
+            if (!compte.termine && !compte.erreur && !compte.incomplet) {
                 annonce(L.scan_interrompu || '', false);
             }
-            if (compte.termine) {
+            // Un scan incomplet ne recharge PAS : la page remontrerait l'ancien
+            // resultat et effacerait la seule explication.
+            if (compte.termine && !compte.incomplet) {
                 // Les findings arrivent NON enrichis dans le flux (EPSS/KEV sont
                 // poses en bloc apres coup, cote backend) et le tri vient du SQL :
                 // on recharge plutot que de recoudre un etat qui serait faux.
                 window.location.reload();
             }
         } catch (e) {
-            annonce((L.scan_erreur || '{message}').replace('{message}',
-                () => String(e && e.message ? e.message : e)), false);
+            // Coupe APRES l'ouverture du flux : le backend scanne peut-etre encore.
+            annonce(compte.ouvert ? (L.scan_interrompu || '')
+                : (L.scan_erreur || '{message}').replace('{message}',
+                    () => String(e && e.message ? e.message : e)), false);
         } finally {
             avancement(mid, false);
             if (bouton) { bouton.disabled = false; bouton.textContent = libelleRepos; }

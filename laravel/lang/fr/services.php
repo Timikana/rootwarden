@@ -69,6 +69,7 @@ return [
     'confirmer_desactiver' => 'Désactiver :service au démarrage de :machine ? Il ne repartira plus après un redémarrage.',
     'geste_fait' => ':service : :message',
     'geste_echec' => 'Le geste sur :service a échoué : :message',
+    'geste_incertain' => "Issue inconnue pour :service : la réponse n'est pas parvenue. Le geste a peut-être eu lieu ; rechargez la liste avant de recommencer.",
 
     'panneau_aide' => 'Le geste part sur la machine dès la confirmation.',
     'annuler' => 'Annuler',

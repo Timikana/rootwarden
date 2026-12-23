@@ -71,12 +71,13 @@ const LIBELLES = {
     'bashrc.js': { cat: ['bashrc'], alias: {
         aucune: 'aucune_selection', une: 'selection_une', plusieurs: 'selection_n', avec_prod: 'selection_prod',
         choisir: 'comptes_choisir', plusieurs_cochees: 'comptes_plusieurs', chargement: 'comptes_chargement',
-        echec: 'comptes_echec', aucun: 'comptes_aucun', absent: 'bashrc_absent', root: 'compte_root',
+        echec: 'comptes_echec', aucun: 'comptes_aucun', absent: 'bashrc_absent', illisible: 'bashrc_illisible', root: 'compte_root',
         root_aide: 'compte_root_aide', taille: 'apercu_taille', g_chargement: 'gabarit_chargement',
         g_echec: 'gabarit_echec', g_modifie: 'gabarit_modifie', g_enregistre: 'gabarit_enregistre',
         g_erreur: 'gabarit_erreur', g_encours: 'gabarit_encours', g_confirmer: 'gabarit_confirmer',
         d_reconnu: 'danger_reconnu', d_confirmer: 'danger_confirmer' },
     hors: { motifs: 'Bashrc::MOTIFS_DANGEREUX, une donnee' } },
+    'chatops.js': { cat: ['chatops'] },
     'cle-plateforme.js': { cat: ['plateforme'] },
     'cles-ssh.js': { cat: ['ssh'], hors: { url_comptes_distants: 'route', url_preflight: 'route',
         url_journal: 'route', url_deployer: 'route', marqueur_fin: 'jeton de protocole' } },
@@ -107,7 +108,8 @@ const LIBELLES = {
         url_scan: 'route', url_comparaison: 'route', langue: 'locale' } },
     'services.js': { cat: ['services'] },
     'supervision.js': { cat: ['superv'], hors: { url_profil: 'route', chemins_config: 'calcule', url_version: 'route',
-        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule' } },
+        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule',
+        profils_lus_par: 'SupervisionController::PLATEFORMES_A_PROFIL' } },
     'taches.js': { cat: ['tasks'] },
     'tickets.js': { cat: ['tickets'] },
     'wazuh.js': { cat: ['wazuh'], hors: { status_: 'prefixe : t(\'status_\' + x)' } },
@@ -177,7 +179,8 @@ function pageSupervision() {
     const lib = libellesDe('supervision.js', {
         routes_machine: JSON.stringify(routesSupervision()),
         chemins_config: JSON.stringify({ zabbix: '/etc/zabbix/z.conf', centreon: '/etc/centreon/c.conf' }),
-        depl_bloque: '{}', reconf_bloque: '{}',
+        depl_bloque: '{}', reconf_bloque: '{}', profils_lus_par: '["zabbix"]',
+        url_profil: '/api/gateway/supervision/machines/{mid}/profile', url_releve_parc: '/releve',
         depl_versions: JSON.stringify({ zabbix: '7.0', centreon: '24.04' }),
         url_version: '/api/gateway/supervision/zabbix/version',
     });
@@ -196,6 +199,9 @@ function pageSupervision() {
             <option value="zabbix" selected>Zabbix</option><option value="centreon">Centreon</option>
         </select>
         <div id="config-zabbix"></div><div id="config-centreon" hidden></div>
+        <div id="reconf-zabbix"></div><div id="reconf-centreon" hidden></div>
+        <a data-rw="superv-reglages-lien-2" href="/supervision?reglages=2&plateforme=zabbix#reglages">r</a>
+        <input type="hidden" data-rw="superv-reglages-plateforme" value="zabbix">
         <button data-rw="superv-desinstaller" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
         <button data-rw="superv-reconfigurer" data-machine="2" data-nom="srv-a">x</button>
         <button data-rw="superv-deployer" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
@@ -223,6 +229,14 @@ function pageSupervision() {
             <button data-rw="superv-restaurer-confirmer">oui</button>
         </div>
         <p data-rw="superv-restaurer-message"></p>
+        ${ilot('superv-profils-donnees', { zabbix: [{ id: 7, name: 'Interne' }, { id: 8, name: 'Externe' }],
+            centreon: [{ id: 9, name: 'Interne' }] })}
+        ${ilot('superv-assignations-donnees', { zabbix: { 2: 7 }, centreon: { 2: 9 } })}
+        <select data-rw="superv-affectation-2" data-machine="2"></select>
+        <button data-rw="superv-relever-parc">parc</button>
+        <div data-rw="superv-panneau-releve" hidden><button data-rw="superv-releve-annuler">non</button>
+            <button data-rw="superv-releve-confirmer">oui</button></div>
+        <p data-rw="superv-releve-message"></p>
         <button data-rw="superv-detecter-version" data-machine="2" data-nom="srv-a">version</button>
         <p data-rw="superv-version-message"></p>`, 'supervision.js');
 }
@@ -295,6 +309,138 @@ scenario('L6-24', 'supervision : « detecter la version » suit la plateforme ch
     p.rw('superv-detecter-version').click();
     const c = p.dernier('/version');
     verifie('Centreon interroge la route Centreon', !! c && c.url === '/api/gateway/supervision/centreon/version', c && c.url);
+});
+
+scenario('P5-10', 'supervision : « Reglages » emporte la plateforme choisie, et les avis de reconfiguration la suivent', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    verifie('le lien garde la machine et porte Centreon',
+        p.rw('superv-reglages-lien-2').getAttribute('href') === '/supervision?reglages=2&plateforme=centreon#reglages',
+        p.rw('superv-reglages-lien-2').getAttribute('href'));
+    verifie('le formulaire ouvert porte Centreon', p.rw('superv-reglages-plateforme').value === 'centreon');
+    const d = p.fenetre.document;
+    verifie('l\'avis de Zabbix laisse la place a celui de Centreon',
+        d.getElementById('reconf-zabbix').hidden && ! d.getElementById('reconf-centreon').hidden);
+});
+
+scenario('P5-11', 'supervision : le panneau de reconfiguration dit fusion pour Zabbix, remplacement ailleurs', async () => {
+    const p = pageSupervision();
+    p.rw('superv-reconfigurer').click();
+    verifie('temoin : Zabbix fusionne', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_fusion'
+        && p.rw('superv-reconf-cout').textContent === 'reconf_cout', p.rw('superv-reconf-effet-fusion').textContent);
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    p.rw('superv-reconfigurer').click();
+    verifie('Centreon remplace le fichier entier', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_remplace'
+        && p.rw('superv-reconf-cout').textContent === 'reconf_cout_remplace', p.rw('superv-reconf-effet-fusion').textContent);
+});
+
+/** Le flux d'un deploiement Zabbix, sous la forme que `zabbix_deploy` rend. */
+const FLUX_DEPOT_EN_ECHEC = `START_MACHINE::2::Deploiement agent zabbix-agent2 v7.0 sur srv-a.
+E: depot injoignable
+Exécution terminée (code 5).
+WARN: Depot Zabbix : code 5. L'installation du paquet dira si cela porte a consequence.
+Exécution terminée (code 0).
+INFO: Fichier /etc/zabbix/zabbix_agent2.conf mis a jour avec succes.
+`;
+
+async function deploieAvec(flux) {
+    const p = pageSupervision();
+    p.rw('superv-deployer').click();
+    p.rw('superv-depl-confirmer').click();
+    p.dernier('/z/deploiement').repond(reponse(200, flux));
+    await laisse();
+    await laisse();
+    return p;
+}
+
+scenario('P5-18', 'supervision : un depot en echec tolere par le backend n\'est pas un deploiement en echec', async () => {
+    const p = await deploieAvec(FLUX_DEPOT_EN_ECHEC + 'SUCCESS_MACHINE::2::Deploiement reussie pour srv-a.\n');
+    const m = p.rw('superv-depl-message');
+    verifie('le verdict suit le marqueur final', m.textContent.startsWith('depl_reussi'), m.textContent);
+    verifie('l\'etape toleree se dit par un avertissement, pas en vert',
+        m.textContent.includes('reconf_avertissements') && m.className.includes('--attention'), m.className);
+});
+
+scenario('P5-18', 'supervision : un marqueur final en erreur reste un echec, et nomme ses seuls codes', async () => {
+    const lib = traduit('superv.depl_echouee');
+    verifie('temoin : le libelle porte les codes', lib.includes(':codes'));
+    const p = await deploieAvec(FLUX_DEPOT_EN_ECHEC
+        + 'ERROR_MACHINE::2::Deploiement echouee sur srv-a — installation du paquet (code 100), dechiffrement de la cle PSK (code illisible). L\'inventaire n\'a pas ete modifie.\n');
+    const m = p.rw('superv-depl-message');
+    verifie('echec annonce', m.textContent.startsWith('depl_echouee') && m.className.includes('--echec'), m.textContent);
+    const coupe = await deploieAvec(FLUX_DEPOT_EN_ECHEC);
+    verifie('sans marqueur, le deploiement est inacheve', coupe.rw('superv-depl-message').textContent === 'depl_inachevee',
+        coupe.rw('superv-depl-message').textContent);
+});
+
+scenario('P5-21', 'supervision : un rattachement refuse rend au selecteur la valeur enregistree', async () => {
+    const p = pageSupervision();
+    const sel = p.rw('superv-affectation-2');
+    verifie('temoin : le profil enregistre est affiche', sel.value === '7', sel.value);
+    p.choisit(sel, '8');
+    p.dernier('/profile?platform=zabbix').repond(reponse(500, { success: false, message: 'Erreur interne' }));
+    await laisse();
+    verifie('la valeur refusee ne reste pas affichee', sel.value === '7' && ! sel.disabled, sel.value);
+    verifie('le refus se dit', p.rw('superv-depl-message').className.includes('--echec'));
+    p.choisit(sel, '8');
+    p.dernier('/profile?platform=zabbix').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('temoin : accepte, le nouveau profil reste', sel.value === '8', sel.value);
+});
+
+scenario('P5-21', 'supervision : une plateforme qui ne lit pas les profils n\'offre pas de rattachement', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    const sel = p.rw('superv-affectation-2');
+    verifie('le selecteur est desactive et dit pourquoi', sel.disabled && sel.textContent === 'profil_non_lu', sel.textContent);
+    p.choisit(p.rw('superv-plateforme'), 'zabbix');
+    verifie('temoin : Zabbix le rend', ! sel.disabled && sel.value === '7', sel.value);
+});
+
+scenario('INCERTAIN', 'supervision : un geste sans reponse (504 ou reseau coupe) se dit inconnu, sans verification', async () => {
+    const gestes = [
+        ['depl', 'superv-deployer', '/z/deploiement', 'depl_refus'],
+        ['reconf', 'superv-reconfigurer', '/z/reconfiguration', 'reconf_refus'],
+        ['desinst', 'superv-desinstaller', '/z/desinstallation', 'desinst_refus'],
+        ['releve', 'superv-relever-parc', '/releve', 'releve_refus'],
+        ['sauver', 'superv-sauver', '/z/ecriture', 'editeur_sauver_refus'],
+    ];
+    for (const [g, ouvrir, route, refus] of gestes) {
+        for (const cas of ['504', 'coupure', 'refus']) {
+            const p = pageSupervision();
+            p.choisit(p.rw('superv-serveur'), '2');
+            p.rw('superv-editeur-contenu').value = 'Server=x';
+            p.rw(ouvrir).click();
+            p.rw('superv-' + g + '-confirmer').click();
+            const appel = p.dernier(route);
+            if (cas === 'coupure') { appel.rejette(); }
+            else if (cas === '504') { appel.repond(reponse(504, { success: false, incertain: true, message: 'delai' })); }
+            else { appel.repond(reponse(400, { success: false, message: 'non' })); }
+            await laisse();
+            const m = p.rw('superv-' + g + '-message');
+            const attendu = cas === 'refus' ? refus : (g === 'releve' ? 'releve_inconnu' : 'issue_inconnue');
+            verifie(g + ', ' + cas, m.textContent === attendu
+                && m.className.includes(cas === 'refus' ? '--echec' : '--attention'), m.className + ' ' + m.textContent);
+            verifie(g + ', ' + cas + ' : aucune verification lancee', ! p.appels.some((a) => a.url.endsWith('/version')));
+        }
+    }
+});
+
+scenario('INCERTAIN', 'supervision : une restauration et un rattachement sans reponse se disent inconnus', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-sauvegardes').click();
+    p.dernier('/z/sauvegardes').repond(reponse(200, { success: true, backups: [{ filename: 'a.bak' }] }));
+    await laisse();
+    p.rw('superv-restaurer').click();
+    p.rw('superv-restaurer-confirmer').click();
+    p.dernier('/z/restauration').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('restauration', p.rw('superv-restaurer-message').textContent === 'issue_inconnue', p.rw('superv-restaurer-message').textContent);
+    p.choisit(p.rw('superv-affectation-2'), '8');
+    p.dernier('/profile?platform=zabbix').rejette();
+    await laisse();
+    verifie('rattachement', p.rw('superv-depl-message').textContent === 'profil_inconnu', p.rw('superv-depl-message').textContent);
 });
 
 scenario('L6-20', 'supervision : le panneau d\'ecriture nomme le serveur, pas « le serveur choisi »', async () => {
@@ -393,6 +539,51 @@ async function listeReglesWazuh(p) {
     return [...p.fenetre.document.querySelectorAll('[data-rw="wazuh-regle-ouvrir"]')];
 }
 const regleWazuh = (nom) => reponse(200, { success: true, rule: { name: nom, rule_type: 'rules', content: '<x/>' } });
+
+scenario('P5-14', 'wazuh : un agent releve sans identifiant n\'est pas « aucun agent »', async () => {
+    const p = page(`${ilot('wazuh-libelles', libellesDe('wazuh.js', { status_active: 'status_active',
+        status_never_connected: 'status_never_connected', status_unknown: 'status_unknown' }))}
+        <div data-rw="wazuh-agents"></div>`, 'wazuh.js');
+    const ligne = (id, plus) => Object.assign({ id, name: 'srv-' + id, agent_id: null, version: null, status: null,
+        group_name: null, environment: 'DEV' }, plus);
+    // La forme de `list_servers` : LEFT JOIN, colonnes d'agent a null sans agent.
+    p.dernier('/wazuh/servers').repond(reponse(200, { success: true, servers: [
+        ligne(1, { version: 'v4.14.5', status: 'active', group_name: 'web' }),
+        ligne(2, { agent_id: '004', version: 'v4.14.5', status: 'never_connected' }),
+        ligne(3, { status: 'unknown' }),
+        ligne(4, { status: 'never_connected' }),
+        ligne(5, {}),
+    ] }));
+    await laisse();
+    const lignes = p.fenetre.document.querySelectorAll('[data-rw="wazuh-agent"]')
+        .map((l) => l.children.map((td) => td.textContent).join('|'));
+    verifie('actif sans identifiant', lignes[0] === 'srv-1|—|status_active|v4.14.5|web|DEV', lignes[0]);
+    verifie('identifiant affiche, statut traduit', lignes[1] === 'srv-2|004|status_never_connected|v4.14.5|—|DEV', lignes[1]);
+    verifie('un paquet reste apres une desinstallation : etat inconnu', lignes[2].includes('status_unknown'), lignes[2]);
+    verifie('temoin : desinstalle, ou jamais eu d\'agent', lignes[3].includes('sans_agent') && lignes[4].includes('sans_agent'),
+        lignes[3] + ' / ' + lignes[4]);
+});
+
+scenario('P5-14', 'wazuh : chaque statut de la base a son libelle, dans les deux langues', async () => {
+    const statuts = ['active', 'disconnected', 'never_connected', 'pending', 'unknown'];
+    for (const langue of ['fr', 'en']) {
+        const cat = readFileSync(join(JS, '../../lang/' + langue + '/wazuh.php'), 'utf8');
+        verifie(langue, statuts.every((x) => cat.includes("'status_" + x + "'")));
+    }
+});
+
+scenario('INCERTAIN', 'wazuh : un enregistrement sans reponse n\'affirme pas que rien n\'est enregistre', async () => {
+    for (const cas of ['504', 'coupure']) {
+        const p = pageWazuhRegles();
+        p.rw('wazuh-regle-nom').value = 'r1';
+        p.rw('wazuh-regle-enregistrer').click();
+        const e = p.appels.filter((a) => a.methode === 'POST').pop();
+        if (cas === '504') { e.repond(reponse(504, { success: false, incertain: true, message: 'delai' })); } else { e.rejette(); }
+        await laisse();
+        verifie(cas, p.rw('wazuh-regle-annonce').textContent === 'enr_reseau', p.rw('wazuh-regle-annonce').textContent);
+    }
+    verifie('le libelle le dit', /inconnue/.test(traduit('wazuh.enr_reseau')) && ! /Rien n'a été/.test(traduit('wazuh.enr_reseau')));
+});
 
 scenario('L6-09', 'wazuh : ouvrir une autre regle question posee ne supprime pas une regle non nommee', async () => {
     const p = pageWazuhRegles();
@@ -1076,7 +1267,7 @@ scenario('JS-5', 'une restauration qui echoue le dit et rend le bouton', async (
     p.dernier('/bashrc/restore').repond(reponse(500, { success: false, message: 'refus' }));
     await laisse();
     verifie('le bouton de restauration est rendu', ! bouton.disabled);
-    verifie('l\'echec est annonce', p.rw('bashrc-ecriture-etat').textContent === 'restore_echec',
+    verifie('l\'echec est annonce, avec son motif', p.rw('bashrc-ecriture-etat').textContent === 'restore_echec refus',
         JSON.stringify(p.rw('bashrc-ecriture-etat').textContent));
 });
 
@@ -1118,16 +1309,41 @@ scenario('L6-11', 'bashrc : `success: true` avec des comptes en echec n\'annonce
     verifie('l\'annonce est dans le ton d\'un echec', e.className.includes('rw-aide--alerte'), e.className);
 });
 
-scenario('LOT-D', 'bashrc : un compte en echec dit si l\'ancien fichier a ete remis (`restored`)', async () => {
+for (const [nom, rep, attendu] of [
+    ['504 incertain : issue inconnue', () => reponse(504, { success: false, incertain: true, message: 'delai' }), 'geste_incertain'],
+    ['reponse illisible : issue inconnue', () => reponse(502, '<html>'), 'geste_incertain'],
+    ['un echec porte le motif du backend', () => reponse(502, { success: false, message: 'comptes illisibles' }), 'deploy_echec comptes illisibles'],
+]) {
+    scenario('P5-06', `bashrc : ${nom}`, async () => {
+        const p = await bashrcPretADeployer();
+        p.rw('bashrc-deployer').click();
+        p.dernier('/bashrc/deploy').repond(rep());
+        await laisse();
+        verifie('le verdict', p.rw('bashrc-ecriture-etat').textContent === attendu, p.rw('bashrc-ecriture-etat').textContent);
+    });
+}
+
+scenario('P5-19', 'bashrc : l\'apercu d\'un compte non lu dit pourquoi, sans « 0 o »', async () => {
     const p = await bashrcPretADeployer();
-    p.rw('bashrc-deployer').click();
-    p.dernier('/bashrc/deploy').repond(reponse(200, { success: true, mode: 'merge',
-        results: [{ user: 'alice', ok: false, restored: true, error: 'syntaxe refusee' },
-            { user: 'bob', ok: false, restored: false, error: 'syntaxe refusee' }] }));
+    p.rw('bashrc-apercu').click();
+    p.dernier('/bashrc/preview').repond(reponse(200, { success: true, results: [
+        { user: 'alice', error: 'le compte ne peut pas le lire' },
+        { user: 'bob', current_bytes: 5, new_bytes: 9, diff: '+a' }] }));
     await laisse();
-    const t = p.rw('bashrc-ecriture-etat').textContent;
-    verifie('alice : remis', /alice \(syntaxe refusee\) restore_fait/.test(t), t);
-    verifie('bob : remise echouee', /bob \(syntaxe refusee\) restore_echec/.test(t), t);
+    const t = p.rw('bashrc-apercu-contenu').textContent;
+    verifie('la raison est a l\'ecran', t.includes('le compte ne peut pas le lire'), t);
+    verifie('temoin : bob garde son diff', t.includes('bob') && t.includes('+a'), t);
+    verifie('une seule ligne de tailles', t.split('apercu_taille').length === 2 || t.split('taille').length === 2, t);
+});
+
+scenario('P3-13', 'bashrc : un fichier non examine se dit illisible, pas absent', async () => {
+    const p = pageBashrc();
+    p.rw('bashrc-cible-1').click();
+    p.dernier('/bashrc/users').repond(reponse(200, { success: true,
+        users: [{ ...compte('alice'), exists: null }, { ...compte('bob'), exists: false }] }));
+    await laisse();
+    const t = p.rw('bashrc-comptes-corps').textContent;
+    verifie('alice illisible, bob absent', /alice.*illisible.*bob.*absent/s.test(t), t);
 });
 
 scenario('L6-11', 'bashrc : temoin — tous les comptes ecrits, « termine »', async () => {
@@ -1371,6 +1587,26 @@ scenario('JS-6', 'scan CVE : temoin — un ticket cree par le serveur s\'annonce
         p.q('#cve-annonce') && p.q('#cve-annonce').textContent);
 });
 
+/* Audit n°3, P4-18 : un ticket que le fournisseur n'a pas recu n'est pas « cree ». */
+for (const [cas, corps, attendu, ton] of [
+    ['repli local', { deduped: false, repli: true, transmis: false, provider: 'local' }, 'ticket_repli', 'echec'],
+    ['ticket local transmis', { deduped: true, repli: false, transmis: true, provider: 'jira' }, 'ticket_transmis', 'ok'],
+    ['temoin : deja transmis', { deduped: true, repli: false, transmis: false, provider: 'jira' }, 'ticket_existant', 'ok'],
+]) {
+    scenario('P4-18', `scan CVE : ticket — ${cas}`, async () => {
+        const p = pageScanCve(ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
+            peut_ticket: true, choisissables: [], statuts: {}, ticket_cree: 'ticket_cree', ticket_existant: 'ticket_existant',
+            ticket_repli: 'ticket_repli', ticket_transmis: 'ticket_transmis' }));
+        await deplieScanCve(p);
+        p.rw('cve-ticket-CVE-2024-0001').click();
+        p.dernier('/api/gateway/tickets').repond(reponse(200, Object.assign({ success: true, id: 3 }, corps)));
+        await laisse();
+        const a = p.q('#cve-annonce');
+        verifie('l\'annonce dit ce qui s\'est passe', a.textContent === attendu, a.textContent);
+        verifie('et son ton', a.className.includes('rw-annonce--' + ton), a.className);
+    });
+}
+
 scenario('JS-6', 'scan CVE : un JSON sans `success: true` n\'annonce pas de ticket', async () => {
     const p = pageScanCve();
     await deplieScanCve(p);
@@ -1392,17 +1628,66 @@ scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une
     verifie('le succes n\'est pas annonce', p.q('#cve-annonce').textContent !== 'reprio_ok', p.q('#cve-annonce').textContent);
 });
 
-function pageMisesAJour() {
+/*
+ * ══ AUDIT N°3, P4-03 : UN SCAN INCOMPLET N'EST JAMAIS VERT ══
+ *
+ * L'evenement `done` ci-dessous a la forme que rend `scan_server`
+ * (backend/cve_scanner.py) : TOUS ses champs, pas seulement ceux que l'ecran lit.
+ */
+function finDeScan(surcharges) {
+    return JSON.stringify(Object.assign({ type: 'done', machine_id: 7, scan_id: 99, total_findings: 0,
+        packages_scanned: 1500, packages_queried: 1500, packages_skipped: 0, vendor: 'debian', status: 'completed',
+        incomplete: false, source_errors: 0, sources_failed: [], timed_out: false }, surcharges)) + '\n';
+}
+
+async function joueScan(flux) {
+    const p = pageScanCve(`<button data-rw="cve-scanner-7" data-machine="7" id="btn-7">scanner</button>
+        <div id="scan-panneau-7" hidden><button data-scan-confirme="7">oui</button></div>
+        ${ilot('cve-libelles', Object.assign(libellesDe('scan-cve.js'), { url_scan: '/api/gateway/cve_scan',
+        scan_incomplet: 'scan_incomplet {cause}', scan_incomplet_source: 'source {sources} {nombre}' }))}`);
+    p.q('[data-scan-confirme="7"]').click();
+    p.dernier('/api/gateway/cve_scan').repond(typeof flux === 'string' ? reponse(200, flux) : flux);
+    await laisse();
+    return { p, a: p.q('#cve-annonce') };
+}
+
+scenario('P4-03', 'scan CVE : une source muette rend un echec NOMME, sans recharger', async () => {
+    const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: 12,
+        sources_failed: ['OpenCVE'] }));
+    verifie('l\'annonce est un echec', a.className.includes('rw-annonce--echec'), a.className);
+    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet source OpenCVE 12', a.textContent);
+    verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : la duree maximale atteinte le dit', async () => {
+    const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }));
+    verifie('la cause est le delai', a.textContent === 'scan_incomplet scan_incomplet_delai', a.textContent);
+    verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : temoin — un scan complet reste vert et recharge', async () => {
+    const { p, a } = await joueScan(finDeScan({}));
+    verifie('l\'annonce est une reussite', a.className.includes('rw-annonce--ok') && a.textContent === 'scan_termine', a.textContent);
+    verifie('la page recharge', p.rechargements === 1, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : une passerelle coupee sur delai dit « issue inconnue »', async () => {
+    const { a } = await joueScan(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    verifie('l\'issue est inconnue', a.textContent === 'scan_interrompu', a.textContent);
+});
+
+function pageMisesAJour(parc, estAdmin) {
     // Chaque identifiant que le script lit existe : la fixture se DERIVE du
     // script, elle ne se recopie pas a la main.
     const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
     const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
-        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-admin', 'maj-planif-libelles'].includes(i));
     const html = ids.map((i) => (/-btn$|^(sched|reboot|secu|action)-(save|confirmer|annuler|cancel)$/.test(i)
         ? `<button id="${i}">${i}</button>` : `<input id="${i}">`)).join('\n');
     const p = page(`
         ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
-        ${ilot('maj-parc', [])}
+        ${ilot('maj-parc', parc || [])}
+        ${ilot('maj-admin', estAdmin !== false)}
         ${ilot('maj-planif-libelles', {})}
         <p id="maj-annonce"></p>
         <table><tbody id="server-table-body"></tbody></table>
@@ -1411,6 +1696,15 @@ function pageMisesAJour() {
     p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
     return p;
 }
+
+scenario('P1-11', 'mises a jour : le releve du statut n\'est offert qu\'a qui peut l\'obtenir', async () => {
+    const parc = [{ id: 5, name: 'srv-cinq', online_status: 'online' }];
+    const offerts = (p) => p.q('#server-table-body').querySelectorAll('button').map((b) => b.dataset.rw || '').join(' ');
+    const admin = offerts(pageMisesAJour(parc, true));
+    const lecteur = offerts(pageMisesAJour(parc, false));
+    verifie('temoin : l\'administrateur a le statut', admin.includes('statut-5'), admin);
+    verifie('le role 1 garde la version, pas le statut', lecteur.includes('version-5') && ! lecteur.includes('statut-5'), lecteur);
+});
 
 scenario('JS-6', 'mises a jour : une page HTML n\'est pas un flux, et ne finit pas « ok »', async () => {
     const p = pageMisesAJour();
@@ -1447,6 +1741,123 @@ for (const [cas, flux, attendu] of [
             p.q('#maj-annonce').className.includes(attendu ? 'ok' : 'echec'), p.q('#maj-annonce').className);
     });
 }
+
+/* ══ AUDIT N°3 : CE QUE LA ROUTE REND SE VOIT (P5-19, P4-09, P4-14) ══ */
+
+/** Une page dont les libelles de planification sont ceux du catalogue. */
+function pageMajPlanif(machine) {
+    const planif = {};
+    const vue = readFileSync(join(ICI, '..', '..', 'resources', 'views', 'mises-a-jour.blade.php'), 'utf8');
+    const ligne = vue.slice(vue.indexOf('@php($planif = ['));
+    for (const m of ligne.slice(0, ligne.indexOf('\n')).matchAll(/'([a-z_]+)' => __\('maj\.([a-z_]+)'\)/g)) {
+        planif[m[1]] = traduit('maj.' + m[2]);
+    }
+    planif.fichiers = {}; planif.jours = ['l', 'm', 'me', 'j', 'v', 's', 'd'];
+    const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
+    const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+    const p = page(`
+        ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
+        ${ilot('maj-parc', [machine])}
+        ${ilot('maj-planif-libelles', planif)}
+        <p id="maj-annonce"></p>
+        <table><tbody id="server-table-body"></tbody></table>
+        ${ids.map((i) => (/-btn$|-(save|confirmer|annuler|cancel)$/.test(i) ? `<button id="${i}">${i}</button>`
+        : /-(etat|existantes|apercu|titre|machine)$/.test(i) ? `<div id="${i}"></div>` : `<input id="${i}">`)).join('\n')}`,
+        'mises-a-jour.js');
+    p.journal = [];
+    p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
+    return p;
+}
+const MACHINE_PLANIFIEE = { id: 5, name: 'srv-cinq', ip: '192.0.2.5', port: 22, online_status: 'ONLINE',
+    maj_secu_date: '2026-12-22T02:30:00', maj_secu_last_exec_date: null };
+
+/** Une reponse de `/scheduled_updates`, tous champs compris (backend/routes/updates.py). */
+function planifsRendues(execution, options) {
+    const o = Object.assign({ suivi: true, present: true }, options);
+    return reponse(200, { success: true, suivi: o.suivi, derniere_execution: execution, planifications: [
+        { fichier: 'auto_update', present: false, expressions: [] },
+        { fichier: 'auto_update_advanced', present: false, expressions: [] },
+        { fichier: 'auto_security_update_advanced', present: o.present, expressions: o.present ? ['30 2 * * *'] : [] }] });
+}
+
+for (const [cas, execution, options, attendu, colonne] of [
+    ['reussie', { le: '2026-12-22T02:31:00+00:00', code: 0 }, {}, /réussie/, '2026-12-22 02:31:00'],
+    ['en echec', { le: '2026-12-22T02:31:00+00:00', code: 100 }, {}, /échec \(code 100\)/, 'execution_non_relevee'],
+    ['pas encore faite', null, {}, /Pas encore exécutée/, 'execution_non_relevee'],
+    ['posee avant le suivi', null, { suivi: false }, /non suivies/, 'execution_non_relevee'],
+    ['unique, deja faite et retiree', { le: '2026-12-22T02:31:00+00:00', code: 0 }, { present: false }, /réussie/, '2026-12-22 02:31:00'],
+]) {
+    scenario('P4-09', `mises a jour : la derniere execution lue sur la machine — ${cas}`, async () => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        const cellule = p.q('.maj-secu-lastexec-date');
+        verifie('la colonne ne dit pas « aucune » a tort', cellule.textContent === 'execution_non_relevee', cellule.textContent);
+        p.rw('planifier-secu-5').click();
+        p.dernier('/scheduled_updates').repond(planifsRendues(execution, options));
+        await laisse();
+        const li = p.rw('planif-derniere-execution');
+        verifie('le panneau dit ce qui a eu lieu', !! li && attendu.test(li.textContent), li && li.textContent);
+        verifie('la colonne suit', p.q('.maj-secu-lastexec-date').textContent === colonne, p.q('.maj-secu-lastexec-date').textContent);
+    });
+}
+
+scenario('P4-14', 'mises a jour : l\'apercu d\'une execution unique ne promet pas de repetition', async () => {
+    const p = pageMajPlanif(MACHINE_PLANIFIEE);
+    p.rw('planifier-secu-5').click();
+    p.q('#sched-date').value = '2027-01-05';
+    p.q('#sched-time').value = '02:30';
+    p.q('#sched-repeat').value = 'none';
+    p.saisit(p.q('#sched-time'), '02:30');
+    p.q('#sched-time').dispatchEvent(new p.fenetre.Event('change'));
+    const apercu = p.q('#sched-apercu').textContent;
+    verifie('l\'apercu porte la date et l\'expression', apercu.includes('5/1') && apercu.includes('30 2 5 1 *'), apercu);
+    verifie('« chaque annee » n\'est plus dit', ! /année|undefined/.test(apercu), apercu);
+});
+
+for (const [cas, avertissement, count, ton] of [
+    ['liste perimee, aucun paquet', 'Un depot au moins ne repond pas', 0, 'attention'],
+    ['liste perimee, un paquet', 'Un depot au moins ne repond pas', 1, 'attention'],
+    ['temoin : liste a jour, aucun paquet', undefined, 0, 'ok'],
+]) {
+    scenario('P5-19', `mises a jour : paquets en attente — ${cas}`, async () => {
+        const p = pageMisesAJour();
+        p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+        p.q('#pending-packages-btn').click();
+        p.dernier('/pending_packages').repond(reponse(200, Object.assign({ success: true, count, machine_id: 5,
+            packages: count ? [{ name: 'openssl', current: '3.0.11', available: '3.0.15' }] : [] },
+        avertissement ? { avertissement } : {})));
+        await laisse();
+        const a = p.q('#maj-annonce');
+        verifie('le ton de l\'annonce', a.className.includes('rw-annonce--' + ton), a.className + ' ' + a.textContent);
+        verifie('l\'avertissement est au journal', p.journal.some((l) => l.t === avertissement) === !! avertissement);
+        verifie('« aucun paquet » en vert seulement si l\'index est a jour',
+            p.journal.some((l) => l.t === 'paquets_aucun' && l.g === 'ok') === (! avertissement && count === 0));
+    });
+}
+
+for (const [cas, requis] of [['requis', true], ['non requis', false], ['inconnu', null]]) {
+    scenario('P5-19', `mises a jour : le redemarrage ${cas} apres le releve`, async () => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        p.rw('reboot-5').click();
+        p.dernier('/last_reboot').repond(reponse(200, { success: true, last_reboot: '2026-12-01 08:00:00', reboot_required: requis }));
+        await laisse();
+        const texte = p.q('.last-reboot').textContent;
+        verifie('la date est la', texte.includes('2026-12-01 08:00:00'), texte);
+        verifie('la marque suit le releve', texte.includes('redemarrage_requis') === (requis === true), texte);
+        verifie('l\'annonce aussi', p.q('#maj-annonce').className.includes(requis ? 'attention' : 'ok'), p.q('#maj-annonce').className);
+    });
+}
+
+scenario('P5-19', 'mises a jour : une planification coupee sur delai dit « issue inconnue »', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#dry-run-btn').click();
+    await laisse();
+    p.dernier('/dry_run_update').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse(20);
+    verifie('le journal dit l\'issue inconnue', p.journal.some((l) => l.t === 'issue_inconnue'),
+        JSON.stringify(p.journal.map((l) => l.t)));
+});
 
 scenario('L6-19', 'mises a jour : frapper dans le champ pendant l\'envoi ne rearme pas le redemarrage', async () => {
     const p = pageMisesAJour();
@@ -1731,15 +2142,31 @@ scenario('L6-22', 'groupes : un depliage de membres ancien ne remplace pas la li
         && ! boite.textContent.includes('m-perime'), boite.textContent);
 });
 
+/*
+ * Audit n°3, P5-09 : la PLACE du message vient du gabarit, pas de la fixture. La
+ * fixture le posait hors du formulaire alors que la vue l'y enfermait.
+ */
+function messagePlanifDansLaVue() {
+    const vue = readFileSync(join(ICI, '..', '..', 'resources', 'views', 'audit-ssh.blade.php'), 'utf8');
+    const debut = vue.indexOf('data-rw="audit-ssh-planif-bloc"');
+    const message = vue.indexOf('data-rw="audit-ssh-planif-message"');
+    // Le nombre de <div> encore ouverts entre le debut du formulaire et le message.
+    const entre = vue.slice(debut, message);
+    const profondeur = 1 + (entre.match(/<div\b/g) || []).length - (entre.match(/<\/div>/g) || []).length;
+    const p = '<p data-rw="audit-ssh-planif-message"></p>';
+    return profondeur > 0 ? `<div hidden>${p}</div>` : p;
+}
+
 function pageAuditSsh(planifParMachine) {
-    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
-        'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
+    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
     return page(`
         ${ilot('audit-ssh-libelles', libellesDe('audit-ssh.js', { np_sur_serveur: 'sur :nom' }))}
         <select data-rw="audit-ssh-serveur"><option value="">--</option>
             <option value="1">srv-a</option><option value="2">srv-b</option></select>
         <button data-rw="audit-ssh-relever">relever</button><button data-rw="audit-ssh-config">config</button>
         <button data-rw="audit-ssh-parc">parc</button>
+        <button data-rw="audit-ssh-planif-creer">c</button>
+        <div data-rw="audit-ssh-planif-bloc" hidden>
         <input data-rw="audit-ssh-planif-nom"><select data-rw="audit-ssh-planif-portee"><option value="all">all</option>
             ${planifParMachine ? '<option value="machines">machines</option>' : ''}</select>
         <select data-rw="audit-ssh-planif-freq"><option value="0 3 * * *">q</option></select>
@@ -1747,8 +2174,10 @@ function pageAuditSsh(planifParMachine) {
         ? `${ilot('audit-ssh-planif-listes', { environment: [], tag: [], machines: [{ id: 1, nom: 'srv-a' }, { id: 2, nom: 'srv-b' }] })}
            <select data-rw="audit-ssh-planif-valeur"></select>`
         : '<input data-rw="audit-ssh-planif-valeur">'}
-        <button data-rw="audit-ssh-planif-creer">c</button><button data-rw="audit-ssh-planif-annuler">a</button>
+        <button data-rw="audit-ssh-planif-annuler">a</button>
         <button data-rw="audit-ssh-planif-valider">v</button>
+        </div>
+        ${messagePlanifDansLaVue()}
         ${ancres.map((a) => `<div data-rw="audit-ssh-${a}"></div>`).join('')}
         <div data-rw="audit-ssh-panneau" hidden>
             <h2 data-rw="audit-ssh-panneau-titre"></h2><p data-rw="audit-ssh-panneau-texte"></p>
@@ -1758,6 +2187,115 @@ function pageAuditSsh(planifParMachine) {
             <button data-rw="audit-ssh-panneau-confirmer" hidden>confirmer</button>
         </div>`, 'audit-ssh.js');
 }
+
+/*
+ * ══ AUDIT N°3, P5-03 : L'ECRAN LIT CE QUE LA ROUTE REND ══
+ *
+ * Les lignes ci-dessous ont la forme EXACTE de `ssh_audit_fleet`,
+ * `ssh_audit_policies_get` et `ssh_audit_results` (backend/routes/ssh_audit.py) ;
+ * `tests/test_audit3_contrat_ecran_audit_ssh.py` tient le meme contrat de l'autre cote.
+ */
+const PARC_RENDU = { machine_id: 1, server: 'srv-a', name: 'srv-a', ip: '192.0.2.1', score: 65, grade: 'C',
+    critical_count: 1, high_count: 0, ssh_version: 'OpenSSH_9.2p1', last_scan: '2026-12-22T03:00:00' };
+const POLITIQUE_RENDUE = { id: 1, machine_id: null, directive: 'PermitRootLogin', policy: 'audit', reason: null,
+    updated_by: '1', updated_at: '2026-12-01T10:00:00' };
+const RELEVE_RENDU = { id: 5, machine_id: 1, score: 65, grade: 'C', critical_count: 1, high_count: 0, medium_count: 1,
+    low_count: 0, ssh_version: 'OpenSSH_9.2p1', audited_at: '2026-12-22T03:00:00', audited_by: '1', findings: [] };
+
+scenario('P5-03', 'audit SSH : le parc releve s\'affiche', async () => {
+    const p = pageAuditSsh();
+    p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [PARC_RENDU], total: 1 }));
+    await laisse();
+    const texte = p.rw('audit-ssh-flotte').textContent;
+    verifie('le serveur et sa note sont la', texte.includes('srv-a') && texte.includes('65') && texte.includes('2026-12-22'), texte);
+    verifie('« aucun serveur releve » n\'est pas dit', ! texte.includes('flotte_vide'), texte);
+});
+
+scenario('P5-03', 'audit SSH : temoin — un parc jamais releve le dit', async () => {
+    const p = pageAuditSsh();
+    p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [], total: 0 }));
+    await laisse();
+    verifie('le vide est dit', p.rw('audit-ssh-flotte').textContent === 'flotte_vide', p.rw('audit-ssh-flotte').textContent);
+});
+
+scenario('P5-03', 'audit SSH : une directive auditee n\'est pas dite ignoree, l\'historique porte sa date', async () => {
+    const p = pageAuditSsh();
+    p.choisit(p.rw('audit-ssh-serveur'), '1');
+    p.dernier('/ssh-audit/policies').repond(reponse(200, { success: true, total: 2, policies: [POLITIQUE_RENDUE,
+        Object.assign({}, POLITIQUE_RENDUE, { id: 2, directive: 'X11Forwarding', policy: 'ignore', reason: 'poste graphique' })] }));
+    p.dernier('/ssh-audit/results').repond(reponse(200, { success: true, results: [RELEVE_RENDU], total: 1 }));
+    await laisse();
+    const pol = p.rw('audit-ssh-politique').textContent;
+    verifie('PermitRootLogin est auditee', pol.includes('PermitRootLoginpolitique_auditee'), pol);
+    verifie('X11Forwarding est ignoree', pol.includes('X11Forwardingpolitique_ignoree'), pol);
+    const h = p.rw('audit-ssh-historique').textContent;
+    verifie('la date du releve est affichee', h.includes('2026-12-22T03:00'), h);
+});
+
+/* ══ P5-04 : UNE PLANIFICATION « SUR UNE MACHINE » PART EN LISTE ══ */
+scenario('P5-04', 'audit SSH : la portee « machines » part en liste JSON', async () => {
+    const p = pageAuditSsh(true);
+    p.rw('audit-ssh-planif-creer').click();
+    p.saisit(p.rw('audit-ssh-planif-nom'), 'nuit');
+    p.choisit(p.rw('audit-ssh-planif-portee'), 'machines');
+    p.choisit(p.rw('audit-ssh-planif-valeur'), '2');
+    p.rw('audit-ssh-planif-valider').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    const post = p.enAttente('/ssh-audit/schedules').find((a) => a.methode === 'POST');
+    verifie('la requete part', !! post);
+    if (! post) { return; }
+    verifie('target_value est une liste', post.corps.target_value === '[2]', JSON.stringify(post.corps));
+    post.repond(reponse(200, { success: true, message: 'Planification creee', next_run: '2026-12-23 03:00:00' }));
+    await laisse();
+    verifie('la creation se voit', visible(p.rw('audit-ssh-planif-message'))
+        && p.rw('audit-ssh-planif-message').textContent.startsWith('planif_creee'), p.rw('audit-ssh-planif-message').textContent);
+});
+
+scenario('P5-04', 'audit SSH : une ancienne ligne « 3 » compte pour une machine, une illisible se dit', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [
+        Object.assign({}, PLANIF_RENDUE, { target_value: '3' }),
+        Object.assign({}, PLANIF_RENDUE, { id: 5, name: 'casse', target_value: 'pas du json' })] }));
+    await laisse();
+    const texte = p.rw('audit-ssh-planifs').textContent;
+    verifie('l\'ancienne ligne vise une machine', /planif_cible_machines/.test(texte), texte);
+    verifie('l\'illisible se dit', texte.includes('planif_cible_inconnue'), texte);
+});
+
+/* ══ P5-09 : UN MESSAGE DE PLANIFICATION SE VOIT ══ */
+const PLANIF_RENDUE = { id: 4, name: 'nuit', enabled: 1, target_type: 'machines', target_value: '[1]',
+    cron_expression: '0 3 * * *', last_run: null, next_run: '2026-12-23 03:00:00', created_by: 1, created_at: '2026-12-01 10:00:00' };
+
+function visible(noeud) {
+    for (let n = noeud; n; n = n.parentNode) { if (n.hidden) { return false; } }
+    return true;
+}
+
+scenario('P5-09', 'audit SSH : un echec de suppression se voit, formulaire ferme', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [PLANIF_RENDUE] }));
+    await laisse();
+    p.rw('audit-ssh-planif-supprimer').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    p.dernier('/ssh-audit/schedules/4').repond(reponse(500, { success: false, message: 'Erreur interne' }));
+    await laisse();
+    const m = p.rw('audit-ssh-planif-message');
+    verifie('temoin : le message est ecrit', m.textContent.startsWith('planif_suppr_echec'), m.textContent);
+    verifie('il est visible', visible(m));
+});
+
+scenario('P5-09', 'audit SSH : une suppression coupee sur delai dit « issue inconnue » et relit la liste', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [PLANIF_RENDUE] }));
+    await laisse();
+    p.rw('audit-ssh-planif-supprimer').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    p.dernier('/ssh-audit/schedules/4').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('l\'issue est inconnue', p.rw('audit-ssh-planif-message').textContent === 'issue_inconnue',
+        p.rw('audit-ssh-planif-message').textContent);
+    verifie('la liste est relue', p.enAttente('/ssh-audit/schedules').length === 1);
+});
 
 scenario('L6-20', 'audit SSH : la planification sur une machine nomme la machine dans le panneau', async () => {
     const p = pageAuditSsh(true);
@@ -1835,11 +2373,16 @@ scenario('L6-19', 'audit SSH : un double clic sur « Suspendre » n\'envoie qu\'
 
 /* ═══ JS-8 — la confirmation envoie ce que le panneau a annonce ════════════ */
 
+/** Les phrases d'issue : composees par le script (`'issue_' + geste`), le banc les pose donc nommement. */
+const PHRASES_POLITIQUES = Object.fromEntries(['issue_deploy_ok', 'issue_deploy_echec', 'issue_remove_ok', 'issue_remove_echec',
+    'issue_rollback_ok', 'issue_rollback_echec', 'issue_audit_ok', 'issue_audit_absent', 'issue_audit_vide',
+    'issue_audit_echec', 'issue_audit_inconnue', 'issue_inconnue'].map((c) => [c, c + ' :compte@:machine :chemin']));
+
 function pagePolitiques(extra) {
     return page(`
         ${extra || ''}
         ${ilot('politiques-libelles', libellesDe('politiques.js', { portee: { borne: 'borne', root_all: 'root' }, aide: {},
-            portee_borne: 'portee_borne', portee_root: 'portee_root' }))}
+            portee_borne: 'portee_borne', portee_root: 'portee_root', ...PHRASES_POLITIQUES }))}
         <form data-rw="politique-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <select data-rw="politique-prereglage"><option value="borne">b</option><option value="root_all">r</option></select>
             <div data-rw="politique-portee"></div><div data-rw="politique-aide"></div>
@@ -1850,6 +2393,7 @@ function pagePolitiques(extra) {
         <div data-rw="politique-panneau" hidden><h2 data-rw="politique-panneau-titre"></h2>
             <p data-rw="politique-panneau-texte"></p><p data-rw="politique-panneau-detail"></p>
             <button data-rw="politique-confirmer">ok</button><button data-rw="politique-annuler">non</button></div>
+        <p data-rw="politique-annonce"></p>
         <div data-rw="politique-resultat" hidden><pre data-rw="politique-sortie"></pre></div>
         <div data-rw="politiques-panneau-stepup" hidden><input data-rw="politiques-stepup-code">
             <button data-rw="politiques-stepup-valider">valider</button>
@@ -1871,7 +2415,7 @@ scenario('JS-8', 'politiques : un prereglage change panneau ouvert ne part pas',
 function pageSftp(extra) {
     return page(`
         ${extra || ''}
-        ${ilot('sftp-libelles', libellesDe('acces-sftp.js'))}
+        ${ilot('sftp-libelles', libellesDe('acces-sftp.js', PHRASES_POLITIQUES))}
         <form data-rw="sftp-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <input data-rw="sftp-chroot" value="/srv/sftp"><input data-rw="sftp-working" value="">
             <label><input type="checkbox" name="allow_shell" data-effet="ouvre"><span data-rw="sftp-titre-shell">shell</span></label>
@@ -1880,6 +2424,7 @@ function pageSftp(extra) {
         <div data-rw="sftp-panneau" hidden><h2 data-rw="sftp-panneau-titre"></h2>
             <p data-rw="sftp-panneau-texte"></p><p data-rw="sftp-panneau-detail"></p>
             <button data-rw="sftp-confirmer">ok</button><button data-rw="sftp-annuler">non</button></div>
+        <p data-rw="sftp-annonce"></p>
         <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
 }
 
@@ -1896,7 +2441,7 @@ function pagePermissions() {
                     <option value="">aucun</option><option value="none" selected>acces sans sudo</option>
                     <option value="all_nopasswd">sudo complet sans mot de passe</option></select></li></ul>
         </details>
-        <div data-rw="perms-panneau-stepup" hidden></div>`, 'permissions.js');
+        <div data-rw="perms-panneau-stepup" hidden></div>`, ['step-up.js', 'permissions.js']);
 }
 
 scenario('L6-20', 'permissions : le prereglage sudo demande une confirmation qui nomme compte, machine et prereglage', async () => {
@@ -1968,7 +2513,7 @@ function pageComptes() {
             <button data-rw="comptes-suppression-anonymiser">anonymiser</button>
             <button data-rw="comptes-suppression-annuler">non</button></div>
         <div data-rw="comptes-panneau-stepup" hidden><input data-rw="comptes-stepup-code">
-            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, 'comptes.js');
+            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, ['step-up.js', 'comptes.js']);
 }
 
 for (const [geste, joue, route, attendu] of [
@@ -2083,6 +2628,57 @@ scenario('STEPUP', 'comptes : temoin — un 403 SANS step_up_required reste un e
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
 });
 
+/** Un geste refuse pour step-up, la saisie ouverte et le code envoye : rend le defi en vol. */
+async function codeEnVol(p, prefixe, route, action) {
+    p.dernier(route).repond(reponse(403, { success: false, step_up_required: true, action, message: 'code exige' }));
+    await laisse();
+    p.rw(prefixe + '-stepup-code').value = '123456';
+    p.rw(prefixe + '-stepup-valider').click();
+    await laisse();
+    return p.dernier('/profil/step-up');
+}
+
+scenario('P1-08', 'comptes : annuler pendant l\'envoi du code ne rejoue rien et ne leve pas', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    const defi = await codeEnVol(p, 'comptes', '/comptes/7/sudo', 'compte_sudo_global');
+    verifie('temoin : le code est en vol', !! defi && ! defi.regle);
+    p.rw('comptes-stepup-annuler').click();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le geste annule n\'est pas rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
+});
+
+scenario('P1-08', 'comptes : le code donne pour un geste n\'en rejoue pas un autre', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    const defi = await codeEnVol(p, 'comptes', '/comptes/7/sudo', 'compte_sudo_global');
+    p.rw('compte-lien-7').click();
+    await laisse();
+    p.dernier('/comptes/7/lien-acces').repond(
+        reponse(403, { success: false, step_up_required: true, action: 'compte_lien_acces', message: 'code exige' }));
+    await laisse();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le second geste attend son propre code', p.appels.filter((a) => a.url.includes('/lien-acces')).length === 1);
+    verifie('sa saisie reste ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+});
+
+scenario('P1-08', 'permissions : annuler pendant l\'envoi du code ne rejoue rien et ne leve pas', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = true;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    const defi = await codeEnVol(p, 'perms', '/permissions/4/cles/5', 'cle_ssh_basculer');
+    p.rw('perms-stepup-annuler').click();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('la pose annulee n\'est pas rejouee', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
+});
+
 function pagePermissionsCles() {
     return page(`
         ${ilot('perms-libelles', libellesDe('permissions.js'))}
@@ -2091,7 +2687,7 @@ function pagePermissionsCles() {
             <input type="checkbox" data-rw="cle-5-2" data-user-id="4" data-cle-id="5" data-cle-machine="2"></details>
         <div data-rw="perms-panneau-stepup" hidden><input data-rw="perms-stepup-code">
             <button data-rw="perms-stepup-valider">valider</button><button data-rw="perms-stepup-annuler">annuler</button></div>`,
-    'permissions.js');
+    ['step-up.js', 'permissions.js']);
 }
 
 scenario('STEPUP', 'permissions : poser une cle — un refus step_up_required ouvre la saisie, la pose repart avec le code', async () => {
@@ -2135,6 +2731,174 @@ scenario('STEPUP', 'permissions : temoin — retirer une cle refuse sans step_up
     verifie('la saisie reste fermee', p.rw('perms-panneau-stepup').hidden);
     verifie('l\'echec est annonce', p.rw('perms-annonce').textContent === 'hors de rang');
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
+});
+
+/* ── Audit n°3, P1-01 : ChatOps — on associe SON compte, avec un code ── */
+
+/** Le panneau rendu par `composants/step-up.blade.php`. */
+function panneauStepUp(prefixe) {
+    return `<div data-rw="${prefixe}-panneau-stepup" hidden><input data-rw="${prefixe}-stepup-code">
+        <button data-rw="${prefixe}-stepup-valider">valider</button><button data-rw="${prefixe}-stepup-annuler">annuler</button></div>`;
+}
+
+function pageChatops() {
+    return page(`
+        ${ilot('chatops-libelles', libellesDe('chatops.js'))}
+        <span data-rw="chatops-etat"></span>
+        <select data-rw="chatops-plateforme"><option value="slack" selected>Slack</option></select>
+        <input data-rw="chatops-chatid"><input data-rw="chatops-etiquette"><button data-rw="chatops-ajouter">+</button>
+        <table><tbody data-rw="chatops-corps"></tbody></table><p data-rw="chatops-message"></p>
+        ${panneauStepUp('chatops')}`, ['step-up.js', 'chatops.js']);
+}
+
+scenario('P1-01', 'chatops : associer demande le code puis repart tel quel, sans nommer de compte', async () => {
+    const p = pageChatops();
+    p.dernier('/chatops/users').repond(reponse(200, { success: true, enabled: true, mappings: [] }));
+    await laisse();
+    p.saisit(p.rw('chatops-chatid'), 'U-MOI');
+    p.rw('chatops-ajouter').click();
+    await laisse();
+    const premier = p.dernier('/chatops/users');
+    verifie('l\'envoi ne nomme aucun compte', premier.methode === 'POST' && premier.corps.chat_user_id === 'U-MOI'
+        && premier.corps.user_id === undefined, JSON.stringify(premier.corps));
+    premier.repond(reponse(403, { success: false, step_up_required: true, action: 'chatops_associer', message: 'code exige' }));
+    await laisse();
+    verifie('la saisie du code est ouverte', ! p.rw('chatops-panneau-stepup').hidden);
+    p.rw('chatops-stepup-code').value = '123456';
+    p.rw('chatops-stepup-valider').click();
+    await laisse();
+    const defi = p.dernier('/profil/step-up');
+    verifie('le code part avec l\'action nommee', defi && defi.corps.action === 'chatops_associer');
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.methode === 'POST' && a.url.includes('/chatops/users'));
+    verifie('le geste est rejoue avec le meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+});
+
+scenario('P1-01', 'chatops : seul le titulaire confirme, et on ne retire que ce qu\'on peut retirer', async () => {
+    const p = pageChatops();
+    const ligne = (chat, plus) => Object.assign({ platform: 'slack', chat_user_id: chat, user_id: 1, user_name: 'x', label: '' }, plus);
+    p.dernier('/chatops/users').repond(reponse(200, { success: true, enabled: true, mappings: [
+        ligne('U-MOI', { a_moi: true, confirmee: false, retirable: true }),
+        ligne('U-AUTRE', { a_moi: false, confirmee: false, retirable: false }),
+        ligne('U-OK', { a_moi: false, confirmee: true, retirable: true }),
+    ] }));
+    await laisse();
+    const lignes = [...p.rw('chatops-corps').querySelectorAll('tr')];
+    const boutons = (n) => [...lignes[n].querySelectorAll('button')].map((b) => b.dataset.rw).join(',');
+    verifie('la mienne : confirmer et retirer', boutons(0) === 'chatops-confirmer-mienne,chatops-supprimer', boutons(0));
+    verifie('celle d\'un autre, hors de rang : rien', boutons(1) === '', boutons(1));
+    verifie('active et retirable : retirer seulement', boutons(2) === 'chatops-supprimer', boutons(2));
+    lignes[0].querySelectorAll('button')[0].click();
+    await laisse();
+    const envoi = p.dernier('/chatops/users');
+    verifie('confirmer renvoie l\'identifiant de la ligne', envoi.methode === 'POST' && envoi.corps.chat_user_id === 'U-MOI');
+});
+
+/* ── Audit n°3, P1-03 : creer un administrateur, importer, creer une cle, accorder pour un temps ── */
+
+const FORMULAIRE_IMPORT = `<form action="/comptes/importer" data-rw="comptes-import-formulaire">
+    <input type="file" name="fichier"><button type="submit">Importer</button></form>`;
+
+/** Compte les envois ORDINAIRES du formulaire : ce sont eux qui font le geste. */
+function espionneEnvoi(formulaire) {
+    const envois = [];
+    formulaire.submit = () => envois.push(formulaire.querySelector('[type="file"]')?.fichier ?? true);
+    return envois;
+}
+
+async function soumet(p, formulaire) {
+    const ev = p.evenement('submit');
+    formulaire.dispatchEvent(ev);
+    await laisse();
+    return ev;
+}
+
+scenario('P1-03', 'comptes : un import privilegie demande le code, puis part avec le MEME fichier', async () => {
+    const p = page(`${ilot('comptes-libelles', libellesDe('comptes.js'))}<p data-rw="comptes-annonce"></p>
+        ${FORMULAIRE_IMPORT}${panneauStepUp('comptes')}`, ['step-up.js', 'comptes.js']);
+    const f = p.rw('comptes-import-formulaire');
+    f.querySelector('[type="file"]').fichier = 'comptes.csv';
+    const envois = espionneEnvoi(f);
+    const ev = await soumet(p, f);
+    verifie('l\'envoi natif est retenu', ev.defaultPrevented === true);
+    const essai = p.dernier('/comptes/importer');
+    verifie('la verification porte le fichier et ne demande rien d\'autre qu\'un avis',
+        essai && essai.corps.entrees.fichier === 'comptes.csv' && essai.corps.entrees.verifier_code === '1');
+    const defi = await codeEnVol(p, 'comptes', '/comptes/importer', 'compte_importer');
+    verifie('la saisie du code est ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+    verifie('rien n\'est encore parti', envois.length === 0);
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    p.dernier('/comptes/importer').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le formulaire part une fois, avec son fichier', envois.length === 1 && envois[0] === 'comptes.csv', JSON.stringify(envois));
+});
+
+scenario('P1-03', 'comptes : temoin — un import ordinaire part sans saisie', async () => {
+    const p = page(`${ilot('comptes-libelles', libellesDe('comptes.js'))}<p data-rw="comptes-annonce"></p>
+        ${FORMULAIRE_IMPORT}${panneauStepUp('comptes')}`, ['step-up.js', 'comptes.js']);
+    const f = p.rw('comptes-import-formulaire');
+    const envois = espionneEnvoi(f);
+    await soumet(p, f);
+    p.dernier('/comptes/importer').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le formulaire est parti', envois.length === 1);
+    verifie('aucun code n\'est demande', p.rw('comptes-panneau-stepup').hidden);
+});
+
+scenario('P1-03', 'cles d\'API : reseau coupe pendant la verification — rien ne part, et l\'ecran le dit', async () => {
+    const p = page(`<p data-rw="cles-annonce"></p><form action="/cles-api" data-rw="cle-api-form"><input name="nom">
+        <button type="submit">Creer</button></form>${ilot('cles-stepup-libelles', { sans_reponse: traduit('step_up.sans_reponse') })}
+        ${panneauStepUp('cles')}`, ['step-up.js', 'cles-api.js']);
+    const f = p.rw('cle-api-form');
+    const envois = espionneEnvoi(f);
+    await soumet(p, f);
+    p.dernier('/cles-api').rejette();
+    await laisse();
+    verifie('rien ne part', envois.length === 0);
+    verifie('l\'ecran le dit', /Rien n'a été envoyé/.test(p.rw('cles-annonce').textContent), p.rw('cles-annonce').textContent);
+    verifie('le bouton revient', f.querySelector('[type="submit"]').disabled === false);
+});
+
+function pagePermissionTemporaire() {
+    return page(`${ilot('perms-libelles', libellesDe('permissions.js'))}<p data-rw="perms-annonce"></p>
+        <select data-rw="temp-compte"><option value="4" selected>alice</option></select>
+        <select data-rw="temp-permission"><option value="can_deploy_keys" selected>x</option></select>
+        <select data-rw="temp-duree"><option value="24" selected>24</option></select><input data-rw="temp-raison">
+        <button data-rw="temp-accorder">Accorder</button><p data-rw="temp-etat"></p>${panneauStepUp('perms')}`,
+    ['step-up.js', 'permissions.js']);
+}
+
+scenario('P1-03', 'permissions : un octroi temporaire demande le code puis repart avec les memes valeurs', async () => {
+    const p = pagePermissionTemporaire();
+    p.rw('temp-accorder').click();
+    await laisse();
+    const premier = p.dernier('/admin/temp_permissions');
+    const defi = await codeEnVol(p, 'perms', '/admin/temp_permissions', 'permission_temporaire');
+    verifie('le code part avec l\'action nommee', defi && defi.corps.action === 'permission_temporaire');
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.url.includes('/admin/temp_permissions'));
+    verifie('l\'octroi repart, meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+    if (envois.length !== 2) { return; }
+    envois[1].repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('la page se recharge', p.rechargements === 1);
+});
+
+scenario('P1-03', 'permissions : l\'issue inconnue d\'un octroi n\'est pas un echec', async () => {
+    const p = pagePermissionTemporaire();
+    p.rw('temp-accorder').click();
+    await laisse();
+    p.dernier('/admin/temp_permissions').repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('l\'ecran dit que le changement a pu avoir lieu', p.rw('temp-etat').textContent === 'err_incertain',
+        p.rw('temp-etat').textContent);
 });
 
 /* ── L6-22 et L6-23 : comptes distants — le verdict nomme son compte, un refus garde son motif ── */
@@ -2473,10 +3237,13 @@ const FIXTURES_JS9 = {
         </div>`,
     'approbations.js': () => `
         ${ilot('appr-libelles', libellesDe('approbations.js'))}
+        <button class="appr-tab rw-onglet rw-onglet--actif" data-status="pending" data-rw="onglet-pending" aria-selected="true">p</button>
+        <button class="appr-tab rw-onglet" data-status="approved" data-rw="onglet-approved" aria-selected="false">a</button>
+        <p data-rw="appr-annonce"></p>
         <table><tbody id="appr-tbody"></tbody></table>`,
     'taches.js': () => `
         ${ilot('task-libelles', libellesDe('taches.js'))}
-        <p id="task-annonce"></p><div id="task-stats"></div>
+        <p id="task-annonce"></p><p id="task-etat"></p><div id="task-stats"></div>
         <select id="task-filter"><option value="">tout</option></select><input type="checkbox" id="task-autorefresh">
         <table><tbody id="task-tbody"></tbody></table>`,
     'derive-config.js': () => `
@@ -2528,6 +3295,91 @@ for (const [nomJs, fixture] of Object.entries(FIXTURES_JS9)) {
         }
     });
 }
+
+/* ═══ Audit n°3, P5-15 et P5-17 — sauvegardes.js ═══════════════════════════ */
+
+const FICHIER = 'rootwarden_backup_20260101_020000.sql.gz';
+
+/** La page chargee, ses minuteries retenues (`p.minuteries`) au lieu d'attendre 10 s. */
+async function pageSauvegardes(enCours) {
+    const p = page(FIXTURES_JS9['sauvegardes.js'](), 'sauvegardes.js');
+    p.minuteries = [];
+    p.fenetre.setTimeout = (f) => { p.minuteries.push(f); };
+    p.liste = async (en_cours) => {
+        p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours,
+            backups: [{ filename: FICHIER, size_mb: 1, created_at: '2026-01-01T02:00:00' }] }));
+        await laisse();
+    };
+    p.annonce = () => p.q('#backup-annonce').textContent;
+    await p.liste(enCours || null);
+    return p;
+}
+
+async function demandeRestauration(p) {
+    p.rw('restaurer').click();
+    p.saisit(p.rw('restauration-nom'), FICHIER);
+    p.rw('restauration-confirmer').click();
+    await laisse();
+    return p.dernier('/admin/backups/restore');
+}
+
+scenario('P5-15', 'sauvegardes : restauration coupee par la passerelle — issue inconnue, et rien ne repart', async () => {
+    const p = await pageSauvegardes();
+    const envoi = await demandeRestauration(p);
+    envoi.repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('l\'issue est dite inconnue', p.annonce() === 'issue_inconnue', p.annonce());
+    await p.liste('restauration');
+    verifie('la restauration est dite en cours', p.annonce() === 'en_cours_restauration', p.annonce());
+    verifie('restaurer et creer sont desactives', p.rw('restaurer').disabled && p.q('#create-btn').disabled);
+    p.rw('restaurer').click();
+    verifie('aucun panneau ne s\'ouvre', p.rw('restauration-nom') === null);
+    p.minuteries.shift()();
+    await laisse();
+    await p.liste(null);
+    verifie('a la fin, l\'ecran renvoie au resultat et rend les boutons', p.annonce() === 'operation_finie'
+        && ! p.rw('restaurer').disabled && ! p.q('#create-btn').disabled, p.annonce());
+});
+
+scenario('P5-15', 'sauvegardes : une creation sans reponse n\'est pas un echec ; temoin, un vrai refus en est un', async () => {
+    const p = await pageSauvegardes();
+    p.q('#create-btn').click();
+    await laisse();
+    p.appels.filter((a) => a.methode === 'POST').pop().rejette();
+    await laisse();
+    verifie('reponse perdue : issue inconnue', p.annonce() === 'issue_inconnue', p.annonce());
+    await p.liste(null);
+    p.q('#create-btn').click();
+    await laisse();
+    p.appels.filter((a) => a.methode === 'POST').pop().repond(reponse(409, { success: false, message: 'deja en cours' }));
+    await laisse();
+    verifie('temoin : le refus est dit', p.annonce() === 'deja en cours', p.annonce());
+});
+
+scenario('P5-15', 'sauvegardes : un controle coupe ne dit pas la sauvegarde corrompue', async () => {
+    const p = await pageSauvegardes();
+    p.rw('controler').click();
+    await laisse();
+    p.dernier('/admin/backups/verify').repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('aucun verdict sur le fichier', p.annonce() === 'verify_sans_reponse', p.annonce());
+});
+
+scenario('P5-17', 'sauvegardes : sans empreinte, une seconde confirmation nommee envoie la demande explicite', async () => {
+    const p = await pageSauvegardes();
+    const premier = await demandeRestauration(p);
+    verifie('le premier envoi ne demande pas a passer outre', premier.corps.sans_empreinte === undefined, JSON.stringify(premier.corps));
+    premier.repond(reponse(409, { success: false, empreinte_absente: true, message: 'Empreinte absente' }));
+    await laisse();
+    const bouton = p.rw('restauration-sans-empreinte');
+    verifie('le second bouton est offert, dans le panneau encore ouvert', !! bouton && p.rw('restauration-confirmer') === null);
+    if (! bouton) { return; }
+    bouton.click();
+    await laisse();
+    const second = p.dernier('/admin/backups/restore');
+    verifie('la demande explicite part pour ce fichier', second.corps.sans_empreinte === true && second.corps.filename === FICHIER,
+        JSON.stringify(second.corps));
+});
 
 /* ═══ JS-10 — une reponse perimee n'ecrit pas, un changement de cible vide ══ */
 
@@ -2604,6 +3456,54 @@ scenario('L6-23', 'services : un refus 403 garde son motif dans le journal', asy
     await laisse();
     const j = p.rw('services-journaux').textContent;
     verifie('le motif du refus est dit', j.includes('echec nginx : service protege'), j);
+});
+
+/** Redemarrer nginx sur A, requete en attente. */
+async function servicesRedemarre() {
+    const p = pageServices({ geste_echec: 'ECHEC :message', echec: 'ILLISIBLE' });
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(200, SVC('nginx')));
+    await laisse();
+    p.rw('services-action-restart-nginx').click();
+    p.rw('services-panneau-confirmer').click();
+    await laisse();
+    return p;
+}
+const listes = (p) => p.appels.filter((a) => a.url.endsWith('/services/list')).length;
+
+scenario('P3-20', 'services : une liste illisible dit pourquoi, pas « aucun service »', async () => {
+    const p = pageServices({ echec: 'ILLISIBLE' });
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(502, { success: false, message: 'sudo: a refuse' }));
+    await laisse();
+    verifie('la raison', p.rw('services-etat').textContent === 'ILLISIBLE sudo: a refuse', p.rw('services-etat').textContent);
+});
+
+scenario('P5-06', 'services : 504 incertain — l\'issue est dite inconnue', async () => {
+    const p = await servicesRedemarre();
+    p.dernier('/services/restart').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    const j = p.rw('services-journaux').textContent;
+    verifie('« issue inconnue »', j.includes('geste_incertain') && ! j.includes('ECHEC'), j);
+});
+
+scenario('P5-20', 'services : un geste sur A revenu sous B ne lit pas B', async () => {
+    const p = await servicesRedemarre();
+    const avant = listes(p);
+    p.choisit(p.rw('services-serveur'), '2');
+    p.dernier('/services/restart').repond(reponse(200, { success: true, message: 'ok' }));
+    await laisse();
+    verifie('aucune lecture de B', listes(p) === avant, listes(p) - avant);
+});
+
+scenario('P5-20', 'services : temoin — reste sur A, la liste est relue', async () => {
+    const p = await servicesRedemarre();
+    const avant = listes(p);
+    p.dernier('/services/restart').repond(reponse(200, { success: true, message: 'ok' }));
+    await laisse();
+    verifie('une relecture', listes(p) === avant + 1, listes(p) - avant);
 });
 
 scenario('JS-10', 'services : une liste de A arrivee apres celle de B ne la remplace pas', async () => {
@@ -2832,6 +3732,132 @@ scenario('L6-13', 'fail2ban : un geste de liste blanche de A revenu sous B est j
     verifie('le verdict est journalise avec le nom de A', j.includes('srv-a — '), j);
 });
 
+/* ── Audit n°3 : le motif d'un geste fail2ban, l'issue inconnue, le flux de parc ── */
+
+const journalF2b = (p) => [...p.rw('f2b-journal').querySelectorAll('p')]
+    .map((l) => ({ texte: l.textContent, erreur: l.className === 'rw-non-resolu' }));
+const TEXTES_F2B = { geste_echoue: 'ECHEC :message', geste_reussi: ':message',
+    geste_incertain: 'ISSUE INCONNUE', parc_resultat_machine: ':machine=:etat', parc_ok: 'OK',
+    parc_echec: 'KO :message', parc_interrompu: 'INCOMPLET :nb/:total' };
+
+/** Redemarrer sur srv-a, et rendre la requete en attente. */
+async function f2bRedemarre() {
+    const p = pageFail2ban(undefined, TEXTES_F2B);
+    await f2bReleveSurA(p);
+    p.rw('f2b-redemarrer').click();
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    return { p, geste: p.dernier('/fail2ban/restart') };
+}
+const releves = (p) => p.appels.filter((a) => a.url.endsWith('/fail2ban/status')).length;
+
+scenario('P5-06', 'fail2ban : un redemarrage refuse affiche le motif du backend', async () => {
+    const { p, geste } = await f2bRedemarre();
+    geste.repond(reponse(502, { success: false, message: 'Have not found any log file' }));
+    await laisse();
+    const j = journalF2b(p);
+    verifie('le motif est a l\'ecran, en erreur', j.some((l) => l.erreur && l.texte.includes('Have not found any log file')),
+        JSON.stringify(j));
+});
+
+for (const [forme, rep] of [['504 incertain', () => reponse(504, { success: false, incertain: true, message: 'delai' })],
+    ['reponse illisible', () => reponse(502, '<html>')]]) {
+    scenario('P5-06', `fail2ban : ${forme} — l'issue est dite inconnue, pas un echec`, async () => {
+        const { p, geste } = await f2bRedemarre();
+        geste.repond(rep());
+        await laisse();
+        const j = journalF2b(p);
+        verifie('« issue inconnue »', j.some((l) => l.erreur && l.texte === 'ISSUE INCONNUE'), JSON.stringify(j));
+        verifie('aucun « ECHEC »', ! j.some((l) => l.texte.startsWith('ECHEC')), JSON.stringify(j));
+    });
+}
+
+scenario('P5-20', 'fail2ban : un geste sur A revenu sous B nomme A et ne releve pas B', async () => {
+    const { p, geste } = await f2bRedemarre();
+    const avant = releves(p);
+    p.choisit(p.rw('f2b-serveur'), '2');
+    geste.repond(reponse(200, { success: true, message: 'redemarre' }));
+    await laisse();
+    verifie('le verdict nomme srv-a', journalF2b(p).some((l) => l.texte.includes('srv-a — redemarre')), JSON.stringify(journalF2b(p)));
+    verifie('aucun releve de B', releves(p) === avant, releves(p) - avant);
+});
+
+scenario('P5-20', 'fail2ban : temoin — reste sur A, le geste est suivi d\'un releve', async () => {
+    const { p, geste } = await f2bRedemarre();
+    const avant = releves(p);
+    geste.repond(reponse(200, { success: true, message: 'redemarre' }));
+    await laisse();
+    verifie('un releve part', releves(p) === avant + 1, releves(p) - avant);
+});
+
+scenario('P5-20', 'fail2ban : un debannissement sur A revenu sous B n\'ouvre pas la jail sur B', async () => {
+    const p = pageFail2ban(undefined, TEXTES_F2B);
+    await f2bJailOuverte(p);
+    p.rw('f2b-tout-debannir').click();
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    const geste = p.dernier('/fail2ban/unban_all');
+    const avant = p.appels.filter((a) => a.url.endsWith('/fail2ban/jail')).length;
+    p.choisit(p.rw('f2b-serveur'), '2');
+    geste.repond(reponse(200, { success: true, message: '2 debannies' }));
+    await laisse();
+    verifie('aucune jail lue sur B', p.appels.filter((a) => a.url.endsWith('/fail2ban/jail')).length === avant);
+});
+
+async function f2bInstalleParc(corps, statut) {
+    const parc = [{ id: 1, nom: 'srv-a', sensible: false, jamais: false }, { id: 2, nom: 'srv-b', sensible: false, jamais: false }];
+    const p = pageFail2ban({ installer: parc, bannir: [] }, TEXTES_F2B);
+    p.rw('f2b-installer-parc').click();
+    p.saisit(p.rw('f2b-recopie'), '2');
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    p.dernier('/fail2ban/install_all').repond(reponse(statut || 200, corps));
+    await laisse(20);
+    return journalF2b(p);
+}
+const LIGNES_PARC = [{ type: 'debut', server: 'srv-a' }, { type: 'resultat', server: 'srv-a', success: true },
+    { type: 'debut', server: 'srv-b' }, { type: 'resultat', server: 'srv-b', success: false, error: 'E: apt' }]
+    .map((l) => JSON.stringify(l) + '\n').join('');
+
+scenario('P3-16', 'fail2ban : le flux d\'un geste de parc est rendu machine par machine', async () => {
+    const j = await f2bInstalleParc(LIGNES_PARC
+        + JSON.stringify({ type: 'fin', success: false, message: 'installe sur 1/2', total: 2, reussis: 1 }) + '\n');
+    verifie('srv-a abouti', j.some((l) => l.texte === 'srv-a=OK' && ! l.erreur), JSON.stringify(j));
+    verifie('srv-b en echec, avec son motif', j.some((l) => l.texte === 'srv-b=KO E: apt' && l.erreur));
+    verifie('la phrase finale en erreur', j.some((l) => l.texte === 'installe sur 1/2' && l.erreur));
+    verifie('rien n\'est dit incomplet', ! j.some((l) => l.texte.startsWith('INCOMPLET')));
+});
+
+for (const [geo, offerte] of [['0', false], ['1', true]]) {
+    scenario('P3-20', `fail2ban : geolocaliser est ${offerte ? 'offert a l\'administrateur' : 'cache au role 1'}`, async () => {
+        const p = page(`
+            ${ilot('f2b-textes', libellesDe('fail2ban.js'))}${ilot('f2b-noms', {})}
+            ${ilot('f2b-portee-donnees', { installer: [], bannir: [] })}
+            ${fixtureParAncres('fail2ban.js', { 'f2b-serveur': SERVEURS('f2b-serveur'),
+                'f2b-bannies-corps': `<table><tbody data-rw="f2b-bannies-corps" data-geo="${geo}"></tbody></table>` })}`, 'fail2ban.js');
+        p.choisit(p.rw('f2b-serveur'), '1');
+        p.rw('f2b-relever').click();
+        p.dernier('/fail2ban/status').repond(reponse(200, { ...RELEVE_F2B, jails: [{ name: 'sshd', currently_banned: null }] }));
+        await laisse();
+        verifie('un compte illisible n\'est pas zero', p.rw('f2b-jail-sshd').textContent.includes('jail_inconnu'), p.rw('f2b-jail-sshd').textContent);
+        p.rw('f2b-jail-sshd').click();
+        p.dernier('/fail2ban/jail').repond(reponse(200, { success: true, banned_ips: ['192.0.2.7'] }));
+        await laisse();
+        verifie('le bouton', p.rw('f2b-geoip-192.0.2.7').hidden === ! offerte);
+    });
+}
+
+scenario('P3-16', 'fail2ban : un flux coupe avant sa fin est dit incomplet', async () => {
+    const j = await f2bInstalleParc(LIGNES_PARC);
+    verifie('compte rendu incomplet, 2 sur 2 recus', j.some((l) => l.erreur && l.texte === 'INCOMPLET 2/2'), JSON.stringify(j));
+});
+
+scenario('P3-16', 'fail2ban : un refus du parc en JSON dit sa raison, sans « incomplet »', async () => {
+    const j = await f2bInstalleParc({ success: false, message: 'machine_ids invalide' }, 400);
+    verifie('la raison', j.some((l) => l.erreur && l.texte === 'ECHEC machine_ids invalide'), JSON.stringify(j));
+    verifie('pas d\'« incomplet »', ! j.some((l) => l.texte.startsWith('INCOMPLET')));
+});
+
 scenario('JS-10', 'audit SSH : l\'historique et la politique de A n\'apparaissent pas sous B', async () => {
     const p = pageAuditSsh();
     p.choisit(p.rw('audit-ssh-serveur'), '1');
@@ -3045,13 +4071,105 @@ scenario('LOT-D', 'graylog : un deploiement refuse nomme les gabarits en echec (
     d.repond(reponse(200, { success: false, templates_pushed: ['tpl-ok'], templates_failed: ['tpl-x', 'tpl-y'], stderr: '' }));
     await laisse();
     const dit = p.rw('graylog-machines-etat').textContent;
-    verifie('les gabarits refuses sont nommes', dit === 'err_config · en echec : tpl-x, tpl-y', dit);
+    verifie('les gabarits refuses sont nommes', dit === 'err_deploiement · en echec : tpl-x, tpl-y', dit);
 });
+
+for (const [nom, rep, attendu, interdit] of [
+    ['un echec dit l\'etat de la machine et le motif de rsyslog',
+        () => reponse(200, { success: false, message: 'refuse, anciens fichiers remis', stderr: 'ligne 6' }),
+        /anciens fichiers remis.*ligne 6/, /geste_incertain/],
+    ['504 incertain : issue inconnue, pas un echec',
+        () => reponse(504, { success: false, incertain: true, message: 'delai' }), /^geste_incertain$/, /delai/],
+    ['reponse illisible : issue inconnue', () => reponse(502, '<html>'), /^geste_incertain$/, /err_/],
+]) {
+    scenario('P3-05', `graylog : ${nom}`, async () => {
+        const p = page(`
+            ${ilot('graylog-libelles', libellesDe('graylog.js'))}
+            <button data-onglet="deploy" data-rw="onglet-deploy">deployer</button><p data-rw="graylog-machines-etat"></p>
+            ${fixtureParAncres('graylog.js', { 'graylog-gabarit-panneau': '<div data-rw="graylog-gabarit-panneau" hidden></div>' })}`,
+        'graylog.js');
+        p.rw('onglet-deploy').click();
+        p.dernier('/graylog/servers').repond(reponse(200, { success: true, servers: [{ id: 4, name: 'srv-g', ip: '192.0.2.4' }] }));
+        await laisse();
+        p.rw('graylog-machine-deploy').click();
+        p.rw('graylog-machine-confirmer').click();
+        p.dernier('/graylog/deploy').repond(rep());
+        await laisse();
+        const dit = p.rw('graylog-machines-etat').textContent;
+        verifie('ce qui doit se lire', attendu.test(dit), dit);
+        verifie('ce qui ne doit pas s\'y lire', ! interdit.test(dit), dit);
+    });
+}
 
 scenario('LOT-D', 'wazuh : aucun ecran n\'emet `set_group` (501 au lot D) — la liste fermee le rend inexprimable', async () => {
     const sources = readdirSync(JS).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(JS, f), 'utf8'));
     verifie('temoin : la liste fermee de wazuh porte ses chemins', sources.some((s) => s.includes("'/wazuh/rules/'")));
     verifie('aucun script ne vise /wazuh/group', ! sources.some((s) => /['"`]\/wazuh\/group/.test(s)));
+});
+
+/* ── P5-08 : politiques sudo / SFTP — chaque issue a sa phrase, et le contenu se montre ── */
+
+const ECRANS_POLITIQUES = [
+    ['politiques sudo', pagePolitiques, 'politique', 'sudo', '/etc/sudoers.d/rootwarden-alice', 'alice ALL=(root) /usr/bin/journalctl\n'],
+    ['acces SFTP', pageSftp, 'sftp', 'sftp', '/etc/ssh/sshd_config.d/rootwarden-alice.conf', 'Match User alice\n'],
+];
+
+scenario('P5-08', 'politiques : « Auditer » montre le contenu du fichier, et distingue absent, vide, illisible et inconnu', async () => {
+    for (const [nom, fabrique, pre, type, chemin, contenu] of ECRANS_POLITIQUES) {
+        const cas = [
+            // La forme de `sudo_audit` / `sftp_audit`.
+            [200, { success: true, exists: true, content: contenu, target_path: chemin }, 'issue_audit_ok', contenu],
+            [200, { success: true, exists: false, content: '', target_path: chemin }, 'issue_audit_absent', null],
+            [200, { success: true, exists: true, content: '', target_path: chemin }, 'issue_audit_vide', null],
+            [500, { success: false, message: 'Erreur SSH' }, 'issue_audit_echec', 'Erreur SSH'],
+            [504, { success: false, incertain: true, message: 'delai' }, 'issue_audit_inconnue', null],
+        ];
+        const p = fabrique();
+        for (const [statut, corps, cle, detail] of cas) {
+            p.rw(pre + '-auditer').click();
+            p.dernier('/policy/' + type + '/audit').repond(reponse(statut, corps));
+            await laisse();
+            const attendue = cle + ' alice@srv-b ' + (corps.target_path || '?');
+            verifie(nom + ' ' + cle, p.rw(pre + '-annonce').textContent === attendue, p.rw(pre + '-annonce').textContent);
+            verifie(nom + ' ' + cle + ' : cadre', p.rw(pre + '-resultat').hidden === (detail === null)
+                && (detail === null || p.rw(pre + '-sortie').textContent === detail),
+                p.rw(pre + '-resultat').hidden + ' ' + p.rw(pre + '-sortie').textContent);
+        }
+    }
+});
+
+scenario('P5-08', 'politiques : reussite, echec et issue inconnue ont chacun leur phrase, jamais un cadre vide', async () => {
+    for (const [nom, fabrique, pre, type, chemin] of ECRANS_POLITIQUES) {
+        for (const geste of ['deploy', 'remove', 'rollback']) {
+            const p = fabrique(`<table><tr><td>2026-12-01</td><td><button data-rw="${pre}-rollback" data-deploiement="7">annuler</button></td></tr></table>`);
+            const joue = async (repond) => {
+                if (geste === 'rollback') { p.rw(pre + '-rollback').click(); } else {
+                    p.rw(pre + (geste === 'deploy' ? '-deployer' : '-retirer')).click();
+                    p.rw(pre + '-confirmer').click();
+                }
+                repond(p.dernier(geste === 'rollback' ? '/policy/rollback' : '/policy/' + type + '/' + geste));
+                await laisse();
+                return [p.rw(pre + '-annonce').textContent, p.rw(pre + '-annonce').className, p.rw(pre + '-resultat').hidden];
+            };
+            const [ok, classeOk, videOk] = await joue((a) => a.repond(reponse(200, { success: true, target_path: chemin,
+                previous_content: null, new_content: 'x', validation_output: 'parsed OK', deployment_id: 4 })));
+            verifie(nom + ' ' + geste + ' reussi', ok === 'issue_' + geste + '_ok alice@srv-b ' + chemin
+                && classeOk.includes('--ok') && videOk, ok + ' ' + classeOk);
+            const [ko, classeKo, videKo] = await joue((a) => a.repond(reponse(400, { success: false, message: 'visudo refuse' })));
+            verifie(nom + ' ' + geste + ' en echec', ko.startsWith('issue_' + geste + '_echec') && classeKo.includes('--echec')
+                && ! videKo && p.rw(pre + '-sortie').textContent === 'visudo refuse', ko + ' ' + classeKo);
+            for (const [cas, repond] of [['coupure', (a) => a.rejette()],
+                ['504', (a) => a.repond(reponse(504, { success: false, incertain: true, message: 'delai' }))]]) {
+                const [inc, classeInc, videInc] = await joue(repond);
+                verifie(nom + ' ' + geste + ' ' + cas, inc.startsWith('issue_inconnue alice@srv-b')
+                    && classeInc.includes('--attention') && videInc, inc + ' ' + classeInc);
+            }
+        }
+        for (const cle of Object.keys(PHRASES_POLITIQUES)) {
+            const vraie = traduit((pre === 'sftp' ? 'sftp.' : 'politiques.') + cle);
+            verifie(nom + ' : ' + cle + ' existe et nomme la machine', !! vraie && vraie.includes(':machine'), vraie);
+        }
+    }
 });
 
 /*
@@ -3210,6 +4328,15 @@ scenario('L6-05', 'docker : les serveurs en echec du scan du parc sont NOMMES', 
     verifie('l\'echec est nomme', t.includes('srv-b') && ! /\doms/.test(t), t);
 });
 
+scenario('P5-06', 'docker : un scan sans reponse n\'est pas annonce en echec', async () => {
+    const p = pageDocker();
+    p.choisit(p.rw('docker-machine'), '1');
+    p.rw('docker-scan-un').click();
+    p.dernier('/docker/scan').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('issue inconnue', p.rw('docker-message').textContent === 'scan_incertain', p.rw('docker-message').textContent);
+});
+
 scenario('L6-23', 'docker : un echec de lecture n\'affiche pas « aucun conteneur »', async () => {
     const p = pageDocker();
     const lecture = p.dernier('/docker/results');
@@ -3223,6 +4350,74 @@ scenario('L6-23', 'docker : un echec de lecture n\'affiche pas « aucun conteneu
 });
 
 /* ═══ JS-12 — un geste en vol ne part pas deux fois ════════════════════════ */
+
+/* ── P5-22 : ce qu'un lecteur d'ecran entend ── */
+
+const DEMANDE = { id: 5, status: 'pending', action_type: 'sudo_deploy', target: 'alice', machine_name: 'srv-a', requester: 'bob', is_own: false };
+
+async function pageApprobations() {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals?status=pending').repond(reponse(200, { success: true, approvals: [DEMANDE] }));
+    await laisse();
+    return p;
+}
+
+scenario('P5-22', 'approbations : l\'onglet choisi se declare selectionne, et lui seul', async () => {
+    const p = await pageApprobations();
+    p.rw('onglet-approved').click();
+    verifie('aria-selected suit le choix', p.rw('onglet-approved').getAttribute('aria-selected') === 'true'
+        && p.rw('onglet-pending').getAttribute('aria-selected') === 'false');
+});
+
+scenario('P5-22', 'approbations : une decision refusee ou sans reponse s\'annonce et ne remplace pas le tableau', async () => {
+    const cas = [
+        [(a) => a.repond(reponse(409, { success: false, message: 'Demande deja traitee' })), 'Demande deja traitee', '--echec'],
+        [(a) => a.repond(reponse(500, {})), 'err_decide', '--echec'],
+        [(a) => a.repond(reponse(504, { success: false, incertain: true, message: 'delai' })), 'err_inconnue', '--attention'],
+        [(a) => a.rejette(), 'err_inconnue', '--attention'],
+        [(a) => a.repond(reponse(200, { success: true })), 'done', '--ok'],
+    ];
+    for (const [repond, texte, classe] of cas) {
+        const p = await pageApprobations();
+        [...p.q('#appr-tbody').querySelectorAll('button')].find((b) => b.textContent === 'approve').click();
+        repond(p.dernier('/approvals/5/approve'));
+        await laisse();
+        const zone = p.rw('appr-annonce');
+        verifie('annonce : ' + texte, zone.textContent === texte && zone.className.includes(classe), zone.className + ' ' + zone.textContent);
+        verifie(texte + ' : la liste reste, et se relit', p.q('#appr-tbody').textContent.includes('sudo_deploy')
+            && p.enAttente('/approvals?status=pending').length === 1);
+    }
+});
+
+scenario('P5-22', 'approbations : un chargement en echec s\'annonce', async () => {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals?status=pending').repond(reponse(500, {}));
+    await laisse();
+    verifie('annonce', p.rw('appr-annonce').textContent === 'err_load', p.rw('appr-annonce').textContent);
+});
+
+scenario('P5-22', 'taches : la zone annoncee ne change que si l\'etat change', async () => {
+    const p = page(FIXTURES_JS9['taches.js']().replace('"etat_liste":"etat_liste"', '"etat_liste":":total/:en_cours/:echecs"'), 'taches.js');
+    const etat = p.q('#task-etat');
+    let ecritures = 0;
+    const origine = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(etat), 'textContent')
+        || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(etat)), 'textContent');
+    Object.defineProperty(etat, 'textContent', { get() { return origine.get.call(this); },
+        set(v) { ecritures += 1; origine.set.call(this, v); } });
+    const tour = async (taches) => {
+        p.dernier('/tasks/list').repond(taches ? reponse(200, { success: true, tasks: taches }) : reponse(500, {}));
+        p.dernier('/tasks/stats').repond(reponse(200, { success: true, last24h: {}, running: 0 }));
+        await laisse();
+        p.q('#task-filter').dispatchEvent(p.evenement('change'));      // le meme chargement que la minuterie
+        return [etat.textContent, ecritures];
+    };
+    const enCours = { status: 'running', task_type: 'cve_scan', label: 't' };
+    verifie('premier etat', String(await tour([enCours])) === '1/1/0,1', etat.textContent + ' ' + ecritures);
+    verifie('rien de neuf : aucune ecriture', String(await tour([enCours])) === '1/1/0,1', ecritures);
+    verifie('une tache echoue : annonce', String(await tour([{ ...enCours, status: 'error' }])) === '1/0/1,2', etat.textContent);
+    verifie('un chargement en echec : annonce une fois', String(await tour(null)) === 'err_load,3' && String(await tour(null)) === 'err_load,3', ecritures);
+    verifie('temoin : l\'heure reste affichee a chaque tour', p.q('#task-annonce').textContent !== '');
+});
 
 scenario('JS-12', 'approbations : un double clic sur « Approuver » n\'envoie qu\'une decision', async () => {
     const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
@@ -3490,6 +4685,7 @@ function pageClePlateforme() {
         panneau_cible_une: traduit('plateforme.panneau_cible_une'),
         geste_ligne_echec: traduit('plateforme.geste_ligne_echec'),
         geste_en_cours: traduit('plateforme.geste_en_cours'),
+        geste_echec_reseau: traduit('plateforme.geste_echec_reseau'),
         panneaux: {
             ressaisir: { titre: 'ressaisir', texte: '', effets: [], bouton: 'ressaisir' },
             deployer: { titre: 'deployer', texte: '', effets: [], bouton: 'deployer' },
@@ -3581,6 +4777,24 @@ scenario('L6-23', 'cle de plateforme : temoin — un 502 muet reste « sans verd
     p.dernier('/deploy_platform_key').repond(reponse(502, '<html>bad gateway</html>', { type: 'text/html' }));
     await laisse();
     verifie('l\'incertitude est dite', journalCle(p).includes('geste_sans_verdict'), journalCle(p));
+});
+
+scenario('P2-04', 'cle de plateforme : la passerelle a coupe — issue inconnue, ni refus ni « reessayez »', async () => {
+    const coupure = { success: false, incertain: true, message: 'Issue inconnue' };
+    const p = pageClePlateforme();
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/deploy_platform_key').repond(reponse(504, coupure));
+    await laisse();
+    verifie('parc : l\'action est dite peut-etre en cours', /peut être encore en cours/.test(journalCle(p)), journalCle(p));
+    verifie('parc : rien ne la dit echouee', ! /échoué/.test(journalCle(p)), journalCle(p));
+
+    const q = pageClePlateforme();
+    boutonLigne(q, 'effacer', 2).click();
+    q.rw('cle-panneau-confirmer').click();
+    q.dernier('/remove_ssh_password').repond(reponse(504, coupure));
+    await laisse();
+    verifie('une machine : meme verdict', /peut être encore en cours/.test(journalCle(q)) && ! /échoué/.test(journalCle(q)), journalCle(q));
 });
 
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */

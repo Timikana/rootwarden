@@ -254,6 +254,12 @@ class Noeud {
         }
         this.dispatchEvent(evenement('click'));
     }
+    replaceWith(autre) {
+        const p = this.parentNode;
+        p.childNodes[p.childNodes.indexOf(this)] = autre;
+        autre.parentNode = p;
+        this.parentNode = null;
+    }
     focus() { this.ownerDocument.activeElement = this; }
     blur() {}
     select() {}
@@ -452,6 +458,7 @@ export function creePage(html, options) {
         _ecouteurs: {},
     };
     doc.createElement = (t) => new Noeud(doc, String(t).toLowerCase());
+    doc.createElementNS = (_ns, t) => doc.createElement(t);
     doc.createTextNode = (s) => new Noeud(doc, '#text', String(s));
     doc.createDocumentFragment = () => new Noeud(doc, 'fragment');
     doc.documentElement = new Noeud(doc, 'html');
@@ -510,6 +517,16 @@ export function creePage(html, options) {
         // Des noms simples dans les scenarios : rien a echapper.
         CSS: { escape: (x) => String(x) },
         fetch: fetchPilote,
+        // Les champs nommes d'un formulaire ; un champ `file` rend le fichier que
+        // le test y a pose (`champ.fichier`).
+        FormData: class {
+            constructor(formulaire) {
+                this.entrees = {};
+                formulaire._descendants().filter((n) => n.name && ['input', 'select', 'textarea'].includes(n.localName))
+                    .forEach((n) => { this.entrees[n.name] = n.type === 'file' ? n.fichier : n.value; });
+            }
+            append(k, v) { this.entrees[k] = v; }
+        },
         confirm: (q) => { page.confirmations.push(q); return page.reponseConfirm; },
         alert: () => {},
         // Compte les impressions demandees : la delegation `[data-imprime]`

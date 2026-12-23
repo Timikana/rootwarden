@@ -71,5 +71,6 @@ return [
     'err_save'   => 'L\'enregistrement a échoué.',
     'err_name'   => 'Le nom est requis.',
     'err_days'   => 'Sélectionnez au moins un jour.',
+    'issue_inconnue' => "Issue inconnue : le serveur n'a pas répondu à temps. Vérifiez la liste avant de recommencer.",
     'err_reseau' => 'Le serveur n\'a pas répondu. Réessayez dans un instant.',
 ];

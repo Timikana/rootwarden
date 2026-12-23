@@ -93,6 +93,7 @@ window.RW_FAIL2BAN = true;
     var journalGestes = document.querySelector('[data-rw="f2b-journal"]');
 
     var jailCourante = null;
+    var geoOfferte = !! (corpsBannies && corpsBannies.dataset.geo === '1');
 
     var blocBlanche = document.querySelector('[data-rw="f2b-blanche"]');
     var sourceBlanche = document.querySelector('[data-rw="f2b-blanche-source"]');
@@ -323,8 +324,10 @@ window.RW_FAIL2BAN = true;
             titre.textContent = j.name || '';
             var compte = document.createElement('p');
             compte.className = 'rw-aide';
-            compte.textContent = pluriel('compte_bannies_une', 'compte_bannies_plusieurs',
-                j.currently_banned || 0);
+            // `null` : le backend n'a pas pu lire cette jail. Ce n'est pas zero.
+            compte.textContent = j.currently_banned == null
+                ? (textes.jail_inconnu || '')
+                : pluriel('compte_bannies_une', 'compte_bannies_plusieurs', j.currently_banned);
             carte.appendChild(titre);
             carte.appendChild(compte);
             // OUVRIR LE DETAIL EST UNE LECTURE : la carte est un bouton, pas une
@@ -713,6 +716,46 @@ window.RW_FAIL2BAN = true;
           .catch(function () { return null; });
     }
 
+    /**
+     * UN GESTE REND SON VERDICT ET SON MOTIF — au contraire d'une lecture.
+     *
+     * `litDistant` reduit tout echec a `null` : l'ecran disait « la machine a
+     * refuse la lecture » la ou le backend nommait la cause.
+     *
+     *   fait       le backend confirme ;
+     *   echec      il a repondu non, avec sa raison ;
+     *   incertain  aucune reponse exploitable : la requete est peut-etre partie,
+     *              et le geste a pu avoir lieu. On n'invite pas a recommencer.
+     */
+    function envoieGeste(chemin, envoi) {
+        return fetch(PASSERELLE + chemin, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(envoi),
+        }).then(function (r) { return r.json(); })
+          .then(verdictDe)
+          .catch(function () { return verdictDe(null); });
+    }
+
+    function verdictDe(d) {
+        if (! d || typeof d !== 'object' || d.incertain === true) {
+            return { issue: 'incertain', message: textes.geste_incertain || '', corps: null };
+        }
+        if (d.success === true) { return { issue: 'fait', message: d.message || '', corps: d }; }
+
+        return { issue: 'echec', message: d.message || d.error || textes.parc_echec_muet || '', corps: d };
+    }
+
+    /**
+     * Le verdict au journal. Si l'ecran est passe a une autre machine, il porte
+     * le nom de celle du geste : sans lui, on le lirait comme celui de B.
+     */
+    function annonceVerdict(v, mien, nom) {
+        var cle = { fait: 'geste_reussi', echec: 'geste_echoue', incertain: 'geste_reussi' }[v.issue];
+        journalise((perimee(mien) ? nom + ' — ' : '') + remplit(cle, { message: v.message }),
+            v.issue !== 'fait');
+    }
+
     function litConfig() {
         var o = machineChoisie();
         if (! o) { return; }
@@ -928,7 +971,10 @@ window.RW_FAIL2BAN = true;
             pays.setAttribute('data-rw', 'f2b-geoip-pays-' + adresse);
             pays.hidden = true;
 
+            // Le backend reserve ce geste a l'administrateur : pas de bouton qui
+            // ne peut que repondre non.
             var g = document.createElement('button');
+            g.hidden = ! geoOfferte;
             g.type = 'button';
             g.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule';
             g.setAttribute('data-rw', 'f2b-geoip-' + adresse);
@@ -1239,7 +1285,7 @@ window.RW_FAIL2BAN = true;
      * l'exploitant a annule : « le portage du legacy a iso-perimetre — apres
      * tu peux ameliorer, mais voila ».
      *
-     * ILS PASSENT PAR `litDistant` ET NON PAR `agit`. `agit` remet a zero le
+     * ILS PASSENT PAR `envoieGeste` ET NON PAR `agit`. `agit` remet a zero le
      * champ d'adresse et lit `jailCourante` : il appartient au ban. Un geste
      * de SERVICE qui viderait le champ de saisie d'un ban ferait disparaitre
      * une saisie en cours sans rapport avec lui.
@@ -1262,64 +1308,52 @@ window.RW_FAIL2BAN = true;
      * meme si ça duplique six lignes : la lisibilite par l'instrument fait
      * partie du travail.
      */
-    function suiteGeste(d) {
-        journalise(d
-            ? remplit('geste_reussi', { message: d.message || '' })
-            : remplit('geste_echoue', { message: textes.lecture_echec || '' }), ! d);
-        // L'etat affiche vient d'un RELEVE, jamais de la reponse du geste :
-        // « installe » annonce par celui qui installe n'est pas une reussite
-        // verifiee.
-        if (d && d.success === true) { faitReleve(); }
+    function suiteGeste(mien, nom) {
+        return function (v) {
+            annonceVerdict(v, mien, nom);
+            // L'etat affiche vient d'un RELEVE, jamais de la reponse du geste. Et
+            // seulement de la machine du geste : on ne releve pas B, que personne
+            // n'a demande, parce que A vient de repondre.
+            if (! perimee(mien) && v.issue !== 'echec') { faitReleve(); }
+        };
     }
 
     function demandeInstaller() {
         var o = machineChoisie();
         if (! o) { return; }
+        var suite = suiteGeste(machineCourante, nomMachineChoisie());
         demande('conf_titre_install', 'conf_texte_install',
             { machine: nomMachineChoisie() }, function () {
                 ferme();
-                litDistant('/fail2ban/install',
-                    { machine_id: parseInt(o.value, 10) }).then(suiteGeste);
+                envoieGeste('/fail2ban/install',
+                    { machine_id: parseInt(o.value, 10) }).then(suite);
             });
     }
 
     function demandeRedemarrer() {
         var o = machineChoisie();
         if (! o) { return; }
+        var suite = suiteGeste(machineCourante, nomMachineChoisie());
         demande('conf_titre_restart', 'conf_texte_restart',
             { machine: nomMachineChoisie() }, function () {
                 ferme();
-                litDistant('/fail2ban/restart',
-                    { machine_id: parseInt(o.value, 10) }).then(suiteGeste);
+                envoieGeste('/fail2ban/restart',
+                    { machine_id: parseInt(o.value, 10) }).then(suite);
             });
     }
 
     function agit(chemin, envoi) {
         ferme();
         var nom = jailCourante;
-        fetch(PASSERELLE + chemin, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(envoi),
-        }).then(function (r) { return r.json().catch(function () { return null; }); })
-          .then(function (d) {
-              if (! d) {
-                  journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
-
-                  return;
-              }
-              if (d.success === true) {
-                  journalise(remplit('geste_reussi', { message: d.message || '' }), false);
-                  champBan.value = '';
-              } else {
-                  journalise(remplit('geste_echoue', { message: d.message || '' }), true);
-              }
-              // Second temoin : on relit, quel que soit le verdict annonce.
-              if (nom) { ouvreJail(nom); }
-          })
-          .catch(function () {
-              journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
-          });
+        var mien = machineCourante;
+        var machine = nomMachineChoisie();
+        envoieGeste(chemin, envoi).then(function (v) {
+            annonceVerdict(v, mien, machine);
+            if (perimee(mien)) { return; }
+            if (v.issue === 'fait') { champBan.value = ''; }
+            // Second temoin : on relit, quel que soit le verdict annonce.
+            if (nom && jailCourante === nom) { ouvreJail(nom); }
+        });
     }
 
     if (boutonBannir) { boutonBannir.addEventListener('click', demandeBannir); }
@@ -1367,7 +1401,7 @@ window.RW_FAIL2BAN = true;
             : /^[0-9a-f:]+$/i.test(t) && t.indexOf(':') !== -1;
     }
 
-    function rendBlanche(ips, lue) {
+    function rendBlanche(ips, lue, source) {
         listeBlanche.innerHTML = '';
         messageBlanche.innerHTML = '';
         blocBlanche.hidden = false;
@@ -1375,7 +1409,7 @@ window.RW_FAIL2BAN = true;
 
         // LUE OU SUPPOSEE : le backend le dit desormais (E-168).
         sourceBlanche.textContent = lue
-            ? remplit('blanche_lue', { machine: machine })
+            ? remplit('blanche_lue', { machine: machine, fichier: source || 'jail.local' })
             : '';
         if (! lue) {
             var bloc = document.createElement('div');
@@ -1411,7 +1445,10 @@ window.RW_FAIL2BAN = true;
             actions.className = 'rw-liste-etats__jails';
             // Une entree SUPPOSEE n'est pas dans le fichier : il n'y a rien a en
             // retirer. Une entree qui n'est pas une adresse ne peut pas l'etre.
-            if (lue && estUneAdresse(adresse)) {
+            // Un fichier lu APRES jail.local l'emporte sur lui : le backend refuse
+            // de le modifier, on n'offre donc pas de bouton.
+            var ailleurs = /^jail\.d\/.*\.local$/.test(source || '');
+            if (lue && ! ailleurs && estUneAdresse(adresse)) {
                 var b = document.createElement('button');
                 b.type = 'button';
                 b.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule';
@@ -1424,9 +1461,9 @@ window.RW_FAIL2BAN = true;
                 raison.className = 'rw-non-resolu';
                 raison.setAttribute('data-rw', 'f2b-blanche-figee-' + adresse);
                 raison.textContent = textes.blanche_non_retirable || '';
-                raison.title = lue
-                    ? remplit('blanche_non_retirable_aide', { ip: adresse })
-                    : (textes.blanche_supposee_titre || '');
+                raison.title = ! lue ? (textes.blanche_supposee_titre || '')
+                    : ailleurs ? remplit('blanche_ailleurs_aide', { fichier: source })
+                    : remplit('blanche_non_retirable_aide', { ip: adresse });
                 actions.appendChild(raison);
             }
             ligne.appendChild(actions);
@@ -1449,7 +1486,7 @@ window.RW_FAIL2BAN = true;
 
                     return;
                 }
-                rendBlanche(d.ips || [], d.lue === true);
+                rendBlanche(d.ips || [], d.lue === true, d.source);
             });
     }
 
@@ -1491,25 +1528,14 @@ window.RW_FAIL2BAN = true;
         ferme();
         var mien = machineCourante;
         var nomVise = nomMachineChoisie();
-        litDistant('/fail2ban/whitelist', envoi).then(function (d) {
+        envoieGeste('/fail2ban/whitelist', envoi).then(function (v) {
             // Le geste a eu lieu sur A : son verdict s'ecrit au journal, NOMME,
             // mais la liste de A ne se peint pas sous B (L6-13).
-            if (perimee(mien)) {
-                journalise(nomVise + ' — ' + (d
-                    ? remplit('geste_reussi', { message: d.message || '' })
-                    : remplit('geste_echoue', { message: textes.lecture_echec || '' })), ! d);
-
-                return;
-            }
-            if (! d) {
-                journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
-                chargeBlanche();
-
-                return;
-            }
-            journalise(remplit('geste_reussi', { message: d.message || '' }), false);
+            annonceVerdict(v, mien, nomVise);
+            if (perimee(mien)) { return; }
+            if (v.issue !== 'fait') { chargeBlanche(); return; }
             champBlanche.value = '';
-            rendBlanche(d.ips || [], d.lue === true);
+            rendBlanche(v.corps.ips || [], v.corps.lue === true, v.corps.source);
         });
     }
 
@@ -1538,13 +1564,14 @@ window.RW_FAIL2BAN = true;
                 ferme();
                 reglages.hidden = true;
                 jailAActiver = null;
-                litDistant('/fail2ban/enable_jail', {
+                var mien = machineCourante;
+                var machine = nomMachineChoisie();
+                envoieGeste('/fail2ban/enable_jail', {
                     machine_id: parseInt(o.value, 10), jail: nom,
                     maxretry: maxretry, bantime: bantime, findtime: findtime,
-                }).then(function (d) {
-                    journalise(d
-                        ? remplit('geste_reussi', { message: d.message || '' })
-                        : remplit('geste_echoue', { message: textes.lecture_echec || '' }), ! d);
+                }).then(function (v) {
+                    annonceVerdict(v, mien, machine);
+                    if (perimee(mien)) { return; }
                     detecteServices();
                     chargeBlanche();
                 });
@@ -1580,12 +1607,13 @@ window.RW_FAIL2BAN = true;
             { jail: nom, machine: nomMachineChoisie() },
             function () {
                 ferme();
-                litDistant('/fail2ban/disable_jail', {
+                var mien = machineCourante;
+                var machine = nomMachineChoisie();
+                envoieGeste('/fail2ban/disable_jail', {
                     machine_id: parseInt(o.value, 10), jail: nom,
-                }).then(function (d) {
-                    journalise(d
-                        ? remplit('geste_reussi', { message: d.message || '' })
-                        : remplit('geste_echoue', { message: textes.lecture_echec || '' }), ! d);
+                }).then(function (v) {
+                    annonceVerdict(v, mien, machine);
+                    if (perimee(mien)) { return; }
                     // On RELIT l'etat au lieu de le deduire du code de retour :
                     // c'est la regle du module, et elle vaut ici autant
                     // qu'ailleurs.
@@ -1815,81 +1843,96 @@ window.RW_FAIL2BAN = true;
      * d'un drapeau. Meme traitement pour les deux routes : rien ne distingue
      * leurs reponses a l'ecran, donc rien ne doit les distinguer ici.
      *
-     * `total` et `reussis` que la route rend desormais ne sont PAS lus : les
-     * compter sur `results` mesure ce qui est affiche ligne par ligne, donc
-     * l'ecran ne peut pas annoncer un compte que sa propre liste contredit.
+     * LA REPONSE EST UN FLUX (`{type: debut}`, `{type: resultat}`, `{type: fin}`,
+     * une ligne chacun) : rendue d'un bloc, elle depassait le delai de la
+     * passerelle, et l'ecran invitait a relancer un `apt` encore en cours. Un flux
+     * qui s'arrete sans sa ligne `fin` est un compte rendu INCOMPLET, et se dit.
+     * Un refus, lui, arrive en JSON ordinaire.
      */
     function agitParc(chemin, envoi, cibles, apresInstall) {
         ferme();
         journalise(remplit('parc_envoi', { nb: cibles.length }), false);
+        var recus = [];
+        var conclusion = null;
+
+        function traite(ligne) {
+            var d = null;
+            try { d = JSON.parse(ligne); } catch (e) { return; }
+            if (! d || typeof d !== 'object') { return; }
+            if (d.type === 'debut') {
+                journalise(remplit('parc_debut', { machine: d.server || '' }), false);
+            } else if (d.type === 'resultat') {
+                recus.push(d);
+                annonceMachine(d);
+            } else {
+                conclusion = d;   // la ligne `fin`, ou un refus en JSON ordinaire
+            }
+        }
+
         fetch(PASSERELLE + chemin, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(envoi),
-        }).then(function (r) { return r.json().catch(function () { return null; }); })
-          .then(function (d) {
-              if (! d) {
-                  journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
+        }).then(function (r) {
+            var lecteur = r.body.getReader();
+            var decodeur = new TextDecoder();
+            var tampon = '';
 
-                  return;
-              }
-              var resultats = d.results || [];
-              var reussies = resultats.filter(function (r) { return r.success === true; }).length;
-              var toutes = resultats.length > 0 && reussies === resultats.length;
+            return (function suite() {
+                return lecteur.read().then(function (m) {
+                    if (m.done) { traite(tampon); return; }
+                    tampon += decodeur.decode(m.value, { stream: true });
+                    var lignes = tampon.split('\n');
+                    tampon = lignes.pop();
+                    lignes.forEach(traite);
 
-              // La phrase du backend porte le compte : on la garde telle quelle,
-              // mais c'est NOTRE decompte qui decide si elle se lit en reussite.
-              // Une phrase absente ne devient pas une ligne vide.
-              if (d.message) { journalise(String(d.message), ! toutes); }
-              resultats.forEach(function (r) {
-                  /*
-                   * UN ECHEC SANS DETAIL SE DIT SANS TIRET EN L'AIR.
-                   *
-                   * `install_all` n'ajoute `error` que dans sa branche
-                   * d'exception : un `rc != 0` rend `{server, success: false}`
-                   * tout court. « echoue — » aurait laisse un tiret pendant a
-                   * l'ecran, ce qui se lit comme un detail perdu.
-                   */
-                  var detail = r.error || (r.exit_code == null ? '' : String(r.exit_code));
-                  journalise(remplit('parc_resultat_machine', {
-                      machine: r.server || '',
-                      etat: r.success === true
-                          ? (textes.parc_ok || '')
-                          : (detail
-                              ? remplit('parc_echec', { message: detail })
-                              : (textes.parc_echec_muet || '')),
-                  }), r.success !== true);
-              });
-              if (! resultats.length) { journalise(textes.parc_rien || '', true); }
+                    return suite();
+                });
+            }());
+        }).catch(function () { conclusion = null; })
+          .then(function () { concluParc(conclusion, recus, cibles, apresInstall); });
+    }
 
-              /*
-               * INSTALLER N'EST PAS RELEVER. `install_all` n'ecrit pas le cache :
-               * la portee restera identique jusqu'a ce que chaque machine soit
-               * relevee. Sans cette ligne, on installerait, on relirait la
-               * portee, on y retrouverait les memes machines — et on en
-               * concluerait que le geste n'a rien fait.
-               */
-              if (apresInstall) { journalise(textes.parc_apres_install || '', false); }
+    function annonceMachine(r) {
+        // Un echec sans detail se dit sans tiret en l'air.
+        var detail = r.error || (r.exit_code == null ? '' : String(r.exit_code));
+        journalise(remplit('parc_resultat_machine', {
+            machine: r.server || '',
+            etat: r.success === true
+                ? (textes.parc_ok || '')
+                : (detail ? remplit('parc_echec', { message: detail }) : (textes.parc_echec_muet || '')),
+        }), r.success !== true);
+    }
 
-              rechargePortee();
-              /*
-               * SECOND TEMOIN — ET SEULEMENT S'IL EN EST UN.
-               *
-               * Relire le detail de la jail affichee ne prouve quelque chose que
-               * si la machine affichee etait DANS la portee. Le faire dans tous
-               * les cas ouvrirait une session SSH de plus qui ne temoigne de
-               * rien : `install_all` ne touche aucune jail, et le ban de parc ne
-               * touche pas forcement la machine qu'on regarde.
-               */
-              var vue = machineChoisie();
-              var etaitVisee = vue !== null && cibles.some(function (m) {
-                  return m.id === parseInt(vue.value, 10);
-              });
-              if (jailCourante && etaitVisee) { ouvreJail(jailCourante); }
-          })
-          .catch(function () {
-              journalise(remplit('geste_echoue', { message: textes.lecture_echec || '' }), true);
-          });
+    function concluParc(d, recus, cibles, apresInstall) {
+        if (d && d.type !== 'fin' && ! recus.length) {
+            // Rien n'est parti (refus, portee vide), ou la passerelle a coupe.
+            var v = verdictDe(d);
+            journalise(remplit(v.issue === 'echec' ? 'geste_echoue' : 'geste_reussi',
+                { message: v.message }), v.issue !== 'fait');
+        } else if (! d || d.type !== 'fin') {
+            journalise(remplit('parc_interrompu', { nb: recus.length, total: cibles.length }), true);
+        } else {
+            var reussies = recus.filter(function (r) { return r.success === true; }).length;
+            // La phrase du backend porte le compte ; NOTRE decompte decide si elle
+            // se lit en reussite.
+            journalise(String(d.message || ''), ! (recus.length > 0 && reussies === recus.length));
+            // INSTALLER N'EST PAS RELEVER : la portee restera identique jusqu'a ce
+            // que chaque machine soit relevee. Sans cette ligne, on conclurait que
+            // le geste n'a rien fait.
+            if (apresInstall) { journalise(textes.parc_apres_install || '', false); }
+        }
+
+        rechargePortee();
+        /*
+         * SECOND TEMOIN — ET SEULEMENT S'IL EN EST UN : relire la jail affichee ne
+         * prouve quelque chose que si la machine affichee etait DANS la portee.
+         */
+        var vue = machineChoisie();
+        var etaitVisee = vue !== null && cibles.some(function (m) {
+            return m.id === parseInt(vue.value, 10);
+        });
+        if (jailCourante && etaitVisee) { ouvreJail(jailCourante); }
     }
 
     /*

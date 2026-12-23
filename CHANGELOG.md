@@ -5,6 +5,146 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Audit n°3 du 2026-12-22, deuxième partie : résultats faux, journal d'audit, droits, supervision
+
+Chaque correctif de comportement a un test qui échoue sans lui. L'ensemble a été rejoué sur une vraie pile, base
+existante migrée comprise, avec de vrais fail2ban et rsyslog.
+
+**Au déploiement**
+1. Migration 078, jouée au démarrage du backend.
+2. Avant la mise à jour, repérer les clés d'API sans créateur encore utilisées par des scripts : elles seront révoquées.
+3. Après la mise à jour, confirmer son association ChatOps, si ChatOps est activé.
+4. Enregistrer de nouveau les planifications de mise à jour de sécurité, pour que leur exécution soit suivie.
+5. Vérifier les planifications d'audit SSH « sur un serveur » : elles vont commencer à fonctionner.
+6. Redéployer Graylog là où un déploiement a échoué depuis la version précédente.
+7. S'attendre à plus de CVE au premier scan, et à des courriels après les scans planifiés si `MAIL_ENABLED=true`.
+8. Les mots de passe arrivés à échéance devront être changés à la prochaine connexion.
+
+### Droits, journal d'audit, passerelle et sauvegardes
+
+**À savoir avant de mettre à jour**
+- Migration 078 (colonne `chatops_users.confirmed_at`), jouée au démarrage du backend. Aucune autre action.
+- **ChatOps** : les associations déjà enregistrées n'ont plus d'effet tant que le titulaire du compte ne les a pas confirmées (page ChatOps, bouton « Confirmer », code du second facteur). On ne peut plus associer le compte d'un autre.
+- **Clés d'API** : une clé dont le compte créateur a été supprimé est révoquée au démarrage du backend (le journal donne leur nombre), et une ancienne `API_KEY` encore active en base est refusée. Avant la mise à jour, repérer les clés sans créateur utilisées par des scripts (`created_by` vide, autres que l'`API_KEY` courante) et en créer de nouvelles.
+- **Changement d'`API_KEY`** : redémarrer le portail et le backend ensemble. L'ancienne valeur est refusée dès le redémarrage du backend.
+- **Expiration des mots de passe** : elle est maintenant appliquée. Un compte dont l'échéance est déjà passée le jour de la mise à jour arrive sur la page Profil à sa première page, y change son mot de passe avec l'ancien, puis reprend. Personne n'est bloqué dehors. Sans échéance calculée (`PASSWORD_EXPIRY_DAYS` posée après le dernier changement), rien ne change avant le prochain changement de mot de passe.
+- Quatre gestes demandent désormais un code du second facteur : créer un administrateur, importer un fichier qui en porte un (ou `sudo=1`), accorder une permission temporaire, créer une clé d'API.
+
+**Journal d'audit**
+- Des lignes se perdaient quand le portail et le backend écrivaient en même temps, et le geste était validé sans trace. Les deux prennent maintenant le même verrou en base avant de lire la fin de la chaîne. Un geste dont la trace partage la transaction est annulé si elle ne peut pas être écrite ; sinon l'échec est journalisé en erreur.
+- Une purge qui vidait tout le journal rompait la chaîne pour toujours. La chaîne reprend maintenant à l'ancre de la purge. Une chaîne déjà rompue ainsi le reste.
+- Une réinitialisation de mot de passe annulée en base pouvait être annoncée comme réussie. Elle rend maintenant une erreur, et le lien reste utilisable.
+
+**Droits et comptes**
+- ChatOps : un administrateur pouvait lier son identifiant Slack au compte d'un collègue et approuver sa propre demande sous ce nom. Chacun n'associe que son compte, avec un code récent ; un superadministrateur voit et retire toutes les associations mais n'en pose que pour lui ; associations et retraits sont journalisés.
+- Supprimer ou anonymiser un compte révoque ses clés d'API ; l'écran l'annonce avant. Une clé sans créateur ne peut plus annoncer l'identité de son choix.
+- Changer `API_KEY` deux fois le même jour ne coupe plus le portail ; si l'enregistrement échoue, le journal le dit en erreur.
+- Les écrans Mises à jour et Clé de plateforme n'offrent plus à un utilisateur simple les gestes que le backend lui refuse.
+- Annuler pendant la vérification du code, ou lancer un autre geste, ne provoque plus d'erreur ni de geste rejoué à la place d'un autre (Comptes et Permissions).
+
+**Connexion**
+- Quand `BCRYPT_COST` changeait, la première connexion de chaque compte échouait après le second facteur, sans message.
+- La page de connexion affiche la réinitialisation réussie, l'effacement des données et la session expirée.
+- Un écran resté ouvert après expiration ou suspension reçoit « session expirée » au lieu d'une erreur réseau.
+- « Se souvenir de moi » : le retour d'un ancien appareil ne déconnecte plus le nouveau.
+- Avec une `SECRET_KEY` mal formée, l'activation du second facteur explique la cause au lieu d'une erreur 500.
+
+**Passerelle et sauvegardes**
+- Quand le backend ne répond pas à temps, la passerelle rend 504 et `incertain: true` (« issue inconnue, vérifiez avant de relancer ») au lieu de « injoignable, réessayez ». Une connexion refusée reste un 502. Les écrans Clé de plateforme, Permissions, Sauvegardes et le déploiement des clés suivent ce contrat.
+- Une seule sauvegarde ou restauration à la fois, pour les quatre processus du backend. La seconde est refusée (409), l'écran montre l'opération en cours et rend ses boutons à la fin. Une sauvegarde automatique qui tombe pendant une restauration est reportée d'une heure.
+- Une sauvegarde sans empreinte peut être restaurée depuis l'écran, après une seconde confirmation.
+- `srv-docker.env.example` : `SESSION_TIMEOUT` et `PASSWORD_WARN_DAYS`, lues par personne, sont retirées ; `SESSION_LIFETIME` est documentée.
+
+### CVE, mises à jour, planificateur, audit SSH et notifications
+
+#### CVE
+- **Un scan incomplet n'est plus annoncé en vert.** L'écran nomme la source qui n'a pas répondu, ne recharge pas la page, et la carte du serveur montre la dernière tentative échouée quand elle est plus récente que le résultat affiché. Une machine injoignable garde aussi une trace de l'échec.
+- **La version comparée à NVD est la version amont.** La révision Debian (`8.5.0-2`) faisait écarter des CVE réelles : « jusqu'à 8.5.0 inclus » et « 8.5.0 exactement ». Époque, `+dfsg`, `~rc1`, `+really` et la lettre d'OpenSSL (`1.1.1n`) sont pris en compte. **À savoir : le nombre de CVE peut augmenter au premier scan.** Un correctif rétroporté par Debian sans changement de version amont reste signalé, comme avant.
+- **Une CVE résolue qui réapparaît est rouverte**, avec une note dans le suivi. Les cas déjà bloqués se rouvrent au prochain scan.
+- Un paquet désinstallé mais non purgé n'est plus scanné.
+- **Les scans planifiés préviennent.** Courriel (si `MAIL_ENABLED=true`) et notifications partent à la fin d'un scan planifié, seulement pour les CVE jamais vues sur le serveur. **À savoir : un courriel par serveur concerné, la nuit, là où il n'y en avait aucun.** Les CVE en liste blanche et les scans incomplets n'envoient plus rien ; le score affiché n'est plus « ? ».
+- Le scan de groupe et le scan planifié partagent le verrou du scan à la demande : ils attendent (30 min au plus) au lieu d'être abandonnés ou de tourner en double. Un scan de groupe en échec est rouge au centre de tâches.
+
+#### Audit SSH
+- **Un `sshd_config` illisible n'est plus noté.** L'audit planifié donnait 90/100, grade A, à une machine qu'il n'avait pas lue. **À faire : relancer un audit des serveurs dont la note a bondi à A sans raison.**
+- L'audit planifié applique les politiques « ignorer » et prévient les abonnés, comme l'audit à la demande. Les scores planifiés peuvent donc monter une fois.
+- L'écran affiche enfin la vue du parc, la politique réelle de chaque directive et la date de chaque relevé. Les messages des planifications ne s'écrivent plus dans un bloc caché.
+- **Une planification « sur un serveur » fonctionne.** Elle s'affichait active et ne relevait jamais rien. **À savoir : celles déjà créées se mettent à ouvrir des sessions SSH à leur prochaine échéance ; supprimez celles dont vous ne voulez plus.**
+- L'écart minimal de 10 minutes est vérifié sur toutes les échéances.
+- Nouvelle rétention des audits : 365 jours, les 10 derniers de chaque serveur toujours gardés (`SSH_AUDIT_RETENTION_DAYS`, 0 = jamais purgé).
+
+#### Planifications
+- Une planification qui ne vise aucune machine, ou qui en ignore faute d'accès SSH, finit en échec au centre de tâches au lieu de « succès ».
+- Réactiver une planification suspendue ne la lance plus dans la minute : l'échéance est recalculée.
+- Une sauvegarde quotidienne ratée est rouge au centre de tâches (elle y était verte) et prévient les abonnés.
+
+#### Mises à jour
+- **Un dépôt qui ne répond pas n'est plus une réussite.** `apt-get update` rendait 0. La mise à jour complète et l'installation de paquets s'arrêtent et le disent. La mise à jour de sécurité installe ce qu'elle peut, puis finit en erreur. « Paquets en attente » dit que la liste peut être périmée.
+- **La fenêtre de maintenance juge l'heure planifiée**, à l'horloge du serveur RootWarden, en tenant compte du fuseau de la machine. Retirer une planification est toujours permis. La fenêtre est jugée à la création, pas à chaque exécution du cron.
+- **La dernière mise à jour de sécurité est relue par SSH**, une fois par jour après 6 h et à l'ouverture du panneau de planification. Le rappel vers le port 5000, que le déploiement documenté ne publie pas, laissait la colonne vide. **À faire : enregistrer de nouveau les planifications existantes** ; d'ici là, l'écran dit « Exécutions non suivies ».
+- Une exécution unique à une heure déjà passée est refusée, à l'horloge de la machine. L'aperçu ne dit plus qu'elle se répète chaque année.
+- Le jeton de rappel d'avant la migration 074 n'est plus accepté après un retrait, et une machine injoignable garde son jeton en cours.
+- Sans `fuser`, le service permanent `unattended-upgrade-shutdown` ne fait plus croire que le verrou apt est pris. « Simuler » porte sur la mise à jour complète. Le redémarrage requis s'affiche.
+
+#### Tickets et notifications
+- Si le fournisseur de tickets ne répond pas, l'écran dit que le ticket n'existe que dans RootWarden. Le créer de nouveau le transmet, au lieu de rendre indéfiniment le ticket local.
+- Réglages : « Rapport de conformité » est retiré, rien ne l'émettait. « Sauvegarde » et « Mise à jour » préviennent désormais en cas d'échec.
+- Les notifications adressées à tous les administrateurs sont purgées après 90 jours.
+- Quand le serveur ne répond pas à temps, ces écrans disent « issue inconnue : vérifiez avant de relancer ».
+
+### Fail2ban, Graylog, services, bashrc et Docker
+
+**Fail2ban**
+- « Tout débannir » ne débannissait personne et annonçait la réussite. Il débannit la liste lue, relit la jail, et affiche le nombre constaté. S'il reste des adresses bannies, c'est un échec.
+- Modifier la liste blanche effaçait des entrées (virgules, noms d'hôte, plusieurs lignes). `jail.local` est maintenant modifié sur place : seule l'adresse demandée est ajoutée ou retirée, les commentaires restent.
+- Activer ou désactiver une jail effaçait ses autres réglages (port, backend, action). Seules les options réglées à l'écran changent. À l'activation de `sshd` sur un port autre que 22, le port est écrit (`ssh,<port>`), sauf si un fichier de la machine le fixe déjà.
+- La configuration est contrôlée (`fail2ban-client -t`) avant tout redémarrage. Si elle est refusée, ou si fail2ban ne répond plus, le fichier précédent est remis et l'écran dit la cause.
+- **À savoir** : si `jail.d/*.local` fixe la liste blanche ou l'état d'une jail, ce fichier l'emporte sur `jail.local`. Le geste est refusé en nommant le fichier : modifiez-le sur la machine.
+- Installer ou bannir sur tout le parc s'affiche machine par machine. Un compte rendu interrompu est dit incomplet.
+- **API** : `/fail2ban/install_all` et `/fail2ban/ban_all_servers` rendent du JSON-lines (`debut`, `resultat`, `fin`) au lieu d'un objet JSON. Les refus restent en JSON. `ban_all_servers` rend 409 si aucun serveur n'a fail2ban actif.
+- Chaque geste est inscrit au journal d'audit avec son résultat. La géolocalisation n'est plus proposée au rôle 1.
+
+**Graylog**
+- Renseigner « Rafale maximale » et « Intervalle » faisait échouer tout déploiement et supprimait le transfert en place. La limite porte maintenant sur le transfert : les messages en trop restent sur la machine. Elle n'existe pas en RELP : l'enregistrement la refuse.
+- Tout échec de déploiement remet les fichiers précédents. L'écran dit dans quel état est la machine et le motif de rsyslog.
+- RELP installe son paquet (`rsyslog-relp`).
+- **À faire** : redéployer les machines dont un déploiement a échoué depuis la version précédente ; leur transfert a pu être retiré.
+
+**Services**
+- Un autre nom d'une unité protégée (`syslog`, `dbus-org.freedesktop.login1`) ou `ifup@…` contournait la protection. L'identité réelle est demandée à systemd avant tout geste. `ifup`, `wpa_supplicant`, `wg-quick`, `connman` et `iwd` demandent le rôle Administrateur.
+- Une lecture refusée n'est plus affichée « aucun service » : la raison est dite.
+- Le journal d'audit porte le résultat du geste. **API** : un geste en échec rend 502 (200 avant), un délai dépassé 504 avec `incertain: true`.
+
+**Bashrc**
+- Un `.bashrc` sans bloc personnel était annoncé « absent ».
+- Un fichier que le compte ne peut pas lire était remplacé sans sauvegarde : le déploiement est refusé pour ce compte, avec la raison.
+- La syntaxe est contrôlée avant toute écriture : un refus ne modifie plus rien (le bloc personnel était recopié à chaque essai).
+- « La plus récente » des sauvegardes est celle de la date dans son nom ; la restauration vise celle que la question a nommée.
+
+**Docker** : l'inventaire n'affiche plus les machines archivées.
+
+**Tous ces écrans** : quand la réponse n'arrive pas, le résultat est dit « inconnu », sans inviter à recommencer.
+
+### Supervision, Wazuh, politiques et accessibilité
+
+- **Profils de supervision** : « Modifier » ouvre le profil demandé, rempli, et l'enregistrement modifie ce profil. Le formulaire ne créait que des profils Telegraf, sans effet. *À faire* : supprimer les profils Telegraf créés par erreur (onglet Profils, plateforme Telegraf).
+- **Première configuration d'une plateforme** : elle s'enregistre avec des champs laissés vides. Les quatre plateformes rendaient une erreur 500. Un champ vide prend la valeur par défaut, désormais affichée à l'écran (`{machine.name}`, 10050, 4317, `:9100`). Sans configuration, le type d'agent proposé est `zabbix-agent2`.
+- **API `POST /supervision/config`** : elle ne modifie plus la ligne d'une autre plateforme.
+- **Retour après un geste** : la page revient sur l'onglet et la plateforme concernés ; les messages ne sont plus dans un panneau caché.
+- **Lignes supplémentaires** : « Reconfigurer » Zabbix les pousse, dans un bloc délimité du fichier de l'agent. Centreon et Prometheus ne les reçoivent plus en double au déploiement. *À savoir* : les lignes identiques posées hors bloc par une version antérieure sont reprises dans le bloc ; celles qui avaient été changées depuis sont à retirer à la main.
+- **Reconfiguration** : l'écran précise que Centreon, Prometheus et Telegraf reçoivent un fichier réécrit en entier, contrairement à Zabbix.
+- **Clé PSK Zabbix** : une clé que le portail ne déchiffre plus arrête le déploiement et la reconfiguration avant toute commande, si la configuration s'en sert. Une clé exigée, absente du portail et du serveur, est un échec. Le fichier `server.key` passe au groupe `zabbix` : l'agent, qui tourne sous ce compte, ne pouvait pas le lire. La commande qui porte la clé n'apparaît plus dans les journaux du backend. *À faire* : reconfigurer les serveurs Zabbix en PSK ; après une rotation de `SECRET_KEY`, saisir de nouveau la clé.
+- **Champs vides en base** : ils n'écrivent plus `None` dans le fichier de l'agent.
+- **Prometheus** : l'agent est cherché sous `prometheus-node-exporter` puis `node_exporter`. *À faire* : relancer un relevé du parc.
+- **Verdict d'un déploiement** : il suit la conclusion du backend. Un dépôt en échec mais sans conséquence donne une réussite avec avertissement, plus un échec.
+- **Colonne « Profil »** : réservée à Zabbix, seul à lire les profils. Un rattachement refusé réaffiche la valeur enregistrée.
+- **Wazuh** : un agent relevé n'est plus affiché « aucun agent » ; son identifiant est lu et affiché. Un agent arrêté est « déconnecté ». Une détection sans groupe ne finit plus en erreur 500, et une lecture impossible (502) n'est plus une absence. *À faire* : relancer `POST /wazuh/detect` sur les serveurs concernés (cette détection n'est pas offerte à l'écran).
+- **Politiques sudo et SFTP** : « Auditer » montre le contenu du fichier sudoers ; chaque issue a sa phrase (réussite, échec, fichier absent ou vide, issue inconnue).
+- **Issue inconnue** : sur ces écrans et les approbations, un geste sans réponse demande de vérifier avant de relancer.
+- **Accessibilité** : le menu du petit écran s'ouvre au clavier ; les onglets des approbations disent lequel est choisi, et leurs erreurs s'annoncent sans remplacer le tableau ; la page des tâches n'annonce que les changements. *À savoir* : ce menu utilise l'API Popover (Chrome 114, Safari 17, Firefox 125 ou plus récents), comme les menus de ligne.
+
+---
+
 ## Audit n°3 du 2026-12-22, première partie : accès aux serveurs, mise en production, pare-feu
 
 Relecture par parcours, de l'écran jusqu'à la machine, puis essai sur une vraie pile (MySQL, backend, portail,

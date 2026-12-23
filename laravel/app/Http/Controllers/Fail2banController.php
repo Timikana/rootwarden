@@ -94,7 +94,7 @@ class Fail2banController extends Controller
             'debannir', 'conf_titre_ban', 'conf_texte_ban',
             'conf_titre_debannir', 'conf_texte_debannir',
             'conf_titre_tout', 'conf_texte_tout',
-            'geste_reussi', 'geste_echoue', 'ban_invalide',
+            'geste_reussi', 'geste_echoue', 'geste_incertain', 'ban_invalide',
             // Les deux gestes par machine — leurs LIBELLES sont rendus par
             // Blade, mais leurs textes de CONFIRMATION sont composes a
             // l'execution par le JS : sans ce voyage, le panneau s'ouvrirait
@@ -104,7 +104,7 @@ class Fail2banController extends Controller
             // F5
             'blanche_lue', 'blanche_supposee_titre', 'blanche_supposee',
             'blanche_vide_titre', 'blanche_vide', 'blanche_retirer',
-            'blanche_non_retirable', 'blanche_non_retirable_aide',
+            'blanche_non_retirable', 'blanche_non_retirable_aide', 'blanche_ailleurs_aide',
             'conf_titre_blanche_ajout', 'conf_texte_blanche_ajout',
             'conf_titre_blanche_retrait', 'conf_texte_blanche_retrait',
             'jail_reglages_titre', 'conf_titre_jail', 'conf_texte_jail',
@@ -121,8 +121,8 @@ class Fail2banController extends Controller
             'conf_titre_parc_ban_vide', 'conf_texte_parc_ban_vide',
             'conf_titre_parc_install', 'conf_texte_parc_install',
             'conf_titre_parc_install_vide', 'conf_texte_parc_install_vide',
-            'parc_envoi', 'parc_resultat_machine',
-            'parc_ok', 'parc_echec', 'parc_echec_muet', 'parc_rien',
+            'parc_envoi', 'parc_debut', 'parc_interrompu', 'parc_resultat_machine',
+            'parc_ok', 'parc_echec', 'parc_echec_muet',
             'parc_apres_install',
             /*
              * ══ F7 — ET POURQUOI CES DEUX LIGNES MANQUAIENT ══════════════

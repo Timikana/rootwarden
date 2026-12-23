@@ -194,6 +194,11 @@ class StepUpPorteeDesMarquesTest extends TestCase
             'acces_sudo',
             'cle_ssh_basculer',
             'profil_cle_ssh',
+            // AJOUTEES par l'audit n°3 (P1-03) : les jumeaux des gestes ci-dessus.
+            // Creer ou importer un administrateur, creer un acces durable.
+            'compte_creer',
+            'compte_importer',
+            'cle_api_creer',
         ], StepUp::ACTIONS_PORTAGE,
             "la liste des actions du portage a change. Une entree neuve ouvre un "
             . "geste destructeur : la motiver ici, et verifier qu'elle ne REUTILISE "

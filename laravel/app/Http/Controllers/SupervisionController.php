@@ -85,6 +85,12 @@ class SupervisionController extends Controller
     ];
 
     /**
+     * Les plateformes dont le deploiement LIT le profil d'une machine
+     * (`_get_machine_profile`, appele par les seuls gestes Zabbix du backend).
+     */
+    private const PLATEFORMES_A_PROFIL = ['zabbix'];
+
+    /**
      * LES HUIT REGLAGES PAR MACHINE — sous-lot V10a. LISTE FERMEE.
      *
      * Ce sont EXACTEMENT les huit noms que `_build_config_lines` traite par leur
@@ -141,6 +147,31 @@ class SupervisionController extends Controller
      */
     private const COLONNES_PORT = ['listen_port', 'centreon_port'];
 
+    /**
+     * Ce que vaut une colonne laissee VIDE : le defaut de la base (migrations
+     * 022 et 023), repris aussi par le backend. Quatre de ces colonnes sont
+     * `NOT NULL` : y ecrire NULL rendait une erreur 500 a la premiere
+     * configuration. L'ecran affiche ces valeurs quand rien n'est enregistre.
+     */
+    private const DEFAUT_PAR_COLONNE = [
+        'agent_type' => 'zabbix-agent2',
+        'agent_version' => '7.0',
+        'listen_port' => 10050,
+        'hostname_pattern' => '{machine.name}',
+        'tls_connect' => 'unencrypted',
+        'tls_accept' => 'unencrypted',
+        'centreon_port' => 4317,
+        'prometheus_listen' => ':9100',
+    ];
+
+    /** Les colonnes plus courtes que 255 caracteres : au-dela, la base refuse l'ecriture. */
+    private const LONGUEUR_PAR_COLONNE = [
+        'tls_psk_identity' => 128,
+        'prometheus_listen' => 50,
+        'telegraf_output_org' => 100,
+        'telegraf_output_bucket' => 100,
+    ];
+
     private const MOTIF_SERVEURS =
         '/^[A-Za-z0-9.:\[\]\/_{}-]+(?:\s*[,;]\s*[A-Za-z0-9.:\[\]\/_{}-]+)*$/D';
 
@@ -196,7 +227,13 @@ class SupervisionController extends Controller
 
     public function __invoke(Request $requete): View
     {
+        $profilModifie = $this->profilDemande($requete);
+
         return view('supervision', [
+            // La plateforme et l'onglet affiches d'abord : le profil a modifier
+            // vit dans le bloc de SA plateforme, il doit etre visible.
+            'plateformeInitiale' => $this->plateformeInitiale($requete, $profilModifie),
+            'ongletInitial' => $this->ongletInitial($requete, $profilModifie),
             'onglets' => $this->supervision->onglets(),
             'plateformes' => $this->supervision->plateformes(),
             'machines' => $this->supervision->machines(),
@@ -224,16 +261,18 @@ class SupervisionController extends Controller
              */
             'champs' => self::CHAMPS_PAR_PLATEFORME,
             'choix' => self::CHOIX_PAR_COLONNE,
+            'defauts' => self::DEFAUT_PAR_COLONNE,
             // Migration 073 : le reglage n'est propose que si la colonne existe.
             'tlsCentreon' => $this->supervision->tlsCentreonConfigurable(),
             'champsProfil' => self::CHAMPS_PROFIL,
+            'plateformesAProfil' => self::PLATEFORMES_A_PROFIL,
             /*
              * LE PROFIL EN COURS DE MODIFICATION VIENT DE L'ADRESSE, pas du DOM.
              * `?profil=<id>` : le serveur pre-remplit le formulaire. Le legacy, lui,
              * serialise le profil entier dans un attribut `onclick` — 671 caracteres
              * mesures, `notes` comprise.
              */
-            'profilModifie' => $this->profilDemande($requete),
+            'profilModifie' => $profilModifie,
             'agents' => $this->supervision->agentsParMachine(),
             'deploiement' => $this->etapesDuDeploiement(),
             'boutonsBloques' => $this->boutonsBloques(),
@@ -288,7 +327,7 @@ class SupervisionController extends Controller
         $exiges = ['zabbix' => 'zabbix_server', 'centreon' => 'centreon_host'];
         $exige = $exiges[$plateforme] ?? null;
         if ($exige !== null && trim(Saisie::texte($requete->input($exige, ''))) === '') {
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_erreur', __('superv.enregistrement_champ_exige', [
                     'champ' => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$exige]),
                 ]));
@@ -300,8 +339,11 @@ class SupervisionController extends Controller
             $brut = is_string($brut) ? trim($brut) : $brut;
             // Une colonne nullable vide se stocke a NULL, pas a la chaine vide :
             // la lecture (V3) distingue « non renseigne » de « renseigne vide »,
-            // et l'ecriture doit lui donner de quoi le faire.
-            $valeurs[$colonne] = ($brut === '' || $brut === null) ? null : $brut;
+            // et l'ecriture doit lui donner de quoi le faire. Une colonne qui a
+            // un defaut le prend : vide n'y veut rien dire.
+            $valeurs[$colonne] = ($brut === '' || $brut === null)
+                ? (isset(self::CHOIX_PAR_COLONNE[$colonne]) ? null : (self::DEFAUT_PAR_COLONNE[$colonne] ?? null))
+                : $brut;
 
             /*
              * UNE COLONNE A CHOIX FERME NE PREND QUE SES VALEURS. La liste est
@@ -320,7 +362,7 @@ class SupervisionController extends Controller
         // enregistrement complet.
         $invalides = $this->colonnesInvalides($valeurs);
         if ($invalides !== []) {
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
                     'champs' => implode(', ', array_map(
                         fn (string $c) => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$c]),
@@ -338,7 +380,7 @@ class SupervisionController extends Controller
             && $this->supervision->tlsCentreonConfigurable()) {
             $tls = $requete->input('centreon_tls_insecure');
             if (! is_scalar($tls) || ! in_array((string) $tls, ['0', '1'], true)) {
-                return redirect()->route('supervision')
+                return $this->retour($plateforme)
                     ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
                         'champs' => __('superv.champ_centreon_tls'),
                     ]));
@@ -368,14 +410,14 @@ class SupervisionController extends Controller
             // l'ecriture).
             \Illuminate\Support\Facades\Log::critical('supervision: ' . $e->getMessage());
 
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_erreur', __('superv.err_cle_secrete'));
         }
         $psk = $plateforme === 'zabbix' && Saisie::texte($requete->input('tls_psk_value', '')) !== '';
         $this->journalise($requete, 'Supervision: configuration ' . $plateforme . ' enregistree ('
             . implode(', ', array_keys($valeurs)) . ($psk ? ', PSK remplace' : '') . ')');
 
-        return redirect()->route('supervision')
+        return $this->retour($plateforme)
             ->with('superv_message', __('superv.enregistrement_fait', [
                 'plateforme' => ucfirst($plateforme),
             ]));
@@ -408,7 +450,7 @@ class SupervisionController extends Controller
 
                 continue;
             }
-            $longueurMax = $colonne === 'tls_psk_identity' ? 128 : 255;
+            $longueurMax = self::LONGUEUR_PAR_COLONNE[$colonne] ?? 255;
             if (preg_match('/[\x00-\x1f\x7f]/', $texte) === 1 || mb_strlen($texte) > $longueurMax) {
                 $invalides[] = $colonne;
 
@@ -432,12 +474,72 @@ class SupervisionController extends Controller
      */
     private function profilDemande(Request $requete): ?object
     {
-        $id = (int) $requete->query('profil', 0);
-        if ($id <= 0) {
+        $demande = $requete->query('profil');
+        if (! is_string($demande) || ! ctype_digit($demande) || (int) $demande <= 0) {
             return null;
         }
 
-        return $this->supervision->profil($id);
+        return $this->supervision->profil((int) $demande);
+    }
+
+    /**
+     * La plateforme montree a l'ouverture : celle du profil demande, sinon celle
+     * de l'adresse, sinon celle du dernier geste. Liste FERMEE : la valeur sert
+     * d'identifiant dans la page.
+     */
+    private function plateformeInitiale(Request $requete, ?object $profil): string
+    {
+        $connues = $this->supervision->plateformes();
+        foreach ([$profil->platform ?? null, $requete->query('plateforme'),
+                  $requete->session()->get('superv_plateforme')] as $candidate) {
+            if (is_string($candidate) && in_array($candidate, $connues, true)) {
+                return $candidate;
+            }
+        }
+
+        return $connues[0] ?? 'zabbix';
+    }
+
+    /**
+     * L'onglet montre a l'ouverture. Un message ou un formulaire demande par
+     * l'adresse ne doit jamais se trouver dans un panneau cache.
+     */
+    private function ongletInitial(Request $requete, ?object $profil): string
+    {
+        $session = $requete->session();
+        foreach (['superv_profil_' => 'profiles', 'superv_reglages_' => 'deploy', 'superv_' => 'config'] as $prefixe => $onglet) {
+            if ($session->has($prefixe . 'message') || $session->has($prefixe . 'erreur')) {
+                return $onglet;
+            }
+        }
+        if ($profil !== null) {
+            return 'profiles';
+        }
+        if ($this->machineReglee($requete) !== null) {
+            return 'deploy';
+        }
+        $demande = $requete->query('onglet');
+        $connus = $this->supervision->onglets();
+
+        return is_string($demande) && in_array($demande, $connus, true) ? $demande : ($connus[0] ?? 'config');
+    }
+
+    /**
+     * Le retour d'un geste : la page revient sur la MEME plateforme. Sans cela
+     * elle repartait sur Zabbix, et le geste suivant visait une autre plateforme
+     * que celle qu'on venait de regler.
+     *
+     * @param  array<string, int>  $parametres
+     */
+    private function retour(string $plateforme, array $parametres = []): RedirectResponse
+    {
+        return redirect()->route('supervision', $parametres)->with('superv_plateforme', $plateforme);
+    }
+
+    /** Le retour d'un geste sur les profils ; `$id` rouvre le profil qui reste a corriger. */
+    private function retourProfil(string $plateforme, int $id = 0): RedirectResponse
+    {
+        return $this->retour($plateforme, $id > 0 ? ['profil' => $id] : []);
     }
 
     /**
@@ -460,9 +562,10 @@ class SupervisionController extends Controller
                 ->with('superv_profil_erreur', __('superv.enregistrement_plateforme_inconnue'));
         }
 
+        $id = (int) Saisie::texte($requete->input('id', ''));
         $nom = trim(Saisie::texte($requete->input('name', '')));
         if ($nom === '') {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur', __('superv.profil_nom_exige'));
         }
         // `name` VARCHAR(100), `description` VARCHAR(255) (migration 039) : au-dela,
@@ -470,7 +573,7 @@ class SupervisionController extends Controller
         $description = $requete->input('description');
         if (mb_strlen($nom) > 100
             || (is_string($description) && mb_strlen(trim($description)) > 255)) {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur', __('superv.profil_trop_long'));
         }
 
@@ -485,7 +588,7 @@ class SupervisionController extends Controller
         // SEC-PY-2 : meme garde que la configuration globale.
         $invalides = $this->colonnesInvalides($valeurs);
         if ($invalides !== []) {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur', __('superv.enregistrement_valeurs_invalides', [
                     'champs' => implode(', ', array_map(
                         // Audit n°2, L5-07 : les libelles sont `champ_profil_*` ;
@@ -499,24 +602,23 @@ class SupervisionController extends Controller
         $valeurs['listen_port'] = $valeurs['listen_port'] === null
             ? null : (int) $valeurs['listen_port'];
 
-        $id = (int) $requete->input('id', 0);
         $verdict = $this->supervision->enregistreProfil(
             $plateforme, $valeurs, $id > 0 ? $id : null);
 
         if ($verdict === 'doublon') {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur',
                     __('superv.profil_doublon', ['nom' => $nom, 'plateforme' => ucfirst($plateforme)]));
         }
         if ($verdict === 'inconnu') {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme)
                 ->with('superv_profil_erreur', __('superv.profil_introuvable'));
         }
 
         $this->journalise($requete, sprintf("Supervision: profil %s '%s' %s",
             $plateforme, $nom, $id > 0 ? "#{$id} modifie" : 'cree'));
 
-        return redirect()->route('supervision')
+        return $this->retourProfil($plateforme)
             ->with('superv_profil_message', $id > 0
                 ? __('superv.profil_modifie', ['nom' => $nom])
                 : __('superv.profil_cree', ['nom' => $nom]));
@@ -547,14 +649,14 @@ class SupervisionController extends Controller
         $supprimees = $this->supervision->supprimeProfil($id, $plateforme);
 
         if ($supprimees === 0) {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme)
                 ->with('superv_profil_erreur', __('superv.profil_introuvable'));
         }
 
         $this->journalise($requete, sprintf("Supervision: profil %s '%s' #%d supprime (%d machine(s) assignee(s))",
             $plateforme, $nom, $id, $machines));
 
-        return redirect()->route('supervision')
+        return $this->retourProfil($plateforme)
             ->with('superv_profil_message', __('superv.profil_supprime', [
                 'nom' => $nom,
                 'machines' => $machines,
@@ -633,6 +735,7 @@ class SupervisionController extends Controller
     public function enregistrerOverrides(Request $requete): RedirectResponse
     {
         $idMachine = (int) $requete->input('machine_id');
+        $plateforme = Saisie::texte($requete->input('plateforme'));
 
         $machine = null;
         foreach ($this->supervision->machines() as $candidate) {
@@ -643,7 +746,7 @@ class SupervisionController extends Controller
         }
 
         if ($machine === null) {
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_reglages_erreur', __('superv.reglages_machine_inconnue'));
         }
 
@@ -727,7 +830,7 @@ class SupervisionController extends Controller
         // Et audit n°2, L5-06 : un refus PARTIEL n'ecrit RIEN. Enregistrer le
         // reste laissait croire a un enregistrement, a un champ pres.
         if ($refuses !== []) {
-            return redirect()->route('supervision', ['reglages' => $idMachine])
+            return $this->retour($plateforme, ['reglages' => $idMachine])->withFragment('reglages')
                 ->with('superv_reglages_erreur', __('superv.reglages_refuses', [
                     'champs' => implode(', ', $refuses),
                 ]));
@@ -737,7 +840,7 @@ class SupervisionController extends Controller
         $this->journalise($requete, sprintf("Supervision: reglages de '%s' (#%d) enregistres (%s)",
             $machine->name, $idMachine, $valeurs === [] ? 'aucun' : implode(', ', array_keys($valeurs))));
 
-        return redirect()->route('supervision', ['reglages' => $idMachine])
+        return $this->retour($plateforme, ['reglages' => $idMachine])->withFragment('reglages')
             ->with('superv_reglages_message', __('superv.reglages_enregistres', [
                 'nom' => $machine->name,
             ]));
@@ -773,8 +876,7 @@ class SupervisionController extends Controller
      *   centreon   : cle GPG + `sources.list` sur packages.centreon.com, apt,
      *                installe, SAUVEGARDE la config, l'ecrit, extra, redemarre ;
      *   prometheus : AUCUN depot externe — le paquet est dans Debian ;
-     *   telegraf   : depot repos.influxdata.com, et l'extra n'est JAMAIS ajoute
-     *                (`platform != 'telegraf'` cote backend).
+     *   telegraf   : depot repos.influxdata.com.
      *
      * Rendre les etapes de Zabbix pendant que le selecteur est sur Telegraf
      * reproduirait E-79 par un autre bout : le libelle qui ne suit pas la cle.
@@ -851,9 +953,9 @@ class SupervisionController extends Controller
                 $etapes[] = __('superv.depl_effet_sauvegarde', ['chemin' => $chemin]);
                 $etapes[] = __('superv.depl_effet_configuration', ['chemin' => $chemin]);
 
-                // TELEGRAF NE RECOIT JAMAIS L'EXTRA : le backend l'exclut
-                // nommement. L'annoncer serait promettre une etape qui n'a pas lieu.
-                if (($config->extra_config ?? '') !== '' && $plateforme !== 'telegraf') {
+                // Les trois agents la recoivent, Telegraf compris : elle est dans
+                // le contenu que le backend fabrique.
+                if (($config->extra_config ?? '') !== '') {
                     $etapes[] = __('superv.depl_effet_extra');
                 }
             }
@@ -939,6 +1041,11 @@ class SupervisionController extends Controller
              */
             'url_profil' => url('/api/gateway/supervision/machines/{mid}/profile'),
             'profil_colonne' => __('superv.profil_colonne'),
+            'profils_lus_par' => json_encode(self::PLATEFORMES_A_PROFIL),
+            'profil_non_lu' => __('superv.profil_non_lu'),
+            'profil_inconnu' => __('superv.profil_inconnu', ['nom' => '{nom}']),
+            'issue_inconnue' => __('superv.issue_inconnue', ['nom' => '{nom}']),
+            'releve_inconnu' => __('superv.releve_inconnu'),
             'profil_aucun' => __('superv.profil_aucun'),
             'profil_aucun_catalogue' => __('superv.profil_aucun_catalogue'),
             'profil_rattache' => __('superv.profil_rattache', [
@@ -1039,6 +1146,9 @@ class SupervisionController extends Controller
             // ── Sous-lot V10 : la reconfiguration ──────────────────────────
             'reconf_cout' => __('superv.reconf_cout', ['nom' => '{nom}', 'chemin' => '{chemin}']),
             'reconf_effet_fusion' => __('superv.reconf_effet_fusion', ['chemin' => '{chemin}']),
+            // Zabbix fusionne cle par cle ; les trois autres reecrivent le fichier.
+            'reconf_cout_remplace' => __('superv.reconf_cout_remplace', ['nom' => '{nom}', 'chemin' => '{chemin}']),
+            'reconf_effet_remplace' => __('superv.reconf_effet_remplace', ['chemin' => '{chemin}']),
             'reconf_en_cours' => __('superv.reconf_en_cours', ['nom' => '{nom}']),
             /*
              * QUATRE ISSUES, tirees du CONTENU du flux et non de son dernier
