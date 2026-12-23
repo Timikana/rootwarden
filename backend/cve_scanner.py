@@ -1374,57 +1374,8 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             except Exception as wh_err:
                 _log.debug("Webhook notification skipped: %s", wh_err)
 
-        # Auto-resolution des remediations : les CVE non detectees passent en 'resolved'
-        #
-        # BUG-PY-3 : seulement si le scan est COMPLET, et seulement pour une CVE
-        # que CE scan pouvait voir. Avant, une panne d'OpenCVE (0 CVE partout)
-        # resolvait toutes les remediations du parc ; et une remediation ouverte
-        # a un seuil 4.0 etait resolue par un scan planifie a 7.0 qui ne pouvait
-        # pas la voir. Le CVSS d'une CVE est pris dans les findings deja
-        # enregistres pour la machine ; une CVE dont on ne connait aucun score
-        # n'est pas resolue (on ne sait pas si ce scan pouvait la voir).
-        if not incomplet:
-            try:
-                found_cve_ids = {f['cve_id'] for f in findings}
-                conn_rem = mysql.connector.connect(**Config.DB_CONFIG)
-                cur_rem = conn_rem.cursor(dictionary=True)
-                cur_rem.execute(
-                    "SELECT id, cve_id FROM cve_remediation WHERE machine_id = %s AND status IN ('open','in_progress')",
-                    (machine_id,)
-                )
-                open_remediations = cur_rem.fetchall()
-                absentes = sorted({r['cve_id'] for r in open_remediations
-                                   if r['cve_id'] not in found_cve_ids})
-                scores = {}
-                if absentes:
-                    fmt = ','.join(['%s'] * len(absentes))
-                    # `fmt` ne contient que des placeholders `%s` : les valeurs
-                    # passent toutes en parametres.
-                    # nosemgrep: rw-sql-fstring-execute
-                    cur_rem.execute(
-                        "SELECT cve_id, MAX(cvss_score) AS cvss FROM cve_findings "
-                        f"WHERE machine_id = %s AND cve_id IN ({fmt}) GROUP BY cve_id",
-                        (machine_id, *absentes)
-                    )
-                    scores = {r['cve_id']: r['cvss'] for r in cur_rem.fetchall()}
-                auto_resolved = 0
-                for rem in open_remediations:
-                    cvss = scores.get(rem['cve_id'])
-                    visible = cvss is not None and float(cvss) >= float(min_cvss)
-                    if rem['cve_id'] not in found_cve_ids and visible:
-                        cur_rem.execute(
-                            "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
-                            "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
-                            "WHERE id = %s",
-                            (rem['id'],)
-                        )
-                        auto_resolved += 1
-                if auto_resolved > 0:
-                    conn_rem.commit()
-                    _log.info("Auto-resolved %d CVE remediations for %s", auto_resolved, machine_name)
-                conn_rem.close()
-            except Exception as rem_err:
-                _log.info("CVE auto-resolution skipped (%s): %s", machine_name, rem_err)
+        _suit_remediations(machine_id, machine_name, {f['cve_id'] for f in findings},
+                           min_cvss, complet=not incomplet)
 
         yield {
             'type':             'done',
@@ -1446,6 +1397,71 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         _log.error("scan_server (%s) : %s", machine_name, e, exc_info=True)
         enregistre_tentative_echouee(machine_id, min_cvss)
         yield {'type': 'error', 'machine_id': machine_id, 'message': _message_public(e)}
+
+
+def _suit_remediations(machine_id: int, machine_name: str, detectees: set,
+                       min_cvss: float, complet: bool) -> None:
+    """Accorde `cve_remediation` avec ce que le scan vient de voir. Ne leve pas.
+
+    ROUVRE toute remediation `resolved` dont la CVE est de nouveau detectee,
+    meme par un scan incomplet : une CVE vue est vue. Sans cela elle gardait son
+    badge « Resolu », sans suivi ni ticket possibles, et la conformite la
+    comptait corrigee.
+
+    RESOUT une remediation ouverte dont la CVE a disparu, seulement si le scan
+    est COMPLET et pouvait la voir (audit 2026-11-24, BUG-PY-3) : une panne
+    d'OpenCVE resolvait tout le parc, et un scan a 7.0 resolvait une remediation
+    ouverte a 4.0. Le CVSS vient des findings deja enregistres pour la machine ;
+    sans score connu, on ne sait pas si ce scan pouvait la voir : rien n'est resolu.
+    """
+    try:
+        conn = mysql.connector.connect(**Config.DB_CONFIG)
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute(
+                "SELECT id, cve_id, status FROM cve_remediation WHERE machine_id = %s "
+                "AND status IN ('open','in_progress','resolved')", (machine_id,))
+            suivies = cur.fetchall()
+
+            a_rouvrir = [r['id'] for r in suivies
+                         if r['status'] == 'resolved' and r['cve_id'] in detectees]
+            for rid in a_rouvrir:
+                cur.execute(
+                    "UPDATE cve_remediation SET status = 'open', resolved_at = NULL, "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Rouverte : detectee de nouveau au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "WHERE id = %s", (rid,))
+
+            absentes = [r for r in suivies
+                        if r['status'] != 'resolved' and r['cve_id'] not in detectees]
+            a_resoudre = []
+            if complet and absentes:
+                noms = sorted({r['cve_id'] for r in absentes})
+                fmt = ','.join(['%s'] * len(noms))
+                # `fmt` ne contient que des placeholders `%s` : les valeurs
+                # passent toutes en parametres.
+                # nosemgrep: rw-sql-fstring-execute
+                cur.execute(
+                    "SELECT cve_id, MAX(cvss_score) AS cvss FROM cve_findings "
+                    f"WHERE machine_id = %s AND cve_id IN ({fmt}) GROUP BY cve_id",
+                    (machine_id, *noms))
+                scores = {r['cve_id']: r['cvss'] for r in cur.fetchall()}
+                a_resoudre = [r['id'] for r in absentes
+                              if scores.get(r['cve_id']) is not None
+                              and float(scores[r['cve_id']]) >= float(min_cvss)]
+            for rid in a_resoudre:
+                cur.execute(
+                    "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "WHERE id = %s", (rid,))
+
+            if a_rouvrir or a_resoudre:
+                conn.commit()
+                _log.info("Remediations CVE de %s : %d rouverte(s), %d resolue(s)",
+                          machine_name, len(a_rouvrir), len(a_resoudre))
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("Suivi des remediations CVE non mis a jour (%s) : %s", machine_name, e)
 
 
 # Causes rendues telles quelles au portail : connexion SSH (par NOM, comme

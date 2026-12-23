@@ -71,8 +71,8 @@ class _Cur:
     def execute(self, sql, params=None):
         sql = ' '.join(sql.split())
         self.base.requetes.append((sql, params))
-        if sql.startswith('SELECT id, cve_id FROM cve_remediation'):
-            self._rendu = list(self.base.remediations)
+        if sql.startswith('SELECT id, cve_id, status FROM cve_remediation'):
+            self._rendu = [{'status': 'open', **r} for r in self.base.remediations]
         elif sql.startswith('SELECT cve_id, MAX(cvss_score)'):
             demandees = set(params[1:])
             self._rendu = [{'cve_id': c, 'cvss': s} for c, s in self.base.scores.items()
@@ -99,7 +99,8 @@ class _Base:
         pass
 
     def resolues(self):
-        return [p[0] for s, p in self.requetes if s.startswith('UPDATE cve_remediation')]
+        return [p[0] for s, p in self.requetes
+                if s.startswith("UPDATE cve_remediation SET status = 'resolved'")]
 
 
 class _OpenCVE:
