@@ -286,7 +286,7 @@ def test_route_tout_debannir_incomplet_est_un_echec(appli, api_headers, banc):
 def test_debannir_une_adresse_non_bannie_ne_s_invente_pas(appli, api_headers, banc):
     banc.bannies('sshd', '192.0.2.1')
     d = _post(appli, api_headers, '/fail2ban/unban', jail='sshd', ip='192.0.2.9').get_json()
-    assert "n'etait pas banni" in d['message'] and appli.historique == []
+    assert "n'était pas banni" in d['message'] and appli.historique == []
 
 
 @pytest.mark.parametrize('chemin, corps, libelle, code, resultat', [
