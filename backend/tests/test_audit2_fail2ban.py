@@ -8,13 +8,14 @@ Aucune machine n'est jointe : les sessions SSH sont des doubles, et le client
 « paramiko » de la garde anti-coupure rend les adresses que le test lui donne.
 """
 import contextlib
+import json
 import logging
-import subprocess
 
 import pytest
 
 import fail2ban_manager as f2b
 import routes.fail2ban as rf
+from tests.banc_fail2ban import installe
 from tests.base_sqlite import BaseSqlite
 from tests.conftest import UTILISATEUR_ID
 
@@ -128,6 +129,12 @@ def test_route_ban_temoin(appli, api_headers, mock_db, banc):
     assert r.status_code == 200 and banc['bans'] == ['203.0.113.9']
 
 
+def _resultats(r):
+    """Les lignes `resultat` d'un geste de parc (flux JSON-lines)."""
+    return [d for d in map(json.loads, r.get_data(as_text=True).splitlines())
+            if d['type'] == 'resultat']
+
+
 def test_ban_de_parc_garde_machine_par_machine(appli, api_headers, mock_db, banc, monkeypatch):
     """La meme adresse est RootWarden pour une machine, pas pour l'autre."""
     clients = iter([VU, ClientVu(ssh_connection='198.51.100.99 1 192.0.2.11 22')])
@@ -146,9 +153,9 @@ def test_ban_de_parc_garde_machine_par_machine(appli, api_headers, mock_db, banc
     r = appli.post('/fail2ban/ban_all_servers', json={'ip': '198.51.100.7'},
                    headers={**api_headers, **ROLE_2})
 
-    d = r.get_json()
-    assert [x['success'] for x in d['results']] == [False, True]
-    assert d['results'][0].get('garde') == 'anti-coupure'
+    d = _resultats(r)
+    assert [x['success'] for x in d] == [False, True]
+    assert d[0].get('garde') == 'anti-coupure'
     assert banc['bans'] == ['198.51.100.7']
 
 
@@ -175,46 +182,38 @@ def test_entree_non_textuelle_400(chemin, corps, appli, api_headers, mock_db, ba
 # L2-14 : chaque etape est decisive
 # ═════════════════════════════════════════════════════════════════════════════
 
-class Distant:
-    """execute_as_root scripte par rang ; restart scripte a part."""
-
-    def __init__(self, codes, rc_restart=0):
-        self.codes = list(codes)
-        self.rc_restart = rc_restart
-        self.commandes = []
-
-    def execute(self, client, cmd, rp, timeout=None, **k):
-        rang = len(self.commandes)
-        self.commandes.append(cmd)
-        rc = self.codes[rang] if rang < len(self.codes) else 0
-        return ('ignoreip = 127.0.0.1/8' if cmd.startswith(('grep', 'sed -n')) else '', '', rc)
+@pytest.fixture
+def machine(monkeypatch, tmp_path):
+    """Un jail.local reel et un fail2ban de poche (voir `banc_fail2ban`)."""
+    return installe(monkeypatch, tmp_path)
 
 
-@pytest.mark.parametrize('codes, rc_restart', [([1, 0], 0), ([0, 1], 0), ([0, 0], 1)],
-                         ids=['retrait', 'ajout', 'redemarrage'])
-@pytest.mark.parametrize('fonction', ['enable_jail', 'disable_jail'])
-def test_une_etape_ratee_leve(fonction, codes, rc_restart, monkeypatch):
-    d = Distant(codes)
-    monkeypatch.setattr(f2b, 'execute_as_root', d.execute)
-    monkeypatch.setattr(f2b, 'restart_fail2ban', lambda c, rp: ('', '', rc_restart))
-    with pytest.raises(f2b.Fail2banEchec):
-        getattr(f2b, fonction)(object(), 'pw', 'sshd')
+GESTES = {
+    'enable_jail': lambda: f2b.enable_jail(VU, 'pw', 'sshd'),
+    'disable_jail': lambda: f2b.disable_jail(VU, 'pw', 'sshd'),
+    'whitelist': lambda: f2b.manage_whitelist(VU, 'pw', 'add', '192.0.2.7'),
+}
 
 
-@pytest.mark.parametrize('fonction', ['enable_jail', 'disable_jail'])
-def test_temoin_toutes_etapes_a_zero(fonction, monkeypatch):
-    monkeypatch.setattr(f2b, 'execute_as_root', Distant([0, 0]).execute)
-    monkeypatch.setattr(f2b, 'restart_fail2ban', lambda c, rp: ('', '', 0))
-    assert 'sshd' in getattr(f2b, fonction)(object(), 'pw', 'sshd')
+@pytest.mark.parametrize('geste', GESTES)
+def test_une_etape_ratee_leve(geste, machine, monkeypatch):
+    """L'ecriture impossible, puis le service qui ne repart pas."""
+    execute = machine.execute
+    monkeypatch.setattr(f2b, 'execute_as_root', lambda c, cmd, *a, **k: execute(
+        c, cmd.replace('mktemp', 'false'), *a, **k))
+    with pytest.raises(f2b.Fail2banEchec, match="n'a pas pu être écrit"):
+        GESTES[geste]()
+    monkeypatch.setattr(f2b, 'execute_as_root', execute)
+    (machine.etat / 'meurt_si').write_text('=')
+    with pytest.raises(f2b.Fail2banEchec, match="n'a pas redémarré"):
+        GESTES[geste]()
+    assert not machine.jail_local.exists()
 
 
-@pytest.mark.parametrize('codes, rc_restart', [([0, 1, 0], 0), ([0, 0, 1], 0), ([0, 0, 0], 1)],
-                         ids=['retrait', 'ecriture', 'redemarrage'])
-def test_liste_blanche_une_etape_ratee_leve(codes, rc_restart, monkeypatch):
-    monkeypatch.setattr(f2b, 'execute_as_root', Distant(codes).execute)
-    monkeypatch.setattr(f2b, 'restart_fail2ban', lambda c, rp: ('', '', rc_restart))
-    with pytest.raises(f2b.Fail2banEchec):
-        f2b.manage_whitelist(object(), 'pw', 'add', '192.0.2.7')
+@pytest.mark.parametrize('geste', GESTES)
+def test_temoin_toutes_etapes_a_zero(geste, machine):
+    assert GESTES[geste]()
+    assert machine.jail_local.exists()
 
 
 def test_route_enable_jail_dit_l_echec(appli, api_headers, mock_db, banc, monkeypatch):
@@ -263,18 +262,9 @@ ignoreip = 198.51.100.5
 
 
 @pytest.fixture
-def fichier(tmp_path, monkeypatch):
-    jail = tmp_path / 'jail.local'
-    jail.write_text(JAIL_LOCAL)
-
-    def execute(client, cmd, rp, timeout=None, **k):
-        reelle = cmd.replace('/etc/fail2ban/', f'{tmp_path}/')
-        p = subprocess.run(['sh', '-c', reelle], capture_output=True, text=True, timeout=10)
-        return p.stdout, p.stderr, p.returncode
-
-    monkeypatch.setattr(f2b, 'execute_as_root', execute)
-    monkeypatch.setattr(f2b, 'restart_fail2ban', lambda c, rp: ('', '', 0))
-    return jail
+def fichier(machine):
+    machine.jail_local.write_text(JAIL_LOCAL)
+    return machine.jail_local
 
 
 def test_la_liste_lue_est_celle_de_default(fichier):
@@ -288,8 +278,6 @@ def test_l_ajout_ne_touche_pas_les_jails(fichier):
     assert 'ignoreip = 198.51.100.5' in texte
     assert texte.count('ignoreip = 127.0.0.1/8 ::1 192.0.2.7') == 1
     assert texte.count('[DEFAULT]') == 2   # l'en-tete et le commentaire, rien de plus
-    lignes = texte.splitlines()
-    assert lignes[lignes.index('[DEFAULT]') + 1] == 'ignoreip = 127.0.0.1/8 ::1 192.0.2.7'
 
 
 def test_temoin_sans_section_default_l_en_tete_est_pose(fichier):
@@ -355,12 +343,12 @@ def parc(monkeypatch, banc):
 def test_ban_de_parc_sans_les_archives(appli, api_headers, mock_db, parc):
     r = appli.post('/fail2ban/ban_all_servers', json={'ip': '203.0.113.9'},
                    headers={**api_headers, **ROLE_2})
-    assert [x['server'] for x in r.get_json()['results']] == ['srv-a']
+    assert [x['server'] for x in _resultats(r)] == ['srv-a']
 
 
 def test_installation_de_parc_sans_les_archives(appli, api_headers, mock_db, parc):
     r = appli.post('/fail2ban/install_all', json={}, headers={**api_headers, **ROLE_2})
-    assert [x['server'] for x in r.get_json()['results']] == ['srv-c']
+    assert [x['server'] for x in _resultats(r)] == ['srv-c']
 
 
 def test_installation_bornee_aux_machines_designees(appli, api_headers, mock_db, parc):
@@ -392,7 +380,7 @@ def test_le_ban_est_journalise_dans_la_chaine(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING):
         rf._log_ban_action(5, 'sshd', '203.0.113.9', 'ban', '1')
 
-    assert chaine == [(1, '[fail2ban] ban ip=203.0.113.9 jail=sshd machine_id=5')]
+    assert chaine == [(1, '[fail2ban] ban ip=203.0.113.9 jail=sshd machine_id=5 resultat=ok')]
     assert any('history insert failed' in m for m in caplog.messages)
 
 

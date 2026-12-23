@@ -199,6 +199,9 @@ FLUX_CONNUS = {
     ('cve.py', 'cve_scan'),
     ('cve.py', 'cve_scan_all'),
     ('docker.py', 'docker_scan_all'),
+    # Gestes de parc : jusqu'a deux minutes par machine (audit n°3).
+    ('fail2ban.py', 'fail2ban_ban_all_servers'),
+    ('fail2ban.py', 'fail2ban_install_all'),
     ('iptables.py', 'iptables_logs'),
     ('ssh.py', 'stream_logs'),
     ('supervision.py', 'zabbix_deploy'),
@@ -234,10 +237,6 @@ FLUX_CONNUS = {
 # changement.
 VERDICT_CONDITIONNEL_CONNU = {
     ('cve.py', 'cve_test_connection'),
-    ('fail2ban.py', 'fail2ban_ban_all_servers'),
-    ('fail2ban.py', 'fail2ban_install_all'),
-    ('fail2ban.py', 'fail2ban_install_route'),
-    ('fail2ban.py', 'fail2ban_restart'),
     ('graylog.py', 'delete_template'),
     ('graylog.py', 'deploy'),
     ('graylog.py', 'test_forward'),

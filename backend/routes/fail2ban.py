@@ -14,12 +14,13 @@ Routes :
 
 import json
 import logging
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from routes.helpers import resolve_ssh_creds as _resolve_ssh_creds, erreur_interne
 from routes.helpers import (
     require_api_key, require_role, require_permission, require_machine_access, threaded_route,
-    get_db_connection, server_decrypt_password, logger, get_current_user,
+    get_db_connection, server_decrypt_password, logger, get_current_user, message_public,
+    _ERREURS_DE_CONNEXION,
 )
 from ssh_utils import ssh_session
 from fail2ban_manager import (
@@ -28,7 +29,7 @@ from fail2ban_manager import (
     restart_fail2ban, get_config_file, get_fail2ban_logs,
     detect_services, enable_jail, disable_jail,
     manage_whitelist, JAIL_TEMPLATES, geoip_lookup,
-    motif_refus_ban, Fail2banEchec,
+    motif_refus_ban, Fail2banEchec, Fail2banRefus, _validate_ip, _validate_jail,
 )
 
 bp = Blueprint('fail2ban', __name__)
@@ -64,6 +65,8 @@ def _update_status_cache(machine_id: int, status: dict):
     """Met a jour la table fail2ban_status (cache dashboard)."""
     if not machine_id:
         return
+    if any(j.get('currently_banned') is None for j in status.get('jails', [])):
+        return  # une jail illisible n'est pas une jail sans ban : l'ancien releve reste
     try:
         conn = get_db_connection()
         cur = conn.cursor()
@@ -101,32 +104,79 @@ def _auteur():
     return str(uid) if uid else 'admin'
 
 
-def _log_ban_action(machine_id: int, jail: str, ip: str, action: str, user: str = 'admin'):
-    """Insere une ligne dans fail2ban_history, et le geste dans la chaine d'audit.
-
-    Audit n°2, L2-17 : `fail2ban_history` est une table de TABLEAU DE BORD, hors
-    de la chaine `user_logs` ; et ses echecs d'ecriture etaient journalises en
-    DEBUG, invisibles en exploitation. Le geste est desormais AUSSI ecrit dans
-    la chaine d'audit (`audit_chain.journalise`), et tout echec l'est en WARNING.
-    """
-    if not machine_id:
-        return
+def _historique(machine_id, jail: str, ip: str, action: str, user: str):
+    """Insere une ligne dans `fail2ban_history` (tableau de bord)."""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO fail2ban_history (server_id, jail, ip_address, action, performed_by) VALUES (%s,%s,%s,%s,%s)",
-            (machine_id, jail, ip, action, user))
+            (int(machine_id), jail, ip, action, user))
         conn.commit()
         conn.close()
     except Exception as e:
         logger.warning("fail2ban history insert failed: %s", e)
+
+
+def _log_ban_action(machine_id: int, jail: str, ip: str, action: str, user: str = 'admin'):
+    """Un ban ou un deban REUSSI : l'historique, et la chaine d'audit.
+
+    `fail2ban_history` est une table de TABLEAU DE BORD, hors de la chaine
+    `user_logs` : le geste est ecrit aux deux endroits (audit n°2, L2-17).
+    """
+    if not machine_id:
+        return
+    _historique(machine_id, jail, ip, action, user)
+    _audit(machine_id, f'{action} ip={ip} jail={jail}', 'ok', str(user))
+
+
+def _dernieres(*sorties) -> str:
+    """La fin d'une sortie distante, bornee : c'est la qu'apt dit pourquoi."""
+    lignes = [l.strip() for x in sorties for l in (x or '').splitlines() if l.strip()]
+    return ' ; '.join(lignes[-3:])[:300] or 'aucun detail'
+
+
+def _audit(machine_id, geste: str, resultat: str, auteur=None):
+    """Le geste ET son resultat dans la chaine d'audit. Un echec d'ecriture se dit."""
     try:
         from audit_chain import journalise
-        uid = int(user) if str(user).isdigit() else 0
-        journalise(uid, f"[fail2ban] {action} ip={ip} jail={jail} machine_id={int(machine_id)}")
+        auteur = _auteur() if auteur is None else auteur
+        journalise(int(auteur) if auteur.isdigit() else 0,
+                   f"[fail2ban] {geste} machine_id={int(machine_id)} resultat={resultat}")
     except Exception as e:
-        logger.warning("fail2ban : journal d'audit non ecrit (%s) : %s", action, e)
+        logger.warning("fail2ban : journal d'audit non ecrit (%s) : %s", geste, e)
+
+
+def _issue(e) -> str:
+    """Machine jamais jointe : echec certain. Session tombee en route : on ne sait pas."""
+    return 'echec' if type(e).__name__ in _ERREURS_DE_CONNEXION else 'inconnu'
+
+
+def _geste(data, libelle: str, action, prefixe: str = ''):
+    """Execute un geste sur UNE machine et journalise son resultat.
+
+    `action(client, root_password, machine_id)` rend le corps d'une reussite, ou leve.
+    `prefixe` precede le motif d'un echec a l'ecran.
+    """
+    ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    try:
+        with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
+            corps = action(client, root_pass, mid)
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Fail2banEchec as e:
+        refus = isinstance(e, Fail2banRefus)
+        logger.warning("[fail2ban] %s machine_id=%s : %s", libelle, mid, e)
+        _audit(mid, libelle, 'refuse' if refus else 'echec')
+        return jsonify({'success': False, 'message': prefixe + str(e)}), 409 if refus else 502
+    except Exception as e:
+        logger.error("[fail2ban] %s machine_id=%s : %s", libelle, mid, e)
+        _audit(mid, libelle, _issue(e))
+        return erreur_interne(e)
+    _audit(mid, libelle, corps.pop('audit', 'ok'))
+    return jsonify(corps)
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -195,22 +245,14 @@ def fail2ban_jail():
 def fail2ban_install_route():
     """Installe fail2ban sur un serveur."""
     data = request.get_json(silent=True) or {}
-    ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
-    if err:
-        return jsonify({'success': False, 'message': err}), 400
 
-    try:
-        with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = install_fail2ban(client, root_pass)
-            success = rc == 0 or 'is already the newest version' in out
-            return jsonify({
-                'success': success,
-                'message': 'Fail2ban installe avec succes' if success else 'Echec installation',
-                'output': out[:3000],
-            })
-    except Exception as e:
-        logger.error("[fail2ban/install] %s", e)
-        return erreur_interne(e)
+    def installe(client, root_pass, _mid):
+        out, _stderr, rc = install_fail2ban(client, root_pass)
+        if rc != 0:
+            raise Fail2banEchec(f"installation : echec d'apt-get (code {rc}) : {_dernieres(out, _stderr)}")
+        return {'success': True, 'message': 'Fail2ban installe avec succes', 'output': out[:3000]}
+
+    return _geste(data, 'installation', installe)
 
 
 @bp.route('/fail2ban/ban', methods=['POST'])
@@ -257,12 +299,16 @@ def fail2ban_ban():
             # reste 200 — l'appel d'API, lui, a fonctionne ; c'est la commande
             # distante qui a echoue, et le corps le dit.
             if rc != 0:
+                _audit(mid, f'ban ip={target_ip} jail={jail}', 'echec')
                 return jsonify({
                     'success': False,
                     'message': f'{target_ip} n\'a PAS ete banni dans {jail}',
                     'output': (out or '') + (stderr or ''),
                     'exit_code': rc,
                 })
+            if out.strip() == '0':  # fail2ban rend le nombre d'adresses ajoutees
+                return jsonify({'success': True, 'output': out,
+                                'message': f'{target_ip} etait deja banni dans {jail}'})
             _log_ban_action(mid, jail, target_ip, 'ban',
                             _auteur())
             return jsonify({'success': True, 'message': f'{target_ip} banni dans {jail}', 'output': out})
@@ -297,12 +343,16 @@ def fail2ban_unban():
             out, stderr, rc = unban_ip(client, root_pass, jail, target_ip)
             # Meme regle qu'au ban : voir la note de `/fail2ban/ban` (E-165).
             if rc != 0:
+                _audit(mid, f'unban ip={target_ip} jail={jail}', 'echec')
                 return jsonify({
                     'success': False,
                     'message': f'{target_ip} n\'a PAS ete debanni de {jail}',
                     'output': (out or '') + (stderr or ''),
                     'exit_code': rc,
                 })
+            if out.strip() == '0':  # le nombre d'adresses retirees
+                return jsonify({'success': True, 'output': out,
+                                'message': f"{target_ip} n'etait pas banni dans {jail}"})
             _log_ban_action(mid, jail, target_ip, 'unban',
                             _auteur())
             return jsonify({'success': True, 'message': f'{target_ip} debanni de {jail}', 'output': out})
@@ -321,20 +371,12 @@ def fail2ban_unban():
 def fail2ban_restart():
     """Redémarre le service fail2ban."""
     data = request.get_json(silent=True) or {}
-    ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
-    if err:
-        return jsonify({'success': False, 'message': err}), 400
 
-    try:
-        with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            out, stderr, rc = restart_fail2ban(client, root_pass)
-            return jsonify({
-                'success': rc == 0,
-                'message': 'Fail2ban redémarre' if rc == 0 else f'Erreur restart: {out}',
-            })
-    except Exception as e:
-        logger.error("[fail2ban/restart] %s", e)
-        return erreur_interne(e)
+    def redemarre(client, root_pass, _mid):
+        restart_fail2ban(client, root_pass)
+        return {'success': True, 'message': 'Fail2ban redémarré'}
+
+    return _geste(data, 'redemarrage', redemarre)
 
 
 @bp.route('/fail2ban/config', methods=['POST'])
@@ -353,6 +395,8 @@ def fail2ban_config():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             config = get_config_file(client, root_pass)
             return jsonify({'success': True, 'config': config})
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.error("[fail2ban/config] %s", e)
         return erreur_interne(e)
@@ -424,6 +468,8 @@ def fail2ban_services():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             services = detect_services(client, root_pass)
             return jsonify({'success': True, 'services': services})
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.error("[fail2ban/services] %s", e)
         return erreur_interne(e)
@@ -450,22 +496,12 @@ def fail2ban_enable_jail():
     if not jail:
         return jsonify({'success': False, 'message': 'Jail requis'}), 400
 
-    ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
-    if err:
-        return jsonify({'success': False, 'message': err}), 400
-
-    try:
-        with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            msg = enable_jail(client, root_pass, jail, maxretry, bantime, findtime)
-            return jsonify({'success': True, 'message': msg})
-    except Fail2banEchec as e:
-        # Audit n°2, L2-14 : une etape ratee n'est plus annoncee reussie.
-        return jsonify({'success': False, 'message': f"Jail {jail} NON activee : {e}"}), 502
-    except ValueError as e:
-        return jsonify({'success': False, 'message': str(e)}), 400
-    except Exception as e:
-        logger.error("[fail2ban/enable_jail] %s", e)
-        return erreur_interne(e)
+    return _geste(
+        data, f'activation jail={jail[:64]} maxretry={maxretry} bantime={bantime} findtime={findtime}',
+        lambda client, root_pass, _mid: {
+            'success': True,
+            'message': enable_jail(client, root_pass, jail, maxretry, bantime, findtime)},
+        f'Jail {jail} NON activee : ')
 
 
 @bp.route('/fail2ban/disable_jail', methods=['POST'])
@@ -482,21 +518,11 @@ def fail2ban_disable_jail():
     if not jail:
         return jsonify({'success': False, 'message': 'Jail requis'}), 400
 
-    ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
-    if err:
-        return jsonify({'success': False, 'message': err}), 400
-
-    try:
-        with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            msg = disable_jail(client, root_pass, jail)
-            return jsonify({'success': True, 'message': msg})
-    except Fail2banEchec as e:
-        return jsonify({'success': False, 'message': f"Jail {jail} NON desactivee : {e}"}), 502
-    except ValueError as e:
-        return jsonify({'success': False, 'message': str(e)}), 400
-    except Exception as e:
-        logger.error("[fail2ban/disable_jail] %s", e)
-        return erreur_interne(e)
+    return _geste(
+        data, f'desactivation jail={jail[:64]}',
+        lambda client, root_pass, _mid: {'success': True,
+                                   'message': disable_jail(client, root_pass, jail)},
+        f'Jail {jail} NON desactivee : ')
 
 
 # ── Whitelist ───────────────────────────────────────────────────────────────
@@ -519,18 +545,20 @@ def fail2ban_whitelist():
     if action in ('add', 'remove') and not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
 
+    if action != 'list':
+        return _geste(data, f'liste blanche {action} ip={target_ip[:64]}',
+                      lambda client, root_pass, _mid: manage_whitelist(client, root_pass, action, target_ip),
+                      'Liste blanche NON modifiee : ')
+
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
         return jsonify({'success': False, 'message': err}), 400
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            result = manage_whitelist(client, root_pass, action, target_ip)
-            return jsonify(result)
+            return jsonify(manage_whitelist(client, root_pass, action))
     except Fail2banEchec as e:
-        return jsonify({'success': False, 'message': f"Liste blanche NON modifiee : {e}"}), 502
-    except ValueError as e:
-        return jsonify({'success': False, 'message': str(e)}), 400
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.error("[fail2ban/whitelist] %s", e)
         return erreur_interne(e)
@@ -550,30 +578,59 @@ def fail2ban_unban_all():
     if jail is None:
         return _refus_type('jail')
 
-    ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
-    if err:
-        return jsonify({'success': False, 'message': err}), 400
+    def debannit(client, root_pass, mid):
+        b = unban_all(client, root_pass, jail)
+        if b['restantes']:
+            raise Fail2banEchec(
+                f"{b['debannies']} adresse(s) debannie(s) sur {b['avant']} dans {jail} ; "
+                f"{len(b['restantes'])} reste(nt) bannie(s)")
+        if not b['avant']:
+            return {'success': True, 'message': f"Aucune adresse n'etait bannie dans {jail}",
+                    'debannies': 0, 'audit': 'ok debannies=0'}
+        _historique(mid, jail, '*', 'unban', _auteur())
+        nouvelles = (f" ; {b['nouvelles']} nouvelle(s) bannie(s) entre-temps"
+                     if b['nouvelles'] else '')
+        return {'success': True, 'debannies': b['debannies'],
+                'message': f"{b['debannies']} adresse(s) debannie(s) de {jail}{nouvelles}",
+                'audit': f"ok debannies={b['debannies']}"}
 
-    try:
-        with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            b = unban_all(client, root_pass, jail)
-    except ValueError as e:
-        return jsonify({'success': False, 'message': str(e)}), 400
-    except Fail2banEchec as e:
-        return jsonify({'success': False, 'message': str(e)}), 502
-    except Exception as e:
-        logger.error("[fail2ban/unban_all] %s", e)
-        return erreur_interne(e)
-    if b['restantes']:
-        return jsonify({'success': False, 'message':
-                        f"{b['debannies']} adresse(s) debannie(s) sur {b['avant']} dans {jail} ; "
-                        f"{len(b['restantes'])} reste(nt) bannie(s)"}), 502
-    if not b['avant']:
-        return jsonify({'success': True, 'debannies': 0,
-                        'message': f"Aucune adresse n'etait bannie dans {jail}"})
-    _log_ban_action(mid, jail, '*', 'unban', _auteur())
-    return jsonify({'success': True, 'debannies': b['debannies'],
-                    'message': f"{b['debannies']} adresse(s) debannie(s) de {jail}"})
+    return _geste(data, f'unban ip=* jail={jail[:64]}', debannit)
+
+
+# ── Gestes de parc : un flux JSON-lines ─────────────────────────────────────
+#
+# Une machine peut prendre deux minutes : rendue d'un bloc, la reponse depassait
+# le delai de la passerelle, l'ecran annoncait un echec, et le parc continuait.
+# Lignes : {type: debut}, {type: resultat}, puis {type: fin} — sans cette
+# derniere, l'appelant sait que le compte rendu est incomplet.
+
+def _par_machine(machines, libelle, geste, resume):
+    """Generateur du flux. `geste(client, root_password, machine)` rend les champs
+    du resultat, dont `success`. `resume(ok, total)` rend la phrase finale."""
+    auteur = _auteur()  # lu ici : le generateur s'execute hors de la requete
+
+    def lignes():
+        reussis = 0
+        for m in machines:
+            yield json.dumps({'type': 'debut', 'server': m['name']}) + '\n'
+            try:
+                ssh_pass = server_decrypt_password(m.get('password') or '', logger=logger) or ''
+                root_pass = server_decrypt_password(m.get('root_password') or '', logger=logger) or ''
+                with ssh_session(m['ip'], m['port'], m['user'], ssh_pass, logger=logger,
+                                 service_account=m.get('service_account_deployed', False)) as client:
+                    resultat = geste(client, root_pass, m)
+                verdict = 'ok' if resultat['success'] else 'echec'
+            except Exception as e:
+                logger.warning("[fail2ban] %s sur %s : %s", libelle, m['name'], e)
+                resultat, verdict = {'success': False, 'error': message_public(e)}, _issue(e)
+            reussis += bool(resultat['success'])
+            if not resultat.pop('journalise', False):
+                _audit(m['id'], libelle, verdict, auteur)
+            yield json.dumps({'type': 'resultat', 'server': m['name'], **resultat}) + '\n'
+        yield json.dumps({'type': 'fin', 'success': reussis == len(machines),
+                          'message': resume(reussis, len(machines)),
+                          'total': len(machines), 'reussis': reussis}) + '\n'
+    return lignes
 
 
 # ── Ban cross-serveur ───────────────────────────────────────────────────────
@@ -593,6 +650,11 @@ def fail2ban_ban_all_servers():
     if not target_ip:
         return jsonify({'success': False, 'message': 'IP requise'}), 400
 
+    try:  # avant le flux : une saisie fausse se refuse une fois, pas par machine
+        target_ip, jail = _validate_ip(target_ip), _validate_jail(jail)
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+
     # Recuperer tous les serveurs avec fail2ban actif (hors archives, L2-16)
     try:
         conn = get_db_connection()
@@ -608,56 +670,27 @@ def fail2ban_ban_all_servers():
     except Exception as e:
         return erreur_interne(e)
 
-    results = []
-    for m in machines:
-        try:
-            ssh_pass = server_decrypt_password(m.get('password') or '', logger=logger) or ''
-            root_pass = server_decrypt_password(m.get('root_password') or '', logger=logger) or ''
-            svc = m.get('service_account_deployed', False)
-            with ssh_session(m['ip'], m['port'], m['user'], ssh_pass,
-                             logger=logger, service_account=svc) as client:
-                # ══ LA QUATRIEME OCCURRENCE D'E-165, ET LA PLUS LARGE ═════
-                #
-                # `rc` n'etait meme pas NOMME ici. `success: True` ne disait donc
-                # que « la session SSH s'est ouverte et la commande est partie » —
-                # et la ligne de resume, « banni sur 3/3 serveurs », se calculait
-                # sur cette base. Sur TOUT LE PARC, production comprise.
-                #
-                # E-165 avait ete corrige sur `/ban`, `/unban` et `/unban_all` le
-                # 2026-08-27 ; cette route-ci avait ete oubliee. C'est exactement
-                # le motif « a moitie corrige » reproche six fois a ce module —
-                # et cette fois le correctif partiel etait le notre.
-                #
-                # `/install_all` et `/restart`, eux, testaient deja `rc`.
-                # Audit n°2, L2-02 : la garde anti-coupure, machine par machine
-                # (l'adresse de RootWarden vue par chacune peut differer).
-                motif = motif_refus_ban(client, target_ip)
-                if motif:
-                    results.append({'server': m['name'], 'success': False,
-                                    'error': motif, 'garde': 'anti-coupure'})
-                    continue
-                out, stderr, rc = ban_ip(client, root_pass, jail, target_ip)
-                if rc != 0:
-                    results.append({'server': m['name'], 'success': False,
-                                    'error': ((stderr or '') + (out or ''))[:100],
-                                    'exit_code': rc})
-                    continue
-                _log_ban_action(m['id'], jail, target_ip, 'ban',
-                                _auteur())
-                results.append({'server': m['name'], 'success': True})
-        except Exception as e:
-            results.append({'server': m['name'], 'success': False, 'error': str(e)[:100]})
+    if not machines:
+        return jsonify({'success': False, 'total': 0, 'reussis': 0, 'results': [],
+                        'message': 'Aucun serveur avec fail2ban actif : rien n\'a ete fait'}), 409
+    auteur = _auteur()
 
-    ok = sum(1 for r in results if r['success'])
-    # `success` global : vrai seulement si TOUTES les machines ont abouti. Un
-    # « 0/3 » rendu avec `success: True` se lit comme une reussite.
-    return jsonify({
-        'success': ok == len(results) and len(results) > 0,
-        'message': f'{target_ip} banni sur {ok}/{len(results)} serveurs',
-        'total': len(results),
-        'reussis': ok,
-        'results': results,
-    })
+    def bannit(client, root_pass, m):
+        # La garde anti-coupure, machine par machine : l'adresse de RootWarden
+        # vue par chacune peut differer (audit n°2, L2-02).
+        motif = motif_refus_ban(client, target_ip)
+        if motif:
+            return {'success': False, 'error': motif, 'garde': 'anti-coupure'}
+        out, stderr, rc = ban_ip(client, root_pass, jail, target_ip)
+        if rc != 0:
+            return {'success': False, 'error': ((stderr or '') + (out or ''))[:100],
+                    'exit_code': rc}
+        _log_ban_action(m['id'], jail, target_ip, 'ban', auteur)
+        return {'success': True, 'journalise': True}
+
+    flux = _par_machine(machines, f'ban ip={target_ip} jail={jail}', bannit,
+                        lambda ok, n: f'{target_ip} banni sur {ok}/{n} serveurs')
+    return Response(flux(), mimetype='text/plain')
 
 
 # ── Templates ───────────────────────────────────────────────────────────────
@@ -705,6 +738,8 @@ def fail2ban_logs():
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
             logs = get_fail2ban_logs(client, root_pass, lines)
             return jsonify({'success': True, 'logs': logs})
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.error("[fail2ban/logs] %s", e)
         return erreur_interne(e)
@@ -813,34 +848,15 @@ def fail2ban_install_all():
     if not machines:
         return jsonify({'success': True, 'message': 'Tous les serveurs ont deja Fail2ban', 'results': []})
 
-    results = []
-    for m in machines:
-        try:
-            ssh_pass = server_decrypt_password(m.get('password') or '', logger=logger) or ''
-            root_pass = server_decrypt_password(m.get('root_password') or '', logger=logger) or ''
-            svc = m.get('service_account_deployed', False)
-            with ssh_session(m['ip'], m['port'], m['user'], ssh_pass,
-                             logger=logger, service_account=svc) as client:
-                out, _, rc = install_fail2ban(client, root_pass)
-                success = rc == 0 or 'is already the newest version' in out
-                results.append({'server': m['name'], 'success': success})
-        except Exception as e:
-            results.append({'server': m['name'], 'success': False, 'error': str(e)[:100]})
+    def installe(client, root_pass, m):
+        out, stderr, rc = install_fail2ban(client, root_pass)
+        if rc != 0:
+            return {'success': False, 'exit_code': rc, 'error': _dernieres(out, stderr)}
+        return {'success': True}
 
-    ok = sum(1 for r in results if r['success'])
-    # E-165, CINQUIEME occurrence sur ce module, et branche jumelle exacte de
-    # `ban_all_servers` juste au-dessus. `success` etait ECRIT EN DUR : le
-    # message pouvait dire « installe sur 0/2 serveurs » avec un succes annonce.
-    # Les `results[i].success` etaient honnetes, eux — la boucle teste bien `rc`.
-    # C'est le drapeau GLOBAL qui mentait, et c'est celui que l'interface lit en
-    # premier.
-    return jsonify({
-        'success': ok == len(results) and len(results) > 0,
-        'message': f'Fail2ban installe sur {ok}/{len(results)} serveurs',
-        'total': len(results),
-        'reussis': ok,
-        'results': results,
-    })
+    flux = _par_machine(machines, 'installation', installe,
+                        lambda ok, n: f'Fail2ban installe sur {ok}/{n} serveurs')
+    return Response(flux(), mimetype='text/plain')
 
 
 # ── GeoIP ───────────────────────────────────────────────────────────────────

@@ -293,8 +293,9 @@ class TestBanSurTouteLaFlotte:
              patch('routes.fail2ban.ban_ip', side_effect=lambda *a, **k: next(codes)):
             reponse = client_f2b.post('/fail2ban/ban_all_servers', headers=admin_headers,
                                       json={'jail': 'sshd', 'ip': '203.0.113.7'})
+            # Un flux : le geste s'execute pendant la LECTURE du corps.
+            donnees = json.loads(reponse.get_data(as_text=True).splitlines()[-1])
 
-        donnees = corps(reponse)
         assert donnees['success'] is False, \
             "une machine sur deux a echoue : un verdict global vrai serait un mensonge"
         assert donnees['reussis'] == 1
@@ -315,8 +316,9 @@ class TestBanSurTouteLaFlotte:
              patch('routes.fail2ban.ban_ip', return_value=('ok', '', 0)):
             reponse = client_f2b.post('/fail2ban/ban_all_servers', headers=admin_headers,
                                       json={'jail': 'sshd', 'ip': '203.0.113.7'})
+            # Un flux : le geste s'execute pendant la LECTURE du corps.
+            donnees = json.loads(reponse.get_data(as_text=True).splitlines()[-1])
 
-        donnees = corps(reponse)
         assert donnees['success'] is True
         assert donnees['reussis'] == 2
         assert len(audit.lignes) == 2
