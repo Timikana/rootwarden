@@ -2971,6 +2971,29 @@ for (const [code, attendu] of [['nom_reserve', 'motif_nom_reserve'], ['construct
     });
 }
 
+scenario('P2-04', 'comptes distants : la passerelle a coupe — issue inconnue pour les gestes et pour le scan', async () => {
+    const coupure = () => reponse(504, { success: false, incertain: true, message: 'x' });
+    const p = pageDistants();
+    p.rw('distants-geste-compte').value = 'alice';
+    p.rw('distant-supprimer').click();
+    p.rw('distant-confirmer').click();
+    p.dernier('/delete_remote_user').repond(coupure());
+    await laisse();
+    verifie('la suppression n\'est pas dite echouee', p.rw('distant-geste-etat').textContent === 'alice — geste_incertain', p.rw('distant-geste-etat').textContent);
+
+    const scan = async (rep) => {
+        const q = page(`${ilot('distants-libelles', libellesDe('comptes-distants.js'))}
+            <button data-rw="distants-scanner" data-machine="3">scanner</button>
+            <p data-rw="distants-scan-etat"></p><div data-rw="distants-illisibles" hidden></div>`, 'comptes-distants.js');
+        q.rw('distants-scanner').click();
+        q.dernier('/scan_server_users').repond(rep);
+        await laisse();
+        return q.rw('distants-scan-etat').textContent;
+    };
+    verifie('le scan non plus', await scan(coupure()) === 'scan_incertain');
+    verifie('temoin : un scan refuse garde son motif', await scan(reponse(502, { success: false, message: 'injoignable' })) === 'scan_echec injoignable');
+});
+
 scenario('P2-03', 'comptes distants : un nom reserve garde les gestes qui retirent, pas celui qui pose', async () => {
     const LONG = 'x'.repeat(33);
     const p = page(`
@@ -3066,6 +3089,7 @@ scenario('LOT-C', 'cles distantes : le retrait d\'une cle n\'envoie jamais `forc
 for (const [cas, rep, attendu] of [
     ['une reponse illisible (502)', () => reponse(502, '<html>passerelle</html>'), 'incertain'],
     ['une requete perdue', null, 'incertain'],
+    ['un delai depasse par la passerelle (P2-04)', () => reponse(504, { success: false, incertain: true, message: 'x' }), 'incertain'],
     ['temoin : un refus motive', () => reponse(400, { success: false, message: 'cle plateforme' }), 'cle plateforme'],
 ]) {
     scenario('L6-23', `cles distantes : ${cas} — ${attendu === 'incertain' ? 'l\'issue est dite incertaine' : 'le motif est dit'}`, async () => {

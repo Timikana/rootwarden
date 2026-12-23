@@ -109,12 +109,13 @@
             /*
              * Audit n°2 (L6-23, C8) : SEUL `success: false` EST UN REFUS. Un
              * corps illisible (delai depasse apres execution, 502, page de
-             * connexion) ou une requete perdue ne disent pas « la cle est
+             * connexion), une requete perdue ou coupee sur delai (`incertain`,
+             * pose par la passerelle avec `success: false`) ne disent pas « la cle est
              * toujours en place » : le retrait a pu avoir lieu sur la machine.
              * DEPENDANCE lot B (cle `distants.cle_incertain`) : tant qu'elle
              * manque, le repli est l'ancienne phrase.
              */
-            if (corps && corps.success === false) {
+            if (corps && corps.success === false && corps.incertain !== true) {
                 annonce(ligne, (typeof corps.message === 'string' && corps.message) || t('echec'), true);
             } else {
                 annonce(ligne, t('incertain') || t('echec'), true);

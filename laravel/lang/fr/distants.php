@@ -34,6 +34,7 @@ return [
     'scan_source_comptes' => "la liste des comptes",
     'scan_source_cles_root' => "les clés lues en root",
     'scan_source_cles_utilisateur' => "les clés lues par le compte de service",
+    'scan_incertain' => "Résultat inconnu : la réponse n'est pas parvenue. Le scan se poursuit peut-être ; attendez, puis rechargez la page avant de le relancer.",
     'scan_echec' => "Le scan n'a pas abouti.",
     'en_attente_titre' => ':n compte(s) attendent un examen.',
     'en_attente_aide' => "Classer est définitif : un compte ne revient jamais « en attente d'examen ».",

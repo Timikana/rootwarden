@@ -92,6 +92,7 @@ class ComptesDistantsController extends Controller
                 'scan_source_cles_root' => __('distants.scan_source_cles_root'),
                 'scan_source_cles_utilisateur' => __('distants.scan_source_cles_utilisateur'),
                 'scan_echec' => __('distants.scan_echec'),
+                'scan_incertain' => __('distants.scan_incertain'),
                 'geste_sans_compte' => __('distants.geste_sans_compte'),
                 'geste_en_cours' => __('distants.geste_en_cours'),
                 'geste_fait' => __('distants.geste_fait'),
