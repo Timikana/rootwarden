@@ -112,7 +112,7 @@ class FuseauAffichageTest extends TestCase
     public function test_le_libelle_de_l_apercu_nomme_les_deux_fuseaux(): void
     {
         $this->assertSame(
-            'Prochaines executions (heure Europe/Paris ; expression evaluee en UTC)',
+            'Prochaines exécutions (heure Europe/Paris ; expression évaluée en UTC)',
             __('planif.apercu_titre', ['fuseau' => Horodatage::nomFuseau(),
                 'fuseau_planificateur' => Horodatage::fuseauStockage()->getName()], 'fr'));
     }

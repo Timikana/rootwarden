@@ -99,12 +99,12 @@ return [
     // le reste du fichier : un rapport se lit dans la langue de qui l'exporte.
     // Le test les repere par leur FORME (`=== … ===`) et non par leur texte,
     // sans quoi il rougirait en anglais.
-    'csv_section_resume'     => 'RESUME',
-    'csv_section_posture'    => 'POSTURE PAR SERVEUR (sshd + CVE + fail2ban + derive)',
+    'csv_section_resume'     => 'RÉSUMÉ',
+    'csv_section_posture'    => 'POSTURE PAR SERVEUR (sshd + CVE + fail2ban + dérive)',
     'csv_section_serveurs'   => 'SERVEURS',
     'csv_section_comptes'    => 'UTILISATEURS',
     'csv_comptes_actifs'     => 'Utilisateurs actifs',
-    'csv_age_cle'            => 'Age de la cle (jours)',
+    'csv_age_cle'            => 'Âge de la clé (jours)',
     'th_statut'              => 'Statut',
     'th_environnement'       => 'Environnement',
     'th_derniere_maj'        => "Dernière vérification",
