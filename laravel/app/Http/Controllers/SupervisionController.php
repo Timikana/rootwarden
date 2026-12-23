@@ -869,8 +869,7 @@ class SupervisionController extends Controller
      *   centreon   : cle GPG + `sources.list` sur packages.centreon.com, apt,
      *                installe, SAUVEGARDE la config, l'ecrit, extra, redemarre ;
      *   prometheus : AUCUN depot externe — le paquet est dans Debian ;
-     *   telegraf   : depot repos.influxdata.com, et l'extra n'est JAMAIS ajoute
-     *                (`platform != 'telegraf'` cote backend).
+     *   telegraf   : depot repos.influxdata.com.
      *
      * Rendre les etapes de Zabbix pendant que le selecteur est sur Telegraf
      * reproduirait E-79 par un autre bout : le libelle qui ne suit pas la cle.
@@ -947,9 +946,9 @@ class SupervisionController extends Controller
                 $etapes[] = __('superv.depl_effet_sauvegarde', ['chemin' => $chemin]);
                 $etapes[] = __('superv.depl_effet_configuration', ['chemin' => $chemin]);
 
-                // TELEGRAF NE RECOIT JAMAIS L'EXTRA : le backend l'exclut
-                // nommement. L'annoncer serait promettre une etape qui n'a pas lieu.
-                if (($config->extra_config ?? '') !== '' && $plateforme !== 'telegraf') {
+                // Les trois agents la recoivent, Telegraf compris : elle est dans
+                // le contenu que le backend fabrique.
+                if (($config->extra_config ?? '') !== '') {
                     $etapes[] = __('superv.depl_effet_extra');
                 }
             }
@@ -1135,6 +1134,9 @@ class SupervisionController extends Controller
             // ── Sous-lot V10 : la reconfiguration ──────────────────────────
             'reconf_cout' => __('superv.reconf_cout', ['nom' => '{nom}', 'chemin' => '{chemin}']),
             'reconf_effet_fusion' => __('superv.reconf_effet_fusion', ['chemin' => '{chemin}']),
+            // Zabbix fusionne cle par cle ; les trois autres reecrivent le fichier.
+            'reconf_cout_remplace' => __('superv.reconf_cout_remplace', ['nom' => '{nom}', 'chemin' => '{chemin}']),
+            'reconf_effet_remplace' => __('superv.reconf_effet_remplace', ['chemin' => '{chemin}']),
             'reconf_en_cours' => __('superv.reconf_en_cours', ['nom' => '{nom}']),
             /*
              * QUATRE ISSUES, tirees du CONTENU du flux et non de son dernier

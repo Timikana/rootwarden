@@ -742,12 +742,12 @@
                          est la seule facon de ne pas faire passer « reconfigurer »
                          pour un geste anodin.
 
-                         ET L'ECRITURE FUSIONNE, ELLE NE REMPLACE PAS : la route
-                         procede CLE PAR CLE (purge au `sed` puis ajout), donc les
-                         lignes qu'elle ne connait pas SURVIVENT — a l'inverse de
-                         l'editeur (V9) qui tronque le fichier. Deux gestes
-                         voisins, deux semantiques opposees : le dire evite de
-                         croire que l'un remplace l'autre. --}}
+                         ET POUR ZABBIX L'ECRITURE FUSIONNE : la route procede CLE
+                         PAR CLE (purge au `sed` puis ajout), donc les lignes
+                         qu'elle ne connait pas SURVIVENT — a l'inverse de
+                         l'editeur (V9) qui tronque le fichier. Les trois autres
+                         agents ont un fichier genere en entier : la phrase suit
+                         la plateforme. --}}
                     <section class="rw-note" data-rw="superv-reconf">
                         <h4 class="rw-sous-titre">{{ __('superv.reconf_titre') }}</h4>
                         <p class="rw-aide rw-prose">{{ __('superv.reconf_description') }}</p>
@@ -768,12 +768,15 @@
                         @endforeach
 
                         @php($pskZabbix = (bool) ($configuration['zabbix']->psk_pose ?? false))
+                        @php($extraZabbix = trim((string) ($configuration['zabbix']->extra_config ?? '')) !== '')
                         <div class="rw-panneau-decision" data-rw="superv-panneau-reconf" hidden>
                             <div class="rw-panneau-decision__texte">
                                 <p class="rw-avertissement" data-rw="superv-reconf-cout"></p>
                                 <ul class="rw-aide rw-prose rw-liste-effets" data-rw="superv-reconf-effets">
                                     <li>{{ __('superv.reconf_effet_sauvegarde') }}</li>
-                                    <li data-rw="superv-reconf-effet-fusion">{{ __('superv.reconf_effet_fusion', ['chemin' => $cheminsConfig[$plateformeInitiale] ?? '']) }}</li>
+                                    <li data-rw="superv-reconf-effet-fusion">{{ __($plateformeInitiale === 'zabbix' ? 'superv.reconf_effet_fusion' : 'superv.reconf_effet_remplace', ['chemin' => $cheminsConfig[$plateformeInitiale] ?? '']) }}</li>
+                                    <li data-rw="superv-reconf-effet-extra" @if ($extraZabbix) id="reconf-extra-zabbix" @endif
+                                        @unless($extraZabbix && $plateformeInitiale === 'zabbix') hidden @endunless>{{ __('superv.reconf_effet_extra') }}</li>
                                     {{-- L'identifiant n'est pose que si la cle existe : c'est
                                          lui que le selecteur de plateforme montre ou cache. --}}
                                     <li data-rw="superv-reconf-effet-psk" @if ($pskZabbix) id="reconf-psk-zabbix" @endif

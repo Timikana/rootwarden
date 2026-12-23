@@ -248,7 +248,7 @@
          * ce qu'un sous-lot suivant ajoutera, et le ferait disparaitre sans
          * qu'aucun test ne l'ait demande.
          */
-        var familles = ['config-', 'profils-', 'depl-', 'depl-etapes-', 'reconf-', 'reconf-psk-'];
+        var familles = ['config-', 'profils-', 'depl-', 'depl-etapes-', 'reconf-', 'reconf-psk-', 'reconf-extra-'];
         var blocs = [];
         [].slice.call(choixPlateforme.options).forEach(function (o) {
             familles.forEach(function (prefixe) {
@@ -1108,12 +1108,13 @@
                     };
                     panneauReconf.setAttribute('data-cible', bouton.dataset.machine || '');
                     panneauReconf.setAttribute('data-nom', bouton.dataset.nom || '');
-                    coutReconf.textContent = libelles.reconf_cout
+                    var fusionne = ! choixPlateforme || choixPlateforme.value === 'zabbix';
+                    coutReconf.textContent = (fusionne ? libelles.reconf_cout : libelles.reconf_cout_remplace)
                         .replace('{nom}', function () { return bouton.dataset.nom || ''; })
                         .replace('{chemin}', function () { return cheminCourant(); });
                     var ligneFusion = document.querySelector('[data-rw="superv-reconf-effet-fusion"]');
                     if (ligneFusion) {
-                        ligneFusion.textContent = libelles.reconf_effet_fusion
+                        ligneFusion.textContent = (fusionne ? libelles.reconf_effet_fusion : libelles.reconf_effet_remplace)
                             .replace('{chemin}', function () { return cheminCourant(); });
                     }
                     panneauReconf.hidden = false;

@@ -289,7 +289,17 @@ AGENT_REGISTRY = {
         # node_exporter ecrit sa version sur stderr -> on MERGE (2>&1) mais on
         # vérifie d'abord que le binaire existe, sinon `sh: 1: not found` fuit
         # dans la sortie et est interprete comme version.
-        'version_cmd': "command -v node_exporter >/dev/null 2>&1 && node_exporter --version 2>&1 | head -1 || echo 'NOT_INSTALLED'",
+        #
+        # DEUX NOMS : le paquet Debian installe `prometheus-node-exporter`, une
+        # pose manuelle `node_exporter`. N'en chercher qu'un concluait « absent »
+        # et retirait de l'inventaire un agent installe.
+        'version_cmd': (
+            "if command -v prometheus-node-exporter >/dev/null 2>&1; then "
+            "prometheus-node-exporter --version 2>&1 | head -1; "
+            "elif command -v node_exporter >/dev/null 2>&1; then "
+            "node_exporter --version 2>&1 | head -1; "
+            "else echo 'NOT_INSTALLED'; fi"
+        ),
         'uninstall_cmd': _commande_desinstallation(
             ['prometheus-node-exporter'], ['prometheus-node-exporter'],
         ),
@@ -412,7 +422,9 @@ def _build_config_lines(global_cfg, machine_row, overrides=None, profile=None):
             return _interpolate(default, machine_row) if isinstance(default, str) else default
         return None
 
-    hostname_default = global_cfg['hostname_pattern'].replace(
+    # Audit n°3, P5-13 : `valeur or defaut`, jamais `get(cle, defaut)`. Une colonne
+    # NULL est PRESENTE dans la ligne : `get` rend alors None, ecrit tel quel.
+    hostname_default = (global_cfg.get('hostname_pattern') or '{machine.name}').replace(
         '{machine.name}', _sanitize_hostname(machine_row['name']))
     hostname = _pick('Hostname', default=hostname_default)
 
@@ -427,7 +439,7 @@ def _build_config_lines(global_cfg, machine_row, overrides=None, profile=None):
 
     listen_port = (overrides.get('ListenPort')
                    or profile.get('listen_port')
-                   or global_cfg.get('listen_port', 10050))
+                   or global_cfg.get('listen_port') or 10050)
 
     lines = {
         'Server': server,
@@ -445,10 +457,10 @@ def _build_config_lines(global_cfg, machine_row, overrides=None, profile=None):
     # TLS - precedence overrides > profil > global
     tls_connect = (overrides.get('TLSConnect')
                    or profile.get('tls_connect')
-                   or global_cfg.get('tls_connect', 'unencrypted'))
+                   or global_cfg.get('tls_connect') or 'unencrypted')
     tls_accept = (overrides.get('TLSAccept')
                   or profile.get('tls_accept')
-                  or global_cfg.get('tls_accept', 'unencrypted'))
+                  or global_cfg.get('tls_accept') or 'unencrypted')
     lines['TLSConnect'] = tls_connect
     lines['TLSAccept'] = tls_accept
 
@@ -456,7 +468,7 @@ def _build_config_lines(global_cfg, machine_row, overrides=None, profile=None):
         psk_identity = overrides.get('TLSPSKIdentity') or global_cfg.get('tls_psk_identity') or ''
         if psk_identity:
             lines['TLSPSKIdentity'] = _interpolate(psk_identity, machine_row)
-            lines['TLSPSKFile'] = '/etc/zabbix/zabbix_agent2.d/server.key'
+            lines['TLSPSKFile'] = _FICHIER_PSK
 
     # Overrides libres non pris en charge ci-dessus : injection directe avec interpolation.
     _handled = {'Hostname', 'Server', 'ServerActive', 'HostMetadata', 'ListenPort',
@@ -579,6 +591,110 @@ def _write_config_stream(client, root_password, file_path, config_lines):
     except Exception as e:
         yield f"ERROR: write_config_stream: {_cause_affichable(e, 'write_config_stream')}\n"
         return None
+
+
+def _lignes_supplementaires(global_cfg):
+    """La configuration supplementaire, en lignes Unix terminees, ou ''.
+
+    Un formulaire envoie des fins de ligne CRLF : le `\\r` finissait dans la
+    valeur ecrite sur la machine.
+    """
+    texte = (global_cfg or {}).get('extra_config') or ''
+    lignes = [l for l in texte.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+              if l not in (_DEBUT_SUPPLEMENT, _FIN_SUPPLEMENT)]
+    texte = '\n'.join(lignes).strip('\n')
+    return texte + '\n' if texte.strip() else ''
+
+
+# Le fichier Zabbix appartient au paquet : le portail n'y remplace que SES cles.
+# Les lignes supplementaires vivent donc dans un bloc delimite, le seul moyen de
+# les REMPLACER a la reconfiguration (audit n°3, P5-11).
+_DEBUT_SUPPLEMENT = '# --- configuration supplementaire (portail) : debut ---'
+_FIN_SUPPLEMENT = '# --- configuration supplementaire (portail) : fin ---'
+_FICHIER_PSK = '/etc/zabbix/zabbix_agent2.d/server.key'
+
+# Retire le bloc precedent, et les lignes identiques posees HORS bloc par une
+# version anterieure (un `UserParameter` en double empeche l'agent de demarrer).
+# Un bloc sans sa ligne de fin est GARDE : le retirer emporterait la suite du
+# fichier. `FILENAME == ARGV[1]` et non `NR == FNR` : le premier fichier peut
+# etre vide. `[ \t]` et non `[[:space:]]` : l'ancien mawk ne la connait pas.
+_AWK_SUPPLEMENT = (
+    'FILENAME == ARGV[1] { if ($0 !~ /^[ \\t]*(#|$)/) pose[$0] = 1; next } '
+    '$0 == debut { if (dans) printf "%s", tampon; dans = 1; tampon = $0 "\\n"; next } '
+    'dans && $0 == fin { dans = 0; tampon = ""; next } '
+    'dans { tampon = tampon $0 "\\n"; next } '
+    '{ ligne = $0; sub(/\\r$/, "", ligne); if (!(ligne in pose)) print } '
+    'END { if (dans) printf "%s", tampon }'
+)
+
+
+def _ecrit_bloc_supplementaire(client, root_pass, chemin, supplement):
+    """Met a jour le bloc supplementaire de `chemin` ('' le retire). Rend le code.
+
+    Les valeurs passent par `base64` : voir la note de `_write_config_stream`.
+    Le fichier est reecrit par `cat` : ses droits et son proprietaire restent.
+    """
+    bloc = f"{_DEBUT_SUPPLEMENT}\n{supplement}{_FIN_SUPPLEMENT}\n" if supplement else ''
+    lignes_b64 = base64.b64encode(supplement.encode('utf-8')).decode('ascii')
+    bloc_b64 = base64.b64encode(bloc.encode('utf-8')).decode('ascii')
+    _, _, rc = execute_as_root(
+        client,
+        "posees=$(mktemp) && neuf=$(mktemp) && "
+        f"printf '%s' '{lignes_b64}' | base64 -d > \"$posees\" && "
+        f"awk -v debut={shlex.quote(_DEBUT_SUPPLEMENT)} -v fin={shlex.quote(_FIN_SUPPLEMENT)} "
+        f"{shlex.quote(_AWK_SUPPLEMENT)} \"$posees\" {shlex.quote(chemin)} > \"$neuf\" && "
+        f"printf '%s' '{bloc_b64}' | base64 -d >> \"$neuf\" && "
+        f"cat \"$neuf\" > {shlex.quote(chemin)}\n"
+        "rc=$?; rm -f \"$posees\" \"$neuf\"; [ \"$rc\" -eq 0 ]",
+        root_pass, logger=logger)
+    return rc
+
+
+def _psk_a_poser(global_cfg, config_lines):
+    """La cle PSK a ecrire, et si la configuration calculee en DEPEND.
+
+    Rend `(cle, requise, illisible)`. Audit n°3, P5-12 : le deploiement ecrivait
+    `TLSPSKFile`, ne posait pas une cle devenue indechiffrable et concluait a la
+    reussite. L'appelant tranche AVANT d'ouvrir la session. Une cle illisible
+    dont le chiffrement ne se sert pas n'arrete rien : l'ecran ne permet pas de
+    l'effacer.
+    """
+    requise = 'psk' in (config_lines.get('TLSConnect'), config_lines.get('TLSAccept'))
+    chiffree = global_cfg.get('tls_psk_value')
+    if not chiffree:
+        return None, requise, False
+    from encryption import Encryption
+    try:
+        cle = Encryption().decrypt_password(chiffree)
+    except Exception as e:
+        logger.warning("Dechiffrement de la cle PSK de supervision echoue : %s", e)
+        cle = None
+    return cle or None, requise, not cle
+
+
+def _pose_psk(client, root_pass, cle, requise):
+    """Ecrit la cle PSK, ou controle qu'une cle requise est deja la. Rend les echecs.
+
+    Le service tourne sous l'utilisateur `zabbix` : un fichier `root:root` en 640
+    lui est illisible. Le groupe n'est pose que s'il existe.
+    """
+    if cle:
+        b64 = base64.b64encode(cle.encode('utf-8')).decode('ascii')
+        _, _, rc = execute_as_root(
+            client,
+            f"umask 077 && mkdir -p -m 755 {_FICHIER_PSK.rsplit('/', 1)[0]} && rm -f {_FICHIER_PSK} && "
+            f"printf '%s' '{b64}' | base64 -d > {_FICHIER_PSK} && "
+            f"if getent group zabbix >/dev/null 2>&1; then chgrp zabbix {_FICHIER_PSK}; fi && "
+            f"chmod 640 {_FICHIER_PSK}",
+            root_pass, logger=logger, sensible=True)
+        if rc == 0:
+            yield "INFO: Cle PSK deployee.\n"
+        return _echec("ecriture de la cle PSK", rc)
+    if requise:
+        _, _, rc = execute_as_root(client, f"test -s {shlex.quote(_FICHIER_PSK)}", root_pass,
+                                   logger=logger)
+        return _echec("cle PSK absente du portail et du serveur", rc)
+    return []
 
 
 def _config_file_path(agent_type, platform='zabbix'):
@@ -733,12 +849,12 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
     """
     overrides = overrides or {}
     hostname = (overrides.get('Hostname') or
-                global_cfg.get('hostname_pattern', '{machine.name}').replace(
+                (global_cfg.get('hostname_pattern') or '{machine.name}').replace(
                     '{machine.name}', _sanitize_hostname(machine_row['name'])))
 
     if platform == 'centreon':
         host = overrides.get('centreon_host') or global_cfg.get('centreon_host') or ''
-        port = overrides.get('centreon_port') or global_cfg.get('centreon_port', 4317)
+        port = overrides.get('centreon_port') or global_cfg.get('centreon_port') or 4317
         log_level = overrides.get('log_level') or 'info'
         _exige_valeurs_generables(platform, {'hostname_pattern': hostname,
                                              'centreon_host': host, 'centreon_port': port,
@@ -756,12 +872,10 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
             f"tls:\n"
             f"  insecure: {insecure}\n"
         )
-        if global_cfg.get('extra_config'):
-            content += global_cfg['extra_config'] + '\n'
-        return content
+        return content + _lignes_supplementaires(global_cfg)
 
     elif platform == 'prometheus':
-        listen = overrides.get('listen') or global_cfg.get('prometheus_listen', ':9100')
+        listen = overrides.get('listen') or global_cfg.get('prometheus_listen') or ':9100'
         collectors = global_cfg.get('prometheus_collectors') or ''
         _exige_valeurs_generables(platform, {'prometheus_listen': listen,
                                              'prometheus_collectors': collectors})
@@ -773,9 +887,7 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
                     args += f' --collector.{c}'
         args += '"'
         content = f'{args}\n'
-        if global_cfg.get('extra_config'):
-            content += global_cfg['extra_config'] + '\n'
-        return content
+        return content + _lignes_supplementaires(global_cfg)
 
     elif platform == 'telegraf':
         interval = overrides.get('interval') or '10s'
@@ -815,9 +927,7 @@ def _build_agent_config_content(platform, global_cfg, machine_row, overrides=Non
             inp = inp.strip()
             if inp:
                 content += f'[[inputs.{inp}]]\n\n'
-        if global_cfg.get('extra_config'):
-            content += global_cfg['extra_config'] + '\n'
-        return content
+        return content + _lignes_supplementaires(global_cfg)
 
     return ''
 
@@ -1169,15 +1279,18 @@ def zabbix_deploy():
                 profile = _get_machine_profile(machine_id, platform='zabbix')
                 config_lines = _build_config_lines(global_cfg, row, overrides, profile)
 
-                # PSK : ecriture securisee via base64
-                psk_value = None
-                if global_cfg.get('tls_psk_value'):
-                    from encryption import Encryption
-                    enc = Encryption()
-                    try:
-                        psk_value = enc.decrypt_password(global_cfg['tls_psk_value'])
-                    except Exception as e:
-                        logger.warning("Dechiffrement PSK supervision echoue : %s", e)
+                # Tranche AVANT la session : le deploiement purge l'agent en
+                # place, il ne doit pas commencer pour echouer sur la cle.
+                psk_value, psk_requise, psk_illisible = _psk_a_poser(global_cfg, config_lines)
+                if psk_illisible and psk_requise:
+                    yield "INFO: Aucune commande n'a ete envoyee au serveur.\n"
+                    yield from _conclut_geste(machine_id, machine_name, "Deploiement",
+                                              [("dechiffrement de la cle PSK", "illisible")])
+                    continue
+                if psk_illisible:
+                    yield ("WARN: Cle PSK enregistree illisible : elle n'est pas utilisee "
+                           "par cette configuration et n'a pas ete ecrite.\n")
+                supplement = _lignes_supplementaires(global_cfg)
 
                 # Les etapes DECISIVES sont collectees ici : le verdict se
                 # compose, il ne se lit pas sur le dernier marqueur.
@@ -1202,19 +1315,9 @@ def zabbix_deploy():
                         client, install_pkg_cmd, root_pass, logger=logger)
                     echecs += _echec("installation du paquet", rc_pkg)
 
-                    # Ecriture PSK — DECISIVE quand une PSK est configuree :
-                    # sans elle l'agent ne peut pas parler au serveur.
-                    if psk_value:
-                        psk_b64 = base64.b64encode(psk_value.encode('utf-8')).decode('ascii')
-                        write_psk_cmd = (
-                            f"rm -f /etc/zabbix/zabbix_agent2.d/server.key && "
-                            f"printf '%s' '{psk_b64}' | base64 -d > /etc/zabbix/zabbix_agent2.d/server.key && "
-                            f"chmod 640 /etc/zabbix/zabbix_agent2.d/server.key"
-                        )
-                        _, _, rc_psk = execute_as_root(client, write_psk_cmd, root_pass, logger=logger)
-                        echecs += _echec("ecriture de la cle PSK", rc_psk)
-                        if rc_psk == 0:
-                            yield "INFO: Cle PSK deployee.\n"
+                    # Cle PSK — DECISIVE : sans elle l'agent ne parle pas au
+                    # serveur.
+                    echecs += yield from _pose_psk(client, root_pass, psk_value, psk_requise)
 
                     # Configuration — DECISIVE.
                     nb_cles_ratees = yield from _write_config_stream(
@@ -1224,11 +1327,9 @@ def zabbix_deploy():
                     # Extra config — DECISIVE : l'exploitant l'a saisie, la
                     # perdre en silence rendrait la machine differente de ce
                     # que l'ecran annonce.
-                    if global_cfg.get('extra_config'):
-                        extra_b64 = base64.b64encode(
-                            (global_cfg['extra_config'] + '\n').encode('utf-8')).decode('ascii')
-                        _, _, rc_extra = execute_as_root(client,
-                            f"printf '%s' '{extra_b64}' | base64 -d >> {config_path}", root_pass)
+                    if supplement:
+                        rc_extra = _ecrit_bloc_supplementaire(
+                            client, root_pass, config_path, supplement)
                         echecs += _echec("ajout de la configuration supplementaire", rc_extra)
                         if rc_extra == 0:
                             yield "INFO: Configuration supplementaire ajoutee.\n"
@@ -1500,6 +1601,18 @@ def zabbix_reconfigure():
                 profile = _get_machine_profile(machine_id, platform='zabbix')
                 config_lines = _build_config_lines(global_cfg, row, overrides, profile)
 
+                # Meme regle qu'au deploiement : l'ancienne configuration reste
+                # en place tant que la nouvelle ne peut pas etre complete.
+                psk_value, psk_requise, psk_illisible = _psk_a_poser(global_cfg, config_lines)
+                if psk_illisible and psk_requise:
+                    yield "INFO: Aucune commande n'a ete envoyee au serveur.\n"
+                    yield from _conclut_geste(machine_id, machine_name, "Reconfiguration",
+                                              [("dechiffrement de la cle PSK", "illisible")])
+                    continue
+                if psk_illisible:
+                    yield ("WARN: Cle PSK enregistree illisible : elle n'est pas utilisee "
+                           "par cette configuration et n'a pas ete ecrite.\n")
+
                 with ssh_session(ip, port, ssh_user, ssh_pass,
                                  logger=logger, service_account=svc_account) as client:
                     # Backup avant reconfiguration
@@ -1516,29 +1629,14 @@ def zabbix_reconfigure():
                         client, root_pass, config_path, config_lines)
                     echecs += _echec("ecriture de la configuration", nb_cles_ratees)
 
-                    # PSK
-                    psk_value = None
-                    if global_cfg.get('tls_psk_value'):
-                        from encryption import Encryption
-                        enc = Encryption()
-                        try:
-                            psk_value = enc.decrypt_password(global_cfg['tls_psk_value'])
-                        except Exception as e:
-                            logger.warning("Dechiffrement PSK reconfigure echoue : %s", e)
-                            # Le dechiffrement rate ne se journalisait QUE cote
-                            # serveur : l'ecran annoncait une reconfiguration
-                            # reussie avec l'ancienne PSK toujours en place.
-                            echecs.append(("dechiffrement de la cle PSK", "illisible"))
+                    # Le bloc supplementaire est REMPLACE, et retire s'il a ete
+                    # vide : une reconfiguration pousse toute la configuration
+                    # calculee.
+                    rc_extra = _ecrit_bloc_supplementaire(
+                        client, root_pass, config_path, _lignes_supplementaires(global_cfg))
+                    echecs += _echec("mise a jour de la configuration supplementaire", rc_extra)
 
-                    if psk_value:
-                        psk_b64 = base64.b64encode(psk_value.encode('utf-8')).decode('ascii')
-                        _, _, rc_psk = execute_as_root(client,
-                            f"printf '%s' '{psk_b64}' | base64 -d > /etc/zabbix/zabbix_agent2.d/server.key && "
-                            f"chmod 640 /etc/zabbix/zabbix_agent2.d/server.key",
-                            root_pass, logger=logger)
-                        echecs += _echec("ecriture de la cle PSK", rc_psk)
-                        if rc_psk == 0:
-                            yield "INFO: Cle PSK mise a jour.\n"
+                    echecs += yield from _pose_psk(client, root_pass, psk_value, psk_requise)
 
                     # Restart
                     rc_svc = yield from execute_as_root_stream(client,
@@ -1569,7 +1667,7 @@ def zabbix_config_read():
         return err
 
     global_cfg = _get_global_config()
-    agent_type = (global_cfg or {}).get('agent_type', 'zabbix-agent2')
+    agent_type = (global_cfg or {}).get('agent_type') or 'zabbix-agent2'
     config_path = _config_file_path(agent_type)
 
     ip, port, ssh_user, ssh_pass, root_pass, svc_account = _get_ssh_creds(row)
@@ -1622,7 +1720,7 @@ def zabbix_config_save():
         return jsonify({'success': False, 'message': 'Configuration vide'}), 400
 
     global_cfg = _get_global_config()
-    agent_type = (global_cfg or {}).get('agent_type', 'zabbix-agent2')
+    agent_type = (global_cfg or {}).get('agent_type') or 'zabbix-agent2'
     config_path = _config_file_path(agent_type)
     service_name = 'zabbix-agent2' if agent_type == 'zabbix-agent2' else 'zabbix-agent'
 
@@ -1689,7 +1787,7 @@ def zabbix_list_backups():
         return err
 
     global_cfg = _get_global_config()
-    agent_type = (global_cfg or {}).get('agent_type', 'zabbix-agent2')
+    agent_type = (global_cfg or {}).get('agent_type') or 'zabbix-agent2'
     config_path = _config_file_path(agent_type)
     config_dir = '/'.join(config_path.split('/')[:-1])
     filename = config_path.split('/')[-1]
@@ -1744,7 +1842,7 @@ def zabbix_restore_backup():
         return jsonify({'success': False, 'message': 'Nom de backup invalide'}), 400
 
     global_cfg = _get_global_config()
-    agent_type = (global_cfg or {}).get('agent_type', 'zabbix-agent2')
+    agent_type = (global_cfg or {}).get('agent_type') or 'zabbix-agent2'
     config_path = _config_file_path(agent_type)
     config_dir = '/'.join(config_path.split('/')[:-1])
     service_name = 'zabbix-agent2' if agent_type == 'zabbix-agent2' else 'zabbix-agent'
@@ -2278,13 +2376,9 @@ def generic_deploy(platform):
                             if rc_cfg == 0:
                                 yield f"INFO: Configuration deployee dans {config_path}\n"
 
-                    if global_cfg and global_cfg.get('extra_config') and platform != 'telegraf':
-                        extra_b64 = base64.b64encode(
-                            (global_cfg['extra_config'] + '\n').encode('utf-8')).decode('ascii')
-                        _, _, rc_extra = execute_as_root(client,
-                            f"printf '%s' '{extra_b64}' | base64 -d >> {config_path}", root_pass)
-                        echecs += _echec("ajout de la configuration supplementaire", rc_extra)
-
+                    # Les lignes supplementaires sont DEJA dans le contenu ecrit
+                    # (`_build_agent_config_content`) : les ajouter ici les
+                    # doublait.
                     rc_svc = yield from execute_as_root_stream(client,
                         f"systemctl restart {service_name} && systemctl enable {service_name}",
                         root_pass, logger=logger)

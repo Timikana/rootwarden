@@ -312,6 +312,17 @@ scenario('P5-10', 'supervision : « Reglages » emporte la plateforme choisie, e
         d.getElementById('reconf-zabbix').hidden && ! d.getElementById('reconf-centreon').hidden);
 });
 
+scenario('P5-11', 'supervision : le panneau de reconfiguration dit fusion pour Zabbix, remplacement ailleurs', async () => {
+    const p = pageSupervision();
+    p.rw('superv-reconfigurer').click();
+    verifie('temoin : Zabbix fusionne', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_fusion'
+        && p.rw('superv-reconf-cout').textContent === 'reconf_cout', p.rw('superv-reconf-effet-fusion').textContent);
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    p.rw('superv-reconfigurer').click();
+    verifie('Centreon remplace le fichier entier', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_remplace'
+        && p.rw('superv-reconf-cout').textContent === 'reconf_cout_remplace', p.rw('superv-reconf-effet-fusion').textContent);
+});
+
 scenario('L6-20', 'supervision : le panneau d\'ecriture nomme le serveur, pas « le serveur choisi »', async () => {
     const p = pageSupervision();
     p.choisit(p.rw('superv-serveur'), '3');
