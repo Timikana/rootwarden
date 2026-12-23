@@ -787,7 +787,10 @@ def deploy():
                 if os.path.exists(chemin_bilan):
                     os.remove(chemin_bilan)
                 with open(deployment_log_file, "w") as log_file:
+                    # Une LISTE d'arguments, sans shell ; `machine_ids` sort de
+                    # `_identifiants_de_machines` : des entiers positifs, apres `--`.
                     process = subprocess.Popen(
+                        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
                         ["python3", "/app/configure_servers.py", "--bilan", chemin_bilan, "--"]
                         + [str(mid) for mid in machine_ids],
                         stdout=log_file,
