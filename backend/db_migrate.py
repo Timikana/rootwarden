@@ -249,21 +249,45 @@ def get_migration_status(conn) -> list[dict]:
 # Application d'une migration
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _compute_checksum(sql: str) -> str:
-    """
-    Calcule une empreinte SHA-256 tronquée du contenu SQL d'une migration.
-
-    Permet de détecter toute modification accidentelle d'un fichier de migration
-    déjà appliqué (les 16 premiers caractères hex suffisent pour un identifiant).
-
-    Args:
-        sql (str): Contenu brut du fichier SQL.
-
-    Returns:
-        str : 16 premiers caractères hexadécimaux du hash SHA-256.
-    """
+def _empreinte_brute(sql: str) -> str:
+    """Empreinte du fichier entier, commentaires compris : la forme ENREGISTREE
+    jusqu'a l'audit n°3. Ne sert plus qu'a reconnaitre ces enregistrements."""
     import hashlib
     return hashlib.sha256(sql.encode('utf-8')).hexdigest()[:16]
+
+
+def _compute_checksum(sql: str) -> str:
+    """
+    Empreinte de ce que la migration EXECUTE : ses statements, sans les
+    commentaires ni les lignes vides. Retoucher un commentaire ne la change pas.
+
+    Returns:
+        str : ``sql:`` suivi de 16 caracteres hexadecimaux (SHA-256 tronque).
+    """
+    lignes = []
+    for stmt in _decoupe_sql(_clean_sql(sql)):
+        lignes += [ligne.rstrip() for ligne in stmt.splitlines() if ligne.strip()] + [';']
+    return 'sql:' + _empreinte_brute('\n'.join(lignes))
+
+
+# Empreintes BRUTES de versions publiees d'une migration, differentes du fichier
+# actuel et sans consequence sur le schema : seul un commentaire a change, ou le
+# meme geste a ete rendu rejouable (022 a 030), un tiret a change dans un texte
+# (033, 034), ou une condition a ete ajoutee (041). Toute autre difference reste signalee. Liste FERMEE : depuis que
+# l'empreinte ignore les commentaires, elle n'a plus a grandir pour eux.
+_EMPREINTES_CONNUES = {
+    '001': ('29d1a067bb67673d',), '002': ('1c82a8b0827458ae',), '003': ('8fb026b2bbbbebc9',),
+    '006': ('01999a1e799991df',), '007': ('58f3116da37f08af',), '008': ('dbdfa64aa2953523',),
+    '009': ('76183471202a3134',), '010': ('23394f867839d250',), '011': ('123f9b63fbf92474',),
+    '012': ('1bc090371b71b6ec',), '013': ('0f8c6e1dfff282ce',), '014': ('36802a837d04b669',),
+    '015': ('cf9f15f6ef6bc4e1',), '016': ('b50f255d341274d8',), '017': ('2e98c1a92b0afb06',),
+    '019': ('26b7678b2fe0884e',), '021': ('6f28f8d488fd5190',), '022': ('625c4416642d3610',),
+    '023': ('cfeb4f82d55ffbce',), '025': ('8213cb1758d23a68',), '028': ('8a983dd6949aabce',),
+    '029': ('62bfd59a21408abb',), '030': ('9ad5d01df0812b6c',), '031': ('4d97ab40056fd27e',),
+    '032': ('0eb543617c95cac9',), '033': ('ac32e71ff8bf72b1',), '034': ('89eeff8f9db53b99',), '035': ('ff955aa42707b019',),
+    '036': ('61a7c271d1a504a2',), '037': ('9d753faaea60f55b',), '038': ('4cd305c80fdc669e',),
+    '041': ('459b2aa73428e568',), '057': ('c35acab6e0038e46',),
+}
 
 
 def _clean_sql(sql_raw: str) -> str:
@@ -288,7 +312,8 @@ def _decoupe_sql(texte: str) -> list[str]:
     dans un commentaire coupe la migration »). Ici `;` ne separe que hors de :
       - une chaine '...', "..." ou `...` (antislash et quote doublee compris) ;
       - un commentaire `-- ` ou `#` (jusqu'a la fin de ligne, RETIRE) ;
-      - un commentaire `/* ... */` (garde tel quel : `/*! ... */` est du code).
+      - un commentaire `/* ... */`, RETIRE, sauf `/*! ... */` qui est du code
+        (et `/*+ ... */`, une indication a l'optimiseur) : gardes tels quels.
 
     POURQUOI PAS `db_backup._iter_sql` : il lit les dumps que `db_backup` ECRIT
     lui-meme — une seule forme de chaine, aucun commentaire en fin de ligne.
@@ -318,7 +343,7 @@ def _decoupe_sql(texte: str) -> list[str]:
         elif texte.startswith('/*', i):
             fin = texte.find('*/', i + 2)
             fin = n if fin < 0 else fin + 2
-            buf.append(texte[i:fin])
+            buf.append(texte[i:fin] if texte[i + 2:i + 3] in ('!', '+') else ' ')
             i = fin
             continue
         elif c == ';':
@@ -336,32 +361,68 @@ def _decoupe_sql(texte: str) -> list[str]:
     return stmts
 
 
-def _verifie_empreintes(conn, disponibles: list[dict]) -> list[str]:
-    """Versions APPLIQUEES dont le fichier a change depuis (audit n°2, L3-13).
+def _verifie_empreintes(conn, disponibles: list[dict], enregistre: bool = True) -> list[str]:
+    """Versions APPLIQUEES dont le SQL a change depuis (audit n°2, L3-13).
 
-    L'empreinte etait calculee et stockee, jamais comparee, alors que la
-    docstring de `_compute_checksum` promettait la detection. Une difference est
-    SIGNALEE (WARNING), pas bloquante : une migration deja jouee ne se rejoue
-    pas, et refuser le demarrage pour un commentaire retouche serait pire que le
-    mal. Les pre-marques sans empreinte (init.sql) sont ignorees.
+    Une difference est SIGNALEE (WARNING), pas bloquante : une migration deja
+    jouee ne se rejoue pas, et refuser le demarrage serait pire que le mal. Les
+    pre-marques sans empreinte (init.sql) sont ignorees.
+
+    Une empreinte enregistree sous l'ancienne forme (fichier entier) est
+    remplacee par la nouvelle quand le fichier est reconnu : identique, ou une
+    version publiee equivalente. Sans cela, chaque demarrage alertait sur un
+    commentaire retouche. `enregistre=False` (simulation) n'ecrit rien.
     """
     cur = conn.cursor()
     try:
         cur.execute("SELECT version, checksum FROM schema_migrations WHERE checksum IS NOT NULL")
         stockees = {str(v): c for v, c in cur.fetchall()}
+        modifiees, reconnues = [], []
+        for m in disponibles:
+            stockee = stockees.get(m['version'])
+            if not stockee:
+                continue
+            sql = m['path'].read_text(encoding='utf-8')
+            actuelle = _compute_checksum(sql)
+            if stockee == actuelle:
+                continue
+            if stockee == _empreinte_brute(sql) or stockee in _EMPREINTES_CONNUES.get(m['version'], ()):
+                reconnues.append((actuelle, m['version'], stockee))
+            else:
+                modifiees.append(m['version'])
+        if reconnues and enregistre:
+            cur.executemany("UPDATE schema_migrations SET checksum = %s WHERE version = %s AND checksum = %s",
+                            reconnues)
+            conn.commit()
     finally:
         cur.close()
-    modifiees = []
-    for m in disponibles:
-        attendue = stockees.get(m['version'])
-        if attendue and attendue != _compute_checksum(m['path'].read_text(encoding='utf-8')):
-            modifiees.append(m['version'])
     if modifiees:
-        _log.warning("Migrations deja appliquees dont le FICHIER a change depuis : %s. "
+        _log.warning("Migrations deja appliquees dont le SQL a change depuis : %s. "
                      "Elles ne sont pas rejouees ; verifier que le schema en base "
                      "correspond (une correction se fait par une NOUVELLE migration).",
                      ', '.join(modifiees))
     return modifiees
+
+
+# Refus de droits de MySQL : base (1044), table (1142), colonne (1143),
+# privilege de serveur (1227), routine (1370).
+_ERREURS_DE_DROITS = {1044, 1142, 1143, 1227, 1370}
+
+
+def _droit_manquant(e) -> str:
+    """Phrase qui dit quel droit manque et comment le rendre, ou '' si `e` n'est pas un refus."""
+    if getattr(e, 'errno', None) not in _ERREURS_DE_DROITS:
+        return ''
+    texte = str(e)
+    m = re.search(r'([A-Z][A-Z ,_]*?) command denied', texte) or re.search(r'the ([A-Z_, ]+?) privilege', texte)
+    droit = f"le droit {m.group(1).strip()}" if m else "un droit"
+    compte, base = Config.DB_CONFIG.get('user', '?'), Config.DB_CONFIG.get('database', '?')
+    if e.errno == 1227:
+        return (f"Il manque au compte MySQL '{compte}' {droit}, un privilege du SERVEUR et non de la base "
+                f"'{base}' : aucune migration publiee n'en a besoin. Verifier d'ou vient ce fichier.")
+    return (f"Il manque au compte MySQL '{compte}' {droit} sur la base '{base}'. Les autres migrations "
+            f"attendent. En root MySQL : GRANT ALL PRIVILEGES ON `{base}`.* TO '{compte}'@'%'; puis "
+            "redemarrer le backend (OPERATIONS.md, « Droits du compte MySQL »).")
 
 
 def _execute_migration(conn, migration: dict, dry_run: bool = False) -> None:
@@ -450,12 +511,13 @@ def _execute_migration(conn, migration: dict, dry_run: bool = False) -> None:
         conn.rollback()
         # L3-13 : « annulee (rollback) » etait faux. MySQL VALIDE implicitement
         # chaque DDL (CREATE/ALTER/DROP) : ce qui a precede l'echec est en base.
+        remede = ("le droit qui manque est nomme ci-dessous." if _droit_manquant(e)
+                  else "corriger le SQL (idempotent) et relancer.")
         _log.error(
             "  ✗ Echec de la migration %s : %s\n"
             "  → Elle n'est PAS marquee appliquee. Les instructions DDL deja executees "
-            "restent en base (MySQL les valide implicitement, aucun rollback possible) ; "
-            "corriger le SQL (idempotent) et relancer.",
-            migration['version'], e
+            "restent en base (MySQL les valide implicitement, aucun rollback possible) ; %s",
+            migration['version'], e, remede
         )
         raise
     finally:
@@ -549,7 +611,8 @@ def run_migrations(dry_run: bool = False, strict: bool = False) -> bool:
             return True
 
         applied   = _get_applied_versions(conn)
-        _verifie_empreintes(conn, [m for m in available if m['version'] in applied])
+        _verifie_empreintes(conn, [m for m in available if m['version'] in applied],
+                             enregistre=not dry_run)
         pending   = [m for m in available if m['version'] not in applied]
         up_to_date = len(available) - len(pending)
 
@@ -574,6 +637,9 @@ def run_migrations(dry_run: bool = False, strict: bool = False) -> bool:
 
     except Exception as e:
         _log.error("Erreur lors des migrations : %s", e)
+        droit = _droit_manquant(e)
+        if droit:
+            _log.error("%s", droit)
         if strict:
             raise
         return False
