@@ -64,6 +64,14 @@ return [
     'journal_refus' => 'Le journal a été refusé par le serveur (code :statut)',
     'journal_interrompu' => "Le flux s'est interrompu avant la fin du journal : ce qui précède est incomplet.",
 
+    // ── Le resultat du deploiement, lu a la fin du journal ─────────────────
+    'verdict_ok' => "Déploiement terminé : toutes les machines demandées sont configurées.",
+    'verdict_partiel' => "Déploiement partiel : une partie n'a pas été faite. Lisez la cause dans le journal, corrigez-la, puis relancez le déploiement.",
+    'verdict_echec' => "Déploiement en échec. Ce qui a déjà été fait n'a pas été annulé. Lisez la cause dans le journal, corrigez-la, puis relancez le déploiement.",
+    'verdict_inconnu' => "Résultat inconnu : le journal ne porte pas encore de conclusion, le déploiement est peut-être en cours. Rouvrez le journal dans quelques instants.",
+    'verdict_machines_echec' => "Machines en échec : :noms.",
+    'verdict_machines_incompletes' => "Machines incomplètes (comptes concernés) : :noms.",
+
     // ── Les refus du declenchement ──────────────────────────────────────────
     // Chaque message dit ce qui n'a PAS ete fait : relancer a l'aveugle peut
     // revoquer des acces.

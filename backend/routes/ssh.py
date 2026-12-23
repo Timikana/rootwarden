@@ -440,6 +440,48 @@ def _journalise_verdict_deploiement(texte: str) -> None:
         logging.error("[deploy] verdict non journalise : %s", e)
 
 
+def _verdict_deploiement(code, bilan) -> str:
+    """Le verdict ecrit a la fin du journal, lu par l'ecran (`cles-ssh.js`).
+
+    Une ligne par fait, chacune prefixee par `_journalise_verdict_deploiement` :
+    les machines d'abord, le verdict EN DERNIER. `bilan` est ce que
+    `configure_servers.py --bilan` a ecrit, ou None s'il est illisible.
+    """
+    def nom(n):
+        return ' '.join(str(n).split())
+
+    lignes = []
+    if isinstance(bilan, dict):
+        echecs = bilan.get('echecs') or []
+        incompletes = bilan.get('incompletes') or {}
+        if echecs:
+            lignes.append("Machines en echec : " + ', '.join(nom(n) for n in echecs))
+        if incompletes:
+            lignes.append("Machines incompletes : " + ', '.join(
+                f"{nom(n)} ({', '.join(nom(c) for c in comptes)})"
+                for n, comptes in incompletes.items()))
+    suite = "Les gestes deja emis n'ont PAS ete annules."
+    if code == 0:
+        lignes.append("Deploiement termine (code 0).")
+    elif code == 3:
+        lignes.append(f"PARTIEL : une partie du deploiement a echoue (code 3). {suite}")
+    elif code == 4:
+        lignes.append(f"ECHEC : aucune machine n'a ete configuree (code 4). {suite}")
+    else:
+        lignes.append(f"ECHEC : le deploiement s'est termine avec le code {code}. {suite}")
+    return "\n[RootWarden] ".join(lignes)
+
+
+def _lit_bilan(chemin):
+    """Le bilan ecrit par le sous-processus, ou None."""
+    try:
+        with open(chemin, encoding='utf-8') as f:
+            bilan = json.load(f)
+        return bilan if isinstance(bilan, dict) else None
+    except Exception:
+        return None
+
+
 def _texte(valeur, defaut: str = '') -> str:
     """Une valeur JSON lue comme texte : tout ce qui n'est pas une chaine vaut `defaut`.
 
@@ -648,10 +690,15 @@ def deploy():
 
         def _execute_deploiement():
             code = None
+            # Un deploiement a la fois : le chemin est fixe, et l'ancien bilan
+            # est retire pour ne pas etre lu a la place du nouveau.
+            chemin_bilan = deployment_log_file + '.bilan'
             try:
+                if os.path.exists(chemin_bilan):
+                    os.remove(chemin_bilan)
                 with open(deployment_log_file, "w") as log_file:
                     process = subprocess.Popen(
-                        ["python3", "/app/configure_servers.py", "--"]
+                        ["python3", "/app/configure_servers.py", "--bilan", chemin_bilan, "--"]
                         + [str(mid) for mid in machine_ids],
                         stdout=log_file,
                         stderr=subprocess.STDOUT
@@ -665,12 +712,9 @@ def deploy():
 
             if code == 0:
                 logging.info("[deploy] configure_servers.py termine (code 0).")
-                _journalise_verdict_deploiement("Deploiement termine (code 0).")
             else:
                 logging.error("[deploy] configure_servers.py termine avec le code %s.", code)
-                _journalise_verdict_deploiement(
-                    f"ECHEC : le deploiement s'est termine avec le code {code}. "
-                    f"Les gestes deja emis n'ont PAS ete annules.")
+            _journalise_verdict_deploiement(_verdict_deploiement(code, _lit_bilan(chemin_bilan)))
         thread = threading.Thread(target=run_deployment)
         try:
             thread.start()

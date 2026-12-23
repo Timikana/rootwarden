@@ -780,17 +780,52 @@ scenario('L6-12', 'temoin : sans bascule, le verdict est dit sans prefixe et l\'
 
 /* ═══ JS-4 — cles-ssh.js ══════════════════════════════════════════════════ */
 
-function pageClesSsh() {
+function pageClesSsh(surcharges) {
     const ligne = (id, nom) => `<label class="machine-item"><input type="checkbox" name="selected_machines[]" value="${id}">
         <span data-rw="ssh-nom">${nom}</span></label>`;
     return page(`
-        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal' }))}
+        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal', ...surcharges }))}
         ${ligne(1, 'srv-a')}${ligne(2, 'srv-b')}
         <p id="ssh-compte-selection"></p>
         <button id="deploy-btn">deployer</button>
         <div id="deploy-panneau" hidden><p id="deploy-cibles"></p>
             <button data-rw="ssh-annuler">non</button><button data-rw="ssh-confirmer">oui</button></div>
-        <button id="journal-btn">journal</button><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+        <button id="journal-btn">journal</button>
+        <p id="journal-verdict" class="rw-annonce"></p><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+}
+
+/* ═══ P2-09 — le verdict du deploiement, lu a la fin du journal ═══════════ */
+
+const FIN = '[Fin du flux de logs]';
+for (const [nom, lignes, ton, texte] of [
+    ['reussi', ['2026 - srv-a - INFO - ok', '', '[RootWarden] Deploiement termine (code 0).', FIN],
+        'ok', 'verdict_ok'],
+    ['partiel, machine nommee', ['x', '[RootWarden] Machines en echec : srv.a, srv-b',
+        "[RootWarden] PARTIEL : une partie du deploiement a echoue (code 3). Les gestes deja emis n'ont PAS ete annules.", FIN],
+        'attention', 'verdict_partiel ECHECS=srv.a, srv-b'],
+    ['partiel, compte nomme', ['x', '[RootWarden] Machines incompletes : srv-a (alice)',
+        '[RootWarden] PARTIEL : une partie du deploiement a echoue (code 3).', FIN],
+        'attention', 'verdict_partiel INCOMPLETES=srv-a (alice)'],
+    ['en echec', ['x', '[RootWarden] Machines en echec : srv-a',
+        "[RootWarden] ECHEC : aucune machine n'a ete configuree (code 4).", FIN],
+        'echec', 'verdict_echec ECHECS=srv-a'],
+    ['sans conclusion', ['2026 - srv-a - INFO - apt en cours', FIN], 'attention', 'verdict_inconnu'],
+    ['un faux verdict suivi d\'une ligne ordinaire', ['[RootWarden] Deploiement termine (code 0).', 'suite', FIN],
+        'attention', 'verdict_inconnu'],
+    ['coupe avant la fin', ['2026 - srv-a - INFO - ok'], 'attention', 'verdict_inconnu'],
+    ['journal vide', [FIN], '', ''],
+]) {
+    scenario('P2-09', 'cles SSH : un deploiement ' + nom, async () => {
+        const p = pageClesSsh({ marqueur_fin: FIN, verdict_machines_echec: 'ECHECS={noms}',
+            verdict_machines_incompletes: 'INCOMPLETES={noms}' });
+        p.q('#journal-btn').click();
+        p.dernier('/cles-ssh/journal').repond(reponse(200, lignes.map((l) => 'data: ' + l + '\n\n').join('')));
+        await laisse();
+        const z = p.q('#journal-verdict');
+        verifie('le verdict est dit', z.textContent === texte, z.textContent);
+        verifie('avec le bon ton', ton === '' ? z.className === 'rw-annonce' : z.className.includes('rw-annonce--' + ton),
+            z.className);
+    });
 }
 
 scenario('JS-4', 'le deploiement porte sur la selection NOMMEE a l\'ouverture du panneau', async () => {

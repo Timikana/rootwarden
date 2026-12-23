@@ -38,7 +38,8 @@ def _ecrit(compte, machine):
     canal = CanalFactice()
     with _branche(canal):
         cs.deploy_user_config(object(), compte, logger=logging.getLogger('epreuve.cles'), machine_id=machine)
-    scripts = [deballe(c) for c in canal.commandes]
+    # La sonde d'absence (lecture seule, en root) n'est pas une ecriture.
+    scripts = [deballe(c) for c in canal.commandes if not c.startswith('test ! -e ')]
     assert all(cs_ and cs_[0] == 'alice' for cs_ in scripts), canal.commandes
     return [script for _compte, script in scripts]
 
@@ -46,7 +47,7 @@ def _ecrit(compte, machine):
 def _contenu_ecrit(commandes):
     for c in commandes:
         m = re.search(r'printf %s ([A-Za-z0-9+/=]+) \| base64 -d > "\$t" .* '
-                      r'mv -f "\$t" /home/alice/\.ssh/authorized_keys$', c)
+                      r'mv -f "\$t" /home/alice/\.ssh/authorized_keys && echo "__RW_""CLE_OK__"$', c)
         if m:
             return base64.b64decode(m.group(1)).decode()
     return None

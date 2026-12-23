@@ -378,6 +378,56 @@
         zone.scrollTop = zone.scrollHeight;
     }
 
+    /*
+     * LE VERDICT EST A LA FIN DU JOURNAL (`_verdict_deploiement`, backend) : une
+     * ligne par liste de machines, puis la conclusion. Ces prefixes sont des
+     * JETONS compares litteralement, comme le marqueur de fin.
+     *
+     * Une ligne ordinaire APRES un verdict l'annule : le vrai est toujours le
+     * dernier, et le contenu du journal vient en partie des machines.
+     */
+    const VERDICTS = [
+        ['Machines en echec : ', 'echecs'],
+        ['Machines incompletes : ', 'incompletes'],
+        ['Deploiement termine (code 0)', 'ok'],
+        ['PARTIEL : ', 'partiel'],
+        ['ECHEC : ', 'echec'],
+    ];
+    const PREFIXE_VERDICT = '[RootWarden] ';
+
+    function litVerdict(v, ligne) {
+        if (ligne.trim() === '') return v;
+        const texte = ligne.startsWith(PREFIXE_VERDICT) ? ligne.slice(PREFIXE_VERDICT.length) : '';
+        const connu = VERDICTS.find(([debut]) => texte.startsWith(debut));
+        if (!connu) return {};
+        const [debut, quoi] = connu;
+        if (quoi === 'echecs' || quoi === 'incompletes') {
+            return { ...(v.issue ? {} : v), [quoi]: texte.slice(debut.length) };
+        }
+        return { ...v, issue: quoi };
+    }
+
+    function ditVerdict(v) {
+        const zone = document.getElementById('journal-verdict');
+        if (!zone) return;
+        const phrases = {
+            ok: [L.verdict_ok, 'ok'],
+            partiel: [L.verdict_partiel, 'attention'],
+            echec: [L.verdict_echec, 'echec'],
+            // Le flux s'arrete apres 30 s de silence : sans verdict, le
+            // deploiement tourne peut-etre encore. Ce n'est pas une reussite.
+            inconnu: [L.verdict_inconnu, 'attention'],
+        };
+        const [phrase, ton] = phrases[v.issue] || phrases.inconnu;
+        const morceaux = [phrase || ''];
+        if (v.echecs) morceaux.push((L.verdict_machines_echec || '').replace('{noms}', () => v.echecs));
+        if (v.incompletes) {
+            morceaux.push((L.verdict_machines_incompletes || '').replace('{noms}', () => v.incompletes));
+        }
+        zone.textContent = morceaux.filter(Boolean).join(' ');
+        zone.className = 'rw-annonce rw-annonce--' + ton;
+    }
+
     async function ouvreJournal() {
         const zone = document.getElementById('journal-flux');
         const bouton = document.getElementById('journal-btn');
@@ -386,8 +436,11 @@
         if (bouton) { bouton.disabled = true; bouton.textContent = L.journal_ouverture || '…'; }
         zone.hidden = false;
         zone.replaceChildren();
+        const annonce = document.getElementById('journal-verdict');
+        if (annonce) { annonce.textContent = ''; annonce.className = 'rw-annonce'; }
 
         let recues = 0;
+        let verdict = {};
         try {
             const rep = await fetch(L.url_journal, { credentials: 'same-origin' });
             // LE STATUT D'ABORD — c'est tout l'interet de ne pas utiliser
@@ -416,8 +469,15 @@
                         fini = true;
                         break;
                     }
-                    ajouteLigne(zone, donnee);
+                    verdict = litVerdict(verdict, donnee);
+                    ajouteLigne(zone, donnee, ['partiel', 'echec'].includes(verdict.issue)
+                        || verdict.echecs || verdict.incompletes ? 'rw-journal__erreur' : '');
                     recues += 1;
+                    if (verdict.issue) {
+                        ditVerdict(verdict);
+                    } else if (annonce) {
+                        annonce.textContent = '';
+                    }
                 }
             }
             try { await lecteur.cancel(); } catch { /* deja ferme */ }
@@ -427,6 +487,7 @@
             } else if (recues === 0) {
                 ajouteLigne(zone, L.journal_vide || '');
             }
+            if (recues > 0 && !verdict.issue) ditVerdict(verdict);
         } catch (e) {
             ajouteLigne(zone, (L.journal_refus || '{statut}')
                 .replace('{statut}', () => String(e && e.message ? e.message : e)), 'rw-journal__erreur');

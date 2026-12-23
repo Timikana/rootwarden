@@ -131,6 +131,9 @@
                     <button type="button" class="rw-bouton rw-bouton--discret"
                             id="journal-btn" data-rw="ssh-journal">{{ __('ssh.journal') }}</button>
                 </div>
+                {{-- Ce que le deploiement a donne, lu a la fin du journal : les
+                     machines en echec sont nommees ici, pas a chercher plus bas. --}}
+                <p class="rw-annonce" id="journal-verdict" data-rw="ssh-verdict" role="status"></p>
                 <pre class="rw-journal" id="journal-flux" hidden aria-live="polite"></pre>
 
                 {{-- LE RAPPORT DU CONSTAT, machine par machine. Le legacy le

@@ -64,6 +64,14 @@ return [
     'journal_refus' => 'The log was refused by the server (code :statut)',
     'journal_interrompu' => 'The stream ended before the log did: what precedes is incomplete.',
 
+    // ── The outcome of the deployment, read at the end of the log ──────────
+    'verdict_ok' => 'Deployment complete: all requested servers are configured.',
+    'verdict_partiel' => 'Partial deployment: some of it was not done. Read the cause in the log, fix it, then run the deployment again.',
+    'verdict_echec' => 'Deployment failed. What was already done has not been undone. Read the cause in the log, fix it, then run the deployment again.',
+    'verdict_inconnu' => 'Unknown result: the log has no conclusion yet, the deployment may still be running. Reopen the log in a moment.',
+    'verdict_machines_echec' => 'Failed servers: :noms.',
+    'verdict_machines_incompletes' => 'Incomplete servers (accounts affected): :noms.',
+
     // ── Deployment refusals ─────────────────────────────────────────────────
     // Each message says what was NOT done: retrying blindly can revoke access.
     'err_aucune_machine' => 'No machine selected.',
