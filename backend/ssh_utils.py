@@ -982,26 +982,6 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
 _SANS_PAGER = "export PAGER=cat SYSTEMD_PAGER=cat DPKG_PAGER=cat GIT_PAGER=cat; "
 
 
-# Erreurs stderr qui indiquent que sudo n'est pas utilisable sur ce serveur
-_SUDO_UNAVAILABLE = (
-    'sudo: command not found',
-    'sudo: not found',
-    'sudo : commande introuvable',
-    'sudo : introuvable',
-    'not in the sudoers',
-    'pas dans le fichier sudoers',
-    'is not allowed to run sudo',
-    "n'est pas autorise",
-    'sudo: unable to resolve',
-    'aucun mot de passe',
-    'no password was provided',
-    'incorrect password attempt',
-    'saisie de mot de passe incorrecte',
-    'sorry, try again',
-    'essayez de nouveau',
-)
-
-
 def _jeton_marqueur() -> str:
     """Le jeton des marqueurs de `_su_exec` : 128 bits, tire a chaque appel (L1-03)."""
     return secrets.token_hex(16)
@@ -1090,16 +1070,15 @@ def execute_as_root(client: paramiko.SSHClient, command: str, root_password: str
         err, eleve = _retire_marqueur_elevation(err_b.decode('utf-8', errors='replace'))
         code = stdout.channel.recv_exit_status()
 
-        # sudo non disponible → fallback su -c
+        # sudo n'a pas lance la commande → repli sur `su -c`.
         #
-        # Audit n°2, L1-18 : ce verdict etait tire du TEXTE de stderr, qui
-        # contient aussi le stderr de la COMMANDE. Une commande qui ecrivait
-        # « incorrect password attempt » (ou en echec pour une autre raison,
-        # avec un tel texte) etait REJOUEE par `su` : double execution. Le repli
-        # n'a plus lieu si le marqueur d'elevation est present — la commande a
-        # tourne, son code est le sien.
-        if code != 0 and not eleve and any(msg in err for msg in _SUDO_UNAVAILABLE):
-            _log.info("sudo indisponible ('%s'), fallback su -c", err.strip()[:80])
+        # Le verdict est le MARQUEUR D'ELEVATION, premiere chose que la commande
+        # elevee ecrit — jamais le texte de sudo. Une liste de messages rejouait
+        # une commande qui ecrivait l'un d'eux (audit n°2, L1-18), et ratait les
+        # autres : « n'est pas autorisé a exécuter » en francais, ou tout ce
+        # qu'une autre version de sudo formule autrement (audit n°3).
+        if code != 0 and not eleve:
+            _log.info("sudo n'a pas lance la commande ('%s'), repli su -c", err.strip()[:80])
             return _su_exec(client, command, root_password, logger=logger, timeout=timeout,
                             sensible=sensible)
 
@@ -1278,16 +1257,15 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
         if _nout.channel.recv_exit_status() == 0:
             mode = 'sudo-nopasswd'
         else:
-            # Detecte si sudo est utilisable : envoyer le mot de passe via sudo -S
-            # et verifier si stderr contient un message d'erreur connu (sudoers, etc.)
+            # sudo est utilisable si `sudo -S true` aboutit : son CODE, pas son
+            # texte (un avertissement « unable to resolve host » n'est pas un refus).
             _sin, _sout, _serr = client.exec_command("sudo -S -p '' true", timeout=5)
             _sin.write(root_password + '\n')
             _sin.flush()
             _fermer_ecriture(_sin)
             _sout.read()
-            _sudo_err = _serr.read().decode('utf-8', errors='replace')
-            _sudo_rc = _sout.channel.recv_exit_status()
-            can_sudo = _sudo_rc == 0 and not any(msg in _sudo_err for msg in _SUDO_UNAVAILABLE)
+            _serr.read()
+            can_sudo = _sout.channel.recv_exit_status() == 0
             mot_de_passe = root_password
             if can_sudo:
                 mode = 'sudo'
@@ -1564,46 +1542,53 @@ def load_data_from_db(logger=None) -> tuple[list, list]:
                     objet.close()
                 except Exception:
                     pass
+
+
+# Un miroir lent, puis dpkg : au-dela, la machine a un autre probleme.
+_DELAI_INSTALLATION_SUDO = 600
+
+_INSTALLE_SUDO = (
+    "export DEBIAN_FRONTEND=noninteractive; command -v apt-get >/dev/null 2>&1 || exit 90; "
+    # Un depot en panne parmi d'autres ne doit pas empecher d'installer sudo.
+    "apt-get update; apt-get -o DPkg::Lock::Timeout=60 install -y sudo")
+
+
+def _sudo_present(client) -> bool:
+    """sudo est-il installe ? Lu par le compte SSH : aucun droit n'est necessaire."""
+    _i, sortie, _e = client.exec_command(
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+        "command -v sudo >/dev/null 2>&1 && echo __RW_SUDO_PRESENT__ || echo __RW_SUDO_ABSENT__", timeout=10)
+    lignes = sortie.read().decode('utf-8', errors='replace').split()
+    # La DERNIERE ligne : un `.bashrc` bavard ecrit avant la reponse.
+    if lignes and lignes[-1] in ('__RW_SUDO_PRESENT__', '__RW_SUDO_ABSENT__'):
+        return lignes[-1] == '__RW_SUDO_PRESENT__'
+    raise RuntimeError("presence de sudo illisible")
+
+
 def ensure_sudo_installed(client: paramiko.SSHClient, root_password: str,
                            logger=None):
     """
-    Vérifie la présence de sudo et l'installe si absent (bootstrap Debian minimal).
+    Installe sudo s'il est absent (Debian minimale), et le CONSTATE.
 
-    Comme sudo peut ne pas être installé, cette fonction utilise obligatoirement
-    ``_switch_to_root_shell()`` (su -) pour ouvrir un shell root interactif,
-    puis exécute ``apt-get install -y sudo`` si dpkg indique que le paquet manque.
-
-    Note : Cette fonction doit être appelée en premier, avant tout appel à
-    ``execute_as_root()``, sur les machines Debian fraîchement installées.
-
-    Args:
-        client (paramiko.SSHClient): Connexion SSH ouverte.
-        root_password (str)        : Mot de passe root en clair.
-        logger                     : Logger Python optionnel.
+    L'installation passe par ``su`` (`_su_exec`) : code de sortie reel et
+    marqueur de fin. Le shell interactif d'avant rendait la main apres 3 s sans
+    sortie et fermait le canal, ce qui tuait `apt-get` en cours — et « installe »
+    etait journalise quand meme (audit n°3, P2-07).
 
     Raises:
-        Exception: Si l'ouverture du shell root ou l'installation de sudo échoue.
+        RuntimeError: sudo n'est toujours pas la, avec la cause.
     """
     _log = logger or logging.getLogger(__name__)
-    try:
-        _log.info("Vérification de 'sudo'.")
-        channel = _switch_to_root_shell(client, root_password, logger=_log)
-        try:
-            out = execute_command_as_root(channel,
-                "dpkg-query -W -f='${Status}' sudo 2>/dev/null || echo 'missing'",
-                logger=_log)
-            if "install ok installed" not in out:
-                _log.info("'sudo' absent - installation en cours.")
-                execute_command_as_root(channel,
-                    "apt-get update && apt-get install -y sudo", logger=_log)
-                _log.info("'sudo' installé.")
-            else:
-                _log.info("'sudo' déjà présent.")
-        finally:
-            try:
-                channel.close()
-            except Exception:
-                pass
-    except Exception as e:
-        _log.error("ensure_sudo_installed : %s", e)
-        raise
+    if _sudo_present(client):
+        _log.info("'sudo' déjà présent.")
+        return
+    _log.info("'sudo' absent - installation en cours.")
+    sortie, erreur, code = _su_exec(client, _INSTALLE_SUDO, root_password or '', logger=_log,
+                                    timeout=_DELAI_INSTALLATION_SUDO)
+    if code == 0 and _sudo_present(client):
+        _log.info("'sudo' installé.")
+        return
+    cause = ("cette machine n'a pas apt-get : installez sudo a la main" if code == 90
+             else (erreur or (sortie or '').strip()[-300:] or "sudo reste introuvable"))
+    _log.error("Installation de sudo échouée (code %s) : %s", code, cause)
+    raise RuntimeError(f"sudo n'est pas installe (code {code}) : {cause}")
