@@ -495,19 +495,20 @@ CREATE TABLE IF NOT EXISTS ssh_audit_policies (
     id INT AUTO_INCREMENT PRIMARY KEY,
     machine_id INT NULL,
     directive VARCHAR(100) NOT NULL,
-    action ENUM('audit','ignore') DEFAULT 'audit',
-    reason VARCHAR(255) DEFAULT '',
-    updated_by INT NULL,
+    policy ENUM('audit','ignore') NOT NULL DEFAULT 'audit',
+    reason VARCHAR(500) DEFAULT NULL,
+    updated_by VARCHAR(100) DEFAULT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE,
-    FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL,
-    UNIQUE KEY uniq_machine_directive (machine_id, directive)
+    UNIQUE KEY uniq_machine_directive (machine_id, directive),
+    INDEX idx_directive (directive)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Attribution des privilèges MySQL pour l'utilisateur applicatif 'rootwarden_user'
--- Principe du moindre privilege : SELECT/INSERT/UPDATE/DELETE + CREATE/ALTER pour les migrations.
--- Pas de SUPER, FILE, PROCESS, GRANT OPTION, DROP (sauf tables temporaires).
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE
-    ON rootwarden.* TO 'rootwarden_user'@'%';
+-- Tout sur SA base, rien sur les autres ni sur le serveur (ni SUPER, ni FILE, ni GRANT OPTION).
+-- Les migrations posent des cles etrangeres (REFERENCES) et la restauration remplace les
+-- tables (DROP) : une liste plus courte les faisait echouer. L'image mysql accorde deja ces
+-- droits a MYSQL_USER ; la ligne vaut pour une base creee a la main.
+GRANT ALL PRIVILEGES ON rootwarden.* TO 'rootwarden_user'@'%';
 FLUSH PRIVILEGES;
 
