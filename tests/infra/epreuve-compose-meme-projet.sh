@@ -9,7 +9,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/commun.sh"
 installe_faux_docker
 prepare_depot_maj
 I="$T/install"
-sed -i -E 's/^(SECRET_KEY|API_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD)=.*/\1=valeur-propre-a-l-installation/' "$I/srv-docker.env"
 
 # Les lignes `compose ... <verbe>` du faux docker, une par appel.
 lignes() { grep -E "^compose .*\b$1\b" "$T/docker.argv" || true; }

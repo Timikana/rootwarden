@@ -47,7 +47,7 @@ verifie "neuve, cle absente : ajoutee ET generee" bash -c '[[ "$1" =~ ^[0-9a-f]{
 
 # ── 3. Par start.sh (le geste d'installation documente) ──────────────────────
 cp "$T/install/srv-docker.env.example" "$ENVF"
-sed -i -E 's/^(SECRET_KEY|API_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD)=.*/\1=valeur-propre-a-l-installation/' "$ENVF"
+secrets_valides
 ( cd "$T/install" && bash ./start.sh -d < /dev/null ) > "$T/start.sortie" 2>&1 && rc=0 || rc=$?
 verifie "start.sh sur installation neuve : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "start.sh sur installation neuve : AUDIT_HMAC_KEY generee" bash -c '[[ "$1" =~ ^[0-9a-f]{64}$ ]]' _ "$(cle)"
@@ -59,6 +59,7 @@ verifie "existante : rc=0, la mise a jour continue (vu ${rc})" test "$rc" -eq 0
 verifie "existante : la cle n'est PAS generee (lignes deja scellees)" test -z "$(cle)"
 verifie "existante : l'alerte est emise" contient "$T/merge.sortie" "AUDIT_HMAC_KEY est VIDE sur une installation existante"
 # ... y compris par maj.sh, dont la sortie la montre.
+secrets_valides
 FAUX_VOLUMES="rootwarden_db_data" joue_maj && rc=0 || rc=$?
 verifie "existante, maj.sh : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "existante, maj.sh : l'alerte apparait dans la sortie de maj.sh" contient "$T/maj.sortie" "AUDIT_HMAC_KEY est VIDE"
