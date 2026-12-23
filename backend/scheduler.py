@@ -357,7 +357,7 @@ def _run_scheduled_scan(schedule: dict):
 def _run_scheduled_ssh_audit(schedule: dict):
     """Execute un scan SSH Audit planifie."""
     from encryption import Encryption
-    from ssh_audit import get_sshd_config, get_ssh_version, audit_sshd_config
+    from routes.ssh_audit import audite_machine
 
     encryption = Encryption()
     _log.info("Scheduler SSH Audit: demarrage '%s' (id=%s)", schedule['name'], schedule['id'])
@@ -444,20 +444,11 @@ def _run_scheduled_ssh_audit(schedule: dict):
                 svc = m.get('service_account_deployed', False)
                 with ssh_session(m['ip'], m['port'], m['user'], ssh_pass,
                                  logger=_log, service_account=svc) as client:
-                    config = get_sshd_config(client, root_pass)
-                    ssh_ver = get_ssh_version(client, root_pass)
-                    result = audit_sshd_config(config)
-                    # Save result
-                    cur.execute(
-                        "INSERT INTO ssh_audit_results (machine_id, score, grade, critical_count, high_count, "
-                        "medium_count, low_count, findings_json, config_raw, ssh_version, audited_by, "
-                        "audited_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())",
-                        (m['id'], result['score'], result['grade'],
-                         result['counts']['critical'], result['counts']['high'],
-                         result['counts']['medium'], result['counts']['low'],
-                         json.dumps(result['findings'], ensure_ascii=False),
-                         config, ssh_ver, 'scheduler'))
-                    conn.commit()
+                    # Meme chemin que l'audit a la demande : une configuration
+                    # illisible leve, elle n'est jamais notee.
+                    rendu = audite_machine(client, root_pass, m['id'], 'scheduler')
+                    if not rendu['persisted']:
+                        raise RuntimeError(rendu['persistence_error'])
                     scanned += 1
             except Exception as e:
                 _log.warning("Scheduler SSH Audit: %s echoue: %s", m['name'], e)

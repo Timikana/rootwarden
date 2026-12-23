@@ -214,7 +214,7 @@ def test_S04_les_machines_archivees_ne_sont_pas_scannees(sched, monkeypatch, por
 
 # ── L3-17 : l'audit SSH planifie compte ses echecs ──────────────────────────
 
-def _audit_ssh(sched, monkeypatch, machines):
+def _audit_ssh(sched, monkeypatch, machines, rendu=None, politiques=()):
     sessions = []
 
     @contextlib.contextmanager
@@ -224,13 +224,11 @@ def _audit_ssh(sched, monkeypatch, machines):
             raise OSError('connexion refusee')
         yield object()
     monkeypatch.setattr(sched, 'ssh_session', ssh_session)
-    faux_audit = types.ModuleType('ssh_audit')
-    faux_audit.get_sshd_config = lambda c, r: 'PermitRootLogin no'
-    faux_audit.get_ssh_version = lambda c, r: 'OpenSSH_9'
-    faux_audit.audit_sshd_config = lambda cfg: {
-        'score': 90, 'grade': 'A', 'counts': {'critical': 0, 'high': 0, 'medium': 0, 'low': 0},
-        'findings': []}
-    monkeypatch.setitem(sys.modules, 'ssh_audit', faux_audit)
+    # Les VRAIES lecture et notation ; seule la machine est simulee, par ce que
+    # rend `execute_as_root` : (sortie, erreur, code).
+    import ssh_audit
+    monkeypatch.setattr(ssh_audit, 'execute_as_root',
+                        lambda c, cmd, *a, **k: rendu(cmd) if rendu else ('PermitRootLogin no\n', '', 0))
     faux_enc = types.ModuleType('encryption')
 
     class Encryption:
@@ -240,9 +238,24 @@ def _audit_ssh(sched, monkeypatch, machines):
     monkeypatch.setitem(sys.modules, 'encryption', faux_enc)
 
     def repond(sql, params):
+        if 'FROM ssh_audit_policies WHERE machine_id IS NULL' in sql:
+            return list(politiques)
         return machines if 'FROM machines' in sql else []
-    monkeypatch.setattr(sched, '_get_db', _Base(repond))
-    return sessions
+    base = _Base(repond)
+    monkeypatch.setattr(sched, '_get_db', base)
+    import routes.ssh_audit
+    monkeypatch.setattr(routes.ssh_audit, 'get_db_connection', base)
+    sessions_et_base = _Sessions(sessions, base)
+    return sessions_et_base
+
+
+class _Sessions:
+    def __init__(self, sessions, base):
+        self.sessions, self.base = sessions, base
+
+    def notes(self):
+        """(machine, score, note) de chaque audit enregistre."""
+        return [p[:3] for q, p in self.base.requetes if q.startswith('INSERT INTO ssh_audit_results')]
 
 
 def _m(nom, ip):
@@ -257,6 +270,29 @@ def test_L3_17_un_audit_ssh_a_1_sur_2_echoue(sched, monkeypatch):
 
 
 def test_TEMOIN_un_audit_ssh_complet_reussit(sched, monkeypatch):
-    sessions = _audit_ssh(sched, monkeypatch, [_m('a', 'a'), _m('b', 'b')])
+    parc = _audit_ssh(sched, monkeypatch, [_m('a', 'a'), _m('b', 'b')])
     sched._run_scheduled_ssh_audit(_planif(target_type='all'))
-    assert sessions == ['a', 'b']
+    assert parc.sessions == ['a', 'b']
+    assert len(parc.notes()) == 2
+
+
+def test_P4_01_un_sshd_config_illisible_n_est_jamais_note(sched, monkeypatch):
+    """Audit n°3 : l'elevation root echoue, `get_sshd_config` rend '' ; la chaine
+    vide valait 90/100, grade A, et la machine etait comptee auditee."""
+    parc = _audit_ssh(sched, monkeypatch, [_m('muette', 'muette')],
+                      rendu=lambda cmd: ('', 'sudo: a password is required', 1))
+    with pytest.raises(RuntimeError, match=r'0/1 .*muette .*sshd_config'):
+        sched._run_scheduled_ssh_audit(_planif(target_type='all'))
+    assert parc.notes() == [], 'aucune note sur une configuration non lue'
+
+
+def test_P4_01_l_audit_planifie_applique_les_politiques(sched, monkeypatch):
+    """La meme machine ne peut pas avoir deux scores selon le chemin."""
+    config = lambda cmd: ('PermitRootLogin yes\nClientAliveInterval 300\nBanner /etc/issue.net\n', '', 0)  # noqa: E731
+    parc = _audit_ssh(sched, monkeypatch, [_m('a', 'a')], rendu=config)
+    sched._run_scheduled_ssh_audit(_planif(target_type='all'))
+    assert parc.notes()[0][1] == 75, 'temoin : la directive est comptee'
+    parc = _audit_ssh(sched, monkeypatch, [_m('a', 'a')], rendu=config,
+                      politiques=[{'directive': 'PermitRootLogin', 'policy': 'ignore'}])
+    sched._run_scheduled_ssh_audit(_planif(target_type='all'))
+    assert parc.notes()[0][1] == 100
