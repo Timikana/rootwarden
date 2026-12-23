@@ -320,7 +320,7 @@ class SupervisionController extends Controller
         $exiges = ['zabbix' => 'zabbix_server', 'centreon' => 'centreon_host'];
         $exige = $exiges[$plateforme] ?? null;
         if ($exige !== null && trim(Saisie::texte($requete->input($exige, ''))) === '') {
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_erreur', __('superv.enregistrement_champ_exige', [
                     'champ' => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$exige]),
                 ]));
@@ -355,7 +355,7 @@ class SupervisionController extends Controller
         // enregistrement complet.
         $invalides = $this->colonnesInvalides($valeurs);
         if ($invalides !== []) {
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
                     'champs' => implode(', ', array_map(
                         fn (string $c) => __('superv.champ_' . self::CHAMPS_PAR_PLATEFORME[$plateforme][$c]),
@@ -373,7 +373,7 @@ class SupervisionController extends Controller
             && $this->supervision->tlsCentreonConfigurable()) {
             $tls = $requete->input('centreon_tls_insecure');
             if (! is_scalar($tls) || ! in_array((string) $tls, ['0', '1'], true)) {
-                return redirect()->route('supervision')
+                return $this->retour($plateforme)
                     ->with('superv_erreur', __('superv.enregistrement_valeurs_invalides', [
                         'champs' => __('superv.champ_centreon_tls'),
                     ]));
@@ -403,14 +403,14 @@ class SupervisionController extends Controller
             // l'ecriture).
             \Illuminate\Support\Facades\Log::critical('supervision: ' . $e->getMessage());
 
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_erreur', __('superv.err_cle_secrete'));
         }
         $psk = $plateforme === 'zabbix' && Saisie::texte($requete->input('tls_psk_value', '')) !== '';
         $this->journalise($requete, 'Supervision: configuration ' . $plateforme . ' enregistree ('
             . implode(', ', array_keys($valeurs)) . ($psk ? ', PSK remplace' : '') . ')');
 
-        return redirect()->route('supervision')
+        return $this->retour($plateforme)
             ->with('superv_message', __('superv.enregistrement_fait', [
                 'plateforme' => ucfirst($plateforme),
             ]));
@@ -517,11 +517,22 @@ class SupervisionController extends Controller
         return is_string($demande) && in_array($demande, $connus, true) ? $demande : ($connus[0] ?? 'config');
     }
 
-    /** Le retour d'un geste sur les profils : la meme plateforme, et le profil en cours s'il reste a corriger. */
+    /**
+     * Le retour d'un geste : la page revient sur la MEME plateforme. Sans cela
+     * elle repartait sur Zabbix, et le geste suivant visait une autre plateforme
+     * que celle qu'on venait de regler.
+     *
+     * @param  array<string, int>  $parametres
+     */
+    private function retour(string $plateforme, array $parametres = []): RedirectResponse
+    {
+        return redirect()->route('supervision', $parametres)->with('superv_plateforme', $plateforme);
+    }
+
+    /** Le retour d'un geste sur les profils ; `$id` rouvre le profil qui reste a corriger. */
     private function retourProfil(string $plateforme, int $id = 0): RedirectResponse
     {
-        return redirect()->route('supervision', $id > 0 ? ['profil' => $id] : [])
-            ->with('superv_plateforme', $plateforme);
+        return $this->retour($plateforme, $id > 0 ? ['profil' => $id] : []);
     }
 
     /**
@@ -717,6 +728,7 @@ class SupervisionController extends Controller
     public function enregistrerOverrides(Request $requete): RedirectResponse
     {
         $idMachine = (int) $requete->input('machine_id');
+        $plateforme = Saisie::texte($requete->input('plateforme'));
 
         $machine = null;
         foreach ($this->supervision->machines() as $candidate) {
@@ -727,7 +739,7 @@ class SupervisionController extends Controller
         }
 
         if ($machine === null) {
-            return redirect()->route('supervision')
+            return $this->retour($plateforme)
                 ->with('superv_reglages_erreur', __('superv.reglages_machine_inconnue'));
         }
 
@@ -811,7 +823,7 @@ class SupervisionController extends Controller
         // Et audit n°2, L5-06 : un refus PARTIEL n'ecrit RIEN. Enregistrer le
         // reste laissait croire a un enregistrement, a un champ pres.
         if ($refuses !== []) {
-            return redirect()->route('supervision', ['reglages' => $idMachine])
+            return $this->retour($plateforme, ['reglages' => $idMachine])->withFragment('reglages')
                 ->with('superv_reglages_erreur', __('superv.reglages_refuses', [
                     'champs' => implode(', ', $refuses),
                 ]));
@@ -821,7 +833,7 @@ class SupervisionController extends Controller
         $this->journalise($requete, sprintf("Supervision: reglages de '%s' (#%d) enregistres (%s)",
             $machine->name, $idMachine, $valeurs === [] ? 'aucun' : implode(', ', array_keys($valeurs))));
 
-        return redirect()->route('supervision', ['reglages' => $idMachine])
+        return $this->retour($plateforme, ['reglages' => $idMachine])->withFragment('reglages')
             ->with('superv_reglages_message', __('superv.reglages_enregistres', [
                 'nom' => $machine->name,
             ]));

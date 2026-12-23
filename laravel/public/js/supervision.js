@@ -248,7 +248,7 @@
          * ce qu'un sous-lot suivant ajoutera, et le ferait disparaitre sans
          * qu'aucun test ne l'ait demande.
          */
-        var familles = ['config-', 'profils-', 'depl-', 'depl-etapes-'];
+        var familles = ['config-', 'profils-', 'depl-', 'depl-etapes-', 'reconf-', 'reconf-psk-'];
         var blocs = [];
         [].slice.call(choixPlateforme.options).forEach(function (o) {
             familles.forEach(function (prefixe) {
@@ -265,6 +265,7 @@
             // ecouteurs sur le meme evenement s'executent dans un ordre que
             // personne ne relit.
             remplitProfils(choixPlateforme.value);
+            suitLaPlateforme(choixPlateforme.value);
             /*
              * LE CHEMIN DE L'EDITEUR SUIT LA PLATEFORME. Les quatre valeurs
              * viennent du SERVEUR, donc de la meme source que celle que le
@@ -296,6 +297,19 @@
          * texte de la plateforme precedente.
          */
         choixPlateforme.addEventListener('change', function () { surChangementDePlateforme(); });
+    }
+
+    /**
+     * « Reglages » recharge la page : l'adresse et le formulaire portent la
+     * plateforme choisie, pour ne pas revenir sur Zabbix.
+     */
+    function suitLaPlateforme(plateforme) {
+        [].slice.call(document.querySelectorAll('[data-rw^="superv-reglages-lien-"]')).forEach(function (lien) {
+            lien.setAttribute('href', (lien.getAttribute('href') || '')
+                .replace(/([?&]plateforme=)[^&#]*/, function (_, cle) { return cle + encodeURIComponent(plateforme); }));
+        });
+        var champ = document.querySelector('[data-rw="superv-reglages-plateforme"]');
+        if (champ) { champ.value = plateforme; }
     }
 
     /**

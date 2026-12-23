@@ -196,6 +196,9 @@ function pageSupervision() {
             <option value="zabbix" selected>Zabbix</option><option value="centreon">Centreon</option>
         </select>
         <div id="config-zabbix"></div><div id="config-centreon" hidden></div>
+        <div id="reconf-zabbix"></div><div id="reconf-centreon" hidden></div>
+        <a data-rw="superv-reglages-lien-2" href="/supervision?reglages=2&plateforme=zabbix#reglages">r</a>
+        <input type="hidden" data-rw="superv-reglages-plateforme" value="zabbix">
         <button data-rw="superv-desinstaller" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
         <button data-rw="superv-reconfigurer" data-machine="2" data-nom="srv-a">x</button>
         <button data-rw="superv-deployer" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
@@ -295,6 +298,18 @@ scenario('L6-24', 'supervision : « detecter la version » suit la plateforme ch
     p.rw('superv-detecter-version').click();
     const c = p.dernier('/version');
     verifie('Centreon interroge la route Centreon', !! c && c.url === '/api/gateway/supervision/centreon/version', c && c.url);
+});
+
+scenario('P5-10', 'supervision : « Reglages » emporte la plateforme choisie, et les avis de reconfiguration la suivent', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    verifie('le lien garde la machine et porte Centreon',
+        p.rw('superv-reglages-lien-2').getAttribute('href') === '/supervision?reglages=2&plateforme=centreon#reglages',
+        p.rw('superv-reglages-lien-2').getAttribute('href'));
+    verifie('le formulaire ouvert porte Centreon', p.rw('superv-reglages-plateforme').value === 'centreon');
+    const d = p.fenetre.document;
+    verifie('l\'avis de Zabbix laisse la place a celui de Centreon',
+        d.getElementById('reconf-zabbix').hidden && ! d.getElementById('reconf-centreon').hidden);
 });
 
 scenario('L6-20', 'supervision : le panneau d\'ecriture nomme le serveur, pas « le serveur choisi »', async () => {

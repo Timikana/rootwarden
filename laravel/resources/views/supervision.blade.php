@@ -542,7 +542,7 @@
                                                          Meme principe qu'en V5 pour les profils. --}}
                                                     <a class="rw-bouton rw-bouton--discret"
                                                        data-rw="superv-reglages-lien-{{ $m->id }}"
-                                                       href="{{ route('supervision', ['reglages' => $m->id]) }}#reglages">{{ __('superv.reglages_lien') }}</a>
+                                                       href="{{ route('supervision', ['reglages' => $m->id, 'plateforme' => $plateformeInitiale]) }}#reglages">{{ __('superv.reglages_lien') }}</a>
                                                     {{-- SOUS-LOT V10 : la reconfiguration, PAR LIGNE.
                                                          Le legacy l'offre aussi « sur la selection », et
                                                          SANS AUCUNE confirmation — la ou `deploy` et
@@ -752,26 +752,32 @@
                         <h4 class="rw-sous-titre">{{ __('superv.reconf_titre') }}</h4>
                         <p class="rw-aide rw-prose">{{ __('superv.reconf_description') }}</p>
 
-                        @php($configZabbix = $configuration['zabbix'] ?? null)
-                        @if ($configZabbix === null)
-                            {{-- UNE REGLE APPLIQUEE PAR LE BACKEND SE REND VISIBLE.
-                                 `zabbix_reconfigure` commence par refuser (400
-                                 « Aucune configuration globale ») quand la table est
-                                 vide. Laisser cliquer pour se faire refuser fait
-                                 decider dans le vide : on le dit AVANT. --}}
-                            <div class="rw-vide" data-rw="superv-reconf-indisponible">
-                                <p class="rw-vide__titre">{{ __('superv.reconf_sans_config') }}</p>
-                                <p class="rw-vide__texte rw-prose">{{ __('superv.reconf_sans_config_aide') }}</p>
+                        {{-- UNE REGLE APPLIQUEE PAR LE BACKEND SE REND VISIBLE : la
+                             reconfiguration est refusee sans configuration globale, sur
+                             les quatre plateformes. Un bloc par plateforme, bascule avec
+                             le selecteur : celui de Zabbix restait affiche sous Centreon. --}}
+                        @foreach ($plateformes as $plateforme)
+                            <div id="reconf-{{ $plateforme }}" @if ($plateforme !== $plateformeInitiale) hidden @endif>
+                                @if (($configuration[$plateforme] ?? null) === null)
+                                    <div class="rw-vide" data-rw="superv-reconf-indisponible">
+                                        <p class="rw-vide__titre">{{ __('superv.reconf_sans_config') }}</p>
+                                        <p class="rw-vide__texte rw-prose">{{ __('superv.reconf_sans_config_aide') }}</p>
+                                    </div>
+                                @endif
                             </div>
-                        @endif
+                        @endforeach
 
+                        @php($pskZabbix = (bool) ($configuration['zabbix']->psk_pose ?? false))
                         <div class="rw-panneau-decision" data-rw="superv-panneau-reconf" hidden>
                             <div class="rw-panneau-decision__texte">
                                 <p class="rw-avertissement" data-rw="superv-reconf-cout"></p>
                                 <ul class="rw-aide rw-prose rw-liste-effets" data-rw="superv-reconf-effets">
                                     <li>{{ __('superv.reconf_effet_sauvegarde') }}</li>
                                     <li data-rw="superv-reconf-effet-fusion">{{ __('superv.reconf_effet_fusion', ['chemin' => $cheminsConfig[$plateformeInitiale] ?? '']) }}</li>
-                                    <li data-rw="superv-reconf-effet-psk" @unless($configZabbix?->psk_pose) hidden @endunless>{{ __('superv.reconf_effet_psk') }}</li>
+                                    {{-- L'identifiant n'est pose que si la cle existe : c'est
+                                         lui que le selecteur de plateforme montre ou cache. --}}
+                                    <li data-rw="superv-reconf-effet-psk" @if ($pskZabbix) id="reconf-psk-zabbix" @endif
+                                        @unless($pskZabbix && $plateformeInitiale === 'zabbix') hidden @endunless>{{ __('superv.reconf_effet_psk') }}</li>
                                     <li>{{ __('superv.reconf_effet_redemarrage') }}</li>
                                 </ul>
                             </div>
@@ -839,6 +845,7 @@
                                   data-rw="superv-reglages-form">
                                 @csrf
                                 <input type="hidden" name="machine_id" value="{{ $machineReglee->id }}">
+                                <input type="hidden" name="plateforme" data-rw="superv-reglages-plateforme" value="{{ $plateformeInitiale }}">
 
                                 <div class="rw-grille">
                                     @foreach ($champsOverride as $nom => $champ)
@@ -871,7 +878,7 @@
 
                                 <div class="rw-actions">
                                     <a class="rw-bouton rw-bouton--discret rw-actions__gauche"
-                                       href="{{ route('supervision') }}#reglages"
+                                       href="{{ route('supervision', ['plateforme' => $plateformeInitiale, 'onglet' => 'deploy']) }}#reglages"
                                        data-rw="superv-reglages-fermer">{{ __('superv.reglages_fermer') }}</a>
                                     <button type="submit" class="rw-bouton"
                                             data-rw="superv-reglages-enregistrer">{{ __('superv.reglages_enregistrer') }}</button>
