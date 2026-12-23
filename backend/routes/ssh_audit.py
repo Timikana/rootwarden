@@ -120,7 +120,8 @@ def _load_policies(machine_id=None):
                 policies[row['directive']] = row['policy']
         conn.close()
     except Exception as e:
-        logger.debug("Chargement policies ssh_audit echoue: %s", e)
+        # En WARNING : l'audit continue sans les « ignorer », et sa note en depend.
+        logger.warning("Politiques d'audit SSH illisibles, aucune n'est appliquee : %s", e)
     return policies
 
 
@@ -675,12 +676,15 @@ def ssh_audit_policies_set():
     try:
         conn = get_db_connection()
         cur = conn.cursor()
+        # Remplacer, pas ajouter : l'index UNIQUE ne voit pas deux politiques
+        # GLOBALES (machine_id NULL), et l'ancienne ligne restait lue avec la neuve.
+        cible = int(machine_id) if machine_id else None
+        cur.execute("DELETE FROM ssh_audit_policies WHERE machine_id <=> %s AND directive = %s",
+                    (cible, directive))
         cur.execute(
             "INSERT INTO ssh_audit_policies (machine_id, directive, policy, reason, updated_by) "
-            "VALUES (%s, %s, %s, %s, %s) "
-            "ON DUPLICATE KEY UPDATE policy = VALUES(policy), reason = VALUES(reason), "
-            "updated_by = VALUES(updated_by)",
-            (int(machine_id) if machine_id else None, directive, policy, reason or None, updated_by))
+            "VALUES (%s, %s, %s, %s, %s)",
+            (cible, directive, policy, reason or None, updated_by))
         conn.commit()
         conn.close()
 
