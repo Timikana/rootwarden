@@ -69,6 +69,7 @@ return [
     'confirmer_desactiver' => 'Disable :service at boot on :machine? It will no longer come back after a reboot.',
     'geste_fait' => ':service: :message',
     'geste_echec' => 'The gesture on :service failed: :message',
+    'geste_incertain' => "Unknown outcome for :service: no response received. The action may have happened; reload the list before trying again.",
 
     'panneau_aide' => 'The action reaches the machine as soon as you confirm.',
     'annuler' => 'Cancel',

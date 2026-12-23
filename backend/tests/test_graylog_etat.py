@@ -102,42 +102,20 @@ def _prepare(monkeypatch, resultats_par_commande):
 class TestDeploiement:
     """Un deploiement qui echoue ne doit pas laisser « transfert actif »."""
 
-    def test_un_redemarrage_echoue_ne_marque_pas_le_transfert_actif(
-            self, client, admin_headers, mock_db, monkeypatch):
+    @pytest.mark.parametrize('issue, syntaxe', [('redemarrage', True), ('controle', False)])
+    def test_un_echec_ne_marque_pas_le_transfert_actif(
+            self, client, admin_headers, mock_db, monkeypatch, issue, syntaxe):
+        """Sans transfert anterieur. L'execution du script est dans test_audit2_graylog."""
         mock_db._cursor._results = []  # aucun gabarit active
-        passees, etats = _prepare(monkeypatch, {
-            'systemctl restart rsyslog': ('', 'Job for rsyslog.service failed', 1),
-        })
+        _, etats = _prepare(monkeypatch, {'RW_ISSUE': (
+            f'RW_ISSUE={issue} AVAIT=non REMIS=oui RESTE=valide RELANCE=oui COPIE=\nmotif', '', 0)})
 
-        r = client.post('/graylog/deploy', headers=admin_headers,
-                        json={'machine_id': 2})
+        corps = client.post('/graylog/deploy', headers=admin_headers,
+                            json={'machine_id': 2}).get_json()
 
-        assert r.status_code == 200
-        corps = r.get_json()
-        assert corps['success'] is False, 'la reponse doit dire l\'echec'
-        assert corps['restart_ok'] is False
-
+        assert corps['success'] is False and corps['restart_ok'] is False
+        assert corps['syntax_ok'] is syntaxe and corps['stderr'] == 'motif'
         # LE POINT DU TEST : l'etat ecrit doit s'accorder avec la reponse.
-        assert etats, 'un etat doit tout de meme etre ecrit (la version relevee)'
-        _, champs = etats[-1]
-        assert champs['forward_deployed'] is False, \
-            'un redemarrage echoue laissait « transfert actif » en base'
-        assert 'last_deploy_at' not in champs, \
-            'une tentative ratee n\'est pas un deploiement et ne doit pas etre datee'
-
-    def test_une_syntaxe_invalide_ne_marque_pas_le_transfert_actif(
-            self, client, admin_headers, mock_db, monkeypatch):
-        mock_db._cursor._results = []
-        _, etats = _prepare(monkeypatch, {
-            'rsyslogd -N1': ('', 'unknown parameter', 1),
-        })
-
-        r = client.post('/graylog/deploy', headers=admin_headers,
-                        json={'machine_id': 2})
-
-        corps = r.get_json()
-        assert corps['success'] is False
-        assert corps['syntax_ok'] is False
         _, champs = etats[-1]
         assert champs['forward_deployed'] is False
         assert 'last_deploy_at' not in champs
@@ -147,7 +125,7 @@ class TestDeploiement:
         """Le cas normal doit continuer de marcher — sans quoi le correctif
         aurait simplement rendu la route inutile."""
         mock_db._cursor._results = []
-        _, etats = _prepare(monkeypatch, {})  # tout rend 0
+        _, etats = _prepare(monkeypatch, {'RW_ISSUE': ('RW_ISSUE=ok', '', 0)})
 
         r = client.post('/graylog/deploy', headers=admin_headers,
                         json={'machine_id': 2})
@@ -163,7 +141,7 @@ class TestDeploiement:
         """L'echec le plus precoce : la route sort avant toute ecriture d'etat."""
         mock_db._cursor._results = []
         _, etats = _prepare(monkeypatch, {
-            'apt-get install -y rsyslog': ('', 'E: Unable to locate package', 1),
+            'apt-get install': ('', 'E: Unable to locate package', 1),
         })
 
         r = client.post('/graylog/deploy', headers=admin_headers,

@@ -34,7 +34,7 @@ from unittest.mock import patch
 import pytest
 
 import fail2ban_manager as f2b
-from tests.test_fail2ban_manager import ExecutionRootFactice
+from tests.banc_fail2ban import installe
 from tests.test_supervision_deploiement import banc, deploie  # noqa: F401 (fixture)
 
 
@@ -61,51 +61,25 @@ def _binaire(dossier, nom, corps):
 # fail2ban : la liste blanche
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _commandes_whitelist():
-    execution = ExecutionRootFactice(ligne_ignoreip='ignoreip = 127.0.0.1/8')
-    with patch.object(f2b, 'execute_as_root', side_effect=execution), \
-         patch.object(f2b, 'restart_fail2ban', return_value=('', '', 0)):
-        assert f2b.manage_whitelist(object(), 'mot-de-passe', 'add', '192.0.2.7')['success']
-    return execution.commandes
+@pytest.mark.parametrize('avant', ['[DEFAULT]\nbantime = 600\n', '[sshd]\nenabled = true\n', None],
+                         ids=['avec_default', 'sans_default', 'sans_fichier'])
+def test_fail2ban_l_ecriture_s_execute_et_ne_laisse_rien(tmp_path, monkeypatch, avant):
+    """Executee pour de vrai : aucun chemin fixe dans /tmp, aucun temporaire qui
+    reste, et un fichier lisible quand il est cree."""
+    machine = installe(monkeypatch, tmp_path)
+    if avant:
+        machine.jail_local.write_text(avant)
+    f2b.manage_whitelist(object(), 'mot-de-passe', 'add', '192.0.2.7')
 
-
-def test_fail2ban_aucun_chemin_fixe_dans_tmp():
-    commandes = _commandes_whitelist()
-    assert commandes, 'aucune commande composee : le banc ne mesure rien'
+    commandes = [c.replace(str(tmp_path), '') for c in machine.commandes]
+    assert any('mktemp' in c for c in commandes), 'aucune ecriture : le banc ne mesure rien'
     assert not [c for c in commandes if '/tmp/' in c], commandes
-
-
-def _ecriture_finale():
-    """La commande qui pose `ignoreip` (sed apres [DEFAULT], ou repli en tete)."""
-    commandes = [c for c in _commandes_whitelist() if 'base64 -d' in c]
-    assert len(commandes) == 1, commandes
-    return commandes[0]
-
-
-@pytest.mark.parametrize('avec_default', [False, True])
-def test_fail2ban_l_ecriture_s_execute_et_ne_laisse_rien(tmp_path, avec_default):
-    """Executee pour de vrai sur une copie de `jail.local` : sans `[DEFAULT]`
-    la section est posee en tete (repli par `mktemp`), avec `[DEFAULT]` le
-    `sed` suffit — et dans les deux cas aucun temporaire ne reste."""
-    dossier = tmp_path / 'fail2ban'
-    dossier.mkdir()
-    jail = dossier / 'jail.local'
-    jail.write_text('[DEFAULT]\nbantime = 600\n' if avec_default else '[sshd]\nenabled = true\n')
-    commande = _ecriture_finale().replace('/etc/fail2ban', str(dossier))
-
-    r, tmpdir = _executer(commande, tmp_path)
-
-    assert r.returncode == 0, r.stderr
-    assert r.stderr == '', r.stderr
-    contenu = jail.read_text()
-    assert 'ignoreip = 127.0.0.1/8 192.0.2.7' in contenu
+    contenu = machine.jail_local.read_text()
+    assert 'ignoreip = 127.0.0.1/8 ::1 192.0.2.7' in contenu
     assert contenu.count('[DEFAULT]') == 1
-    if not avec_default:
-        assert contenu.startswith('[DEFAULT]\nignoreip = ')
-        assert '[sshd]\nenabled = true' in contenu
-        assert stat.S_IMODE(jail.stat().st_mode) == 0o644
-    assert sorted(p.name for p in dossier.iterdir()) == ['jail.local']
-    assert list(tmpdir.iterdir()) == []
+    assert set((avant or '').splitlines()) <= set(contenu.splitlines())
+    assert stat.S_IMODE(machine.jail_local.stat().st_mode) == 0o644
+    assert sorted(p.name for p in machine.f.iterdir()) == ['jail.d', 'jail.local']
 
 
 # ═════════════════════════════════════════════════════════════════════════════

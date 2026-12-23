@@ -55,5 +55,6 @@ return [
     'no_docker'            => 'Docker is not installed on this server.',
     'err_load'             => 'Could not load the inventory.',
     'err_scan'             => 'The Docker scan failed.',
+    'scan_incertain'       => "No response received: the scan may still be running. Reload the page in a few minutes.",
     'err_reseau'           => 'The server did not respond. Try again in a moment.',
 ];

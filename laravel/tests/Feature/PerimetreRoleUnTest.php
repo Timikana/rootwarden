@@ -87,6 +87,13 @@ class PerimetreRoleUnTest extends TestCase
         $this->connecte(2, ['can_manage_fail2ban'])->get('/fail2ban')->assertSee('autre-compte-du-portail');
     }
 
+    /** Le backend reserve la geolocalisation au role 2 : la page ne l'offre pas au role 1. */
+    public function test_fail2ban_la_geolocalisation_suit_le_role(): void
+    {
+        $this->connecte(1, ['can_manage_fail2ban'])->get('/fail2ban')->assertSee('data-geo="0"', false);
+        $this->connecte(2, ['can_manage_fail2ban'])->get('/fail2ban')->assertSee('data-geo="1"', false);
+    }
+
     public function test_fail2ban_la_portee_relue_est_bornee(): void
     {
         $r = $this->connecte(1, ['can_manage_fail2ban'])->getJson('/fail2ban/portee')->assertOk();

@@ -87,21 +87,6 @@
     }
 
     /**
-     * Appelle la passerelle. FAIL-CLOSED : sans `success === true` on rend
-     * `null`, jamais un tableau vide — qui se lirait comme « cette machine n'a
-     * aucun service », un mensonge sur ce qu'on a pu observer.
-     */
-    function lit(chemin, envoi) {
-        return fetch(PASSERELLE + chemin, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(envoi),
-        }).then(function (r) { return r.json().catch(function () { return null; }); })
-          .then(function (d) { return (d && d.success === true) ? d : null; })
-          .catch(function () { return null; });
-    }
-
-    /**
      * Normalise une entree rendue par le backend.
      *
      * **DEUX DEFAUTS DE S2 CORRIGES ICI**, et le banc les avait masques : sans
@@ -340,9 +325,8 @@
     }
 
     /*
-     * Audit n°2 (L6-23) : un geste rend son corps MEME en refus. `lit()` le
-     * reduisait a `null`, et un 403 « service protege » devenait un echec sans
-     * motif. Le verdict reste `success === true`.
+     * Audit n°2 (L6-23) : le corps est rendu MEME en refus, avec son motif.
+     * `null` : aucune reponse lisible. Le verdict reste `success === true`.
      */
     function agit(chemin, envoi) {
         return fetch(PASSERELLE + chemin, {
@@ -366,7 +350,15 @@
             service: nom,
         }).then(function (d) {
             gesteEnVol = false;
-            if (! d || d.success !== true) {
+            var encoreLa = machineChoisie() === o;
+            if (! encoreLa) { journalise((o.dataset.nom || '') + ' :'); }
+            if (! d || d.incertain === true) {
+                // Aucune reponse, ou un delai depasse : la commande a pu partir.
+                journalise(window.RW.remplit(textes.geste_incertain || '', { service: nom }));
+
+                return;
+            }
+            if (d.success !== true) {
                 journalise((textes.geste_echec || '').replace(':service', function () { return nom; })
                     .replace(':message', function () { return d && d.message ? String(d.message) : ''; }));
 
@@ -376,7 +368,8 @@
                 .replace(':message', function () { return d.message || ''; }));
             // L'ETAT A CHANGE : on le relit plutot que de le deviner. Deviner
             // afficherait le resultat qu'on ESPERE, pas celui qu'on a obtenu.
-            if (charger) { charger.click(); }
+            // Si l'ecran est passe a une autre machine, personne n'a demande de la lire.
+            if (charger && encoreLa) { charger.click(); }
         });
     }
 
@@ -432,14 +425,16 @@
         journalise((textes.chargement || '') + ' ' + (o.dataset.nom || ''));
 
         var mienne = ++lecture;
-        lit('/services/list', { machine_id: parseInt(o.value, 10) }).then(function (d) {
+        // `agit` et non `lit` : un echec porte sa raison, l'ecran la montre.
+        agit('/services/list', { machine_id: parseInt(o.value, 10) }).then(function (d) {
             // Le serveur a change, ou une lecture plus recente est partie.
             if (mienne !== lecture) { return; }
             charger.disabled = false;
-            if (! d || ! Array.isArray(d.services)) {
-                etat.textContent = textes.echec || '';
+            if (! d || d.success !== true || ! Array.isArray(d.services)) {
+                var raison = (textes.echec || '') + (d && d.message ? ' ' + d.message : '');
+                etat.textContent = raison;
                 etat.classList.add('rw-erreur');
-                journalise(textes.echec || '');
+                journalise(raison);
 
                 return;
             }

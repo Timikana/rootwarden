@@ -169,7 +169,8 @@ def test_LES_SEPT_valeurs_du_puits_sont_toutes_gardees():
                         interpolees.add(x.id)
     # `datetime` est l'horloge du serveur, pas une entree
     interpolees.discard('datetime')
-    attendues = {'host', 'port', 'proto', 'rl_burst', 'rl_interval', 'ca'}
+    # `limite` n'est composee que de `rl_burst` et `rl_interval`, deux entiers.
+    attendues = {'host', 'port', 'proto', 'rl_burst', 'rl_interval', 'ca', 'limite'}
     assert interpolees == attendues, (
         f'les valeurs interpolees dans le fichier de conf ont change : '
         f'{sorted(interpolees)} au lieu de {sorted(attendues)}. '

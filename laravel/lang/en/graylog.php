@@ -29,14 +29,16 @@ return [
     'tls_ca_aide'    => 'Path to the authority file on the machines. Required for TLS only.',
     'rl_burst'       => 'Maximum burst',
     'rl_interval'    => 'Rate limit interval (s)',
-    'rl_aide'        => 'Zero disables rsyslog rate limiting.',
+    'rl_aide'        => "Maximum number of messages forwarded per interval; the others stay on the machine. Zero disables the limit. Not available with RELP.",
     'enregistrer'    => 'Save',
     'enregistre'     => 'Configuration saved.',
     'err_hote'       => 'The host is required.',
     'err_config'     => 'The configuration could not be saved.',
     'err_charge'     => 'The configuration could not be read.',
-    'err_reseau'     => 'The server did not answer. Nothing was changed.',
+    'err_reseau'     => "The server did not respond. Reload the page to see the actual state.",
     'gabarits_echec' => 'Templates rejected by the machine: :noms',
+    'geste_incertain' => "Unknown outcome: no response received, work may still be running on the machine. Refresh the list in a few minutes before trying again.",
+    'err_deploiement' => "The operation failed on this machine.",
 
     'err_retrait_actif' => 'Removal failed: forwarding may still be active on this machine. Check it.',
 

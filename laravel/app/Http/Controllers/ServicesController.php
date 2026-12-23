@@ -52,7 +52,7 @@ class ServicesController extends Controller
             'boot_static_aide', 'boot_masked_aide',
             'act_demarrer', 'act_arreter', 'act_redemarrer', 'act_activer', 'act_desactiver',
             'confirmer_arreter', 'confirmer_redemarrer', 'confirmer_demarrer',
-            'confirmer_activer', 'confirmer_desactiver', 'geste_fait', 'geste_echec',
+            'confirmer_activer', 'confirmer_desactiver', 'geste_fait', 'geste_echec', 'geste_incertain',
             // Le panneau de decision qui remplace `window.confirm()` : la boite
             // native bloquait Puppeteer, donc les cinq gestes qui ECRIVENT
             // etaient les seuls du module qu'aucune suite ne pouvait exercer.

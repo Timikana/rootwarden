@@ -168,12 +168,13 @@ return [
     'geste_vide' => 'No action performed.',
     'geste_reussi' => ':message',
     'geste_echoue' => 'Failed — :message',
+    'geste_incertain' => "Unknown outcome: no response received. The action may have happened; read the machine's state before trying again.",
     'ban_invalide' => 'Invalid IP address: nothing was sent.',
 
     // ── Sub-lot F5: jails and whitelist ──────────────────────────────────
     'blanche_titre' => 'Never-banned addresses (whitelist)',
     'blanche_aide' => 'Fail2ban will never ban these addresses, whatever the jail.',
-    'blanche_lue' => 'Read from /etc/fail2ban/jail.local on :machine.',
+    'blanche_lue' => 'Read from /etc/fail2ban/:fichier on :machine.',
     'blanche_supposee_titre' => 'Default values, absent from the configuration',
     'blanche_supposee' => 'jail.local has no ignoreip line on :machine: these entries are Fail2ban default values, nothing to remove.',
     'blanche_vide_titre' => 'No exempt address',
@@ -182,7 +183,8 @@ return [
     'blanche_ajouter' => 'Exempt this address',
     'blanche_retirer' => 'Remove',
     'blanche_non_retirable' => 'Cannot be removed',
-    'blanche_non_retirable_aide' => ':ip is a network: only addresses can be removed.',
+    'blanche_non_retirable_aide' => ":ip is not a single address (network, host name or variable): remove this entry on the machine.",
+    'blanche_ailleurs_aide' => "This list comes from /etc/fail2ban/:fichier, which overrides jail.local: edit that file on the machine.",
     'conf_titre_blanche_ajout' => 'Exempt :ip on :machine?',
     'conf_texte_blanche_ajout' => ':ip will never be banned on :machine again. ⚠ Fail2ban restarts: current bans on this machine will be lost.',
     'conf_titre_blanche_retrait' => 'Remove the exemption for :ip on :machine?',
@@ -243,12 +245,13 @@ return [
     'recopie_aide' => "This action affects several machines at once.",
     'recopie_faux' => "The number retyped does not match.",
     'parc_envoi' => "Fleet action sent to :nb machine(s)…",
+    'parc_debut' => ":machine: in progress…",
+    'parc_interrompu' => "Incomplete report: :nb of :total machine(s) answered. Work may still be running on the others; read their state before trying again.",
     'parc_resultat_machine' => ":machine: :etat",
     'parc_ok' => "succeeded",
     'parc_echec' => "failed — :message",
     'parc_echec_muet' => "failed, no reason reported",
     'parc_apres_install' => "This action does not update the reading: read each machine to refresh the scope.",
-    'parc_rien' => "No machine in the response.",
 
     // TWO KEYS WITH NO READER TODAY, SAID RATHER THAN FIXED.
     // `histo_choisir` and `jail_desactiver` are read neither by the view nor by
@@ -263,7 +266,7 @@ return [
     // brute force, and an SSH session is opened to do it. The panel names the
     // consequence, not the mechanism. See fr.
     'conf_titre_desact' => "Disable :jail on :machine?",
-    'conf_texte_desact' => "The :jail jail will stop watching :machine. ⚠ The service restarts: current bans on this machine will be lost. \"Enable\" restores the jail.",
+    'conf_texte_desact' => "The :jail jail will stop watching :machine. ⚠ The service restarts: current bans on this machine will be lost. \"Enable\" starts it again with the thresholds you enter; its other settings are kept.",
 
     /*
      * ══ LES DEUX GESTES PAR MACHINE — ISO-PERIMETRE ══════════════════

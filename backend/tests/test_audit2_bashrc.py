@@ -106,57 +106,30 @@ def _resultat(r):
 # ═════════════════════════════════════════════════════════════════════════════
 
 class TestDeploiementDecisif:
-    def test_syntaxe_refusee_remet_la_sauvegarde(self, appli, api_headers, mock_db, distant):
-        distant.regles = {'bash -n': ('', "ligne 3: erreur de syntaxe", 2)}
+    """L'effet sur les fichiers est mesure dans test_audit3_bashrc."""
 
+    @pytest.mark.parametrize('code, motif', [(10, 'écrit'), (11, 'syntaxe'), (12, 'sauvegarde'),
+                                             (13, 'blocs personnels'), (14, 'remplacé')])
+    def test_un_echec_est_dit_avec_sa_raison(self, code, motif, appli, api_headers, mock_db,
+                                             distant):
+        distant.regles = {'mktemp': ('', 'detail de la machine', code)}
         res = _resultat(_deploie(appli, api_headers))
+        assert res['ok'] is False and res['syntax_ok'] is (code != 11)
+        assert motif in res['error'] and "rien n'a été modifié" in res['error']
+        assert 'detail de la machine' in res['error']
 
-        assert res['ok'] is False and res['syntax_ok'] is False
-        assert res['restored'] is True
-        assert distant.a_envoye(f"cp -a '/home/alice/{res['backup']}'")
-
-    def test_syntaxe_refusee_sans_fichier_precedent_retire_le_fichier(
-            self, appli, api_headers, mock_db, distant):
-        distant.actuel = ''
-        distant.regles = {'bash -n': ('', 'erreur', 2)}
-
+    def test_un_code_inattendu_est_une_issue_inconnue(self, appli, api_headers, mock_db, distant):
+        distant.regles = {'mktemp': ('', '', 255)}
         res = _resultat(_deploie(appli, api_headers))
-
-        assert res['ok'] is False and res['restored'] is True
-        assert distant.a_envoye("rm -f '/home/alice/.bashrc'")
-
-    def test_remise_en_etat_echouee_est_dite(self, appli, api_headers, mock_db, distant):
-        distant.regles = {'bash -n': ('', 'erreur', 2),
-                          '.rw-retour': ('', 'Permission denied', 1)}
-
-        res = _resultat(_deploie(appli, api_headers))
-
-        assert res['ok'] is False and res['restored'] is False
-        assert 'ECHOUEE' in res['error']
-
-    def test_bloc_custom_non_ecrit(self, appli, api_headers, mock_db, distant):
-        distant.actuel = BLOC_CUSTOM
-        distant.regles = {'.bashrc.local': ('', 'No space left on device', 1)}
-
-        res = _resultat(_deploie(appli, api_headers, mode='merge'))
-
-        assert res['ok'] is False
-        assert res.get('custom_migrated') is not True
-        assert res['restored'] is True
+        assert res['ok'] is False and 'Issue inconnue' in res['error']
 
     def test_temoin_tout_reussit(self, appli, api_headers, mock_db, distant):
         res = _resultat(_deploie(appli, api_headers))
-
         assert res['ok'] is True and res['syntax_ok'] is True
-        assert not distant.a_envoye('.rw-retour')
-        assert not distant.a_envoye("rm -f '/home/alice/.bashrc'")
-
 
     def test_temoin_bloc_custom_ecrit(self, appli, api_headers, mock_db, distant):
         distant.actuel = BLOC_CUSTOM
-
         res = _resultat(_deploie(appli, api_headers, mode='merge'))
-
         assert res['ok'] is True and res['custom_migrated'] is True
         assert distant.a_envoye('.bashrc.local')
 

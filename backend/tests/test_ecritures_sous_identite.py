@@ -195,7 +195,7 @@ class _ClientBashrc:
     def execute(self, client, cmd, root_password, logger=None, timeout=30, **_k):
         self.commandes.append(cmd)
         if 'base64 -w0' in cmd:
-            return self._actuel, '', 0
+            return 'LU ' + self._actuel, '', 0
         return '', '', 0
 
 
