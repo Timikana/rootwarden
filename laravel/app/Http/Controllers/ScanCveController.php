@@ -97,6 +97,7 @@ class ScanCveController extends Controller
             'tags'          => $role >= 2 ? $this->planifs->tagsDisponibles() : [],
             'machines'   => $machines,
             'derniers'   => $derniers,
+            'echecs'     => $this->scans->tentativesEchouees($ids),
             'facettes'   => $facettes,
             // UNE REGLE APPLIQUEE PAR LE BACKEND SE REND VISIBLE. `POST /tickets`
             // exige `can_admin_portal` ; sans elle, le bouton est DESACTIVE avec
@@ -159,6 +160,10 @@ class ScanCveController extends Controller
                 'paquet' => '{paquet}', 'courant' => '{courant}', 'total' => '{total}',
             ]),
             'scan_termine' => __('cve.scan_termine', ['paquets' => '{paquets}', 'cve' => '{cve}']),
+            'scan_incomplet' => __('cve.scan_incomplet', ['cause' => '{cause}']),
+            'scan_incomplet_source' => __('cve.scan_incomplet_source', ['sources' => '{sources}', 'nombre' => '{nombre}']),
+            'scan_incomplet_delai' => __('cve.scan_incomplet_delai'),
+            'scan_incomplet_autre' => __('cve.scan_incomplet_autre'),
             'scan_erreur' => __('cve.scan_erreur', ['message' => '{message}']),
             'scan_refuse' => __('cve.scan_refuse', ['statut' => '{statut}']),
             'scan_interrompu' => __('cve.scan_interrompu'),

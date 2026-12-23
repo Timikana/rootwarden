@@ -8,7 +8,8 @@ from flask import Blueprint, jsonify, request, Response
 from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, message_public, corps_json
 from ssh_utils import ssh_session, validate_machine_id
 from config import Config
-from cve_scanner import scan_server, get_last_scan_results, get_scan_history, get_opencve_client
+from cve_scanner import (scan_server, get_last_scan_results, get_scan_history, get_opencve_client,
+                         enregistre_tentative_echouee)
 from mail_utils import send_cve_report
 from audit_chain import journalise
 
@@ -169,6 +170,7 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
         root_pass = server_decrypt_password(m.get('root_password', '')) or ''
         has_keypair = m.get('service_account_deployed') or m.get('platform_key_deployed', False)
         if not ssh_pass and not has_keypair:
+            enregistre_tentative_echouee(m['id'], min_cvss)
             yield json.dumps({'type': 'error', 'machine_id': m['id'],
                               'message': 'Ni mot de passe ni keypair disponible'}) + '\n'
             continue
@@ -221,6 +223,7 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
                                 pass
         except Exception as e:
             logger.error("CVE scan (%s) : %s", m['name'], e)
+            enregistre_tentative_echouee(m['id'], min_cvss)
             # L3-05 : l'exception brute (base, chemins) n'est plus relayee ; une
             # cause de CONNEXION SSH reste dite, comme `erreur_interne`.
             yield json.dumps({'type': 'error', 'machine_id': m['id'],

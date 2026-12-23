@@ -191,11 +191,22 @@ def test_dpkg_en_echec_fait_echouer_la_lecture_des_paquets(cs):
 
 # ── Le scan ─────────────────────────────────────────────────────────────────
 
-def test_dpkg_en_echec_aucun_scan_enregistre_aucune_resolution(cs):
+def test_dpkg_en_echec_la_tentative_est_gardee_en_echec_aucune_resolution(cs):
     base = _Base(remediations=[{'id': 1, 'cve_id': 'CVE-1'}], scores={'CVE-1': 9.0})
     ev, enr = _scan(cs, _Ssh([('bash', '5.2')], code_dpkg=2), _OpenCVE({}), base)
     assert ev[-1]['type'] == 'error'
-    assert enr == [] and base.resolues() == []
+    # Audit n°3, P4-03 : la tentative laisse une ligne `failed`, sans constat.
+    assert [(e['status'], e['findings']) for e in enr] == [('failed', [])]
+    assert base.resolues() == []
+
+
+def test_l_evenement_final_nomme_la_source_muette(cs):
+    """Audit n°3, P4-03 : l'ecran doit dire QUELLE source a manque."""
+    ev, _ = _scan(cs, _Ssh([('a', '1'), ('b', '1')]),
+                  _OpenCVE({'b': cs.SourceCveIndisponible('muet')}), _Base())
+    assert ev[-1]['sources_failed'] == ['OpenCVE'] and ev[-1]['timed_out'] is False
+    ev, _ = _scan(cs, _Ssh([('a', '1')]), _OpenCVE({}), _Base())
+    assert ev[-1]['sources_failed'] == [] and ev[-1]['status'] == 'completed', 'temoin'
 
 
 def test_panne_opencve_scan_incomplet_et_aucune_remediation_resolue(cs):
@@ -252,6 +263,7 @@ def test_plafond_de_duree_rend_le_scan_incomplet(cs):
          patch.object(cs.time, 'monotonic', side_effect=lambda: next(horloge)):
         ev, enr = _scan(cs, _Ssh(paquets), opencve, base)
     assert len(opencve.appels) < len(paquets)
+    assert ev[-1]['timed_out'] is True
     assert enr[0]['status'] == 'failed'
     assert base.resolues() == []
 

@@ -1124,6 +1124,8 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         # (il ne devient pas « le dernier scan », cf. ScansCve::dernierScanComplet)
         # et ne resout AUCUNE remediation.
         erreurs_source = 0
+        sources_ko = set()   # les sources a NOMMER a l'ecran
+        delai_depasse = False
         consecutives = 0
         abandon = None
         plafond = Config.CVE_SCAN_MAX_SECONDS
@@ -1136,6 +1138,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             if _hors_delai():
                 abandon = (f"plafond de duree atteint ({plafond} s) apres {i} "
                            f"composant(s) sur {total}")
+                delai_depasse = True
                 break
             pct = round(((i + 1) / total) * 100) if total > 0 else 0
             comp_type = pkg.get('component_type', 'package')
@@ -1173,6 +1176,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                              machine_name, pkg['name'], pkg_err)
                 skipped += 1
                 erreurs_source += 1
+                sources_ko.add('NVD' if use_nvd_direct else 'OpenCVE')
                 consecutives += 1
                 if consecutives >= _ERREURS_SOURCE_CONSECUTIVES_MAX:
                     abandon = (f"{consecutives} erreurs consecutives de la source CVE "
@@ -1187,6 +1191,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                     # lui seul depasser le plafond sur un gros composant.
                     abandon = (f"plafond de duree atteint ({plafond} s) pendant "
                                f"{pkg['name']}")
+                    delai_depasse = True
                     break
                 score = best_cvss(cve.get('cvss') or cve.get('metrics') or {})
                 if score < min_cvss:
@@ -1379,10 +1384,13 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             'status':           'failed' if incomplet else 'completed',
             'incomplete':       incomplet,
             'source_errors':    erreurs_source,
+            'sources_failed':   sorted(sources_ko),
+            'timed_out':        delai_depasse,
         }
 
     except Exception as e:
         _log.error("scan_server (%s) : %s", machine_name, e, exc_info=True)
+        enregistre_tentative_echouee(machine_id, min_cvss)
         yield {'type': 'error', 'machine_id': machine_id, 'message': _message_public(e)}
 
 
@@ -1402,6 +1410,20 @@ def _message_public(e) -> str:
 # ────────────────────────────────────────────────────────────────────────────
 # Persistance MySQL
 # ────────────────────────────────────────────────────────────────────────────
+
+def enregistre_tentative_echouee(machine_id: int, min_cvss: float) -> None:
+    """Garde la trace d'un scan qui n'a RIEN pu lire (SSH, dpkg, erreur interne).
+
+    Sans cette ligne, une machine dont tous les scans echouent restait « jamais
+    scannee », ou gardait sa vieille date sans rien dire. Statut `failed` : elle
+    ne devient jamais « le dernier scan ». Ne leve pas : l'echec d'origine prime.
+    """
+    try:
+        _save_scan(machine_id, [], 0, min_cvss, status='failed')
+    except Exception as e:
+        _log.warning("Tentative de scan echouee non enregistree (machine %s) : %s",
+                     machine_id, e)
+
 
 def _save_scan(machine_id: int, findings: list[dict],
                packages_scanned: int, min_cvss: float,

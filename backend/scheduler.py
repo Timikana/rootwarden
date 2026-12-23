@@ -192,7 +192,7 @@ def _expire_stale_tasks():
 def _run_scheduled_scan(schedule: dict):
     """Execute un scan CVE pour une planification donnee."""
     from ssh_utils import db_config, connect_ssh, ssh_session
-    from cve_scanner import scan_server, get_opencve_client
+    from cve_scanner import scan_server, enregistre_tentative_echouee
     from encryption import Encryption
 
     encryption = Encryption()
@@ -326,6 +326,7 @@ def _run_scheduled_scan(schedule: dict):
                     echecs.append(f"{m['name']} (scan interrompu)")
         except Exception as e:
             _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
+            enregistre_tentative_echouee(m['id'], min_cvss)
             echecs.append(f"{m['name']} ({str(e)[:120]})")
 
     if skipped:

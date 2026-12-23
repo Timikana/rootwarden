@@ -1195,6 +1195,54 @@ scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une
     verifie('le succes n\'est pas annonce', p.q('#cve-annonce').textContent !== 'reprio_ok', p.q('#cve-annonce').textContent);
 });
 
+/*
+ * ══ AUDIT N°3, P4-03 : UN SCAN INCOMPLET N'EST JAMAIS VERT ══
+ *
+ * L'evenement `done` ci-dessous a la forme que rend `scan_server`
+ * (backend/cve_scanner.py) : TOUS ses champs, pas seulement ceux que l'ecran lit.
+ */
+function finDeScan(surcharges) {
+    return JSON.stringify(Object.assign({ type: 'done', machine_id: 7, scan_id: 99, total_findings: 0,
+        packages_scanned: 1500, packages_queried: 1500, packages_skipped: 0, vendor: 'debian', status: 'completed',
+        incomplete: false, source_errors: 0, sources_failed: [], timed_out: false }, surcharges)) + '\n';
+}
+
+async function joueScan(flux) {
+    const p = pageScanCve(`<button data-rw="cve-scanner-7" data-machine="7" id="btn-7">scanner</button>
+        <div id="scan-panneau-7" hidden><button data-scan-confirme="7">oui</button></div>
+        ${ilot('cve-libelles', Object.assign(libellesDe('scan-cve.js'), { url_scan: '/api/gateway/cve_scan',
+        scan_incomplet: 'scan_incomplet {cause}', scan_incomplet_source: 'source {sources} {nombre}' }))}`);
+    p.q('[data-scan-confirme="7"]').click();
+    p.dernier('/api/gateway/cve_scan').repond(typeof flux === 'string' ? reponse(200, flux) : flux);
+    await laisse();
+    return { p, a: p.q('#cve-annonce') };
+}
+
+scenario('P4-03', 'scan CVE : une source muette rend un echec NOMME, sans recharger', async () => {
+    const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: 12,
+        sources_failed: ['OpenCVE'] }));
+    verifie('l\'annonce est un echec', a.className.includes('rw-annonce--echec'), a.className);
+    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet source OpenCVE 12', a.textContent);
+    verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : la duree maximale atteinte le dit', async () => {
+    const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }));
+    verifie('la cause est le delai', a.textContent === 'scan_incomplet scan_incomplet_delai', a.textContent);
+    verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : temoin — un scan complet reste vert et recharge', async () => {
+    const { p, a } = await joueScan(finDeScan({}));
+    verifie('l\'annonce est une reussite', a.className.includes('rw-annonce--ok') && a.textContent === 'scan_termine', a.textContent);
+    verifie('la page recharge', p.rechargements === 1, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : une passerelle coupee sur delai dit « issue inconnue »', async () => {
+    const { a } = await joueScan(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    verifie('l\'issue est inconnue', a.textContent === 'scan_interrompu', a.textContent);
+});
+
 function pageMisesAJour() {
     // Chaque identifiant que le script lit existe : la fixture se DERIVE du
     // script, elle ne se recopie pas a la main.

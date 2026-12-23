@@ -116,7 +116,7 @@ class _Parc:
 
     def __init__(self, monkeypatch, machines, evenements):
         import contextlib
-        self.sessions, self.seuils, self.notifs = [], [], []
+        self.sessions, self.seuils, self.notifs, self.tentatives = [], [], [], []
         parc = self
 
         @contextlib.contextmanager
@@ -136,7 +136,8 @@ class _Parc:
 
         for nom, attrs in {
             'ssh_utils': {'ssh_session': ssh_session, 'db_config': {}, 'connect_ssh': None},
-            'cve_scanner': {'scan_server': scan_server, 'get_opencve_client': None},
+            'cve_scanner': {'scan_server': scan_server,
+                            'enregistre_tentative_echouee': lambda mid, s: parc.tentatives.append(mid)},
             'encryption': {'Encryption': Encryption},
             'webhooks': {'notify_cve_scan': lambda *a, **k: parc.notifs.append(a),
                          'send_webhook': lambda *a, **k: parc.notifs.append(a)},
@@ -206,6 +207,7 @@ def test_echec_par_machine_fait_echouer_la_tache(sched, monkeypatch):
     monkeypatch.setattr(sched, '_get_db', parc.base)
     with pytest.raises(RuntimeError, match=r'1/2 .*ko'):
         sched._run_scheduled_scan(_planif())
+    assert len(parc.tentatives) == 1, 'audit n°3, P4-03 : la tentative echouee est gardee'
 
 
 def test_scan_incomplet_ou_en_erreur_fait_echouer_la_tache(sched, monkeypatch):

@@ -113,6 +113,14 @@ def test_L3_05_temoin_une_cause_de_connexion_ssh_reste_dite():
     assert '192.0.2.1:22 injoignable' in ev[-1]['message']
 
 
+def test_P4_03_une_machine_injoignable_garde_sa_tentative_echouee():
+    """Audit n°3 : sans ligne `failed`, la page garde la vieille date sans rien dire."""
+    with patch('routes.cve.enregistre_tentative_echouee') as note:
+        ev = _flux(OSError('injoignable'))
+    assert ev[-1]['type'] == 'error'
+    assert note.call_args_list == [((1, 7.0),)]
+
+
 def test_L3_05_cron_preview_ne_relaie_pas_l_exception(client):
     with _banc().branche(), patch('routes.cve._refus_cron', side_effect=RuntimeError('/srv/secret')):
         r = client.get('/cron_preview?expr=0%203%20*%20*%20*', headers=ADMIN)
