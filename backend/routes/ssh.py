@@ -28,6 +28,7 @@ import subprocess
 import threading
 import time
 import traceback
+from functools import wraps
 import paramiko
 from flask import Blueprint, jsonify, request, Response
 from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, check_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, encryption, get_current_user, erreur_interne
@@ -36,6 +37,7 @@ from configure_servers import (
     _valid_username as _valid_username_decouvert,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
+import rotation_cle
 from identite_distante import en_tant_que, nom_sur_pour_retrait, nom_utilisable_dans_sudoers
 from config import Config
 
@@ -533,47 +535,75 @@ _VERROU_DEPLOIEMENT = threading.Lock()
 _VERROU_DEPLOIEMENT_BASE = 'rootwarden_deploiement'
 
 
+# Les gestes qui posent la cle de plateforme, ou qui comptent dessus. Une pose
+# lancee pendant une rotation remettrait l'ancienne cle sur une machine deja
+# verifiee ; un effacement de mots de passe lui retirerait son dernier recours.
+_VERROU_CLE = threading.Lock()
+_VERROU_CLE_BASE = 'rootwarden_cle_plateforme'
+_MSG_CLE_OCCUPEE = ("Une autre operation sur la cle de plateforme est en cours : rien n'a ete fait. "
+                    "Attendez sa fin, puis recommencez.")
+
+
 def _prend_verrou_deploiement():
     """Rend une fonction qui libere le verrou, ou None si un deploiement tourne deja."""
-    if not _VERROU_DEPLOIEMENT.acquire(blocking=False):
+    return _prend_verrou(_VERROU_DEPLOIEMENT, _VERROU_DEPLOIEMENT_BASE)
+
+
+def _un_seul_geste_sur_la_cle(route):
+    """Refuse (409) si un autre geste sur la cle de plateforme est en cours, dans tout processus."""
+    @wraps(route)
+    def enveloppe(*args, **kwargs):
+        libere = _prend_verrou(_VERROU_CLE, _VERROU_CLE_BASE)
+        if libere is None:
+            return jsonify({'success': False, 'message': _MSG_CLE_OCCUPEE}), 409
+        try:
+            return route(*args, **kwargs)
+        finally:
+            libere()
+    return enveloppe
+
+
+def _prend_verrou(verrou, nom):
+    """Verrou du processus, puis `GET_LOCK(nom)`. Rend sa liberation, ou None s'il est tenu."""
+    if not verrou.acquire(blocking=False):
         return None
     conn = None
     try:
         conn = get_db_connection()
         cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT GET_LOCK(%s, 0) AS verrou", (_VERROU_DEPLOIEMENT_BASE,))
+        cur.execute("SELECT GET_LOCK(%s, 0) AS verrou", (nom,))
         ligne = cur.fetchone()
         etat = ligne.get('verrou') if isinstance(ligne, dict) else None
         if etat == 1:
             def libere():
                 try:
-                    cur.execute("SELECT RELEASE_LOCK(%s) AS rendu", (_VERROU_DEPLOIEMENT_BASE,))
+                    cur.execute("SELECT RELEASE_LOCK(%s) AS rendu", (nom,))
                     cur.fetchone()
                 except Exception as e:
-                    logger.warning("Verrou de deploiement : RELEASE_LOCK en echec (%s), "
-                                   "rendu a la fermeture de la connexion", e)
+                    logger.warning("Verrou %s : RELEASE_LOCK en echec (%s), "
+                                   "rendu a la fermeture de la connexion", nom, e)
                 finally:
                     try:
                         conn.close()
                     except Exception as e:
-                        logger.warning("Verrou de deploiement : fermeture en echec (%s)", e)
-                    _VERROU_DEPLOIEMENT.release()
+                        logger.warning("Verrou %s : fermeture en echec (%s)", nom, e)
+                    verrou.release()
             return libere
         conn.close()
         if etat == 0:
-            _VERROU_DEPLOIEMENT.release()
+            verrou.release()
             return None
-        logger.warning("Verrou de deploiement : GET_LOCK sans reponse exploitable (%r), "
-                       "seul le verrou du processus garde", etat)
+        logger.warning("Verrou %s : GET_LOCK sans reponse exploitable (%r), "
+                       "seul le verrou du processus garde", nom, etat)
     except Exception as e:
-        logger.warning("Verrou de deploiement en base indisponible (%s) : seul le verrou "
-                       "du processus garde", e)
+        logger.warning("Verrou %s en base indisponible (%s) : seul le verrou "
+                       "du processus garde", nom, e)
         if conn is not None:
             try:
                 conn.close()
             except Exception:
                 pass
-    return _VERROU_DEPLOIEMENT.release
+    return verrou.release
 
 
 def _identifiants_de_machines(valeurs):
@@ -1163,6 +1193,7 @@ def _sonde_ferme(client):
 @require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
+@_un_seul_geste_sur_la_cle
 def deploy_platform_key():
     """
     Deploie la pubkey plateforme sur les serveurs selectionnes.
@@ -1199,7 +1230,11 @@ def deploy_platform_key():
         root_pass = server_decrypt_password(m['root_password'])
 
         if not ssh_pass:
-            r['message'] = 'Dechiffrement password echoue'
+            r['message'] = (
+                "Le mot de passe SSH enregistre est illisible : ressaisissez-le depuis la page Serveurs."
+                if m['password'] else
+                "Aucun mot de passe SSH enregistre : ajoutez-le (et celui de root) depuis la page "
+                "Serveurs, puis redeployez la cle.")
             results.append(r)
             continue
 
@@ -1208,16 +1243,10 @@ def deploy_platform_key():
             with ssh_session(m['ip'], m['port'], m['user'], ssh_pass, logger=logger, force_password=True) as client:
                 ssh_user = m['user']
                 # Deployer pour l'utilisateur SSH (base64 safe - evite injection via pubkey)
-                import base64 as _b64
-                _key_b64 = _b64.b64encode((pubkey + '\n').encode()).decode()
-                deploy_cmd = (
-                    "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-                    f"printf '%s' '{_key_b64}' | base64 -d >> ~/.ssh/authorized_keys && "
-                    "sort -u ~/.ssh/authorized_keys -o ~/.ssh/authorized_keys && "
-                    "chmod 600 ~/.ssh/authorized_keys"
-                )
+                deploy_cmd = f"sh -c {shlex.quote(rotation_cle.script_ajout_cle(pubkey))}"
                 stdin, stdout, stderr = client.exec_command(deploy_cmd, timeout=15)
                 stdout.read()
+                # L'effet est juge plus bas : la connexion par cle seule.
 
                 # ══ LA CLE SUR /root : SEULEMENT SI ON LE DEMANDE (audit n°2, L1-10 / E-219) ══
                 #
@@ -1234,12 +1263,7 @@ def deploy_platform_key():
                 # Le compte de connexion `root` la recoit deja par la commande
                 # ci-dessus. Le resultat est journalise dans les deux cas.
                 if os.getenv('PLATFORM_KEY_SUR_ROOT', '0').strip() == '1' and ssh_user != 'root':
-                    root_cmd = (
-                        "mkdir -p /root/.ssh && chmod 700 /root/.ssh && "
-                        f"printf '%s' '{_key_b64}' | base64 -d >> /root/.ssh/authorized_keys && "
-                        "sort -u /root/.ssh/authorized_keys -o /root/.ssh/authorized_keys && "
-                        "chmod 600 /root/.ssh/authorized_keys"
-                    )
+                    root_cmd = rotation_cle.script_ajout_cle(pubkey, '/root/.ssh')
                     try:
                         _o, _e, _c = execute_as_root(client, root_cmd, root_pass, logger=logger)
                         if _c == 0:
@@ -1692,6 +1716,7 @@ def revoke_service_account():
 @require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
+@_un_seul_geste_sur_la_cle
 def deploy_service_account():
     """
     Deploie le compte de service 'rootwarden' sur les serveurs selectionnes.
@@ -1884,12 +1909,26 @@ def test_platform_key():
                         'message': f"Keypair echouee sur {label} : {_raison_publique(e)}"})
 
 
+_MSG_EFFACEMENT_REFUSE = {
+    rotation_cle.CLE_REFUSEE: ("Mots de passe gardes : la machine refuse la cle actuelle pour le compte "
+                               "d'administration. Rechargez la page, reprenez ce compte (ou redeployez la "
+                               "cle), puis recommencez."),
+    rotation_cle.SANS_ROOT: ("Mots de passe gardes : le compte d'administration se connecte, mais n'obtient "
+                             "pas root. Verifiez ses droits sudo sur la machine."),
+    rotation_cle.CLE_HOTE: ("Mots de passe gardes : la cle d'hote de la machine a change. Verifiez cette "
+                            "machine depuis la page Serveurs."),
+    rotation_cle.INJOIGNABLE: ("Mots de passe gardes : machine injoignable, la cle n'a pas pu y etre "
+                               "verifiee. Recommencez quand elle repond."),
+}
+
+
 @bp.route('/remove_ssh_password', methods=['POST'])
 @require_api_key
 @require_role(2)  # Patch A01 : effacement des credentials SSH reserve admin
 @require_permission('can_manage_platform_key')  # Audit 2026-11-24, FRT-1
 @require_machine_access
 @threaded_route
+@_un_seul_geste_sur_la_cle
 def remove_ssh_password():
     """Supprime les passwords SSH et root d'un serveur (necessite service account deploye)."""
     data = request.get_json(silent=True) or {}
@@ -1900,12 +1939,26 @@ def remove_ssh_password():
     conn = get_db_connection()
     try:
         cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT platform_key_deployed, service_account_deployed, name FROM machines WHERE id = %s", (int(machine_id),))
+        cur.execute("SELECT id, name, ip, port, service_account_deployed FROM machines WHERE id = %s", (int(machine_id),))
         m = cur.fetchone()
         if not m:
             return jsonify({'success': False, 'message': 'Machine introuvable'}), 404
         if not m.get('service_account_deployed'):
             return jsonify({'success': False, 'message': 'Service account non deploye - impossible de supprimer les passwords'}), 400
+
+        # Le drapeau dit ce qui a ete deploye un jour, pas ce qui marche : apres
+        # une rotation, ou un changement d'adresse, effacer sur sa seule foi
+        # supprimait le dernier moyen de passer root (audit n°3, P2-06). On
+        # exige donc la preuve, avec la cle COURANTE, au moment d'effacer.
+        from ssh_key_manager import get_platform_private_key
+        cle = get_platform_private_key()
+        motif = rotation_cle.verifie_acces(m, Config.NOM_COMPTE_SERVICE, cle) if cle else rotation_cle.CLE_REFUSEE
+        if motif:
+            if motif == rotation_cle.CLE_REFUSEE:
+                cur.execute("UPDATE machines SET service_account_deployed = FALSE, "
+                            "service_account_deployed_at = NULL WHERE id = %s", (int(machine_id),))
+                conn.commit()
+            return jsonify({'success': False, 'message': _MSG_EFFACEMENT_REFUSE[motif]}), 409
 
         cur.execute(
             "UPDATE machines SET password = '', root_password = '', ssh_password_required = FALSE WHERE id = %s",
@@ -1948,8 +2001,14 @@ def reenter_ssh_password():
 @require_api_key
 @require_role(3)
 @threaded_route
+@_un_seul_geste_sur_la_cle
 def regenerate_platform_key_route():
-    """Regenere la keypair plateforme. ATTENTION : necessite re-deploiement."""
+    """Remplace la cle de plateforme, sans perdre de machine (voir `rotation_cle`).
+
+    200 : la nouvelle cle est en service ; `a_redeployer` nomme les machines a
+    mot de passe qui ne l'ont pas recue. 409 `rotation_refusee` : rien n'a
+    change, `machines` nomme celles qui auraient perdu leur acces.
+    """
     from approvals import gate, AucunApprobateur
     # ══ E-201 : LA PORTE A QUATRE YEUX EST ENFIN INTERROGEE ═════════════════
     #
@@ -1989,32 +2048,114 @@ def regenerate_platform_key_route():
     # privee ni la cle publique entiere. L'echec est inscrit aussi : une
     # rotation tentee et avortee est un fait a retrouver.
     from audit_chain import journalise
-    from ssh_key_manager import regenerate_platform_key, get_platform_public_key
+    from ssh_key_manager import get_platform_public_key
     try:
         ancienne = _empreinte_publique(get_platform_public_key())
     except Exception:
         ancienne = 'illisible'
     try:
-        regenerate_platform_key()
+        bilan = _fait_la_rotation()
     except Exception as e:
         journalise(_uid, f"[ssh] regenerate_platform_key ECHOUEE ({type(e).__name__}) : "
                          f"cle plateforme {ancienne} inchangee ou archivee")
         raise
-    # Marquer tous les serveurs comme non-deployes
-    conn = get_db_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("UPDATE machines SET platform_key_deployed = FALSE, platform_key_deployed_at = NULL")
-        conn.commit()
-        marquees = getattr(cur, 'rowcount', None)
-    finally:
-        conn.close()
+    if bilan['bloquantes']:
+        noms = [m['name'] for m in bilan['bloquantes']]
+        journalise(_uid, f"[ssh] regenerate_platform_key REFUSEE : cle plateforme {ancienne} inchangee, "
+                         f"{len(noms)} machine(s) perdraient leur acces")
+        return jsonify({
+            'success': False, 'rotation_refusee': True, 'machines': bilan['bloquantes'],
+            'message': f"Rotation non faite, la cle actuelle reste en service : {len(noms)} machine(s) "
+                       f"perdraient leur acces ({', '.join(noms[:20])}).",
+        }), 409
+
     publique = get_platform_public_key()
     journalise(_uid, f"[ssh] regenerate_platform_key : cle plateforme remplacee "
                      f"(ancienne {ancienne}, nouvelle {_empreinte_publique(publique)}) ; "
-                     f"{marquees if isinstance(marquees, int) and marquees >= 0 else '?'} "
-                     f"machine(s) a redeployer")
-    return jsonify({'success': True, 'message': 'Keypair regeneree - re-deploiement requis', 'public_key': publique})
+                     f"{bilan['pretes']} machine(s) l'ont recue, "
+                     f"{len(bilan['a_redeployer'])} machine(s) a redeployer")
+    return jsonify({
+        'success': True, 'public_key': publique, 'machines_pretes': bilan['pretes'],
+        'a_redeployer': bilan['a_redeployer'], 'ancienne_cle_restante': bilan['ancienne_restante'],
+        'message': f"Nouvelle cle en service sur {bilan['pretes']} machine(s), "
+                   f"{len(bilan['a_redeployer'])} a redeployer",
+    })
+
+
+def _machines_portant_la_cle(archivees=False):
+    """Les machines (archivees, ou non) ou la cle, ou le compte de service, est deployee."""
+    with get_db_connection() as conn:
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            "SELECT id, name, ip, port, user, password, root_password, "
+            "platform_key_deployed, service_account_deployed FROM machines "
+            "WHERE (COALESCE(lifecycle_status, '') = 'archived') = %s "
+            "AND (platform_key_deployed = 1 OR service_account_deployed = 1) ORDER BY name",
+            (1 if archivees else 0,))
+        return cur.fetchall()
+
+
+def _reprise_par_mot_de_passe(m) -> bool:
+    """La plateforme detient-elle de quoi se reconnecter ET passer root sans la cle ?"""
+    if not server_decrypt_password(m.get('password') or ''):
+        return False
+    return m.get('user') == 'root' or bool(server_decrypt_password(m.get('root_password') or ''))
+
+
+def _machines_qui_bloquent(machines, etats):
+    return [{'id': m['id'], 'name': m['name'], 'motif': rotation_cle.motif_de(m, etats.get(m['id'], {}))}
+            for m in machines
+            if not rotation_cle.acces_garde(m, etats.get(m['id'], {})) and not _reprise_par_mot_de_passe(m)]
+
+
+def _fait_la_rotation():
+    """Pose la cle suivante, la verifie, et ne la met en service que si aucune machine n'est perdue.
+
+    Rend `{'bloquantes', 'pretes', 'a_redeployer', 'ancienne_restante'}`. Avec
+    `bloquantes`, RIEN n'a change : la cle courante sert toujours, et la cle
+    suivante deja posee servira a la tentative suivante.
+    """
+    import ssh_key_manager as skm
+    machines = _machines_portant_la_cle()
+    suivante, publique, reprise = skm.prepare_next_key()
+    courante = skm.get_platform_private_key()
+    etats = (rotation_cle.prepare_parc(machines, courante, suivante, publique, reprise)
+             if courante is not None else {})
+    # Relues : une pose de plusieurs dizaines de secondes laisse le temps
+    # d'enroler une machine ou de lui retirer un mot de passe.
+    machines = _machines_portant_la_cle()
+    bloquantes = _machines_qui_bloquent(machines, etats)
+    if bloquantes:
+        return {'bloquantes': bloquantes}
+
+    archivees = _machines_portant_la_cle(archivees=True)
+    nominaux = [m['id'] for m in machines if etats.get(m['id'], {}).get('nominal') is True]
+    services = [m['id'] for m in machines if etats.get(m['id'], {}).get('service') is True]
+    # Les drapeaux AVANT la bascule : si elle echoue, une machine a 0 se
+    # redeploie ; une machine a 1 qui n'a pas la cle se ferait effacer ses mots
+    # de passe. On ne remet jamais un drapeau a 1 ici : ceux des machines
+    # verifiees y sont deja.
+    with get_db_connection() as conn:
+        cur = conn.cursor()
+        for colonne, ids in (('platform_key_deployed', nominaux), ('service_account_deployed', services)):
+            sauf = f" WHERE id NOT IN ({','.join(['%s'] * len(ids))})" if ids else ''
+            cur.execute(f"UPDATE machines SET {colonne} = FALSE, {colonne}_at = NULL{sauf}", tuple(ids))
+            if ids:
+                cur.execute(f"UPDATE machines SET {colonne}_at = NOW() "
+                            f"WHERE id IN ({','.join(['%s'] * len(ids))})", tuple(ids))
+        conn.commit()
+    skm.regenerate_platform_key(publique)
+
+    a_redeployer = [{'id': m['id'], 'name': m['name'], 'motif': rotation_cle.motif_de(m, etats.get(m['id'], {}))}
+                    for m in machines
+                    if (m['id'] not in nominaux and m.get('platform_key_deployed'))
+                    or (m['id'] not in services and m.get('service_account_deployed'))]
+    # Une machine archivee ne bloque pas, et n'est pas jointe : si on la remet en
+    # service, il faudra lui redeployer la cle. On la nomme.
+    a_redeployer += [{'id': m['id'], 'name': m['name'], 'motif': 'archivee'} for m in archivees]
+    return {'bloquantes': [], 'pretes': len(machines) + len(archivees) - len(a_redeployer), 'a_redeployer': a_redeployer,
+            'ancienne_restante': rotation_cle.retire_ancienne(
+                [m for m in machines if m['id'] in services], etats, suivante, publique)}
 
 
 def _empreinte_publique(ligne) -> str:

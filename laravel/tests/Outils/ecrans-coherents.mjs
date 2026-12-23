@@ -4690,7 +4690,11 @@ function pageClePlateforme() {
             ressaisir: { titre: 'ressaisir', texte: '', effets: [], bouton: 'ressaisir' },
             deployer: { titre: 'deployer', texte: '', effets: [], bouton: 'deployer' },
             effacer: { titre: 'effacer', texte: '', effets: [], bouton: 'effacer' },
+            rotation: { titre: 'rotation', texte: '', effets: [], bouton: 'rotation' },
         },
+        ...Object.fromEntries(['rotation_refusee', 'rotation_bloquante', 'rotation_faite', 'rotation_a_redeployer',
+            'rotation_archivee', 'rotation_ancienne_restante'].map((c) => [c, traduit('plateforme.' + c)])),
+        rotation_motifs: { injoignable: 'ne répond pas', inconnu: 'n\'a pas reçu la clé' },
         bornes: {},
     });
     const portees = { deployer: { ids: [1, 2, 3], noms: ['srv-a', 'srv-b', 'srv-c'], sensibles: [] } };
@@ -4701,6 +4705,7 @@ function pageClePlateforme() {
         <button data-geste="ressaisir" data-machine="2" data-nom="srv-b">r</button>
         <button data-geste="effacer" data-machine="2" data-nom="srv-b">e</button>
         <button data-portee="parc" data-geste="deployer">d</button>
+        <button data-portee="flotte" data-geste="rotation" data-total="3">rot</button>
         <div data-rw="cle-panneau" hidden>
             <h3 data-rw="cle-panneau-titre"></h3><p data-rw="cle-panneau-texte"></p><ul data-rw="cle-panneau-effets"></ul>
             <p data-rw="cle-panneau-cibles"></p><p data-rw="cle-panneau-prod"></p><p data-rw="cle-panneau-borne"></p>
@@ -4795,6 +4800,40 @@ scenario('P2-04', 'cle de plateforme : la passerelle a coupe — issue inconnue,
     q.dernier('/remove_ssh_password').repond(reponse(504, coupure));
     await laisse();
     verifie('une machine : meme verdict', /peut être encore en cours/.test(journalCle(q)) && ! /échoué/.test(journalCle(q)), journalCle(q));
+});
+
+/* ═══ P2-06 — la rotation dit quelles machines restent, et quoi en faire ═════ */
+
+const tourneCle = async (rep) => {
+    const p = pageClePlateforme();
+    p.q('[data-portee="flotte"]').click();
+    p.rw('cle-panneau-recopie-valeur').value = '3';
+    p.rw('cle-panneau-recopie-valeur').dispatchEvent(new p.fenetre.Event('input', { bubbles: true }));
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/regenerate_platform_key').repond(rep);
+    await laisse();
+    return journalCle(p);
+};
+
+scenario('P2-06', 'rotation refusee : chaque machine est nommee, avec son motif et la suite', async () => {
+    const j = await tourneCle(reponse(409, { success: false, rotation_refusee: true, message: 'brut',
+        machines: [{ id: 1, name: 'srv-a', motif: 'injoignable' }, { id: 2, name: 'srv-b', motif: null }] }));
+    verifie('le refus est dit, avec le compte', /Rotation refusée[^]*2 machine/.test(j), j);
+    verifie('srv-a, son motif et la suite', /srv-a : ne répond pas\. [^]*relancez/.test(j), j);
+    verifie('un motif absent ne laisse pas de trou', /srv-b : n'a pas reçu la clé/.test(j), j);
+    verifie('rien n\'annonce une nouvelle cle', ! j.includes('Nouvelle clé'), j);
+});
+
+scenario('P2-06', 'rotation faite : ce qui reste a redeployer, et l\'ancienne cle encore posee', async () => {
+    const j = await tourneCle(reponse(200, { success: true, message: 'brut', machines_pretes: 1,
+        a_redeployer: [{ id: 2, name: 'srv-b', motif: 'injoignable' }, { id: 3, name: 'srv-c', motif: 'archivee' }],
+        ancienne_cle_restante: ['srv-a'] }));
+    verifie('la nouvelle cle est en service', /Nouvelle clé en service[^]*1 machine/.test(j), j);
+    verifie('srv-b est a redeployer', /srv-b : ne répond pas\. [^]*Déployer/.test(j), j);
+    verifie('srv-c est dite archivee', /srv-c est archivée/.test(j), j);
+    verifie('l\'ancienne cle de srv-a est dite', /srv-a : l'ancienne clé/.test(j), j);
+    const propre = await tourneCle(reponse(200, { success: true, machines_pretes: 3, a_redeployer: [], ancienne_cle_restante: [] }));
+    verifie('temoin : rien a dire quand tout est passe', ! /redéployez|ancienne clé|Déployer/.test(propre), propre);
 });
 
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */

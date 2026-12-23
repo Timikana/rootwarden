@@ -66,6 +66,12 @@
  * `server_user_remove_key`, compte par compte et machine par machine. C'est
  * desagreable a ecrire et c'est ce qu'il faut ecrire.
  *
+ * (c) Audit n°3 : la rotation pose et verifie la nouvelle cle AVANT de retirer
+ *     l'ancienne, et refuse si une machine sans mot de passe ne l'accepte pas
+ *     (`backend/rotation_cle.py`). Sa reussite est mesuree sur de vrais sshd
+ *     jetables et dans `backend/tests/test_audit3_rotation_cle.py`. La regle
+ *     ci-dessus reste : cette suite ne la lance pas sur un parc reel.
+ *
  * ══ CE QUE LA SUITE MESURE A LA PLACE ═════════════════════════════════════
  *
  * La propriete utile n'est pas « le geste aboutit » mais **« avant tout
