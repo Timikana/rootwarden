@@ -156,7 +156,7 @@ def restore_backup_route():
     except Exception:
         pass
     if not res.get('success'):
-        return jsonify({'success': False, 'message': res.get('error') or 'Restauration echouee',
+        return jsonify({'success': False, 'message': res.get('error') or 'Restauration échouée',
                         'empreinte_absente': bool(res.get('empreinte_absente')),
                         'safety_backup': res.get('safety_backup')}), (
                             409 if res.get('empreinte_absente') else 500)
@@ -264,7 +264,7 @@ def grant_temp_permission():
     if not user_id or not permission:
         return jsonify({'success': False, 'message': 'user_id et permission requis'}), 400
     if hours < 1 or hours > 720:
-        return jsonify({'success': False, 'message': 'Duree entre 1h et 720h (30 jours)'}), 400
+        return jsonify({'success': False, 'message': 'Durée entre 1h et 720h (30 jours)'}), 400
     if not _MOTIF_PERMISSION.fullmatch(permission):
         return _refus('permission invalide (forme attendue : can_...)')
     try:
@@ -286,8 +286,8 @@ def grant_temp_permission():
                        f"[temp_permission] octroi '{permission}' a user #{user_id} pour {hours}h"
                        f" machine={machine_id or 'toutes'}", conn=conn)
         except Exception:
-            return _refus("Permission NON accordee : le geste n'a pas pu etre inscrit au "
-                          "journal d'audit. Reessayez.", 503)
+            return _refus("Permission NON accordée : le geste n'a pas pu être inscrit au "
+                          "journal d'audit. Réessayez.", 503)
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO temporary_permissions (user_id, permission, machine_id, granted_by, reason, expires_at) "
@@ -300,13 +300,13 @@ def grant_temp_permission():
             from notify import notify
             notify(
                 user_id=user_id, type='perm_granted',
-                title=f"Permission temporaire accordee",
+                title=f"Permission temporaire accordée",
                 message=f"'{permission}' pour {hours}h - {reason or 'sans raison'}",
                 link='/adm/admin_page.php#permissions',
             )
         except Exception as e:
             logger.warning("Notification d'octroi de permission non envoyee : %s", e)
-        return jsonify({'success': True, 'message': f"Permission '{permission}' accordee pour {hours}h"})
+        return jsonify({'success': True, 'message': f"Permission '{permission}' accordée pour {hours}h"})
     finally:
         conn.close()
 
@@ -328,8 +328,8 @@ def revoke_temp_permission(perm_id):
                        f"[temp_permission] retrait #{perm_id} '{ligne.get('permission', '?')}' "
                        f"de user #{ligne.get('user_id', '?')}", conn=conn)
         except Exception:
-            return _refus("Permission NON retiree : le geste n'a pas pu etre inscrit au "
-                          "journal d'audit. Reessayez.", 503)
+            return _refus("Permission NON retirée : le geste n'a pas pu être inscrit au "
+                          "journal d'audit. Réessayez.", 503)
         cur.execute("DELETE FROM temporary_permissions WHERE id = %s", (perm_id,))
         conn.commit()
         return jsonify({'success': True, 'deleted': cur.rowcount > 0})
@@ -443,7 +443,7 @@ def classify_inventory_user():
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
     if status not in VALID_INVENTORY_STATUS:
-        return jsonify({'success': False, 'message': f"Statut invalide, doit etre : {', '.join(VALID_INVENTORY_STATUS)}"}), 400
+        return jsonify({'success': False, 'message': f"Statut invalide, doit être : {', '.join(VALID_INVENTORY_STATUS)}"}), 400
     try:
         machine_id = _identifiant(machine_id)
     except (ValueError, TypeError):
@@ -463,7 +463,7 @@ def classify_inventory_user():
         """, (status, managed_by, notes or None, reviewed_by, machine_id, username))
         conn.commit()
         if cur.rowcount == 0:
-            return jsonify({'success': False, 'message': 'Utilisateur non trouve dans l\'inventaire'}), 404
+            return jsonify({'success': False, 'message': 'Utilisateur non trouvé dans l\'inventaire'}), 404
         return jsonify({'success': True, 'status': status})
     finally:
         conn.close()
