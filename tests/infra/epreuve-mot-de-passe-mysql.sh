@@ -65,6 +65,10 @@ verifie "migrer-vers-vm : le mot de passe n'est pas dans les commandes affichees
     absent "$T/migrer" "p'a ss"
 verifie "migrer-vers-vm : le dump lit le mot de passe DANS le conteneur" \
     contient "$T/migrer" 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump'
+# Audit n°3, P6-11 : le volume des cles de la plateforme part avec le reste.
+verifie "migrer-vers-vm : les cles de la plateforme sont emportees" \
+    contient "$T/migrer" "docker cp rootwarden_python:/app/platform_ssh -"
+verifie "migrer-vers-vm : dump relisible par une base 9.7 (pas de GTID)" contient "$T/migrer" "--set-gtid-purged=OFF"
 atelier=$(sed -n 's/.*Empaquetage dans //p' "$T/migrer" | sed 's/\x1b\[[0-9;]*m//g')
 verifie "migrer-vers-vm : l'atelier est un dossier mktemp (nom non fixe)" \
     test -n "$(printf '%s' "$atelier" | grep -E 'rw-migration\.[A-Za-z0-9]{6}$' || true)"
