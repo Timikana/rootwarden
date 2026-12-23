@@ -281,7 +281,7 @@ class Machines
      * su lire ». Un `null` rendu comme zero se lirait « aucune CVE », et un parc
      * sans vulnerabilite connue est exactement ce qu'on aimerait croire.
      *
-     * @return array{lisible:bool,aucun_scan:bool,date:string,cve:int,critiques:int}
+     * @return array{lisible:bool,aucun_scan:bool,date:string,cve:int,critiques:int,machine:string,scannes:int,machines:int}
      */
     public function indicateursCve(int $roleId, int $userId): array
     {
@@ -294,7 +294,8 @@ class Machines
             if ($ids === []) {
                 // AUCUNE MACHINE AU PERIMETRE : ce n'est pas « aucun scan », et
                 // ce n'est pas une erreur. L'ecran le dira comme tel.
-                return ['lisible' => true, 'aucun_scan' => true, 'date' => '', 'cve' => 0, 'critiques' => 0, 'machine' => ''];
+                return ['lisible' => true, 'aucun_scan' => true, 'date' => '', 'cve' => 0, 'critiques' => 0, 'machine' => '',
+                    'scannes' => 0, 'machines' => 0];
             }
 
             /*
@@ -352,6 +353,7 @@ class Machines
                 ->whereIn('machine_id', $ids)
                 ->where('status', 'completed')
                 ->groupBy('machine_id');
+            $scannes = DB::query()->fromSub($derniersComplets, 'd')->count();
 
             $critiques = DB::table('cve_scans as s')
                 ->joinSub($derniersComplets, 'l', 's.id', '=', 'l.id')
@@ -367,11 +369,15 @@ class Machines
                 // « de  » avec un trou.
                 'machine'    => (string) ($dernier->machine ?? ''),
                 'critiques'  => (int) $critiques,
+                // Sur combien de machines ce total porte : un zero partiel ne rassure pas.
+                'scannes'    => $scannes,
+                'machines'   => count($ids),
             ];
         } catch (\Throwable $e) {
             Log::error('[Machines::indicateursCve] lecture impossible : ' . $e->getMessage());
 
-            return ['lisible' => false, 'aucun_scan' => false, 'date' => '', 'cve' => 0, 'critiques' => 0, 'machine' => ''];
+            return ['lisible' => false, 'aucun_scan' => false, 'date' => '', 'cve' => 0, 'critiques' => 0, 'machine' => '',
+                    'scannes' => 0, 'machines' => 0];
         }
     }
 

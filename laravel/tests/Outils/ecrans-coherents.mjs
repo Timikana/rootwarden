@@ -1640,11 +1640,18 @@ function finDeScan(surcharges) {
         incomplete: false, source_errors: 0, sources_failed: [], timed_out: false }, surcharges)) + '\n';
 }
 
+/** Les phrases du catalogue, avec les parametres que le controleur transmet. */
+const COMPLEMENTS_CVE = {
+    scan_incomplet_sources: traduit('cve.scan_incomplet_sources').replaceAll(':sources', '{sources}'),
+    scan_incomplet_composants: traduit('cve.scan_incomplet_composants').replaceAll(':nombre', '{nombre}'),
+    liaison_et: traduit('cve.liaison_et'),
+};
+
 async function joueScan(flux) {
     const p = pageScanCve(`<button data-rw="cve-scanner-7" data-machine="7" id="btn-7">scanner</button>
         <div id="scan-panneau-7" hidden><button data-scan-confirme="7">oui</button></div>
         ${ilot('cve-libelles', Object.assign(libellesDe('scan-cve.js'), { url_scan: '/api/gateway/cve_scan',
-        scan_incomplet: 'scan_incomplet {cause}', scan_incomplet_source: 'source {sources} {nombre}' }))}`);
+        scan_incomplet: 'scan_incomplet {cause}', ...COMPLEMENTS_CVE }))}`);
     p.q('[data-scan-confirme="7"]').click();
     p.dernier('/api/gateway/cve_scan').repond(typeof flux === 'string' ? reponse(200, flux) : flux);
     await laisse();
@@ -1655,9 +1662,20 @@ scenario('P4-03', 'scan CVE : une source muette rend un echec NOMME, sans rechar
     const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: 12,
         sources_failed: ['OpenCVE'] }));
     verifie('l\'annonce est un echec', a.className.includes('rw-annonce--echec'), a.className);
-    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet source OpenCVE 12', a.textContent);
+    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet OpenCVE n’a pas répondu, 12 composants non vérifiés.', a.textContent);
     verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
 });
+
+for (const [sources, erreurs, attendu] of [
+    [['NVD', 'OpenCVE'], 1, 'NVD et OpenCVE n’ont pas répondu, 1 composant non vérifié.'],
+    [['A', 'B', 'C'], 2, 'A, B et C n’ont pas répondu, 2 composants non vérifiés.'],
+    [['NVD'], 1, 'NVD n’a pas répondu, 1 composant non vérifié.'],
+]) {
+    scenario('P4-03', `scan CVE : ${sources.length} source(s) muette(s), ${erreurs} composant(s) — la phrase s'accorde`, async () => {
+        const { a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: erreurs, sources_failed: sources }));
+        verifie('la phrase', a.textContent === 'scan_incomplet ' + attendu, a.textContent);
+    });
+}
 
 scenario('P4-03', 'scan CVE : la duree maximale atteinte le dit', async () => {
     const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }));

@@ -209,7 +209,7 @@ class AppelantsDuBackendTest extends TestCase
              * 775 -> 778 (deux commentaires de JS-6 plus haut). Site RELU.
              */
             'scan-cve.js:90',             // route Laravel
-            'scan-cve.js:801',            // route Laravel
+            'scan-cve.js:805',            // route Laravel
         ];
 
         $reels = array_map(

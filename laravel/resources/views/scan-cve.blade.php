@@ -29,29 +29,38 @@
             <div class="rw-section__entete">
                 <h2 class="rw-sous-titre-fort">{{ __('cve.section_resume') }}</h2>
             </div>
+            {{-- Un parc non scanne n'a pas « 0 vulnerabilite critique » : rien n'y a ete
+                 cherche. Aucun nombre, et le vert seulement si TOUT a ete scanne. --}}
+            @php($scannes = $resume['serveurs_scannes'])
+            @php($couverture = trans_choice('cve.couverture', count($machines), ['scannes' => $scannes, 'total' => count($machines)]))
             <div class="rw-grille rw-grille--compacte">
                 <div class="rw-tuile">
                     <span class="rw-tuile__titre">{{ __('cve.serveurs_scannes') }}</span>
-                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $resume['serveurs_scannes'] }} / {{ count($machines) }}</span>
+                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $scannes }} / {{ count($machines) }}</span>
                     <p class="rw-tuile__texte">{{ __('cve.tuile_scannes_aide') }}</p>
                 </div>
                 <div class="rw-tuile">
                     <span class="rw-tuile__titre">{{ __('cve.total_cve') }}</span>
-                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $resume['total'] }}</span>
+                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $scannes > 0 ? $resume['total'] : '—' }}</span>
                     <p class="rw-tuile__texte">{{ __('cve.tuile_total_aide') }}</p>
                 </div>
                 <div class="rw-tuile">
                     <span class="rw-tuile__titre">{{ __('cve.critiques') }}</span>
-                    <span class="rw-tuile__valeur {{ $resume['critiques'] > 0 ? 'rw-tuile__valeur--alerte' : 'rw-tuile__valeur--ok' }}"
-                          data-rw="tuile-valeur">{{ $resume['critiques'] }}</span>
+                    <span @class(['rw-tuile__valeur',
+                              'rw-tuile__valeur--alerte' => $resume['critiques'] > 0,
+                              'rw-tuile__valeur--ok' => $resume['critiques'] === 0 && $scannes === count($machines)])
+                          data-rw="cve-critiques">{{ $scannes > 0 ? $resume['critiques'] : '—' }}</span>
+                    @if ($scannes < count($machines))
+                        <p class="rw-tuile__texte" data-rw="cve-couverture">{{ $couverture }}</p>
+                    @endif
                 </div>
                 <div class="rw-tuile">
                     <span class="rw-tuile__titre">{{ __('cve.hautes') }}</span>
-                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $resume['hautes'] }}</span>
+                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $scannes > 0 ? $resume['hautes'] : '—' }}</span>
                 </div>
                 <div class="rw-tuile">
                     <span class="rw-tuile__titre">{{ __('cve.moyennes') }}</span>
-                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $resume['moyennes'] }}</span>
+                    <span class="rw-tuile__valeur" data-rw="tuile-valeur">{{ $scannes > 0 ? $resume['moyennes'] : '—' }}</span>
                 </div>
             </div>
         </section>

@@ -515,9 +515,13 @@
         const sources = Array.isArray(ev.sources_failed) ? ev.sources_failed.filter(Boolean) : [];
         let cause = L.scan_incomplet_autre || '';
         if (sources.length > 0) {
-            cause = (L.scan_incomplet_source || '')
-                .replace('{sources}', () => sources.join(', '))
-                .replace('{nombre}', () => String(ev.source_errors ?? sources.length));
+            const forme = (modele, n) => { const f = String(modele || '').split('|'); return n > 1 && f[1] ? f[1] : f[0]; };
+            const noms = sources.length > 1
+                ? sources.slice(0, -1).join(', ') + (L.liaison_et || ', ') + sources[sources.length - 1]
+                : sources[0];
+            const nombre = Number(ev.source_errors ?? sources.length);
+            cause = forme(L.scan_incomplet_sources, sources.length).replace('{sources}', () => noms) + ', '
+                + forme(L.scan_incomplet_composants, nombre).replace('{nombre}', () => String(nombre));
         } else if (ev.timed_out) {
             cause = L.scan_incomplet_delai || '';
         }

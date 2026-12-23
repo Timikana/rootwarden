@@ -100,6 +100,70 @@ class TentativeScanCveEchoueeTest extends TestCase
         $this->assertStringNotContainsString('2026-12-03 03:00:00', $html);
     }
 
+    /** Les classes et le texte de la tuile qui porte `data-rw="$ancre"`. */
+    private function tuile(string $html, string $ancre): array
+    {
+        $this->assertSame(1, preg_match('#<(\w+)[^>]*data-rw="' . $ancre . '"[^>]*>(.*?)</\1>#s', $html, $m), $ancre);
+
+        return [$m[0], trim(strip_tags($m[2]))];
+    }
+
+    #[Test]
+    public function un_zero_n_est_vert_que_si_tout_le_parc_a_ete_scanne(): void
+    {
+        $page = fn (): string => $this->connecte(3, ['can_scan_cve'], 7)->get('/scan-cve')->assertOk()->getContent();
+
+        // srv-jamais n'a qu'un scan echoue : 2 sur 3.
+        [$balise, $texte] = $this->tuile($partiel = $page(), 'cve-critiques');
+        $this->assertSame('0', $texte);
+        $this->assertStringNotContainsString('--ok', $balise);
+        $this->assertSame('2 sur 3 serveurs scannés', $this->tuile($partiel, 'cve-couverture')[1]);
+
+        // Temoin : tout le parc scanne.
+        DB::table('cve_scans')->insert(['machine_id' => 3, 'status' => 'completed', 'scan_date' => '2026-12-04 03:00:00']);
+        [$balise, $texte] = $this->tuile($complet = $page(), 'cve-critiques');
+        $this->assertSame('0', $texte);
+        $this->assertStringContainsString('rw-tuile__valeur--ok', $balise);
+        $this->assertStringNotContainsString('data-rw="cve-couverture"', $complet);
+
+        // Des critiques restent une alerte, meme sur un parc partiel.
+        DB::table('cve_scans')->where('machine_id', 3)->update(['critical_count' => 4]);
+        $this->assertStringContainsString('rw-tuile__valeur--alerte', $this->tuile($page(), 'cve-critiques')[0]);
+
+        // Rien de scanne : aucun nombre.
+        DB::table('cve_scans')->delete();
+        [$balise, $texte] = $this->tuile($vide = $page(), 'cve-critiques');
+        $this->assertSame('—', $texte);
+        $this->assertStringNotContainsString('--ok', $balise);
+        $this->assertSame('0 sur 3 serveurs scannés', $this->tuile($vide, 'cve-couverture')[1]);
+    }
+
+    #[Test]
+    public function l_accueil_suit_la_meme_regle(): void
+    {
+        Schema::table('machines', function (Blueprint $t) {
+            $t->integer('platform_key_deployed')->default(0);
+            $t->string('online_status')->nullable();
+        });
+        Schema::create('users', function (Blueprint $t) {
+            $t->increments('id');
+            $t->integer('active')->default(1);
+            $t->integer('role_id')->default(3);
+            $t->dateTime('onboarding_dismissed_at')->nullable();
+        });
+        DB::table('users')->insert(['id' => 7, 'onboarding_dismissed_at' => '2026-01-01 00:00:00']);
+        $page = fn (): string => $this->connecte(3, ['can_scan_cve'], 7)->get('/accueil')->assertOk()->getContent();
+
+        $partiel = $page();
+        $this->assertMatchesRegularExpression('#<div class="rw-tuile"\s+data-rw="accueil-cve-critiques"#', $partiel);
+        $this->assertStringContainsString('2 sur 3 serveurs scannés', $partiel);
+
+        DB::table('cve_scans')->insert(['machine_id' => 3, 'status' => 'completed', 'scan_date' => '2026-12-04 03:00:00']);
+        $complet = $page();
+        $this->assertMatchesRegularExpression('#<div class="rw-tuile rw-tuile--ok"\s+data-rw="accueil-cve-critiques"#', $complet);
+        $this->assertStringNotContainsString('accueil-cve-couverture', $complet);
+    }
+
     #[Test]
     public function chaque_libelle_que_le_script_lit_est_dans_la_page(): void
     {
