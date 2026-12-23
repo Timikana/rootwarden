@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\JetonMemorisation;
 use App\Services\SessionsActives;
 use App\Services\Totp;
+use App\Support\CleSecreteInvalide;
 use App\Support\EmpreinteMotDePasse;
 use App\Support\TotpCrypto;
 use BaconQrCode\Renderer\Image\SvgImageBackEnd;
@@ -16,6 +17,7 @@ use OTPHP\TOTP as OtpHp;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 use App\Support\Saisie;
 
@@ -171,7 +173,17 @@ class SecondFacteurController extends Controller
             return back()->withErrors(['2fa_code' => __('auth.erreur_trop_de_tentatives')]);
         }
 
-        $verdict = $this->totp->verifie($idCompte, TotpCrypto::chiffre($secret), Saisie::texte($requete->input('2fa_code')));
+        try {
+            $secretChiffre = TotpCrypto::chiffre($secret);
+        } catch (CleSecreteInvalide $e) {
+            // Sans cle conforme, aucun secret ne s'enregistre : le dire, plutot
+            // qu'une erreur 500 dont personne ne devine la cause.
+            Log::critical('second facteur: ' . $e->getMessage());
+
+            return back()->withErrors(['2fa_code' => __('auth.erreur_cle_secrete')]);
+        }
+
+        $verdict = $this->totp->verifie($idCompte, $secretChiffre, Saisie::texte($requete->input('2fa_code')));
         $this->journalise($requete, (string) $temporaire['nom'], $verdict);
 
         if ($verdict === 'rejeu') {
@@ -183,7 +195,7 @@ class SecondFacteurController extends Controller
 
         /* INVARIANT 2. L'ecriture arrive ICI, apres la preuve, et jamais avant. */
         DB::table('users')->where('id', $idCompte)->update([
-            'totp_secret' => TotpCrypto::chiffre($secret),
+            'totp_secret' => $secretChiffre,
         ]);
         $requete->session()->forget(['enrolement_secret', 'enrolement_compte']);
 

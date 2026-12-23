@@ -58,6 +58,7 @@ return [
     'erreur_code_deja_utilise'   => 'Ce code a déjà été utilisé. Attendez le prochain code.',
     'erreur_trop_de_tentatives'  => 'Trop de tentatives. Patientez une minute.',
     'erreur_trop_d_echecs'       => 'Trop d’échecs depuis cette adresse. Réessayez dans quelques minutes.',
+    'erreur_cle_secrete'         => "La clé de chiffrement du serveur (SECRET_KEY) est absente ou mal formée : le second facteur n'a pas été enregistré. Prévenez l'administrateur du portail. Elle doit compter 64 caractères hexadécimaux.",
     'erreur_sans_secret'         => 'Aucun second facteur n\'est configuré sur ce compte.',
     /*
      * ⚠ CE BANDEAU ENVOYAIT AILLEURS, 48 LIGNES AU-DESSUS DU FORMULAIRE.
@@ -88,6 +89,7 @@ return [
     'changement_requis'          => "Votre mot de passe doit être changé. Le formulaire est sur cette page, juste en dessous.",
 
     // JS-6 : refus rendus a un SCRIPT (fetch) au lieu d'une redirection.
+    'session_fermee'                => "Votre session a expiré ou a été fermée. Reconnectez-vous.",
     'script_session_absente'        => "Votre session a expiré ou a été fermée : rien n'a été fait. Reconnectez-vous, puis recommencez.",
     'script_mot_de_passe_a_changer' => "Votre mot de passe doit être changé avant toute autre action : rien n'a été fait.",
 

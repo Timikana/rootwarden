@@ -230,23 +230,29 @@ class MotDePasse
      * distingue pas d'une mise a niveau qui n'a jamais ete ecrite* — et c'est
      * exactement le defaut que le commentaire du legacy raconte avoir corrige.
      *
-     * @return bool le hache a-t-il ete remplace
+     * @return string le hache EN BASE apres l'appel. La suite de la connexion en
+     *                tire l'empreinte de la demi-connexion : calculee sur l'ancien,
+     *                elle faisait echouer le second facteur.
      */
-    public function rehacheSiNecessaire(int $idCompte, string $hacheActuel, string $clair): bool
+    public function rehacheSiNecessaire(int $idCompte, string $hacheActuel, string $clair): string
     {
         if (! password_needs_rehash($hacheActuel, PASSWORD_BCRYPT, ['cost' => $this->cout()])) {
-            return false;
+            return $hacheActuel;
         }
 
         try {
-            DB::table('users')->where('id', $idCompte)->update([
-                'password' => password_hash($clair, PASSWORD_BCRYPT, ['cost' => $this->cout()]),
+            $nouveau = password_hash($clair, PASSWORD_BCRYPT, ['cost' => $this->cout()]);
+            // Conditionnelle : un mot de passe change entre-temps n'est pas ecrase.
+            $ecrit = DB::table('users')->where('id', $idCompte)->where('password', $hacheActuel)->update([
+                'password' => $nouveau,
+                // La colonne porte `ON UPDATE CURRENT_TIMESTAMP` : sans valeur, elle bougerait.
+                'password_updated_at' => DB::raw('password_updated_at'),
             ]);
         } catch (\Throwable $e) {
             Log::warning('[mot de passe] remise a niveau du cout impossible pour le compte '
                 . $idCompte . ' : ' . $e->getMessage());
 
-            return false;
+            return $hacheActuel;
         }
 
         /*
@@ -259,7 +265,7 @@ class MotDePasse
          * le mot de passe reste le meme. Y ecrire le ferait refuser a son
          * proprietaire au prochain changement.
          */
-        return true;
+        return $ecrit === 1 ? $nouveau : $hacheActuel;
     }
 
     /**
