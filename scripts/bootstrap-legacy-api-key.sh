@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bootstrap-legacy-api-key.sh
 #
-# Script d'urgence pour insérer la clé legacy 'proxy-internal-legacy-bootstrap-<date>'
+# Script d'urgence pour insérer la clé legacy 'proxy-internal-legacy-bootstrap-<date>-<hache>'
 # dans la table api_keys quand aucune clé active ne matche l'env API_KEY.
 #
 # Utilisation :
@@ -82,7 +82,9 @@ LEGACY_HASH=$(printf '%s' "${API_KEY_ENV}" | sha256sum | awk '{print $1}')
 PREFIX_SEED=$(printf '%s' 'proxy-internal-legacy' | sha256sum | awk '{print substr($1,1,6)}')
 LEGACY_PREFIX="legacy_${PREFIX_SEED}"
 BOOTSTRAP_DATE=$(date -u +%Y%m%d)
-LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}"
+# Meme nom que backend/bootstrap_api_key.py : `name` est UNIQUE, et sans le debut du
+# hache une seconde API_KEY le meme jour etait ignoree en silence.
+LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}-${LEGACY_HASH:0:8}"
 
 echo -e "${CYAN}[bootstrap]${NC} hash=${LEGACY_HASH:0:12}... prefix=${LEGACY_PREFIX}"
 
