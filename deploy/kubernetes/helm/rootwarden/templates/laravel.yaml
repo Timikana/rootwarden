@@ -40,6 +40,8 @@ spec:
       labels:
         {{- include "rw.etiquettes" . | nindent 8 }}
         app.kubernetes.io/component: laravel
+      annotations:
+        rootwarden/empreinte-secret: {{ include "rw.empreinte-secret" . | quote }}
     spec:
       {{- /* Apache ecoute 80 et 443 en www-data : le sysctl « sur » ci-dessous
              l'autorise sans capacite (admis par le profil restricted). */}}

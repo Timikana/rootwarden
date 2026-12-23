@@ -48,3 +48,6 @@ fi
 "$KUBECTL" -n "$NS" create configmap rootwarden-initdb --from-file=init.sql="$RACINE/mysql/init.sql" \
     --dry-run=client -o yaml | "$KUBECTL" apply -f -
 echo "[preparer] espace de noms ${NS} pret : Secret rootwarden-env, ConfigMap rootwarden-initdb"
+echo "[preparer] les pods ne lisent le Secret qu'au demarrage. Pour appliquer un changement :"
+echo "[preparer]   helm upgrade (recree python et laravel si une valeur a change), ou"
+echo "[preparer]   ${KUBECTL} -n ${NS} rollout restart deployment/python deployment/laravel"
