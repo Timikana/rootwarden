@@ -264,7 +264,7 @@ async function annonce(page) {
 /**
  * Convertit un horodatage AFFICHE en secondes comparables.
  *
- * Les deux cibles rendent la date par `toLocaleString()` : « 18/08/2026
+ * L'ancien portail rend la date par `toLocaleString()` : « 18/08/2026
  * 13:04:23 ». Comparer ces chaines a l'ordre alphabetique classerait le
  * 18 janvier apres le 17 decembre. On extrait donc les six nombres.
  * Rend `null` si la lecture echoue — auquel cas l'appelant doit le DIRE et
@@ -273,7 +273,10 @@ async function annonce(page) {
 function enSecondes(texte) {
     const n = String(texte || '').match(/\d+/g);
     if (!n || n.length < 6) return null;
-    const [j, mois, a, h, mi, sec] = n.map(Number);
+    // Le portail rend « 2026-08-18 13:04:23 », l'ancien « 18/08/2026 13:04:23 ».
+    const v = n.map(Number);
+    const [j, mois, a] = n[0].length === 4 ? [v[2], v[1], v[0]] : v;
+    const [h, mi, sec] = v.slice(3);
     return Date.UTC(a, mois - 1, j, h, mi, sec) / 1000;
 }
 
