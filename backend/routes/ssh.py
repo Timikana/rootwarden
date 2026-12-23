@@ -35,6 +35,7 @@ from routes.helpers import require_api_key, require_role, require_permission, re
 from configure_servers import (
     _motif_nom_invalide,
     _valid_username as _valid_username_decouvert,
+    cles_pour_machine,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
 import magasin_sudo
@@ -914,14 +915,19 @@ def _audit_impact(machine_id):
         # perd son `authorized_keys` (`deploy_user_config`) : on
         # l'annonce AVANT, comme une revocation.
         cur_inv.execute(
-            "SELECT DISTINCT u.name FROM users u "
+            "SELECT u.name AS name, k.cle AS cle FROM users u "
             "JOIN user_machine_access uma ON uma.user_id = u.id AND uma.machine_id = %s "
             "JOIN user_ssh_keys k ON k.user_id = u.id "
             "LEFT JOIN user_ssh_key_machines km ON km.key_id = k.id AND km.machine_id = %s "
             "WHERE u.active = 1 AND (k.toutes_machines = 1 OR km.machine_id IS NOT NULL)",
             (machine_id, machine_id)
         )
-        avec_cle = {r['name'] for r in cur_inv.fetchall()}
+        # Le predicat du DEPLOIEMENT, pas « une ligne existe » : une cle RSA trop
+        # courte ou une ligne illisible n'est pas posee. Une cle DSA deja sur la
+        # machine y reste, et seule la machine le sait : elle compte ici.
+        avec_cle = {r['name'] for r in cur_inv.fetchall()
+                    if cles_pour_machine({'ssh_keys': [{'cle': r['cle'], 'toutes': True}]}, machine_id,
+                                         dsa_deja_posee=lambda _c: True)}
         politiques = magasin_sudo.politiques_de_l_ecran(conn_inv, machine_id)
     finally:
         conn_inv.close()

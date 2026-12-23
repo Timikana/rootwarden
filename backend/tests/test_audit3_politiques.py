@@ -6,10 +6,12 @@ Les commandes des gestionnaires et du deploiement sont EXECUTEES par `sh` sous u
 racine jetable : ce qui est asserte est le fichier qui en resulte. Seuls `visudo`,
 `sshd`, `systemctl`, `chown` et les comptes sont imites. La base est SQLite.
 """
+import base64
 import contextlib
 import json
 import logging
 import os
+import struct
 import subprocess
 from unittest.mock import patch
 
@@ -90,7 +92,7 @@ ALTER TABLE server_user_inventory ADD COLUMN managed_by TEXT;
 ALTER TABLE server_user_inventory ADD COLUMN notes TEXT;
 CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, active INTEGER);
 CREATE TABLE user_machine_access (user_id INTEGER, machine_id INTEGER, sudo_preset TEXT);
-CREATE TABLE user_ssh_keys (id INTEGER, user_id INTEGER, toutes_machines INTEGER);
+CREATE TABLE user_ssh_keys (id INTEGER, user_id INTEGER, cle TEXT, toutes_machines INTEGER);
 CREATE TABLE user_ssh_key_machines (key_id INTEGER, machine_id INTEGER);
 INSERT INTO server_user_inventory VALUES (3, 5, 'alice', 'managed', 'rootwarden', NULL);
 """)
@@ -345,3 +347,28 @@ def test_le_preflight_annonce_les_politiques_conservees(ecran, base):
     base.ecrit("DELETE FROM user_machine_access")       # sans acces : revoque, donc pas conservee
     impact = rs._audit_impact(5)
     assert impact['politiques_conservees'] == [] and impact['users_revoked'] == ['alice']
+
+
+def _rsa(bits):
+    """Une cle publique RSA de `bits` bits : seule la taille du module compte ici."""
+    module = (1 << (bits - 1) | 1).to_bytes(bits // 8 + 1, 'big')
+    blob = b''.join(struct.pack('>I', len(c)) + c for c in (b'ssh-rsa', b'\x01\x00\x01', module))
+    return 'ssh-rsa ' + base64.b64encode(blob).decode() + ' alice@poste'
+
+
+@pytest.mark.parametrize('cles, annonce', [
+    ([_rsa(768)], ['alice']),            # le deploiement l'ignore, et retire donc `authorized_keys`
+    ([_rsa(768), CLE], []),
+    ([_rsa(2048)], []),
+    (['ssh-ed25519 illisible'], ['alice']),
+    ([], ['alice']),
+], ids=['rsa-768', 'rsa-768-et-ed25519', 'rsa-2048', 'illisible', 'aucune'])
+def test_le_preflight_annonce_ce_que_le_deploiement_retirera(machine, base, deploie, cles, annonce):
+    """Une cle enregistree n'est pas une cle posee : les deux listes viennent du meme predicat."""
+    base.ecrit("INSERT INTO users VALUES (20, 'alice', 1)")
+    base.ecrit("INSERT INTO user_machine_access VALUES (20, 5, 'none')")
+    for i, cle in enumerate(cles):
+        base.ecrit("INSERT INTO user_ssh_keys VALUES (?, 20, ?, 1)", (i, cle))
+    assert rs._audit_impact(5)['comptes_sans_cle'] == annonce
+    compte = {'name': 'alice', 'ssh_keys': [{'cle': c, 'toutes': True} for c in cles]}
+    assert (cs.cles_pour_machine(compte, 5) == []) is bool(annonce)

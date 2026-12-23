@@ -210,7 +210,8 @@ def test_l_inventaire_dit_ce_qui_reste_possible(client, admin_headers, mock_db):
 
 def test_le_preflight_ne_promet_pas_de_creer_un_nom_refuse(monkeypatch):
     lots = iter([[{'username': 'bob', 'status': 'managed', 'managed_by': 'rootwarden'}],
-                 [{'name': 'alice'}, {'name': 'DEV'}], [{'name': 'alice'}, {'name': 'DEV'}], []])
+                 [{'name': 'alice'}, {'name': 'DEV'}],
+                 [{'name': 'alice', 'cle': CLE}, {'name': 'DEV', 'cle': CLE}], []])
 
     class _Conn:
         def cursor(self, **_k):
