@@ -212,7 +212,7 @@ def _validate_xml_python(content: str):
     plus de l'enveloppe, qu'une modification de ce code pourrait retirer.
     """
     if re.search(r'<!\s*(DOCTYPE|ENTITY)', content, re.IGNORECASE):
-        return False, 'XML invalide : declaration DOCTYPE ou ENTITY refusee'
+        return False, 'XML invalide : déclaration DOCTYPE ou ENTITY refusée'
     try:
         # Sans DOCTYPE ni ENTITY (refuses ci-dessus), et sous l'enveloppe <root>,
         # aucune entite ne peut etre declaree ni etendue
@@ -484,7 +484,7 @@ systemctl enable --now wazuh-agent
             out, err_out, code = execute_as_root(client, install_cmd, root_pwd, logger=logger, timeout=600)
             if code != 0:
                 _audit(user_id, 'install_fail', f"machine_id={row['id']} code={code}")
-                return jsonify({'success': False, 'message': 'Installation echouee',
+                return jsonify({'success': False, 'message': 'Installation échouée',
                                 'stderr': (err_out or '')[-1500:]}), 500
 
             v_out, _, _ = execute_as_root(client,
@@ -577,18 +577,18 @@ def install_all():
         return jsonify({
             'success': False,
             'message': (f"Au plus {INSTALL_ALL_MAX} machines par appel "
-                        f"({len(machine_ids)} recues) : decoupe la liste."),
+                        f"({len(machine_ids)} reçues) : découpe la liste."),
         }), 400
     if not isinstance(machine_ids, list) or not machine_ids:
         return jsonify({
             'success': False,
-            'message': "machine_ids requis : cette route n'a plus de perimetre implicite. "
-                       "Envoie la liste des machines a traiter."
+            'message': "machine_ids requis : cette route n'a plus de périmètre implicite. "
+                       "Envoie la liste des machines à traiter."
         }), 400
     try:
         machine_ids = [int(x) for x in machine_ids]
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'machine_ids doit etre une liste d entiers'}), 400
+        return jsonify({'success': False, 'message': "machine_ids doit être une liste d'entiers"}), 400
 
     cfg = _get_config()
     if not cfg:
@@ -744,7 +744,7 @@ systemctl enable --now wazuh-agent
         'fail': results['fail'],
         'skipped': 0,
         'total': len(targets),
-        'message': f"{results['ok']}/{len(targets)} agent(s) installe(s)",
+        'message': f"{results['ok']}/{len(targets)} agent(s) installé(s)",
         'details': results['details'],
     })
 
@@ -782,11 +782,11 @@ def detect():
             # Une sonde en echec n'est pas une absence : elle n'a rien lu.
             if code != 0:
                 return jsonify({'success': False, 'detected': None,
-                                'message': f"Lecture impossible sur {row['name']} : la presence "
+                                'message': f"Lecture impossible sur {row['name']} : la présence "
                                            "d'un agent Wazuh n'est pas connue."}), 502
             if v_out == 'NOT_INSTALLED':
                 return jsonify({'success': False, 'detected': False,
-                                'message': f"Aucun agent Wazuh detecte sur {row['name']}."})
+                                'message': f"Aucun agent Wazuh détecté sur {row['name']}."})
 
             version = v_out[:20] or 'unknown'
 
@@ -818,7 +818,7 @@ def detect():
         _audit(user_id, 'detect', f"machine_id={row['id']} agent_id={agent_id} version={version}")
         return jsonify({'success': True, 'detected': True, 'agent_id': agent_id,
                         'version': version, 'group': grp, 'status': agent_status,
-                        'message': f"Agent detecte sur {row['name']} (v{version})"})
+                        'message': f"Agent détecté sur {row['name']} (v{version})"})
     except Exception as e:
         logger.exception("Erreur detect wazuh : %s", e)
         return erreur_interne(e)   # audit n°2, L2-09 : le detail reste au journal
@@ -936,9 +936,9 @@ def uninstall():
         vestiges = {
             'retire': ['paquet wazuh-agent', '/var/ossec'],
             'subsiste': VESTIGES_AMORCAGE,
-            'note': ("Le depot Wazuh et sa cle de signature ne sont PAS retires : "
-                     "la machine continuera de les consulter a chaque mise a jour. "
-                     "Retrait manuel si vous ne comptez pas reinstaller."),
+            'note': ("Le dépôt Wazuh et sa clé de signature ne sont PAS retirés : "
+                     "la machine continuera de les consulter à chaque mise à jour. "
+                     "Retrait manuel si vous ne comptez pas réinstaller."),
         }
         paquet_retire = (code_v == 0)
         if not paquet_retire:
@@ -951,8 +951,8 @@ def uninstall():
             'success': paquet_retire,
             'paquet_retire': paquet_retire,
             'message': None if paquet_retire else (
-                "/var/ossec a ete retire, mais le paquet wazuh-agent est TOUJOURS "
-                "installe : la commande de purge ne couvre que la famille Debian. "
+                "/var/ossec a été retiré, mais le paquet wazuh-agent est TOUJOURS "
+                "installé : la commande de purge ne couvre que la famille Debian. "
                 "Retrait manuel requis (rpm/zypper)."),
             'vestiges': vestiges,
         })
@@ -1020,7 +1020,7 @@ def set_group():
         'success': False,
         'non_applique': True,
         'message': ("Changement de groupe non pris en charge : il se fait sur le manager "
-                    "Wazuh (agent_groups ou API). Rien n'a ete modifie, ni sur l'agent "
+                    "Wazuh (agent_groups ou API). Rien n'a été modifié, ni sur l'agent "
                     "ni dans l'inventaire."),
     }), 501
 
@@ -1071,7 +1071,7 @@ def save_options():
 
     fim_paths = data.get('fim_paths', [])
     if not isinstance(fim_paths, list) or len(fim_paths) > 50:
-        return jsonify({'success': False, 'message': 'fim_paths doit etre une liste (max 50)'}), 400
+        return jsonify({'success': False, 'message': 'fim_paths doit être une liste (max 50)'}), 400
     for p in fim_paths:
         if not isinstance(p, str) or not p.startswith('/') or re.search(r'[;&|$`\n\r]', p):
             return jsonify({'success': False, 'message': f'Chemin FIM invalide : {p!r}'}), 400
