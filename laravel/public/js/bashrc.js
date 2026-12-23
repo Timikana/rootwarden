@@ -148,6 +148,34 @@
             .catch(function () { return null; });
     }
 
+    /**
+     * UN GESTE REND SON VERDICT ET SON MOTIF, au contraire d'une lecture.
+     *
+     * Sans reponse exploitable (delai de la passerelle, coupure), la requete est
+     * peut-etre partie : l'issue est INCONNUE, ce n'est pas un echec.
+     */
+    function envoieGeste(chemin, envoi) {
+        return fetch(PASSERELLE + chemin, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(envoi),
+        }).then(function (r) { return r.json(); })
+          .catch(function () { return null; })
+          .then(function (d) {
+              if (! d || typeof d !== 'object' || d.incertain === true) {
+                  return { issue: 'incertain', message: textes.geste_incertain || '', corps: null };
+              }
+
+              return { issue: d.success === true ? 'fait' : 'echec',
+                  message: d.message ? String(d.message) : '', corps: d };
+          });
+    }
+
+    /** Un texte d'echec du catalogue, suivi du motif du backend s'il y en a un. */
+    function avecMotif(texte, v) {
+        return v.issue === 'incertain' ? v.message : [texte, v.message].filter(Boolean).join(' ');
+    }
+
     var boutonDeployer = document.querySelector('[data-rw="bashrc-deployer"]');
     var etatEcriture   = document.querySelector('[data-rw="bashrc-ecriture-etat"]');
     var avertFiglet    = document.querySelector('[data-rw="bashrc-figlet-absent"]');
@@ -205,7 +233,9 @@
         codeHome.textContent = u.home || '';
         tdHome.appendChild(codeHome);
         var tdFichier = document.createElement('td');
-        tdFichier.textContent = u.exists ? ((u.size || 0) + ' o') : (textes.absent || '');
+        // `null` : le fichier n'a pas pu etre examine. Ce n'est pas « absent ».
+        tdFichier.textContent = u.exists ? ((u.size || 0) + ' o')
+            : (u.exists === null ? (textes.illisible || '') : (textes.absent || ''));
         // `has_custom` EST RENDU PAR LA ROUTE, ET LE LEGACY LE JETTE ICI.
         //
         // C'est le seul signal qui dit si « fusionner » preservera quoi que ce
@@ -312,14 +342,12 @@
 
             boutonFiglet.disabled = true;
             annonce(etatComptes, textes.figlet_en_cours || '', false);
-            lit('/bashrc/prerequisites', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ machine_id: mid }),
-            }).then(function (d) {
+            envoieGeste('/bashrc/prerequisites', { machine_id: mid }).then(function (v) {
                 boutonFiglet.disabled = false;
-                if (! d || d.success !== true) {
-                    annonce(etatComptes, textes.figlet_echec || '', true);
+                // La selection a change : ce verdict n'est pas celui de l'ecran.
+                if (machineUnique() !== mid) { return; }
+                if (v.issue !== 'fait') {
+                    annonce(etatComptes, avecMotif(textes.figlet_echec || '', v), true);
 
                     return;
                 }
@@ -408,15 +436,18 @@
 
             deploiementEnVol = true;
             boutonDeployer.disabled = true;
+            var nomVise = nomMachineUnique();
             annonce(etatEcriture, textes.deploy_en_cours || '', false);
-            lit('/bashrc/deploy', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ machine_id: mid, users: comptes, mode: 'merge' }),
-            }).then(function (d) {
+            envoieGeste('/bashrc/deploy', { machine_id: mid, users: comptes, mode: 'merge' }).then(function (v) {
                 deploiementEnVol = false;
                 boutonDeployer.disabled = false;
-                if (! d) { annonce(etatEcriture, textes.deploy_echec || '', true); return; }
+                // Si la selection a change, le verdict NOMME sa machine.
+                var ici = machineUnique() === mid;
+                function dit(texte, echec) {
+                    annonce(etatEcriture, (ici ? '' : nomVise + ' — ') + texte, echec);
+                }
+                if (v.issue !== 'fait') { dit(avecMotif(textes.deploy_echec || '', v), true); return; }
+                var d = v.corps;
                 /*
                  * ⚠ `success: true` DIT QUE LA ROUTE A TOURNE, PAS QUE LES COMPTES
                  * ONT ETE ECRITS (audit n°2, L6-11). `/bashrc/deploy` rend
@@ -428,28 +459,17 @@
                 var resultats = Array.isArray(d.results) ? d.results : null;
                 var echecs = resultats === null ? null : resultats.filter(function (r) { return ! r || r.ok !== true; });
                 if (echecs === null || resultats.length < comptes.length) {
-                    annonce(etatEcriture, textes.deploy_echec || '', true);
+                    dit(textes.deploy_echec || '', true);
                 } else if (echecs.length > 0) {
-                    annonce(etatEcriture, (textes.deploy_echec || '') + ' — ' + echecs.map(function (r) {
+                    dit((textes.deploy_partiel || '') + ' ' + echecs.map(function (r) {
                         var raison = r && (r.error || r.message);
-                        var compte = String((r && r.user) || '');
-                        /*
-                         * Audit n°2 (lot D, L2-13) : un echec rend `restored`,
-                         * l'ancien fichier REMIS ou non. C'est ce qui dit si le
-                         * compte a encore un .bashrc valide : on le nomme,
-                         * avec les phrases de la restauration manuelle. Absent
-                         * (backend d'avant), rien n'est ajoute.
-                         */
-                        var remis = r && r.restored === true
-                            ? (textes.restore_fait || '').replace(':compte', function () { return compte; })
-                            : (r && r.restored === false
-                                ? (textes.restore_echec || '').replace(':compte', function () { return compte; }) : '');
-                        return compte + (raison ? ' (' + String(raison) + ')' : '') + (remis ? ' ' + remis : '');
+
+                        return String((r && r.user) || '') + (raison ? ' (' + String(raison) + ')' : '');
                     }).join(', '), true);
                 } else {
-                    annonce(etatEcriture, textes.deploy_fait || '', false);
+                    dit(textes.deploy_fait || '', false);
                 }
-                chargeComptes();
+                if (ici) { chargeComptes(); }
             });
         });
     }
@@ -480,11 +500,9 @@
         bouton.disabled = true;
         annonce(etatEcriture, (textes.restore_lecture || '').replace(':compte', function () { return nom; }), false);
         /*
-         * JS-5 (audit 2026-11-24) : UN JETON D'ARRET, PAS `null`. `lit()` rend
-         * `null` sur TOUT echec — donc aussi quand `/bashrc/restore` echoue. Le
-         * maillon suivant prenait ce `null` pour « deja traite au-dessus » et
-         * sortait : l'ecran restait sur « restauration en cours », bouton
-         * desactive, et la branche d'echec n'etait jamais atteinte.
+         * JS-5 (audit 2026-11-24) : UN JETON D'ARRET, PAS `null`, que `lit()`
+         * rend aussi sur un echec : les deux cas se confondaient, et l'ecran
+         * restait sur « restauration en cours ».
          */
         var ARRET = {};
         lit('/bashrc/backups?machine_id=' + mid + '&user=' + encodeURIComponent(nom))
@@ -513,22 +531,21 @@
 
             annonce(etatEcriture, (textes.restore_en_cours || '').replace(':compte', function () { return nom; }), false);
 
-            return lit('/bashrc/restore', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ machine_id: mid, user: nom }),
-            });
+            // Celle qu'on vient de NOMMER, pas « la plus recente » : une nouvelle
+            // a pu apparaitre pendant la question.
+            return envoieGeste('/bashrc/restore', { machine_id: mid, user: nom, backup: recente.name });
         })
-        .then(function (d) {
-            if (d === ARRET) { return; }   // deja traite au-dessus
+        .then(function (v) {
+            if (v === ARRET) { return; }   // deja traite au-dessus
             bouton.disabled = false;
-            if (! d) {
-                annonce(etatEcriture, (textes.restore_echec || '').replace(':compte', function () { return nom; }), true);
+            if (v.issue !== 'fait') {
+                annonce(etatEcriture, avecMotif((textes.restore_echec || '')
+                    .replace(':compte', function () { return nom; }), v), true);
 
                 return;
             }
             annonce(etatEcriture, (textes.restore_fait || '').replace(':compte', function () { return nom; }), false);
-            chargeComptes();
+            if (machineUnique() === mid) { chargeComptes(); }
         });
     });
 
@@ -594,6 +611,19 @@
                     var bloc = document.createElement('div');
                     var titre = document.createElement('p');
                     titre.className = 'rw-sous-titre-fort';
+                    if (r.error) {
+                        // Un compte non lu n'a ni tailles ni diff : « 0 o → 0 o »
+                        // suivi de rien se lisait « aucun changement ».
+                        titre.textContent = String(r.user || '');
+                        var raison = document.createElement('p');
+                        raison.className = 'rw-aide rw-aide--alerte';
+                        raison.textContent = String(r.error);
+                        bloc.appendChild(titre);
+                        bloc.appendChild(raison);
+                        contenuApercu.appendChild(bloc);
+
+                        return;
+                    }
                     titre.textContent = r.user + ' — '
                         + (textes.taille || '').replace(':avant', function () { return String(r.current_bytes || 0); })
                             .replace(':apres', function () { return String(r.new_bytes || 0); });

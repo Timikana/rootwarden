@@ -71,7 +71,7 @@ const LIBELLES = {
     'bashrc.js': { cat: ['bashrc'], alias: {
         aucune: 'aucune_selection', une: 'selection_une', plusieurs: 'selection_n', avec_prod: 'selection_prod',
         choisir: 'comptes_choisir', plusieurs_cochees: 'comptes_plusieurs', chargement: 'comptes_chargement',
-        echec: 'comptes_echec', aucun: 'comptes_aucun', absent: 'bashrc_absent', root: 'compte_root',
+        echec: 'comptes_echec', aucun: 'comptes_aucun', absent: 'bashrc_absent', illisible: 'bashrc_illisible', root: 'compte_root',
         root_aide: 'compte_root_aide', taille: 'apercu_taille', g_chargement: 'gabarit_chargement',
         g_echec: 'gabarit_echec', g_modifie: 'gabarit_modifie', g_enregistre: 'gabarit_enregistre',
         g_erreur: 'gabarit_erreur', g_encours: 'gabarit_encours', g_confirmer: 'gabarit_confirmer',
@@ -879,7 +879,7 @@ scenario('JS-5', 'une restauration qui echoue le dit et rend le bouton', async (
     p.dernier('/bashrc/restore').repond(reponse(500, { success: false, message: 'refus' }));
     await laisse();
     verifie('le bouton de restauration est rendu', ! bouton.disabled);
-    verifie('l\'echec est annonce', p.rw('bashrc-ecriture-etat').textContent === 'restore_echec',
+    verifie('l\'echec est annonce, avec son motif', p.rw('bashrc-ecriture-etat').textContent === 'restore_echec refus',
         JSON.stringify(p.rw('bashrc-ecriture-etat').textContent));
 });
 
@@ -921,16 +921,41 @@ scenario('L6-11', 'bashrc : `success: true` avec des comptes en echec n\'annonce
     verifie('l\'annonce est dans le ton d\'un echec', e.className.includes('rw-aide--alerte'), e.className);
 });
 
-scenario('LOT-D', 'bashrc : un compte en echec dit si l\'ancien fichier a ete remis (`restored`)', async () => {
+for (const [nom, rep, attendu] of [
+    ['504 incertain : issue inconnue', () => reponse(504, { success: false, incertain: true, message: 'delai' }), 'geste_incertain'],
+    ['reponse illisible : issue inconnue', () => reponse(502, '<html>'), 'geste_incertain'],
+    ['un echec porte le motif du backend', () => reponse(502, { success: false, message: 'comptes illisibles' }), 'deploy_echec comptes illisibles'],
+]) {
+    scenario('P5-06', `bashrc : ${nom}`, async () => {
+        const p = await bashrcPretADeployer();
+        p.rw('bashrc-deployer').click();
+        p.dernier('/bashrc/deploy').repond(rep());
+        await laisse();
+        verifie('le verdict', p.rw('bashrc-ecriture-etat').textContent === attendu, p.rw('bashrc-ecriture-etat').textContent);
+    });
+}
+
+scenario('P5-19', 'bashrc : l\'apercu d\'un compte non lu dit pourquoi, sans « 0 o »', async () => {
     const p = await bashrcPretADeployer();
-    p.rw('bashrc-deployer').click();
-    p.dernier('/bashrc/deploy').repond(reponse(200, { success: true, mode: 'merge',
-        results: [{ user: 'alice', ok: false, restored: true, error: 'syntaxe refusee' },
-            { user: 'bob', ok: false, restored: false, error: 'syntaxe refusee' }] }));
+    p.rw('bashrc-apercu').click();
+    p.dernier('/bashrc/preview').repond(reponse(200, { success: true, results: [
+        { user: 'alice', error: 'le compte ne peut pas le lire' },
+        { user: 'bob', current_bytes: 5, new_bytes: 9, diff: '+a' }] }));
     await laisse();
-    const t = p.rw('bashrc-ecriture-etat').textContent;
-    verifie('alice : remis', /alice \(syntaxe refusee\) restore_fait/.test(t), t);
-    verifie('bob : remise echouee', /bob \(syntaxe refusee\) restore_echec/.test(t), t);
+    const t = p.rw('bashrc-apercu-contenu').textContent;
+    verifie('la raison est a l\'ecran', t.includes('le compte ne peut pas le lire'), t);
+    verifie('temoin : bob garde son diff', t.includes('bob') && t.includes('+a'), t);
+    verifie('une seule ligne de tailles', t.split('apercu_taille').length === 2 || t.split('taille').length === 2, t);
+});
+
+scenario('P3-13', 'bashrc : un fichier non examine se dit illisible, pas absent', async () => {
+    const p = pageBashrc();
+    p.rw('bashrc-cible-1').click();
+    p.dernier('/bashrc/users').repond(reponse(200, { success: true,
+        users: [{ ...compte('alice'), exists: null }, { ...compte('bob'), exists: false }] }));
+    await laisse();
+    const t = p.rw('bashrc-comptes-corps').textContent;
+    verifie('alice illisible, bob absent', /alice.*illisible.*bob.*absent/s.test(t), t);
 });
 
 scenario('L6-11', 'bashrc : temoin — tous les comptes ecrits, « termine »', async () => {
@@ -2743,6 +2768,25 @@ scenario('P3-16', 'fail2ban : le flux d\'un geste de parc est rendu machine par 
     verifie('rien n\'est dit incomplet', ! j.some((l) => l.texte.startsWith('INCOMPLET')));
 });
 
+for (const [geo, offerte] of [['0', false], ['1', true]]) {
+    scenario('P3-20', `fail2ban : geolocaliser est ${offerte ? 'offert a l\'administrateur' : 'cache au role 1'}`, async () => {
+        const p = page(`
+            ${ilot('f2b-textes', libellesDe('fail2ban.js'))}${ilot('f2b-noms', {})}
+            ${ilot('f2b-portee-donnees', { installer: [], bannir: [] })}
+            ${fixtureParAncres('fail2ban.js', { 'f2b-serveur': SERVEURS('f2b-serveur'),
+                'f2b-bannies-corps': `<table><tbody data-rw="f2b-bannies-corps" data-geo="${geo}"></tbody></table>` })}`, 'fail2ban.js');
+        p.choisit(p.rw('f2b-serveur'), '1');
+        p.rw('f2b-relever').click();
+        p.dernier('/fail2ban/status').repond(reponse(200, { ...RELEVE_F2B, jails: [{ name: 'sshd', currently_banned: null }] }));
+        await laisse();
+        verifie('un compte illisible n\'est pas zero', p.rw('f2b-jail-sshd').textContent.includes('jail_inconnu'), p.rw('f2b-jail-sshd').textContent);
+        p.rw('f2b-jail-sshd').click();
+        p.dernier('/fail2ban/jail').repond(reponse(200, { success: true, banned_ips: ['192.0.2.7'] }));
+        await laisse();
+        verifie('le bouton', p.rw('f2b-geoip-192.0.2.7').hidden === ! offerte);
+    });
+}
+
 scenario('P3-16', 'fail2ban : un flux coupe avant sa fin est dit incomplet', async () => {
     const j = await f2bInstalleParc(LIGNES_PARC);
     verifie('compte rendu incomplet, 2 sur 2 recus', j.some((l) => l.erreur && l.texte === 'INCOMPLET 2/2'), JSON.stringify(j));
@@ -3157,6 +3201,15 @@ scenario('L6-05', 'docker : les serveurs en echec du scan du parc sont NOMMES', 
     if (! zone) { return; }
     const t = zone.textContent;
     verifie('l\'echec est nomme', t.includes('srv-b') && ! /\doms/.test(t), t);
+});
+
+scenario('P5-06', 'docker : un scan sans reponse n\'est pas annonce en echec', async () => {
+    const p = pageDocker();
+    p.choisit(p.rw('docker-machine'), '1');
+    p.rw('docker-scan-un').click();
+    p.dernier('/docker/scan').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('issue inconnue', p.rw('docker-message').textContent === 'scan_incertain', p.rw('docker-message').textContent);
 });
 
 scenario('L6-23', 'docker : un echec de lecture n\'affiche pas « aucun conteneur »', async () => {
