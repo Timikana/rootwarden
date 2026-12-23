@@ -47,7 +47,8 @@ from ssh_utils import (
     execute_command_as_root,
     clean_output,
     load_data_from_db,
-    ensure_sudo_installed
+    ensure_sudo_installed,
+    uid_de_session,
 )
 from identite_distante import en_tant_que
 
@@ -1263,7 +1264,7 @@ def ssh_connection(ip, user, password, port=22, root_password=None, logger=None,
         # Service account : pas besoin de switch_to_root, sudo NOPASSWD
         if getattr(client, '_rootwarden_auth_method', '') == 'service_account':
             yield client, client
-        elif root_password:
+        elif root_password or uid_de_session(client) == 0:
             root_channel = switch_to_root(client, root_password, logger=logger)
             yield root_channel, client
         else:
