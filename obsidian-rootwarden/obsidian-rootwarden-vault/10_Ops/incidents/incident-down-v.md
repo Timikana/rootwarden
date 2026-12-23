@@ -2,17 +2,13 @@
 type: incident-playbook
 layer: transverse
 tags: [ops]
-last_reviewed: 2026-04-21
+last_reviewed: 2026-12-23
 ---
 
 # Incident - `docker compose down -v` accidentel
 
-`-v` supprime `db_data` + `platform_ssh_keys` + sessions. Redémarrer via [[04_Fichiers/start-sh]] pour regen credentials :
+`-v` supprime la base (`db_data`) et les clés SSH de la plateforme (`platform_ssh_keys`).
 
-```bash
-rm -f www/.installed
-./start.sh -d
-docker exec <php> cat /var/www/html/.first_run_credentials
-```
-
-Keypair plateforme à redéployer sur tous les serveurs.
+1. Remettre d'abord les clés de la plateforme depuis leur copie (`OPERATIONS.md` §16) : le backend en générerait d'autres à son démarrage.
+2. `./start.sh -d`, puis restaurer la base (`OPERATIONS.md` §18).
+3. Sans copie des clés : redéployer la nouvelle clé sur chaque serveur. Ceux dont le mot de passe a été effacé sont à reprendre à la main.

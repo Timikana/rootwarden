@@ -112,6 +112,10 @@ def main(argv=None):
     if getattr(enc, 'refus_ecriture', None):
         _log.error("%s", enc.refus_ecriture)
         return 3
+    # Une ancienne cle non conforme n'etait pas lue pareil par le portail : ses
+    # secrets (mots de passe saisis a l'ecran) etaient deja illisibles pour le
+    # backend. Ils se recuperent ici.
+    enc.lit_aussi_comme_le_portail()
     if not Config.OLD_SECRET_KEY:
         _log.info("OLD_SECRET_KEY vide : seuls les formats herites sans MAC seront convertis")
     conn = mysql.connector.connect(**Config.DB_CONFIG)
@@ -128,6 +132,10 @@ def main(argv=None):
                            table, col, ident)
     finally:
         conn.close()
+    if illisibles:
+        _log.error("%d valeur(s) illisible(s), laissee(s) telle(s) quelle(s) : ni SECRET_KEY ni OLD_SECRET_KEY "
+                   "ne les ouvre. Les saisir de nouveau dans le portail, puis relancer cette simulation "
+                   "(OPERATIONS.md, « Valeurs illisibles apres une rotation »).", illisibles)
     return 2 if illisibles else 0
 
 

@@ -58,4 +58,24 @@ merge
 verifie "autre cle manquante : ajoutee" contient "$ENVF" "PLATFORM_KEY_ARCHIVE_DAYS=30"
 refute "autre cle manquante : pas d'annonce sur /root" contient "$T/merge.sortie" "$AVIS"
 
+# ── 5. Variables de l'audit n°2 absentes de l'exemple jusqu'a l'audit n°3 ────
+# Elles CHANGENT le comportement (relais SMTP en clair, registre prive) : une
+# installation anterieure doit les recevoir et le lire.
+NOUVELLES='MAIL_SMTP_LOGIN_EN_CLAIR|DOCKER_REGISTRY_PRIVATE_HOSTS|MIGRATIONS_STRICT'
+avant_audit2() { grep -vE "^(${NOUVELLES})=" "$EXEMPLE" > "$ENVF"; }
+avant_audit2; merge
+for k in ${NOUVELLES//|/ }; do
+    verifie "${k} : ajoutee" test "$(grep -c "^${k}=" "$ENVF" || true)" -eq 1
+    verifie "${k} : le changement est annonce" grep -qE "! *.*${k} \(defaut" "$T/merge.sortie"
+done
+refute "sans identifiants SMTP : l'installation n'est pas dite concernee" contient "$T/merge.sortie" "est concernee"
+avant_audit2
+sed -i 's/^MAIL_SMTP_USER=.*/MAIL_SMTP_USER=compte/; s/^MAIL_SMTP_TLS=.*/MAIL_SMTP_TLS=false/; s/^MAIL_SMTP_PORT=.*/MAIL_SMTP_PORT=25/' "$ENVF"
+cp "$ENVF" "$T/env.clair"; merge
+verifie "identifiants SMTP en clair : l'installation est dite concernee" contient "$T/merge.sortie" "est concernee"
+sed 's/^MAIL_SMTP_PORT=.*/MAIL_SMTP_PORT=465/' "$T/env.clair" > "$ENVF"; merge
+refute "temoin port 465 (chiffre) : pas concernee" contient "$T/merge.sortie" "est concernee"
+merge
+refute "rejoue : plus aucune annonce" grep -qE "(${NOUVELLES}) \(defaut" "$T/merge.sortie"
+
 bilan

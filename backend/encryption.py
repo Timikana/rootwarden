@@ -92,6 +92,16 @@ def interpretations_de_cle(key):
     return [brut]
 
 
+def lecture_du_portail(key):
+    """Les 32 octets que le portail tirait d'une cle NON conforme (`CleSecrete::pourLecture`).
+
+    Decodee si elle est hexadecimale, sinon vide, puis completee par des octets
+    nuls. Une cle conforme se lit pareil des deux cotes.
+    """
+    decodee = bytes.fromhex(key) if len(key) % 2 == 0 and all(c in _HEX for c in key) else b''
+    return decodee[:32].ljust(32, b'\0')
+
+
 class Encryption:
     """
     Gestionnaire de chiffrement/déchiffrement à double couche pour RootWarden.
@@ -157,6 +167,21 @@ class Encryption:
                 vues.add(cle)
                 uniques.append((cle, ancienne))
         self._cles = uniques
+
+    def lit_aussi_comme_le_portail(self):
+        """Ajoute la lecture que le portail faisait d'une OLD_SECRET_KEY non conforme.
+
+        Reservee a `rechiffrer_secrets.py`, le temps d'une rotation : completee par
+        des zeros, cette cle est previsible (nulle si l'ancienne n'est pas
+        hexadecimale). Le service ne doit pas accepter un secret ecrit sous elle.
+        """
+        if not self.old_secret_key or refus_ecriture_cle(self.old_secret_key) is None:
+            return
+        brute = lecture_du_portail(self.old_secret_key)
+        connues = {cle for cle, _ in self._cles}
+        for cle in (self._derive_key(brute, b'rootwarden-aes'), brute):
+            if cle not in connues:
+                self._cles.append((cle, True))
 
     def _check_sodium_available(self):
         """

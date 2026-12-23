@@ -39,6 +39,18 @@ joue 0 0 && rc=0 || rc=$?
 verifie "temoin cle inconnue : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "temoin cle inconnue : INSERT de l'empreinte" grep -q "INSERT IGNORE INTO api_keys.*${EMPREINTE}" "$T/mysql.journal"
 
+# ── 3 bis. Le nom porte le hache (audit n°3) : `name` est UNIQUE, deux API_KEY le
+# meme jour ne doivent pas se disputer le meme. maj.sh (5c) et le backend posent le meme.
+NOM="proxy-internal-legacy-bootstrap-$(date -u +%Y%m%d)-${EMPREINTE:0:8}"
+verifie "script : nom date et suffixe (${NOM})" contient "$T/mysql.journal" "VALUES ('${NOM}'"
+prepare_depot_maj
+sed -i 's/^API_KEY=.*/API_KEY=cle-de-l-epreuve/' "$T/install/srv-docker.env"
+: > "$T/mysql.journal"; base_en_service 9.7.4
+FAUX_PS=rootwarden_db joue_maj && rc=0 || rc=$?
+verifie "maj.sh 5c : meme nom (rc=${rc})" contient "$T/mysql.journal" "VALUES ('${NOM}'"
+verifie "backend : meme forme de nom" grep -qF \
+    'f"proxy-internal-legacy-bootstrap-{bootstrap_date}-{key_hash[:8]}"' "$RACINE/backend/bootstrap_api_key.py"
+
 # ── 4. Temoin : deja active -> rien a faire ──────────────────────────────────
 joue 1 0 && rc=0 || rc=$?
 verifie "temoin cle active : rc=0 (vu ${rc})" test "$rc" -eq 0

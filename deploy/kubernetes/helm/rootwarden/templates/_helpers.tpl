@@ -19,6 +19,17 @@ app.kubernetes.io/component: {{ .composant }}
 {{- end -}}
 
 {{/*
+Un pod lit ses variables au demarrage seulement. L'empreinte du Secret, relue au
+`helm upgrade`, change quand preparer.sh a change une valeur : les pods sont alors
+recrees. « inconnue » hors d'un cluster (helm template, GitOps) : les relancer par
+`kubectl rollout restart` (docs/KUBERNETES.md).
+*/}}
+{{- define "rw.empreinte-secret" -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace .Values.envSecret -}}
+{{- if $secret }}{{ $secret.data | toJson | sha256sum }}{{ else }}inconnue{{ end -}}
+{{- end -}}
+
+{{/*
 Profil « restricted » des Pod Security Standards (audit n°2, L7-05) : non-root,
 sans elevation, sans AUCUNE capacite, seccomp du moteur. Le seul ajout que le
 profil admet est NET_BIND_SERVICE ; tout autre ajout fait ECHOUER le rendu.

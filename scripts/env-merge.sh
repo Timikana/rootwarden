@@ -164,6 +164,21 @@ signale_changements() {
                 echo -e "    des machines par /deploy_platform_key. Les copies deja posees n'en sont pas retirees."
                 echo -e "    Mettre PLATFORM_KEY_SUR_ROOT=1 pour l'ancien comportement (OPERATIONS.md, §8)."
                 ;;
+            MAIL_SMTP_LOGIN_EN_CLAIR)
+                echo -e "  ${YELLOW}!${NC} MAIL_SMTP_LOGIN_EN_CLAIR (defaut false) : le backend n'envoie PLUS d'identifiants SMTP sans chiffrement."
+                if [ -n "$(valeur_de MAIL_SMTP_USER)" ] && [ "$(valeur_de MAIL_SMTP_TLS)" = false ] \
+                   && [ "$(valeur_de MAIL_SMTP_PORT)" != 465 ]; then
+                    echo -e "    ${RED}Votre configuration est concernee${NC} : ses courriels sont refuses. Mettre MAIL_SMTP_TLS=true, ou le port 465,"
+                    echo -e "    ou MAIL_SMTP_LOGIN_EN_CLAIR=true si le relais n'accepte rien d'autre."
+                fi
+                ;;
+            DOCKER_REGISTRY_PRIVATE_HOSTS)
+                echo -e "  ${YELLOW}!${NC} DOCKER_REGISTRY_PRIVATE_HOSTS (defaut vide) : un registre d'images a une adresse PRIVEE n'est plus"
+                echo -e "    interroge s'il n'est pas nomme ici ou dans DOCKER_REGISTRY_TOKENS. L'y ajouter pour garder sa veille."
+                ;;
+            MIGRATIONS_STRICT)
+                echo -e "  ${YELLOW}!${NC} MIGRATIONS_STRICT (defaut false) : a true, le backend refuse de demarrer si une migration echoue."
+                ;;
         esac
     done
 }

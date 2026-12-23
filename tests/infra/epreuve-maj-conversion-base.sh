@@ -30,6 +30,8 @@ depart 9.2.0
 joue_maj && rc=0 || rc=$?
 verifie "maj.sh, 9.2 -> 9.7 : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "maj.sh, 9.2 -> 9.7 : convertie, dump valide avant" convertie_avec_dump
+# MySQL 9.7 refuserait de relire un dump qui porte les GTID du serveur qui l'a ecrit.
+verifie "maj.sh : dump sans GTID" grep -qE '^DUMP .*--set-gtid-purged=OFF' "$T/mysql.journal"
 verifie "maj.sh : le dump est annonce a la fin" contient "$T/maj.sortie" "Dump de la base d'avant"
 verifie "maj.sh : dossier des dumps en 700, dump en 600" \
     test "$(stat -c %a "$I/backups-maj") $(stat -c %a "$I"/backups-maj/*.sql.gz)" = "700 600"

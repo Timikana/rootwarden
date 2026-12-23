@@ -114,12 +114,14 @@ navigateur ──HTTPS 8443──▶ laravel (portail, Apache)
 git clone https://github.com/Timikana/rootwarden.git
 cd rootwarden
 cp srv-docker.env.example srv-docker.env
-# Éditez srv-docker.env : générez des clés uniques (openssl rand -hex 32)
 chmod 600 srv-docker.env
+# Éditez srv-docker.env : SERVER_NAME, et une valeur unique pour chaque CHANGEZ_MOI (openssl rand -hex 32)
 ./start.sh -d
 ```
 
-Le portail est alors servi sur **https://localhost:8443**.
+Le portail est alors servi sur **https://localhost:8443**, ou sur `https://<SERVER_NAME>:8443` depuis un
+autre poste. Pour appliquer un changement de `srv-docker.env` : `./start.sh -d`, toujours par ce
+script.
 
 ### Premier compte
 
@@ -158,8 +160,9 @@ utilisable existe déjà : elle ne sert qu'à amorcer une installation.
 - **Changement de version de MySQL** (9.2 → 9.7) : la conversion des données est irréversible. Un
   dump complet est pris et vérifié avant, dans `backups-maj/` (dossier du compte qui lance le
   script, mode 700). `start.sh` applique la même règle. Le dump n'est pas chiffré : rangez-le hors
-  du serveur. N'appliquez pas ce changement par un `docker compose up -d` direct : il convertirait
-  la base sans sauvegarde.
+  du serveur. Lancer `docker compose` directement convertirait la base sans sauvegarde : passez
+  toujours par `./maj.sh` ou `./start.sh -d`.
+- **Revenir en arrière, restaurer** : [`OPERATIONS.md`](OPERATIONS.md) §17 et §18.
 - **Secrets refusés** : `SECRET_KEY` vide, d'exemple ou de moins de 32 caractères, `API_KEY` vide ou
   d'exemple, `DB_PASSWORD` absent ou par défaut. Le backend ne démarre pas avec eux. Corrigez
   `srv-docker.env` **sans redémarrer les conteneurs**, puis relancez ; pour `SECRET_KEY` sur une
@@ -201,14 +204,21 @@ avec leur commentaire. **Vos valeurs existantes ne sont jamais modifiées.**
 WAZUH_ENABLED=false
 ```
 
-Un module désactivé disparaît du menu, et le backend n'expose plus ses routes.
+Puis `./start.sh -d`. Un module désactivé disparaît du menu, et le backend n'expose plus ses routes.
 
 ### Environnement de préproduction (optionnel)
 
+Ajoute un serveur Debian de test et un faux OpenCVE. Dans `srv-docker.env` :
+
 ```bash
-# Ajoute un serveur Debian de test et un faux OpenCVE
-docker compose --profile preprod up -d
+COMPOSE_PROFILES=preprod
+TEST_SERVER_ROOT_PASSWORD=<openssl rand -base64 24>    # sans eux, le serveur de test refuse de démarrer
+TEST_SERVER_USER_PASSWORD=<openssl rand -base64 24>
+OPENCVE_URL=http://mock-opencve:9090
+OPENCVE_TOKEN=essai
 ```
+
+Puis `./start.sh -d`. Pour revenir en arrière : `./stop.sh`, retirer ces lignes, `./start.sh -d`.
 
 ### Variables d'environnement principales
 
@@ -216,7 +226,8 @@ docker compose --profile preprod up -d
 |----------|------|
 | `SECRET_KEY` | Clé de chiffrement des secrets en base (hex, 64 caractères) |
 | `API_KEY` | Authentification du portail auprès du backend |
-| `APP_URL` | Adresse publique du portail (liens dans les courriels) |
+| `SERVER_NAME` | Nom ou adresse du portail, tel que les postes le joignent |
+| `APP_URL` | Adresse publique du portail (liens dans les courriels) ; dérivée de `SERVER_NAME` |
 | `OPENCVE_URL` / `OPENCVE_TOKEN` | Source des vulnérabilités (cloud ou on-prem) |
 | `WEBHOOK_URL` | Notifications Slack, Teams, Discord ou générique |
 | `MAIL_*` | Courriels (SMTP) — **désactivés par défaut** : poser `MAIL_MAILER=smtp` pour les envoyer |
@@ -261,8 +272,11 @@ docker exec rootwarden_python python /app/db_migrate.py
 5. **Certificat** — `SSL_MODE=custom` avec votre propre certificat.
 6. **Accès à l'hôte** — réservez l'accès SSH à l'hôte Docker aux administrateurs : un accès root à
    l'hôte donne accès à tout.
-7. **Sauvegardes** — `BACKUP_ENABLED=true` et une rétention adaptée.
-8. **Alertes** — configurez un webhook pour les CVE critiques et les serveurs injoignables.
+7. **Sauvegardes** — `BACKUP_ENABLED=true` et une rétention adaptée. Cela ne couvre que la base :
+   copiez aussi les clés SSH de la plateforme et `srv-docker.env` ([`OPERATIONS.md`](OPERATIONS.md) §16).
+8. **Second approbateur** — deux gestes d'urgence exigent deux administrateurs : désignez le second
+   avant d'en avoir besoin ([`OPERATIONS.md`](OPERATIONS.md) §8).
+9. **Alertes** — configurez un webhook pour les CVE critiques et les serveurs injoignables.
 
 Pour signaler une vulnérabilité : voir [`CONTRIBUTING-SECURITY.md`](CONTRIBUTING-SECURITY.md).
 
@@ -296,7 +310,7 @@ docker logs --tail 100 rootwarden_python
 Vérifiez le **seuil CVSS** du serveur : un seuil `9+` masque toutes les CVE HIGH et MEDIUM.
 Vérifiez aussi `OPENCVE_URL` et `OPENCVE_TOKEN`.
 
-### `docker compose down -v` : que se passe-t-il ?
+### `./stop.sh -v` : que se passe-t-il ?
 
 | | Base de données | Keypair SSH de la plateforme |
 |---|---|---|

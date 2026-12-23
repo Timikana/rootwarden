@@ -20,12 +20,12 @@ umask 077
 CIBLE="${CIBLE:-/root/Gestion_SSH_KEY}"
 ATELIER="${ATELIER:-/tmp/rw-migration}"
 
-# Les copies des SECRETS deposees par migrer-vers-vm.sh — srv-docker.env et le
-# dump — sont retirees de l'atelier a la sortie, reussie ou non. Elles
+# Les copies des SECRETS deposees par migrer-vers-vm.sh — srv-docker.env, le
+# dump et les cles de la plateforme — sont retirees de l'atelier a la sortie, reussie ou non. Elles
 # restaient sinon dans /tmp apres la migration. Le depot pose dans $CIBLE garde
 # sa propre copie de srv-docker.env (600).
 nettoie_atelier() {
-    rm -f -- "$ATELIER/srv-docker.env" "$ATELIER/rootwarden.sql"
+    rm -f -- "$ATELIER/srv-docker.env" "$ATELIER/rootwarden.sql" "$ATELIER/platform_ssh.tar"
 }
 trap nettoie_atelier EXIT
 
@@ -138,6 +138,33 @@ docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql 
 lignes=$(echo "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='rootwarden';" \
     | docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N' 2>/dev/null)
 echo "   $lignes tables restaurees"
+
+# ── Les cles SSH de la plateforme, AVANT le premier demarrage du backend ────
+# Il en genere une paire si le volume est vide. Une paire deja presente et
+# differente n'est jamais remplacee : elle peut etre deployee sur des machines.
+pose_cles_plateforme() {
+    local volume image nouvelle presente
+    if [ ! -s "$ATELIER/platform_ssh.tar" ]; then
+        echo "   ⚠ aucune cle emportee : la VM en genererait une neuve, a deployer sur chaque machine"
+        return 0
+    fi
+    docker compose --env-file srv-docker.env create --build python    # cree le volume sans demarrer
+    volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/platform_ssh"}}{{.Name}}{{end}}{{end}}' rootwarden_python)
+    image=$(docker inspect -f '{{.Config.Image}}' rootwarden_db)
+    lit_cle() { docker run --rm --network none -v "${volume}:/platform_ssh:ro" --entrypoint cat "$image" /platform_ssh/rootwarden_ed25519.pub 2>/dev/null || true; }
+    nouvelle=$(tar -xOf "$ATELIER/platform_ssh.tar" platform_ssh/rootwarden_ed25519.pub)
+    presente=$(lit_cle)
+    if [ -n "$presente" ] && [ "$presente" != "$nouvelle" ]; then
+        echo "   ⚠ la VM a DEJA une autre cle de plateforme : elle est gardee. La base restauree suppose celle du poste :"
+        echo "     redeployer la cle depuis la page « Cle de plateforme », ou remettre celle du poste (OPERATIONS.md, §16)."
+        return 0
+    fi
+    docker run --rm -i --network none -v "${volume}:/platform_ssh" --entrypoint tar "$image" -xpf - -C / < "$ATELIER/platform_ssh.tar"
+    if [ "$(lit_cle)" = "$nouvelle" ]; then echo "   cles posees et relues"
+    else echo "   les cles de la plateforme n'ont pas pu etre posees" >&2; return 1; fi
+}
+titre "cles SSH de la plateforme"
+pose_cles_plateforme
 
 titre "construction et demarrage du reste (long a la premiere montee)"
 docker compose --env-file srv-docker.env up -d --build

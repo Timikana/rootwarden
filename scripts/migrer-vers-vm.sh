@@ -23,7 +23,10 @@
 #      pousses compris (un `git clone` depuis GitHub les perdrait) ;
 #   2. `srv-docker.env` — jamais commite, il porte TOUS les secrets ;
 #   3. la base, par `mysqldump` ;
-#   4. facultatif, un dossier de notes de projet (`MEMOIRE_LOCALE`) — des
+#   4. les cles SSH de la plateforme (volume `platform_ssh_keys`, cles PRIVEES) :
+#      sans elles, la VM en genererait d'autres, et les machines dont le mot de
+#      passe a ete efface ne seraient plus joignables ;
+#   5. facultatif, un dossier de notes de projet (`MEMOIRE_LOCALE`) — des
 #      fichiers Markdown, sans secret.
 #
 # CE QUI N'EST PAS MIGRE, DELIBEREMENT
@@ -120,8 +123,15 @@ fais "cp '$DEPOT/srv-docker.env' '$ATELIER/srv-docker.env'"
 # ne passe plus par `eval` ni par la ligne de commande de l'hote, ou une
 # apostrophe cassait la citation et ou `ps` l'affichait (audit 2026-11-24, INF-3).
 fais "docker exec rootwarden_db sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" exec mysqldump -uroot \
-        --single-transaction --routines --events --databases rootwarden' \
+        --single-transaction --set-gtid-purged=OFF --routines --events --databases rootwarden' \
         > '$ATELIER/rootwarden.sql'"
+
+# `docker cp` lit le volume meme si le conteneur est arrete, proprietaires compris.
+if ! fais "docker cp rootwarden_python:/app/platform_ssh - > '$ATELIER/platform_ssh.tar'"; then
+    rm -f -- "$ATELIER/platform_ssh.tar"
+    echo "   ⚠ CLES DE LA PLATEFORME NON COPIEES : la VM en genererait d'autres, et ne joindrait plus les"
+    echo "     machines sans mot de passe enregistre. Copie a la main : OPERATIONS.md, §16."
+fi
 
 if [ -n "$MEMOIRE_LOCALE" ] && [ -d "$MEMOIRE_LOCALE" ]; then
     fais "cp -r '$MEMOIRE_LOCALE' '$ATELIER/memory'"
@@ -177,8 +187,8 @@ dit "Termine"
 cat <<'FIN'
    Il reste a faire, a la main :
 
-   1. LARAVEL_URL dans srv-docker.env pointe sur localhost — a passer sur
-      l'adresse de la VM si tu ouvres les portails depuis ton poste.
+   1. SERVER_NAME dans srv-docker.env : l'adresse de la VM, si tu ouvres le
+      portail depuis ton poste (APP_URL en derive). Puis, sur la VM : ./start.sh -d
    2. Les dependances des tests :  cd tests/e2e && npm ci
    3. Le lot, pour verifier la bascule :
         cd tests/e2e && node go-socle-navigation.mjs

@@ -861,7 +861,7 @@ fi
 # Fix v1.21.5 : on bootstrap si aucune ligne active (revoked_at IS NULL) ne
 # matche le SHA-256 de l'env API_KEY. Pour eviter la collision UNIQUE sur
 # 'proxy-internal-legacy' (ex: ancienne legacy revoquee laissee pour audit),
-# on suffixe le nom avec la date du bootstrap : 'proxy-internal-legacy-bootstrap-YYYYMMDD'.
+# on suffixe le nom : 'proxy-internal-legacy-bootstrap-YYYYMMDD-<debut du hache>'.
 # (cf. CONTRIBUTING-SECURITY.md A07).
 #
 # ⚠ LE MOT DE PASSE ROOT NE PASSE PLUS PAR L'HOTE (audit 2026-11-24, INF-3/INF-11).
@@ -901,11 +901,13 @@ SQL
             PREFIX_SEED=$(printf '%s' 'proxy-internal-legacy' | sha256sum | awk '{print substr($1,1,6)}')
             LEGACY_PREFIX="legacy_${PREFIX_SEED}"
             BOOTSTRAP_DATE=$(date -u +%Y%m%d)
-            LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}"
+            # Meme nom que backend/bootstrap_api_key.py : `name` est UNIQUE, et sans le
+            # debut du hache une seconde API_KEY le meme jour etait ignoree en silence.
+            LEGACY_NAME="proxy-internal-legacy-bootstrap-${BOOTSTRAP_DATE}-${LEGACY_HASH:0:8}"
             # Compte les lignes existantes pour info (rappel rotation)
             AK_TOTAL=$(echo 'SELECT COUNT(*) FROM api_keys;' | mysql_racine -N -B 2>/dev/null || true)
             echo -e "${GREEN}[maj 5c]${NC} Aucune cle active ne matche l'env API_KEY (${AK_TOTAL:-?} ligne(s) en base) -> bootstrap ${LEGACY_NAME}..."
-            # INSERT IGNORE protege contre le cas (rare) ou le meme bootstrap a deja tourne aujourd'hui
+            # INSERT IGNORE : le backend, redemarre juste avant, a pu poser la meme ligne
             mysql_racine -B <<SQL
 INSERT IGNORE INTO api_keys (name, key_prefix, key_hash, scope_json, created_by, auto_generated)
 VALUES ('${LEGACY_NAME}', '${LEGACY_PREFIX}', '${LEGACY_HASH}', NULL, NULL, 1);
