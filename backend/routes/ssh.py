@@ -2076,13 +2076,13 @@ def _lire_cles_autorisees(client, root_pass, mid):
         "setpriv --reuid=0 --regid=0 --init-groups true >/dev/null 2>&1; "
         "then mode=compte; else mode=root; fi; "
         "awk -F: '{print $6\":\"$1}' /etc/passwd | "
-        "while IFS=: read home user; do "
+        "while IFS=: read -r home user; do "
         "  ak=\"$home/.ssh/authorized_keys\"; "
         "  [ -f \"$ak\" ] || continue; "
         "  if [ \"$mode\" = root ]; then "
         "    { [ -L \"$home/.ssh\" ] || [ -L \"$ak\" ]; } && continue; "
         "  fi; "
-        "  echo \"###USER_${j}:$user###\"; "
+        "  printf '###USER_%s:%s###\\n' \"$j\" \"$user\"; "
         "  if [ \"$mode\" = compte ]; then "
         "    timeout 5 setpriv --reuid=\"$user\" --regid=\"$(id -g -- \"$user\")\" --init-groups "
         "      head -c 262144 -- \"$ak\" </dev/null 2>/dev/null; "
@@ -2125,7 +2125,7 @@ def _lire_cles_autorisees(client, root_pass, mid):
         user_script = (
             "ak=\"$HOME/.ssh/authorized_keys\"; "
             "if [ -f \"$ak\" ] && [ -r \"$ak\" ]; then "
-            f"  echo \"###USER_{jeton}:$(whoami)###\"; "
+            f"  printf '###USER_%s:%s###\\n' {jeton} \"$(whoami)\"; "
             "  timeout 5 head -c 262144 -- \"$ak\" </dev/null; "
             "  printf '\\n'; "
             f"  echo \"###ENDUSER_{jeton}###\"; "
@@ -2729,6 +2729,32 @@ def server_user_keys():
         conn.close()
 
 
+# Ce que chaque code des deux scripts ci-dessous veut dire pour l'operateur.
+_MOTIFS_RETRAIT_CLES = {
+    1: "Aucun fichier authorized_keys pour ce compte - rien n'a ete retire",
+    2: "Aucune des cles visees n'a ete trouvee - le fichier est INTACT",
+    3: "Le fichier n'est pas vide apres le vidage - rien ne garantit le retrait",
+    4: "Ecriture impossible dans le dossier .ssh du compte - le fichier est INTACT",
+    5: "Le controle apres ecriture a echoue - le fichier d'origine a ete remis, "
+       "aucune cle n'a ete retiree",
+    6: "Le controle apres ecriture a echoue et le fichier d'origine n'a pas pu etre remis - "
+       "verifiez authorized_keys sur la machine, l'original est garde a cote "
+       "(.ssh/.authorized_keys.*)",
+}
+
+
+def _motif_retrait_cles(code, sortie, erreur) -> str:
+    """La phrase d'un retrait de cles en echec.
+
+    1 est aussi le code d'une elevation refusee (`_su_exec`) : sans le texte du
+    script, on ne dit pas « aucun fichier », on rend ce que la machine a dit.
+    """
+    brut = (erreur or sortie or f'code {code}').strip()[:200]
+    if code == 1 and 'no authorized_keys for' not in brut:
+        return f"Suppression echouee : {brut}"
+    return _MOTIFS_RETRAIT_CLES.get(code) or f"Suppression echouee : {brut}"
+
+
 def _script_retrait_par_empreintes(username, empreintes):
     """Commande root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
 
@@ -2754,13 +2780,22 @@ def _script_retrait_par_empreintes(username, empreintes):
     - la selection se fait sur l'EMPREINTE SHA256 recalculee ligne par ligne
       (`ssh-keygen -lf`), jamais sur le texte du commentaire ;
     - une sauvegarde est posee AVANT toute reecriture, et RETIREE une fois la
-      reecriture faite (audit n°2, L1-30 : `${tmp}.bak` restait dans `/tmp`
-      apres chaque retrait reussi) ;
+      reecriture CONTROLEE ;
+    - les lignes conservees sont recopiees A L'OCTET : `printf '%s\\n'`, jamais
+      `echo`. Celui de dash interprete `\\c` et `\\n` : un commentaire
+      `corp\\charles` coupait la ligne, la suivante s'y collait, et la cle de
+      plateforme pouvait disparaitre sous un « retiree » ;
+    - le resultat est RELU apres ecriture : les cles restantes sont exactement
+      celles d'avant moins les visees, donc celle de la plateforme aussi.
+      Sinon le fichier d'origine est remis ;
     - les commentaires du fichier sont preserves ;
-    - le code de sortie DISTINGUE les etats :
-        0  au moins une cle retiree
+    - le code de sortie DISTINGUE les etats (`_MOTIFS_RETRAIT_CLES`) :
+        0  au moins une cle retiree, resultat controle
         1  pas de fichier `authorized_keys`
         2  aucune des empreintes visees n'a ete trouvee (fichier INTACT)
+        4  ecriture impossible (fichier INTACT)
+        5  controle en echec, fichier d'origine remis
+        6  controle en echec, fichier d'origine NON remis (sauvegarde gardee)
 
     `empreintes` est une liste : un seul appelant en passe une, l'autre en passe
     plusieurs. La comparaison reste une EGALITE EXACTE, jamais une inclusion.
@@ -2775,31 +2810,58 @@ if [ ! -f "$ak" ]; then
     echo "no authorized_keys for" {user_q} >&2
     exit 1
 fi
-tmp=$(mktemp)
-cp "$ak" "${{tmp}}.bak"
+# Une empreinte par cle lisible du fichier, dans l'ordre.
+empreintes() {{
+    while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in ''|\\#*) continue;; esac
+        f=$(printf '%s\\n' "$l" | ssh-keygen -lf - 2>/dev/null | awk '{{print $2}}' | sed 's/^SHA256://')
+        [ -z "$f" ] || printf '%s\\n' "$f"
+    done < "$1"
+}}
+visee() {{
+    for c in {liste}; do
+        [ "$1" != "$c" ] || return 0
+    done
+    return 1
+}}
+lignes() {{ LC_ALL=C grep -c . "$1" || :; }}
+ecriture_impossible() {{ echo "ecriture impossible dans $home/.ssh" >&2; exit 4; }}
+# Dans `.ssh`, pas dans /tmp : le remplacement est un renommage, donc atomique.
+tmp=''; sauve=''
+trap 'rm -f "$tmp" "$sauve"' EXIT
+tmp=$(mktemp "$home/.ssh/.authorized_keys.XXXXXX") || ecriture_impossible
+sauve=$(mktemp "$home/.ssh/.authorized_keys.XXXXXX") || ecriture_impossible
+cat "$ak" > "$sauve" || ecriture_impossible
+attendu=$(empreintes "$sauve" | while IFS= read -r f; do visee "$f" || printf '%s\\n' "$f"; done)
 removed=0
 while IFS= read -r line || [ -n "$line" ]; do
-    [ -z "$line" ] && continue
-    case "$line" in \\#*) echo "$line" >> "$tmp"; continue;; esac
-    fp=$(printf '%s\\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{{print $2}}' | sed 's/^SHA256://')
-    cible=0
-    for c in {liste}; do
-        if [ "$fp" = "$c" ]; then cible=1; break; fi
-    done
-    if [ "$cible" = 1 ]; then
+    [ -n "$line" ] || continue
+    fp=''
+    case "$line" in
+        \\#*) ;;
+        *) fp=$(printf '%s\\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{{print $2}}' | sed 's/^SHA256://') ;;
+    esac
+    if [ -n "$fp" ] && visee "$fp"; then
         removed=$((removed + 1))
     else
-        echo "$line" >> "$tmp"
+        printf '%s\\n' "$line" >> "$tmp" || ecriture_impossible
     fi
-done < "$ak"
+done < "$sauve"
 if [ "$removed" -eq 0 ]; then
-    rm -f "$tmp" "${{tmp}}.bak"
     echo "fingerprint not found" >&2
     exit 2
 fi
-mv "$tmp" "$ak"
-rm -f "${{tmp}}.bak"
-chmod 600 "$ak"
+restantes=$(( $(lignes "$sauve") - removed ))
+mv -f "$tmp" "$ak" || ecriture_impossible
+if [ "$(empreintes "$ak")" != "$attendu" ] || [ "$(lignes "$ak")" -ne "$restantes" ]; then
+    if mv -f "$sauve" "$ak"; then
+        echo "controle apres ecriture en echec, fichier d'origine remis" >&2
+        exit 5
+    fi
+    trap - EXIT
+    echo "controle apres ecriture en echec, fichier d'origine garde dans $sauve" >&2
+    exit 6
+fi
 echo "removed=$removed"
 """
     return en_tant_que(username, script)
@@ -2820,6 +2882,7 @@ def _script_vidage_complet(username):
         0  fichier vide, verifie
         1  pas de fichier `authorized_keys`
         3  le fichier n'est PAS vide apres l'operation
+        4  ecriture impossible (fichier INTACT)
     """
     user_q = shlex.quote(username)
     script = f"""
@@ -2831,8 +2894,8 @@ if [ ! -f "$ak" ]; then
     exit 1
 fi
 avant=$(grep -c . "$ak" 2>/dev/null || echo 0)
-cp -a "$ak" "$ak.bak.rw"
-printf '' > "$ak"
+cp -a "$ak" "$ak.bak.rw" || {{ echo "sauvegarde impossible" >&2; exit 4; }}
+printf '' > "$ak" || {{ echo "ecriture impossible" >&2; exit 4; }}
 if [ -s "$ak" ]; then
     echo "authorized_keys non vide apres vidage" >&2
     exit 3
@@ -2933,7 +2996,8 @@ def server_user_remove_key():
                                machine_id, username, code, (err_out or '')[:300])
                 return jsonify({
                     'success': False,
-                    'message': f"Suppression echouee : {(err_out or out or 'erreur inconnue').strip()[:200]}"
+                    'code': code,
+                    'message': _motif_retrait_cles(code, out, err_out),
                 }), 500
 
         # Cleanup BDD
@@ -3080,18 +3144,13 @@ def remove_user_keys():
         return jsonify({'success': False, 'message': f'Erreur SSH : {_raison_publique(e)}'}), 500
 
     # ── LE CODE DE SORTIE EST LU, ET IL DISTINGUE ────────────────────────────
-    motifs = {
-        1: "Aucun fichier authorized_keys pour ce compte - rien n'a ete retire",
-        2: "Aucune des cles visees n'a ete trouvee - le fichier est INTACT",
-        3: "Le fichier n'est pas vide apres le vidage - rien ne garantit le retrait",
-    }
     if code != 0:
         logger.warning("remove_user_keys(%s,%s) mode=%s : exit=%s err=%s",
                        machine_id, username, mode, code, (err_out or '')[:200])
         return jsonify({
             'success': False,
             'code': code,
-            'message': motifs.get(code) or (err_out or out or f'exit={code}').strip()[:200],
+            'message': _motif_retrait_cles(code, out, err_out),
         }), 500
 
     retirees = None
