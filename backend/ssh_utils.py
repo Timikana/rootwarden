@@ -536,6 +536,19 @@ def _lire_canal_jusqua(channel, predicat, delai: float) -> str:
     return texte
 
 
+def uid_de_session(client):
+    """L'UID du compte qui tient la session SSH, ou None s'il n'a pas pu etre lu.
+
+    La DERNIERE ligne : un `.bashrc` bavard ecrit avant la reponse.
+    """
+    try:
+        _i, sortie, _e = client.exec_command('id -u', timeout=10)
+        lignes = sortie.read().decode('utf-8', errors='replace').split()
+        return int(lignes[-1]) if lignes and re.fullmatch(r'[0-9]+', lignes[-1]) else None
+    except Exception:
+        return None
+
+
 def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
                            logger=None) -> paramiko.Channel:
     """
@@ -552,6 +565,8 @@ def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
     contenant `#` suffisait.
 
     Desormais :
+      0. si la session est DEJA root (serveur enregistre avec `root`), `su -` ne
+         demanderait rien : ni `su`, ni mot de passe, on passe au verdict ;
       1. la sortie d'accueil est videe, puis `su -` est envoye ;
       2. le mot de passe n'est envoye QUE si une invite de mot de passe apparait
          dans la sortie qui SUIT `su -` — sinon : echec, rien n'est envoye ;
@@ -561,22 +576,24 @@ def _switch_to_root_shell(client: paramiko.SSHClient, root_password: str,
     """
     _log = logger or logging.getLogger(__name__)
     try:
+        deja_root = uid_de_session(client) == 0
         channel = client.invoke_shell()
         # 1. Vider l'accueil (banniere, MOTD) : il ne doit pas compter comme invite.
         _lire_canal_jusqua(channel, lambda t: False, 1.0)
-        channel.send("su -\n")
+        if not deja_root:
+            channel.send("su -\n")
 
-        # 2. Attendre l'invite AVANT d'envoyer le mot de passe.
-        sortie = _lire_canal_jusqua(
-            channel, lambda t: any(k in t.lower() for k in _INVITES_MOT_DE_PASSE), 10.0)
-        if not any(k in sortie.lower() for k in _INVITES_MOT_DE_PASSE):
-            try:
-                channel.close()
-            except Exception:
-                pass
-            raise Exception("Échec su - : aucune invite de mot de passe, mot de passe NON envoyé.")
-        channel.send(f"{root_password}\n")
-        time.sleep(1)
+            # 2. Attendre l'invite AVANT d'envoyer le mot de passe.
+            sortie = _lire_canal_jusqua(
+                channel, lambda t: any(k in t.lower() for k in _INVITES_MOT_DE_PASSE), 10.0)
+            if not any(k in sortie.lower() for k in _INVITES_MOT_DE_PASSE):
+                try:
+                    channel.close()
+                except Exception:
+                    pass
+                raise Exception("Échec su - : aucune invite de mot de passe, mot de passe NON envoyé.")
+            channel.send(f"{root_password}\n")
+            time.sleep(1)
         channel.send("exec bash --norc --noprofile\n")
 
         # 3. Verdict sur l'UID reel, pas sur un caractere du terminal.
@@ -848,7 +865,8 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
         su_cmd = f"su root -c {shlex.quote(_commande_execution_verifiee(tmp_name, _empreinte_script(script), marqueur=False))}"
         stdin, stdout, stderr = client.exec_command(su_cmd, get_pty=True, timeout=timeout)
 
-        # Attendre le prompt de mot de passe (max 5 s)
+        # Attendre le prompt de mot de passe (max 5 s). En session root, `su` ne
+        # demande rien : le marqueur de debut arrive a la place de l'invite.
         prompt_buf = ""
         deadline_prompt = time.time() + 5
         while time.time() < deadline_prompt:
@@ -856,13 +874,18 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
             if r:
                 chunk = stdout.channel.recv(256).decode('utf-8', errors='replace')
                 prompt_buf += chunk
+                if _MARKER_BEGIN in prompt_buf:
+                    break
                 if any(k in prompt_buf.lower() for k in ('password', 'mot de passe', 'assword:')):
                     break
             elif prompt_buf:
                 break
 
-        stdin.write(root_password + '\n')
-        stdin.flush()
+        # Script deja lance : le mot de passe irait dans l'entree de la commande.
+        deja_lance = _MARKER_BEGIN in prompt_buf
+        if not deja_lance:
+            stdin.write(root_password + '\n')
+            stdin.flush()
 
         # ══ LIRE JUSQU'AU MARQUEUR DE FIN, PAS JUSQU'AU SILENCE (BUG-PY-4) ══
         #
@@ -873,7 +896,7 @@ def _su_exec(client: paramiko.SSHClient, command: str, root_password: str,
         # `RW_END_<code>` (ligne COMPLETE : un code a deux chiffres peut
         # arriver en deux morceaux), la fermeture du canal, ou le delai.
         fin_re = re.compile(r'(?m)^' + _MARKER_END + r'_(\d+)\r?\n')
-        raw = ""
+        raw = prompt_buf if deja_lance else ""
         deadline_cmd = time.time() + timeout
         delai_depasse = False
         while not fin_re.search(raw):
@@ -1268,6 +1291,11 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
             mot_de_passe = root_password
             if can_sudo:
                 mode = 'sudo'
+            elif uid_de_session(client) == 0:
+                # Session root sans sudo : `su` ne demanderait rien, et le mot de
+                # passe resterait dans le terminal de la commande.
+                mode = 'root'
+                mot_de_passe = None
             else:
                 # Fallback su : script temp pour les memes raisons que _su_exec
                 mode = 'su'
@@ -1286,6 +1314,7 @@ def execute_as_root_stream(client: paramiko.SSHClient, command: str,
         'sudo-nopasswd':   f"sudo -n sh -c {verifiee}",
         'sudo':            f"sudo -S -p '' sh -c {verifiee}",
         'su':              f"su root -c {verifiee}",
+        'root':            f"sh -c {verifiee}",
     }[mode]
     _log.info("execute_as_root_stream: %s (mode=%s)", apercu, mode)
 

@@ -113,6 +113,40 @@ class ComptesDistants
     }
 
     /**
+     * Vrai si l'on peut RETIRER quelque chose a ce compte : la forme sure suffit.
+     *
+     * Miroir de `nom_sur_pour_retrait` (backend). Un nom reserve (`DEV`)
+     * n'interdit que de POSER un droit : masquer le compte otait le moyen de lui
+     * reprendre ce qu'il a deja (audit n°3, P2-03).
+     */
+    public static function nomSurPourRetrait(mixed $nom): bool
+    {
+        return in_array(self::motifNomInvalide($nom), [null, self::MOTIF_NOM_RESERVE], true);
+    }
+
+    /**
+     * Les comptes sur lesquels un ecran de politique agit.
+     *
+     * `pose_possible` a faux : rien ne peut leur etre accorde, mais une politique
+     * en place se lit et se retire. Ils viennent en dernier, pour ne pas etre le
+     * compte choisi par defaut.
+     *
+     * @param  list<object>  $comptes
+     * @return list<object>
+     */
+    public static function pourPolitiques(array $comptes): array
+    {
+        $gardes = array_filter($comptes,
+            static fn (object $c): bool => self::nomSurPourRetrait($c->username ?? null));
+        foreach ($gardes as $c) {
+            $c->pose_possible = self::nomPourSudoers($c->username);
+        }
+        usort($gardes, static fn (object $a, object $b): int => $b->pose_possible <=> $a->pose_possible);
+
+        return $gardes;
+    }
+
+    /**
      * Le domaine des fichiers `sudoers.d` et `sshd_config.d` : la regle
      * generale, sans POINT (sudo ignore un fichier dont le nom en porte un) ni
      * CHIFFRE en tete.

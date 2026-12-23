@@ -15,8 +15,9 @@ use Tests\TestCase;
  * Audit n°2, L1-02 — le portail applique la regle de nom du backend.
  *
  * Un compte distant nomme `ALL` faisait rendre `ALL ALL=(root) NOPASSWD:ALL`.
- * Le backend le refuse desormais ; le portail ne le PROPOSE plus pour une
- * politique sudo ou SFTP.
+ * Le backend le refuse desormais ; le portail ne propose plus de lui DEPLOYER
+ * une politique sudo ou SFTP. Il reste liste pour lui en RETIRER une (audit
+ * n°3, P2-03) : le masquer laissait ses droits en place.
  *
  * Les cas sont ceux de `backend/tests/donnees/noms_de_compte.json`, rejoues
  * aussi par `backend/tests/test_audit2_noms_partages.py` : une seule liste,
@@ -42,6 +43,8 @@ class ComptesDistantsNomsTest extends TestCase
     {
         $this->assertSame($motif, ComptesDistants::motifNomInvalide($nom));
         $this->assertSame($sudoers, ComptesDistants::nomPourSudoers($nom));
+        // Retirer n'exige que la forme sure (audit n°3, P2-03).
+        $this->assertSame(in_array($motif, [null, 'nom_reserve'], true), ComptesDistants::nomSurPourRetrait($nom));
     }
 
     public function test_une_valeur_non_textuelle_est_vide(): void
@@ -68,17 +71,21 @@ class ComptesDistantsNomsTest extends TestCase
             ['machine_id' => 7, 'username' => 'carol', 'status' => 'excluded']);
     }
 
-    public function test_politiques_ne_propose_que_des_noms_utilisables(): void
+    /** @return array<string, array{0: class-string}> */
+    public static function ecrans(): array
     {
-        $this->inventaire();
-        $noms = array_map(static fn ($c) => $c->username, (new Politiques)->comptes(7));
-        $this->assertSame(['alice', 'bob'], $noms);
+        return ['politiques' => [Politiques::class], 'acces sftp' => [AccesSftp::class]];
     }
 
-    public function test_acces_sftp_ne_propose_que_des_noms_utilisables(): void
+    /** `-D` (dangereux) absent ; les noms sans pose possible en dernier, et marques. */
+    #[DataProvider('ecrans')]
+    public function test_un_nom_sans_pose_possible_reste_liste_pour_le_retrait(string $service): void
     {
         $this->inventaire();
-        $noms = array_map(static fn ($c) => $c->username, (new AccesSftp)->comptes(7));
-        $this->assertSame(['alice', 'bob'], $noms);
+        $vus = array_map(static fn ($c) => [$c->username, $c->pose_possible], (new $service)->comptes(7));
+        $this->assertSame([['alice', true], ['bob', true]], array_slice($vus, 0, 2));
+        $reste = array_slice($vus, 2);
+        sort($reste);
+        $this->assertSame([['ADMIN', false], ['ALL', false], ['john.doe', false]], $reste);
     }
 }

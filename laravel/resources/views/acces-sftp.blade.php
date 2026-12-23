@@ -6,6 +6,7 @@
     $effets = AccesSftp::REGLAGES;
     $machineCourante = collect($machines)->firstWhere('id', $machine);
     $compteCourant = collect($comptes)->firstWhere('id', $compte);
+    $posePossible = (bool) ($compteCourant->pose_possible ?? true);
     // Le libelle et l'aide de chaque reglage, dans l'ordre d'affichage. La cle
     // i18n est courte (`f_tcp`) la ou la colonne l'est moins : la table dit
     // laquelle va avec laquelle, une seule fois.
@@ -136,6 +137,9 @@
             des points de suspension : ils ouvrent une confirmation, ils n'agissent
             pas. Le legacy deployait au premier clic.
         --}}
+        @unless ($posePossible)
+            <p class="rw-annonce rw-annonce--attention" data-rw="sftp-retrait-seul">{{ __('sftp.retrait_seul') }}</p>
+        @endunless
         <div class="rw-actions">
             <div class="rw-actions__gauche">
                 <button type="button" class="rw-bouton rw-bouton--discret"
@@ -146,7 +150,7 @@
                         title="{{ __('sftp.aide_retirer') }}">{{ __('sftp.retirer') }}</button>
             </div>
             <button type="button" class="rw-bouton"
-                    data-rw="sftp-deployer"
+                    data-rw="sftp-deployer" @disabled(! $posePossible)
                     title="{{ __('sftp.aide_deployer') }}">{{ __('sftp.deployer') }}</button>
         </div>
     </form>

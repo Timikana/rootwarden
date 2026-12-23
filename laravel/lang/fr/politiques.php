@@ -57,6 +57,7 @@ return [
     'auditer'        => 'Auditer',
     'retirer'        => 'Retirer…',
     'aide_deployer'  => "Écrit la configuration sur la machine, après validation de sa syntaxe.",
+    'retrait_seul' => "Rien ne peut être déployé pour ce compte : son nom est tout en majuscules, contient un point ou commence par un chiffre, et la machine n'appliquerait pas la règle. Une politique déjà en place peut être retirée.",
     'aide_auditer'   => "Lit le fichier présent sur la machine. Ne modifie rien.",
     'aide_retirer'   => "Supprime cette configuration de la machine ; le compte perd ces droits.",
 

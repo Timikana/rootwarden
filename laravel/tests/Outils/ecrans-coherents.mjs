@@ -942,17 +942,52 @@ scenario('L6-12', 'temoin : sans bascule, le verdict est dit sans prefixe et l\'
 
 /* ═══ JS-4 — cles-ssh.js ══════════════════════════════════════════════════ */
 
-function pageClesSsh() {
+function pageClesSsh(surcharges) {
     const ligne = (id, nom) => `<label class="machine-item"><input type="checkbox" name="selected_machines[]" value="${id}">
         <span data-rw="ssh-nom">${nom}</span></label>`;
     return page(`
-        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal' }))}
+        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal', ...surcharges }))}
         ${ligne(1, 'srv-a')}${ligne(2, 'srv-b')}
         <p id="ssh-compte-selection"></p>
         <button id="deploy-btn">deployer</button>
         <div id="deploy-panneau" hidden><p id="deploy-cibles"></p>
             <button data-rw="ssh-annuler">non</button><button data-rw="ssh-confirmer">oui</button></div>
-        <button id="journal-btn">journal</button><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+        <button id="journal-btn">journal</button>
+        <p id="journal-verdict" class="rw-annonce"></p><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+}
+
+/* ═══ P2-09 — le verdict du deploiement, lu a la fin du journal ═══════════ */
+
+const FIN = '[Fin du flux de logs]';
+for (const [nom, lignes, ton, texte] of [
+    ['reussi', ['2026 - srv-a - INFO - ok', '', '[RootWarden] Deploiement termine (code 0).', FIN],
+        'ok', 'verdict_ok'],
+    ['partiel, machine nommee', ['x', '[RootWarden] Machines en echec : srv.a, srv-b',
+        "[RootWarden] PARTIEL : une partie du deploiement a echoue (code 3). Les gestes deja emis n'ont PAS ete annules.", FIN],
+        'attention', 'verdict_partiel ECHECS=srv.a, srv-b'],
+    ['partiel, compte nomme', ['x', '[RootWarden] Machines incompletes : srv-a (alice)',
+        '[RootWarden] PARTIEL : une partie du deploiement a echoue (code 3).', FIN],
+        'attention', 'verdict_partiel INCOMPLETES=srv-a (alice)'],
+    ['en echec', ['x', '[RootWarden] Machines en echec : srv-a',
+        "[RootWarden] ECHEC : aucune machine n'a ete configuree (code 4).", FIN],
+        'echec', 'verdict_echec ECHECS=srv-a'],
+    ['sans conclusion', ['2026 - srv-a - INFO - apt en cours', FIN], 'attention', 'verdict_inconnu'],
+    ['un faux verdict suivi d\'une ligne ordinaire', ['[RootWarden] Deploiement termine (code 0).', 'suite', FIN],
+        'attention', 'verdict_inconnu'],
+    ['coupe avant la fin', ['2026 - srv-a - INFO - ok'], 'attention', 'verdict_inconnu'],
+    ['journal vide', [FIN], '', ''],
+]) {
+    scenario('P2-09', 'cles SSH : un deploiement ' + nom, async () => {
+        const p = pageClesSsh({ marqueur_fin: FIN, verdict_machines_echec: 'ECHECS={noms}',
+            verdict_machines_incompletes: 'INCOMPLETES={noms}' });
+        p.q('#journal-btn').click();
+        p.dernier('/cles-ssh/journal').repond(reponse(200, lignes.map((l) => 'data: ' + l + '\n\n').join('')));
+        await laisse();
+        const z = p.q('#journal-verdict');
+        verifie('le verdict est dit', z.textContent === texte, z.textContent);
+        verifie('avec le bon ton', ton === '' ? z.className === 'rw-annonce' : z.className.includes('rw-annonce--' + ton),
+            z.className);
+    });
 }
 
 scenario('JS-4', 'le deploiement porte sur la selection NOMMEE a l\'ouverture du panneau', async () => {
@@ -2171,6 +2206,42 @@ for (const [code, attendu] of [['nom_reserve', 'motif_nom_reserve'], ['construct
         verifie('le motif est traduit', t.includes('ALL (' + attendu + ')'), t);
     });
 }
+
+scenario('P2-03', 'comptes distants : un nom reserve garde les gestes qui retirent, pas celui qui pose', async () => {
+    const LONG = 'x'.repeat(33);
+    const p = page(`
+        ${ilot('distants-libelles', libellesDe('comptes-distants.js', { url_inventaire: '/api/gateway/server_users_inventory', reserves_texte: 'R:{liste}', illisibles_texte: 'I:{nombre}:{liste}' }))}
+        <button data-rw="distants-scanner" data-machine="3">scanner</button>
+        <div data-rw="distants-illisibles" hidden></div><p data-rw="distants-reserves"></p>
+        <table><tbody>
+            <tr data-rw="distant-ligne" data-username="DEV"><td><span data-rw="distant-statut">gere</span></td></tr>
+            <tr data-rw="distant-ligne" data-username="${LONG}"><td><span data-rw="distant-statut">gere</span></td></tr></tbody></table>
+        <select data-rw="distants-geste-compte"><option value="">--</option>
+            <option value="alice">alice</option><option value="DEV">DEV</option><option value="${LONG}">long</option></select>
+        <button data-rw="distant-retirer-cles">Effacer</button><button data-rw="distant-sshd">sshd</button>
+        <button data-rw="distant-supprimer">Supprimer</button><p data-rw="distant-geste-etat"></p>
+        <div data-rw="distant-panneau" data-machine="3" data-nom-machine="srv-c" hidden>
+            <h2 data-rw="distant-panneau-titre"></h2><p data-rw="distant-panneau-texte"></p>
+            <button data-rw="distant-annuler">non</button><button data-rw="distant-confirmer">oui</button></div>`,
+    'comptes-distants.js');
+    p.dernier('/server_users_inventory').repond(reponse(200, { success: true, invalides_count: 1, comptes: [
+        { username: 'alice', nom_valide: true, retrait_possible: true, motif_invalide: null },
+        { username: 'DEV', nom_valide: false, retrait_possible: true, motif_invalide: 'nom_reserve' },
+        { username: LONG, nom_valide: false, retrait_possible: false, motif_invalide: 'trop_long' }] }));
+    await laisse();
+    verifie('DEV est annonce a part', p.rw('distants-reserves').textContent === 'R:DEV', p.rw('distants-reserves').textContent);
+    const ill = p.rw('distants-illisibles').textContent;
+    verifie('seul le nom trop long est dit illisible', ill.includes('I:1:' + LONG + ' (') && ! ill.includes('DEV'), ill);
+    const choix = [...p.document.querySelectorAll('[data-rw="distants-geste-compte"] option')].map((o) => o.value);
+    verifie('DEV reste proposable, le nom trop long non', JSON.stringify(choix) === '["","alice","DEV"]', JSON.stringify(choix));
+    gesteDistant(p, 'DEV', 'distant-sshd');
+    verifie('autoriser dans sshd ne s\'ouvre pas', p.rw('distant-panneau').hidden
+        && p.rw('distant-geste-etat').textContent === 'geste_reserve', p.rw('distant-geste-etat').textContent);
+    gesteDistant(p, 'DEV', 'distant-supprimer');
+    p.rw('distant-confirmer').click();
+    const a = p.dernier('/delete_remote_user');
+    verifie('la suppression part sur DEV', !! a && a.corps.username === 'DEV', a && JSON.stringify(a.corps));
+});
 
 scenario('L6-19', 'comptes distants : un double clic sur « confirmer » n\'envoie qu\'un geste', async () => {
     const p = pageDistants();

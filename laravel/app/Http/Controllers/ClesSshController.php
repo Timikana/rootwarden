@@ -119,6 +119,7 @@ class ClesSshController extends Controller
             'badge_partiel' => __('ssh.badge_partiel'),
             'a_creer' => __('ssh.a_creer'),
             'a_revoquer' => __('ssh.a_revoquer'),
+            'noms_refuses' => __('ssh.noms_refuses'),
             'sans_cle' => __('ssh.sans_cle'),
             'inventaire' => __('ssh.inventaire', ['nombre' => '{nombre}']),
             'url_preflight' => url('/api/gateway/preflight_check'),
@@ -138,6 +139,13 @@ class ClesSshController extends Controller
             'journal_fin' => __('ssh.journal_fin'),
             'journal_refus' => __('ssh.journal_refus', ['statut' => '{statut}']),
             'journal_interrompu' => __('ssh.journal_interrompu'),
+            // Le verdict du deploiement, lu a la fin du journal.
+            'verdict_ok' => __('ssh.verdict_ok'),
+            'verdict_partiel' => __('ssh.verdict_partiel'),
+            'verdict_echec' => __('ssh.verdict_echec'),
+            'verdict_inconnu' => __('ssh.verdict_inconnu'),
+            'verdict_machines_echec' => __('ssh.verdict_machines_echec', ['noms' => '{noms}']),
+            'verdict_machines_incompletes' => __('ssh.verdict_machines_incompletes', ['noms' => '{noms}']),
             'url_journal' => url('/api/gateway/logs'),
             /*
              * LE MARQUEUR DE FIN DU FLUX N'EST PAS UN LIBELLE : c'est un JETON DE

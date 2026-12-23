@@ -105,8 +105,9 @@ def test_les_mots_reserves_de_sudoers_sont_refuses_partout(nom):
     assert not cs._valid_username(nom)
     with pytest.raises(ValueError):
         sm.render_policy({'username': nom, 'preset': 'all_nopasswd', 'nopasswd': True})
-    with pytest.raises(ValueError):
-        idd.en_tant_que(nom, 'true')
+    # `en_tant_que` sert aussi aux RETRAITS : il n'exige que la forme sure
+    # (audit n°3, P2-03). Les gestes qui posent un droit gardent la regle complete.
+    assert idd.nom_sur_pour_retrait(nom)
 
 
 @pytest.mark.parametrize('nom', ['-D', '-f', '--help', '.cache', 'a b', 'a;b', 'x\n'])

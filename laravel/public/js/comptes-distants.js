@@ -165,6 +165,21 @@
     }
 
     /*
+     * UN NOM RESERVE N'EST PAS ILLISIBLE (audit n°3, P2-03). `DEV` ne peut
+     * recevoir aucun droit, mais tout peut lui etre RETIRE : le backend le dit
+     * par `retrait_possible`. L'oter du choix des gestes laissait sa cle et son
+     * sudo en place, sans moyen de les reprendre depuis l'ecran.
+     */
+    var reserves = [];
+    function estReserve(u) { return u.nom_valide === false && u.retrait_possible === true; }
+
+    function rendReserves(toutes) {
+        reserves = (toutes || []).filter(estReserve).map(function (u) { return u.username || ''; });
+        dit('[data-rw="distants-reserves"]', reserves.length === 0 ? '' : (libelles.reserves_texte || '')
+            .replace('{liste}', function () { return reserves.join(', '); }));
+    }
+
+    /*
      * LA LISTE ET LE COMPTE SONT PASSES, PAS DEVINES.
      *
      * Les deux routes ne nomment PAS leur liste pareil : `/scan_server_users`
@@ -173,9 +188,10 @@
      * ou l'une des deux change. L'appelant passe ce que SA route rend.
      */
     function rendIllisibles(toutes, compteServeur) {
+        rendReserves(toutes);
         var encart = document.querySelector('[data-rw="distants-illisibles"]');
         if (! encart) { return []; }
-        var lignes = (toutes || []).filter(function (u) { return u.nom_valide === false; });
+        var lignes = (toutes || []).filter(function (u) { return u.nom_valide === false && ! estReserve(u); });
         /*
          * `invalides_count` FAIT AUTORITE SUR LE NOMBRE, la liste sur les noms.
          * Les deux viennent du serveur ; si elles se contredisaient, c'est le
@@ -229,6 +245,23 @@
         return lignes;
     }
 
+    /** Pose `texte` a cote du statut du compte ; rend faux si sa ligne n'est pas dans le tableau. */
+    function marque(nom, texte) {
+        var ligne = document.querySelector(
+            '[data-rw="distant-ligne"][data-username="' + CSS.escape(nom) + '"]');
+        if (! ligne) { return false; }
+        var etat = ligne.querySelector('[data-rw="distant-statut"]');
+        if (etat && ! ligne.querySelector('[data-rw="distant-illisible"]')) {
+            var m = document.createElement('span');
+            m.className = 'rw-non-resolu';
+            m.setAttribute('data-rw', 'distant-illisible');
+            m.textContent = ' ' + texte;
+            etat.parentNode.appendChild(m);
+        }
+
+        return true;
+    }
+
     /*
      * ══ E-200 : L'INVENTAIRE, SES DRAPEAUX, AU CHARGEMENT ═════════════════
      *
@@ -269,11 +302,12 @@
                 var illisibles = rendIllisibles(d.comptes || [], d.invalides_count);
                 var orphelines = 0;
 
+                reserves.forEach(function (nom) { marque(nom, libelles.reserve_ligne || ''); });
+
                 illisibles.forEach(function (u) {
                     var nom = u.username || '';
-                    var ligne = document.querySelector(
-                        '[data-rw="distant-ligne"][data-username="' + CSS.escape(nom) + '"]');
-                    if (! ligne) {
+                    if (! marque(nom, (libelles.illisible_ligne || '')
+                        .replace('{motif}', function () { return libelleMotif(u.motif_invalide); }))) {
                         /*
                          * DEUX LECTURES, DEUX SOURCES. Le tableau est rendu par
                          * le serveur depuis la base ; ces drapeaux viennent d'une
@@ -285,15 +319,6 @@
                         orphelines += 1;
 
                         return;
-                    }
-                    var etat = ligne.querySelector('[data-rw="distant-statut"]');
-                    if (etat && ! ligne.querySelector('[data-rw="distant-illisible"]')) {
-                        var marque = document.createElement('span');
-                        marque.className = 'rw-non-resolu';
-                        marque.setAttribute('data-rw', 'distant-illisible');
-                        marque.textContent = ' ' + (libelles.illisible_ligne || '')
-                            .replace('{motif}', function () { return libelleMotif(u.motif_invalide); });
-                        etat.parentNode.appendChild(marque);
                     }
                     // Hors du choix des gestes DISTANTS, jamais du classement.
                     var option = document.querySelector(
@@ -390,6 +415,14 @@
         var compte = choix.value;
         if (! compte) {
             dit('[data-rw="distant-geste-etat"]', libelles.geste_sans_compte);
+
+            return;
+        }
+        // Autoriser dans sshd POSE un acces : le backend le refuse a un nom reserve.
+        if (nomGeste === 'sshd' && reserves.indexOf(compte) !== -1) {
+            panneau.hidden = true;
+            enCours = null;
+            dit('[data-rw="distant-geste-etat"]', libelles.geste_reserve);
 
             return;
         }

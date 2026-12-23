@@ -22,9 +22,17 @@ Sécurité :
 
 Usage CLI :
     python configure_servers.py <machine_id> [<machine_id> ...] [--log PATH] [--workers N]
+                                [--bilan PATH]
+
+Codes de sortie (lus par `/deploy`) :
+    0  toutes les machines demandees sont entierement configurees
+    1  erreur critique, rien ne garantit ce qui a ete fait
+    3  une partie seulement a echoue
+    4  aucune machine n'a pu etre configuree
 """
 
 import sys
+import json
 import logging
 import string
 import secrets
@@ -47,7 +55,8 @@ from ssh_utils import (
     execute_command_as_root,
     clean_output,
     load_data_from_db,
-    ensure_sudo_installed
+    ensure_sudo_installed,
+    uid_de_session,
 )
 from identite_distante import en_tant_que
 
@@ -65,7 +74,8 @@ from identite_distante import en_tant_que
 from identite_distante import (
     MOTIF_NOM_VIDE, MOTIF_NOM_TROP_LONG, MOTIF_NOM_COMPOSANT_DE_CHEMIN,
     MOTIF_NOM_CARACTERES_INTERDITS, MOTIF_NOM_RESERVE,
-    motif_nom_invalide as _motif_regle_unique, nom_utilisable_dans_sudoers,
+    motif_nom_invalide as _motif_regle_unique, nom_sur_pour_retrait,
+    nom_utilisable_dans_sudoers,
 )
 
 
@@ -295,6 +305,14 @@ def _sudoers_target(username: str) -> str:
     return f"/etc/sudoers.d/{_SUDOERS_PREFIX}{username}"
 
 
+def _fichiers_sudoers(username: str) -> list:
+    """Les fichiers qui ne doivent plus exister une fois le sudo retire."""
+    chemins = [_sudoers_target(username)]
+    if username != _RESERVED_SA_USER:
+        chemins.append(f"/etc/sudoers.d/{username}")
+    return chemins
+
+
 def _absence_verifiee(channel, chemins, logger=None) -> bool:
     """Vrai si AUCUN des chemins n'existe plus sur la machine distante.
 
@@ -348,24 +366,28 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
 
     Le fichier deploye est /etc/sudoers.d/<username> avec mode 0440 root:root
     (standard sudoers - sinon visudo le refuse).
+
+    Rend True si la regle demandee est posee ET verifiee, False sinon ; None pour
+    un preset 'none' (un retrait : c'est `_retire_sudo` qui le constate).
     """
-    if not _valid_username(username):
+    retrait = bool(policy and policy.get('preset') == 'none')
+    if not (nom_sur_pour_retrait(username) if retrait else _valid_username(username)):
         if logger:
             logger.error(f"add_to_sudoers : username invalide refuse : {username!r}")
-        return
+        return False
     # Le fichier `/etc/sudoers.d/rootwarden-<nom>` exige le domaine sudoers :
     # un point dans le nom et sudo IGNORE le fichier en silence (sudoers(5)) —
     # une regle ecrite et jamais appliquee. `ALL` et les alias sont deja
     # refuses par `_valid_username` (audit n°2, L1-02).
-    if not (policy and policy.get('preset') == 'none') and not nom_utilisable_dans_sudoers(username):
+    if not retrait and not nom_utilisable_dans_sudoers(username):
         if logger:
             logger.error(f"add_to_sudoers : {username!r} n'est pas utilisable dans sudoers "
                          "(point ou chiffre en tete) : AUCUN sudoers ecrit")
-        return
+        return False
     # Cas preset='none' : ne rien deployer, et supprimer si existait
-    if policy and policy.get('preset') == 'none':
+    if retrait:
         remove_from_sudoers(channel, username, logger=logger)
-        return
+        return None
 
     # Cas preset configure -> rendre via sudo_manager + visudo -cf
     if policy and policy.get('preset'):
@@ -419,7 +441,7 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
             if logger:
                 logger.error(f"[{username}] Render sudo policy invalide ({e}) : "
                              "AUCUN sudoers ecrit, la politique precedente est conservee")
-            return
+            return False
 
     # Fallback historique (preset absent ou render KO) : NOPASSWD ALL
     if not policy or not policy.get('preset'):
@@ -467,7 +489,7 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
                     logger.error(f"[{username}] visudo -cf refuse la politique - deploy annule : {out_s[-300:]}")
                 else:
                     logger.error(f"[{username}] visudo -cf : resultat illisible (fail-closed) - deploy annule")
-            return
+            return False
         # 3. mv atomique — et son EFFET est verifie (audit n°2, L1-24) : la
         #    fonction journalisait « Sudoers deploye » sans savoir si le `mv`
         #    avait abouti. `execute_command_as_root` ne rend pas de code : le
@@ -484,7 +506,7 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
             if logger:
                 logger.error(f"[{username}] Sudoers NON deploye : le `mv` vers {sudoers_file} "
                              "n'a pas abouti (aucun marqueur) - la politique precedente reste en place")
-            return
+            return False
         # 4. purge de l'ancien fichier a nom nu (evite un doublon qui, lu apres
         #    rootwarden-<user> ? non : lu AVANT, mais il pourrait subsister avec une
         #    regle contradictoire). On garde une seule source de verite par user.
@@ -492,9 +514,11 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
         if logger:
             preset_label = (policy or {}).get('preset', 'legacy_all_nopasswd')
             logger.info(f"[{username}] Sudoers deploye et verifie ({sudoers_file}, preset={preset_label})")
+        return True
     except Exception as e:
         if logger:
             logger.error(f"[{username}] Erreur lors de l'ajout aux sudoers : {e}")
+        return False
 
 def remove_from_sudoers(channel, username: str, logger=None):
     """
@@ -508,7 +532,7 @@ def remove_from_sudoers(channel, username: str, logger=None):
         username : Nom de l'utilisateur Linux à retirer des sudoers.
         logger   : Logger optionnel pour tracer l'opération.
     """
-    if not _valid_username(username):
+    if not nom_sur_pour_retrait(username):
         if logger:
             logger.error(f"remove_from_sudoers : username invalide refuse : {username!r}")
         return
@@ -554,7 +578,7 @@ def user_exists(channel, username: str, logger=None) -> bool:
     Returns:
         True si l'utilisateur existe, False sinon (ou en cas d'erreur).
     """
-    if not _valid_username(username):
+    if not nom_sur_pour_retrait(username):
         if logger:
             logger.error(f"user_exists : username invalide refuse : {username!r}")
         return False
@@ -711,16 +735,19 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
     Note : le deploiement du .bashrc est gere exclusivement par le module
     dedie /bashrc/ (blueprint backend/routes/bashrc.py). Plus de deploiement
     implicite ici.
+
+    Rend True si l'effet est CONSTATE sur la machine (cles ecrites, ou fichier
+    absent apres un retrait), False sinon.
     """
     username = user.get('name')
     if not username:
         if logger:
             logger.error("Nom d'utilisateur manquant dans la définition de l'utilisateur.")
-        return
-    if not _valid_username(username):
+        return False
+    if not nom_sur_pour_retrait(username):
         if logger:
             logger.error(f"deploy_user_config : username invalide refuse : {username!r}")
-        return
+        return False
 
     # --- Gestion des cles SSH (migration 067 : plusieurs, chacune avec sa portee) ---
     import base64 as _b64
@@ -750,6 +777,12 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
     # le `chown` n'a plus d'objet.
     ssh_dir = f"/home/{username}/.ssh"
     if user.get('active') and contenu:
+        # Ecrire une cle POSE un acces : regle de nom complete. Le retrait, plus
+        # bas, n'exige que la forme sure.
+        if not _valid_username(username):
+            if logger:
+                logger.error(f"[{username}] Cles SSH NON deployees : nom reserve.")
+            return False
         if logger:
             logger.info(f"[{username}] Deploiement de {len(lignes)} cle(s) SSH.")
         # Ecriture via base64 - aucune interpolation shell possible. Fichier
@@ -761,9 +794,16 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
             f"umask 077 && mkdir -p {ssh_dir} && chmod 700 {ssh_dir} && "
             f"t=$(mktemp {ssh_dir}/.authorized_keys.XXXXXX) && "
             f"printf %s {b64_key} | base64 -d > \"$t\" && chmod 600 \"$t\" && "
-            f"mv -f \"$t\" {authorized_keys_path}"
+            f"mv -f \"$t\" {authorized_keys_path} && echo \"__RW_\"\"CLE_OK__\""
         )
-        execute_command_as_root(channel, en_tant_que(username, key_command), logger=logger)
+        # `execute_command_as_root` ne rend pas de code : sans ce marqueur, un
+        # compte jamais cree (`useradd` refuse) passait pour deploye.
+        sortie = execute_command_as_root(channel, en_tant_que(username, key_command), logger=logger)
+        if any(ligne.strip() == '__RW_CLE_OK__' for ligne in str(sortie or '').splitlines()):
+            return True
+        if logger:
+            logger.error(f"[{username}] Cles SSH NON deployees : l'ecriture n'est pas confirmee.")
+        return False
     else:
         # Branche aussi prise par un compte ACTIF dont aucune cle ne vise cette
         # machine (migration 067) : ses cles y sont retirees, et le preflight
@@ -792,6 +832,12 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
             logger.info(f"[{username}] Suppression de la cle SSH.")
         execute_command_as_root(channel, en_tant_que(username, f"rm -f {authorized_keys_path}"),
                                 logger=logger)
+        if _absence_verifiee(channel, [authorized_keys_path], logger=logger):
+            return True
+        if logger:
+            logger.error(f"[{username}] RETRAIT DES CLES NON VERIFIE : {authorized_keys_path} "
+                         "subsiste ou n'a pas pu etre lu.")
+        return False
     
 def generate_random_password(length: int = 16) -> str:
     """
@@ -865,6 +911,7 @@ class ServerConfigurator:
         self.machine = machine
         self.all_users = all_users
         self.logger = MachineLoggerAdapter(logger or logging.getLogger(__name__), {'machine': self.machine['name']})
+        self.echecs = []
         self.name = machine['name']
         self.ip = machine['ip']
         self.port = machine.get('port', 22)
@@ -872,6 +919,11 @@ class ServerConfigurator:
         self.encryption = Encryption()
         self.decrypted_pass = self.encryption.decrypt_password(machine.get('password', '')) or ''
         self.decrypted_root = self.encryption.decrypt_password(machine.get('root_password', '')) or ''
+
+    def _echec(self, qui, raison):
+        """Journalise un echec ET le retient : `main` en fait le verdict du deploiement."""
+        self.logger.error(f"[{qui}] {raison}")
+        self.__dict__.setdefault('echecs', []).append(str(qui))
 
     @retry(Exception, tries=4, delay=2, backoff=2)
     def connect(self):
@@ -920,7 +972,11 @@ class ServerConfigurator:
             # Administration > Utilisateurs distants (action explicite).
             # Le deploiement ne fait que deployer/retirer les cles SSH.
             self.configure_users(root_channel)
-        self.logger.info(f"=== Configuration terminée pour la machine : {self.name} ===")
+        if self.echecs:
+            self.logger.error(f"=== Configuration INCOMPLETE pour la machine : {self.name} "
+                              f"({len(self.echecs)} echec(s)) ===")
+        else:
+            self.logger.info(f"=== Configuration terminée pour la machine : {self.name} ===")
 
     # ══ ⚠ CODE MORT, ET LE RETABLIR DETRUIRAIT 69 COMPTES (E-213) ══════════
     #
@@ -1084,7 +1140,8 @@ class ServerConfigurator:
                 )
                 managed_users = {r['username'] for r in cursor.fetchall()}
         except Exception as e:
-            self.logger.warning(f"Impossible de charger l'inventaire : {e}")
+            # Sans inventaire, personne n'est revoque : ce n'est pas un succes.
+            self._echec('inventaire', f"Impossible de charger l'inventaire, AUCUN acces revoque : {e}")
             managed_users = set()
 
         revoked = managed_users - comptes_traites
@@ -1107,10 +1164,9 @@ class ServerConfigurator:
             # un tel nom, et la commande s'execute sur cette meme machine —
             # mais un nom porteur d'un espace ou d'un `;` fait echouer le
             # retrait EN SILENCE, ce qui est exactement le defaut ci-dessus.
-            if not _valid_username(uname):
-                self.logger.error(
-                    f"[{uname!r}] REVOCATION REFUSEE : nom de compte invalide en "
-                    f"inventaire. Aucun geste emis, l'acces reste en l'etat.")
+            if not nom_sur_pour_retrait(uname):
+                self._echec(repr(uname), "REVOCATION REFUSEE : nom de compte invalide en "
+                                         "inventaire. Aucun geste emis, l'acces reste en l'etat.")
                 continue
 
             self.logger.info(f"[{uname}] Revocation DEMANDEE - retrait cle SSH et sudo (compte conserve).")
@@ -1125,20 +1181,17 @@ class ServerConfigurator:
 
                 # Le VERDICT se lit sur l'etat de la machine, pas sur le fait
                 # d'avoir envoye les commandes.
-                chemins = [ak_path, _sudoers_target(uname)]
-                if uname != _RESERVED_SA_USER:
-                    chemins.append(f"/etc/sudoers.d/{uname}")
+                chemins = [ak_path] + _fichiers_sudoers(uname)
 
                 if _absence_verifiee(channel, chemins, logger=self.logger):
                     self.logger.info(
                         f"[{uname}] Acces REVOQUE et verifie : cle SSH et regles sudo absentes.")
                 else:
-                    self.logger.error(
-                        f"[{uname}] REVOCATION NON VERIFIEE : au moins un de "
-                        f"{chemins} subsiste ou n'a pas pu etre lu. "
-                        f"L'ACCES DOIT ETRE CONSIDERE COMME ENCORE OUVERT.")
+                    self._echec(uname, f"REVOCATION NON VERIFIEE : au moins un de "
+                                       f"{chemins} subsiste ou n'a pas pu etre lu. "
+                                       f"L'ACCES DOIT ETRE CONSIDERE COMME ENCORE OUVERT.")
             except Exception as e:
-                self.logger.error(f"[{uname}] Erreur retrait acces : {e}")
+                self._echec(uname, f"Erreur retrait acces : {e}")
 
     def configure_user(self, channel, user: dict):
         """
@@ -1157,18 +1210,26 @@ class ServerConfigurator:
         """
         username = user.get('name')
         if not username:
-            self.logger.error("Nom d'utilisateur manquant dans la définition de l'utilisateur.")
+            self._echec('?', "Nom d'utilisateur manquant dans la définition de l'utilisateur.")
             return
-        if not _valid_username(username):
-            self.logger.error(f"configure_user : username invalide refuse : {username!r}")
+        if not nom_sur_pour_retrait(username):
+            self._echec(repr(username), "configure_user : username invalide refuse")
             return
 
         active = user.get('active', False)
         sudo = user.get('sudo', False)
+        # Nom reserve (`DEV`) : rien ne lui est pose, mais ce que le portail lui
+        # RETIRE (compte desactive, cle ou sudo enleves) part quand meme.
+        pose_permise = _valid_username(username)
+        if active and not pose_permise:
+            self._echec(username, "Nom reserve (tout en majuscules) : ni compte, ni cle, ni sudo "
+                                  "poses. Renommez ce compte ; les retraits restent appliques.")
 
         try:
             if active:
                 if not user_exists(channel, username, logger=self.logger):
+                    if not pose_permise:
+                        return
                     self.logger.info(f"[{username}] Création de l'utilisateur.")
                     execute_command_as_root(channel, f"useradd -m -s /bin/bash -- {username}", logger=self.logger)
                 else:
@@ -1177,7 +1238,9 @@ class ServerConfigurator:
                 self.logger.info(f"[{username}] Utilisateur inactif, configuration limitée.")
 
             # Deploiement de la cle SSH uniquement (le .bashrc est gere par /bashrc/)
-            deploy_user_config(channel, user, logger=self.logger, machine_id=self.machine['id'])
+            if not deploy_user_config(channel, user, logger=self.logger, machine_id=self.machine['id']) \
+                    and pose_permise:
+                self._echec(username, "Cles SSH : resultat non confirme.")
 
             # Gestion des droits sudo (v1.22.2 : desired state user_machine_access)
             #
@@ -1191,16 +1254,14 @@ class ServerConfigurator:
                 sudo_policies = user.get('sudo_policies') or {}
                 policy_for_machine = sudo_policies.get(machine_id)
                 # preset != 'none' -> deploy avec policy ; preset=='none' -> remove ;
-                # policy=None -> fallback bool users.sudo
-                if policy_for_machine and policy_for_machine.get('preset') and policy_for_machine.get('preset') != 'none':
-                    add_to_sudoers(channel, username, logger=self.logger, policy=policy_for_machine)
-                elif policy_for_machine and policy_for_machine.get('preset') == 'none':
-                    remove_from_sudoers(channel, username, logger=self.logger)
-                elif sudo:
-                    # Legacy : bool users.sudo=1 -> NOPASSWD ALL (comportement v1.21.x)
-                    add_to_sudoers(channel, username, logger=self.logger)
-                else:
-                    remove_from_sudoers(channel, username, logger=self.logger)
+                # policy=None -> fallback bool users.sudo (NOPASSWD ALL, v1.21.x)
+                preset = (policy_for_machine or {}).get('preset')
+                if not (preset != 'none' if preset else sudo):
+                    self._retire_sudo(channel, username)
+                elif pose_permise and not add_to_sudoers(
+                        channel, username, logger=self.logger,
+                        policy=policy_for_machine if preset else None):
+                    self._echec(username, "Droits sudo NON poses.")
             else:
                 # Pour les utilisateurs inactifs, on réinitialise le mot de passe et on retire le sudo
                 import base64 as _b64
@@ -1211,18 +1272,24 @@ class ServerConfigurator:
                 execute_command_as_root(channel, f"printf '%s' '{_payload}' | base64 -d | chpasswd",
                                         logger=self.logger, sensible=True)
                 self.logger.info(f"[{username}] Mot de passe réinitialisé pour utilisateur inactif.")
-                remove_from_sudoers(channel, username, logger=self.logger)
+                self._retire_sudo(channel, username)
         except Exception as e:
-            self.logger.error(f"[{username}] Erreur lors de la configuration : {e}")
+            self._echec(username, f"Erreur lors de la configuration : {e}")
+
+    def _retire_sudo(self, channel, username):
+        """Retire les regles sudo du compte, et compte un echec si elles subsistent."""
+        remove_from_sudoers(channel, username, logger=self.logger)
+        if not _absence_verifiee(channel, _fichiers_sudoers(username), logger=self.logger):
+            self._echec(username, "RETRAIT SUDO NON VERIFIE : une regle subsiste ou n'a pas pu etre lue.")
 
     def run(self):
         """
         Point d'entrée appelé par ThreadPoolExecutor pour configurer la machine.
 
-        Simple alias vers ``configure()``, compatible avec l'interface attendue
-        par ``executor.submit(configurator.run)``.
+        Rend la liste des comptes en échec (vide : machine entièrement configurée).
         """
         self.configure()
+        return list(self.echecs)
 
 # ===================================================
 # Context Manager pour les Connexions SSH
@@ -1263,7 +1330,7 @@ def ssh_connection(ip, user, password, port=22, root_password=None, logger=None,
         # Service account : pas besoin de switch_to_root, sudo NOPASSWD
         if getattr(client, '_rootwarden_auth_method', '') == 'service_account':
             yield client, client
-        elif root_password:
+        elif root_password or uid_de_session(client) == 0:
             root_channel = switch_to_root(client, root_password, logger=logger)
             yield root_channel, client
         else:
@@ -1315,7 +1382,25 @@ def parse_arguments():
         default=5,
         help='Nombre maximum de threads concurrentiels'
     )
+    parser.add_argument(
+        '--bilan',
+        type=str,
+        default=None,
+        help='Fichier JSON ou ecrire les machines en echec (lu par /deploy)'
+    )
     return parser.parse_args()
+
+def _configure_une_machine(machine, all_users, logger):
+    # Construit DANS le fil : un secret illisible sur une machine n'arrete pas les autres.
+    return ServerConfigurator(machine, all_users, logger=logger).run()
+
+
+def code_de_sortie(bilan) -> int:
+    """0 si tout est configure, 4 si aucune machine ne l'est, 3 entre les deux."""
+    if not bilan['echecs'] and not bilan['incompletes']:
+        return 0
+    return 4 if len(bilan['echecs']) >= bilan['total'] else 3
+
 
 def main():
     """
@@ -1330,7 +1415,7 @@ def main():
       6. Filtre les machines demandées.
       7. Lance la configuration en parallèle via ThreadPoolExecutor.
 
-    En cas d'erreur critique, quitte avec le code 1.
+    Codes de sortie : voir l'en-tete du module.
     """
     args = parse_arguments()
     setup_logging(args.log)
@@ -1372,25 +1457,43 @@ def main():
             main_logger.warning("Aucune machine valide sélectionnée.")
             sys.exit(1)
 
+        bilan = {'total': len(set(machines_to_configure)), 'echecs': [], 'incompletes': {}}
+
         # Lance la configuration sur les machines sélectionnées en parallèle
         with ThreadPoolExecutor(max_workers=args.workers) as executor:
             futures = {
-                executor.submit(ServerConfigurator(machine, all_users, logger=main_logger).run): machine 
+                executor.submit(_configure_une_machine, machine, all_users, main_logger): machine
                 for machine in selected_machines
             }
             for future in as_completed(futures):
                 machine = futures[future]
                 try:
-                    future.result()
+                    comptes = future.result()
+                    if comptes:
+                        bilan['incompletes'][machine['name']] = comptes
                 except Exception as e:
                     # Utiliser le logger adapté avec le nom de la machine
                     error_logger = MachineLoggerAdapter(logging.getLogger(), {'machine': machine['name']})
                     error_logger.error(f"Erreur lors de la configuration : {e}")
+                    bilan['echecs'].append(machine['name'])
 
+        # Une machine demandee et absente de la base n'a pas ete configuree.
+        connues = {str(m['id']) for m in selected_machines}
+        for absente in sorted(set(machines_to_configure) - connues):
+            main_logger.error(f"Machine {absente} demandée mais introuvable en base.")
+            bilan['echecs'].append(f"#{absente}")
+
+        if args.bilan:
+            with open(args.bilan, 'w', encoding='utf-8') as f:
+                json.dump(bilan, f)
         main_logger.info("===== Déploiement terminé =====")
     except Exception as e:
         main_logger.error(f"Erreur critique : {e}")
         sys.exit(1)
+
+    code = code_de_sortie(bilan)
+    if code:
+        sys.exit(code)
 
 if __name__ == "__main__":
     main()
