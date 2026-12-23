@@ -95,6 +95,8 @@ return [
     'exp_globale' => "Suivre la règle globale",
     'exp_exempte' => "Exempter ce compte",
     'exp_pose'    => "Expiration enregistrée. L'échéance est recalculée depuis la date du dernier changement de mot de passe.",
+    'exp_pose_echue' => "Expiration enregistrée. L'échéance est déjà dépassée : ce compte devra changer son mot de passe dès sa prochaine page.",
+    'exp_pose_echeance' => "Expiration enregistrée. Le mot de passe actuel expire après le :date : le compte devra alors en changer avant toute autre action.",
     'exp_valeur'  => "Valeur d'expiration invalide : attendu une durée positive, zéro pour exempter, ou rien pour suivre la règle globale.",
     /*
      * ⚠ CE REFUS EST UN GESTE PORTE, PAS UNE REPRISE. Le legacy annonce

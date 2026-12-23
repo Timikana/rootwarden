@@ -5,7 +5,7 @@
     <p class="rw-sous-titre">{{ session('utilisateur_nom') }} · {{ $libelleRole }}</p>
 
     @if ($changementRequis)
-        <p class="rw-erreur rw-prose">{{ __('auth.changement_requis') }}</p>
+        <p class="rw-erreur rw-prose" data-rw="profil-changement-requis">{{ __($changementRequis === 'expire' ? 'auth.changement_expire' : 'auth.changement_requis') }}</p>
     @endif
 
     {{-- ══ SOUS-LOT A2 : LE CHANGEMENT DE MOT DE PASSE ═══════════════════════

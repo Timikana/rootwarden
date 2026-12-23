@@ -37,9 +37,9 @@ namespace Tests\Support;
  *     ComptesController:429      compte_lien_acces       (audit n°2, L4-04)
  *     ComptesController:547      compte_role             (audit n°2, L4-04)
  *     ComptesController:583      compte_sudo_global      (audit n°2, a l'octroi)
- *     ComptesController:737      compte_supprimer
- *     ComptesController:764      compte_anonymiser
- *     ComptesController:795      compte_second_facteur   (audit n°2, L4-04)
+ *     ComptesController:746      compte_supprimer
+ *     ComptesController:773      compte_anonymiser
+ *     ComptesController:804      compte_second_facteur   (audit n°2, L4-04)
  *     PermissionsController:184  permission_definir
  *     PermissionsController:245  acces_sudo              (audit n°2, prereglage != none)
  *     PermissionsController:317  cle_ssh_basculer        (audit n°2, a la pose)

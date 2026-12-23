@@ -660,7 +660,16 @@ class ComptesController extends Controller
         $libelle = $override === null ? 'globale' : ($override === 0 ? 'exempte' : $override . ' jours');
         $this->journalise($auteur, "Expiration de mot de passe du compte #{$id} : {$libelle}");
 
-        return response()->json(['success' => true, 'message' => __('comptes.exp_pose')]);
+        // Une echeance se compte depuis le dernier changement : elle peut etre deja
+        // passee, et le compte est alors arrete des sa prochaine page. Le dire.
+        $echeance = DB::table('users')->where('id', $id)->value('password_expires_at');
+        $message = match (true) {
+            $echeance === null => __('comptes.exp_pose'),
+            $this->motDePasse->changementExige($id) === 'expire' => __('comptes.exp_pose_echue'),
+            default => __('comptes.exp_pose_echeance', ['date' => \Illuminate\Support\Carbon::parse((string) $echeance)->format('d/m/Y')]),
+        };
+
+        return response()->json(['success' => true, 'message' => $message]);
     }
 
     /* ═══ Suppression et anonymisation — sous-lot D4 ═══════════════════════ */

@@ -401,9 +401,9 @@ class InventaireDesGardesTest extends TestCase
             'ComptesController.php:429',      // compte_lien_acces     (audit n°2)
             'ComptesController.php:547',      // compte_role           (audit n°2)
             'ComptesController.php:583',      // compte_sudo_global    (audit n°2, a l'octroi)
-            'ComptesController.php:737',      // compte_supprimer
-            'ComptesController.php:764',      // compte_anonymiser
-            'ComptesController.php:795',      // compte_second_facteur (audit n°2)
+            'ComptesController.php:746',      // compte_supprimer
+            'ComptesController.php:773',      // compte_anonymiser
+            'ComptesController.php:804',      // compte_second_facteur (audit n°2)
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un

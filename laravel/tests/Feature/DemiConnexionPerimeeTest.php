@@ -39,6 +39,8 @@ class DemiConnexionPerimeeTest extends TestCase
             $t->boolean('active')->default(true);
             $t->text('totp_secret')->nullable();
             $t->boolean('force_password_change')->default(false);
+            $t->date('password_expires_at')->nullable();
+            $t->integer('password_expiry_override')->nullable();
         });
         Schema::create('login_attempts', function (Blueprint $t) {
             $t->increments('id');

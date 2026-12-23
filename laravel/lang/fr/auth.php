@@ -87,6 +87,7 @@ return [
      * Le bandeau reste CONDITIONNEL — une reserve sans objet devient un decor.
      */
     'changement_requis'          => "Votre mot de passe doit être changé. Le formulaire est sur cette page, juste en dessous.",
+    'changement_expire'          => "Votre mot de passe a expiré. Choisissez-en un nouveau pour continuer : le formulaire est sur cette page, juste en dessous.",
 
     // JS-6 : refus rendus a un SCRIPT (fetch) au lieu d'une redirection.
     'session_fermee'                => "Votre session a expiré ou a été fermée. Reconnectez-vous.",

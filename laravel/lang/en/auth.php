@@ -65,6 +65,7 @@ return [
     // signature defect: losing a button SHOWS; sending someone elsewhere while
     // the button is right there DOES NOT.
     'changement_requis'         => 'Your password must be changed. The form is on this page, just below.',
+    'changement_expire'          => "Your password has expired. Choose a new one to continue: the form is on this page, just below.",
 
     // JS-6: refusals returned to a SCRIPT (fetch) instead of a redirect.
     'session_fermee'                => "Your session has expired or was closed. Sign in again.",

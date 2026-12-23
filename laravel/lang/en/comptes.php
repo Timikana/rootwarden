@@ -88,6 +88,8 @@ return [
     'exp_globale' => 'Follow the global rule',
     'exp_exempte' => 'Exempt this account',
     'exp_pose'    => 'Expiry saved. The due date is recomputed from the last password change.',
+    'exp_pose_echue' => "Expiry saved. The deadline has already passed: this account will have to change its password on its next page.",
+    'exp_pose_echeance' => "Expiry saved. The current password expires after :date: the account will then have to change it before doing anything else.",
     'exp_valeur'  => 'Invalid expiry value: expected a positive duration, zero to exempt, or nothing to follow the global rule.',
     'exp_pas_soi' => "You cannot change the expiry of your own password: ask another superadministrator.",
 

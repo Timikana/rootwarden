@@ -177,6 +177,39 @@ class MotDePasse
         return true;
     }
 
+    /**
+     * Pourquoi ce compte doit changer son mot de passe avant toute autre action :
+     * `force` (remis par un tiers, ou publie), `expire` (echeance depassee), ou
+     * `null`. Lu en base a chaque requete par `ChangementMotDePasseExige`.
+     */
+    public function changementExige(int $idCompte): ?string
+    {
+        $compte = DB::table('users')->where('id', $idCompte)->where('active', 1)
+            ->first(['force_password_change', 'password_expires_at', 'password_expiry_override']);
+        if ($compte === null) {
+            return null;
+        }
+        if ((int) $compte->force_password_change === 1) {
+            return 'force';
+        }
+
+        return self::echu($compte) ? 'expire' : null;
+    }
+
+    /**
+     * L'echeance est-elle passee ? Le dernier jour compte encore. Une echeance
+     * restee en base ne vaut plus rien si l'expiration a ete desactivee depuis.
+     */
+    private static function echu(object $compte): bool
+    {
+        $jours = $compte->password_expiry_override === null
+            ? (int) config('rootwarden.mot_de_passe.expiration_jours', 0)
+            : (int) $compte->password_expiry_override;
+
+        return $jours > 0 && $compte->password_expires_at !== null
+            && substr((string) $compte->password_expires_at, 0, 10) < now()->toDateString();
+    }
+
     private function expirationApres(int $idCompte): ?string
     {
         $override = DB::table('users')->where('id', $idCompte)->value('password_expiry_override');

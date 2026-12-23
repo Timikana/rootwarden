@@ -2,10 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\MotDePasse;
 use App\Support\AppelDeScript;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -69,19 +69,11 @@ use Symfony\Component\HttpFoundation\Response;
  * Le selecteur de langue ne demande rien non plus : il conserve la page courante
  * et n'ajoute que `?lang=`, donc il reste sur l'ecran exempte.
  *
- * ══ CE QUI N'EST PAS PORTE ICI, ET NE DOIT PAS PASSER POUR FERME ═════════
+ * ══ L'EXPIRATION VAUT LE DRAPEAU ═════════════════════════════════════════
  *
- * **Le legacy verifie DEUX choses, pas une.** Apres le drapeau, il calcule
- * l'EXPIRATION du mot de passe (`password_updated_at`,
- * `password_expiry_override`) et redirige vers `profile.php?password_expired=1`.
- *
- * **Ce second garde n'est pas porte**, parce qu'il depend de la politique de mot
- * de passe, que le portage declare non portee. Mesure du jour : aucun compte n'a
- * de `password_updated_at` nul ni d'`override`, donc la politique par defaut
- * s'appliquerait — mais elle n'existe pas encore ici.
- *
- * *Porter le drapeau seul ferme la moitie de l'ecart. Le dire evite que
- * « parite restauree » soit inscrit pour les deux.*
+ * Une echeance depassee arrete le compte exactement comme le drapeau : l'ecran
+ * la reglait et un courriel l'annoncait, mais rien ne l'appliquait. La regle est
+ * dans `MotDePasse::changementExige`.
  */
 class ChangementMotDePasseExige
 {
@@ -97,6 +89,10 @@ class ChangementMotDePasseExige
      * allonger une liste d'exemptions AFFAIBLIT la garde.
      */
     private const EXEMPTES = ['profil', 'profil.mot-de-passe'];
+
+    public function __construct(private readonly MotDePasse $motDePasse)
+    {
+    }
 
     public function handle(Request $requete, Closure $suite): Response
     {
@@ -114,10 +110,7 @@ class ChangementMotDePasseExige
         }
 
         try {
-            $exige = DB::table('users')
-                ->where('id', $id)
-                ->where('active', 1)
-                ->value('force_password_change');
+            $raison = $this->motDePasse->changementExige($id);
         } catch (\Throwable $e) {
             /*
              * ⚠ FAIL-OPEN, ET C'EST DELIBERE — a l'inverse de la regle habituelle.
@@ -137,15 +130,13 @@ class ChangementMotDePasseExige
             return $suite($requete);
         }
 
-        if ((int) $exige === 1) {
+        if ($raison !== null) {
             // JS-6 : un script ne suit pas cette redirection en silence — il
             // recevrait le profil en 200 et conclurait a une reussite.
             if (AppelDeScript::est($requete)) {
                 return AppelDeScript::motDePasseAChanger();
             }
-            // Le legacy redirige vers `profile.php?force_change=1`. Le parametre
-            // est conserve : c'est lui qui fait afficher a la page la raison de
-            // l'arrivee, plutot qu'un formulaire sans explication.
+            // La page du profil relit la raison en base et l'affiche.
             return redirect()->route('profil', ['force_change' => 1]);
         }
 
