@@ -138,11 +138,57 @@ utilisable existe déjà : elle ne sert qu'à amorcer une installation.
 
 | Script | Quand l'utiliser | Ce qu'il fait |
 |--------|------------------|---------------|
-| `./start.sh [-d]` | Démarrage / redémarrage | fusion de l'env, `chmod 600`, alerte sur les secrets par défaut, `docker compose up` |
+| `./start.sh [-d]` | Démarrage / redémarrage | fusion de l'env, `chmod 600`, refus des secrets avec lesquels le backend ne démarre pas, sauvegarde de la base si sa version MySQL change, `docker compose up` |
 | `./stop.sh [-v]` | Arrêt | `docker compose down` (confirmation demandée avec `-v`, qui supprime les volumes) |
-| `./maj.sh` | Mise à jour | dernière version **étiquetée par la CI** → fusion de l'env → build → migrations → `up -d` → redémarrage du backend |
+| `./maj.sh` | Mise à jour | dernière version **étiquetée par la CI** → contrôles → build → sauvegarde de la base si sa version MySQL change → bascule du code → fusion de l'env → migrations → `up -d` → attente que le backend et le portail répondent |
 
-`./maj.sh --check` montre ce qui serait fait sans rien exécuter.
+### Mettre à jour
+
+```bash
+./maj.sh --check    # simulation : rien n'est modifié ; code 3 si la mise à jour serait refusée
+./maj.sh
+```
+
+- **Le code en service ne change qu'après tous les contrôles** (secrets, étiquette de la CI,
+  construction des images, sauvegarde de la base). Un arrêt avant ce point laisse le code et les
+  conteneurs d'origine en place, et le dit. Vos modifications locales suivies par git sont
+  conservées, et incluses dans les images construites.
+- **`[maj] OK` veut dire que `python` et `laravel` répondent.** Sinon le script sort en erreur, avec
+  la cause et la commande des journaux. Attente : 300 s chacun, réglable par `MAJ_ATTENTE_SANTE`.
+- **Changement de version de MySQL** (9.2 → 9.7) : la conversion des données est irréversible. Un
+  dump complet est pris et vérifié avant, dans `backups-maj/` (dossier du compte qui lance le
+  script, mode 700). `start.sh` applique la même règle. Le dump n'est pas chiffré : rangez-le hors
+  du serveur. N'appliquez pas ce changement par un `docker compose up -d` direct : il convertirait
+  la base sans sauvegarde.
+- **Secrets refusés** : `SECRET_KEY` vide, d'exemple ou de moins de 32 caractères, `API_KEY` vide ou
+  d'exemple, `DB_PASSWORD` absent ou par défaut. Le backend ne démarre pas avec eux. Corrigez
+  `srv-docker.env` **sans redémarrer les conteneurs**, puis relancez ; pour `SECRET_KEY` sur une
+  installation existante, suivez la rotation d'[`OPERATIONS.md`](OPERATIONS.md) (§7).
+
+**Première mise à jour depuis une version jusqu'à v2.0.140.** C'est l'ancien `maj.sh` qui démarre :
+il avance le code, puis passe la main au nouveau, qui remet aussitôt le code d'origine en service
+le temps des contrôles. Le nouveau code n'est donc servi que quelques secondes avant eux. Deux précautions :
+n'utilisez pas `--beta` pour cette mise à jour-là (l'ancien script extrait la branche sans la
+contrôler), et ne lancez pas `./start.sh` de l'ancienne version après un arrêt : il convertirait la
+base sans sauvegarde. Relancez `./maj.sh`.
+
+**Installation antérieure au 2026-11-15, ou « historique réécrit ».** L'historique du dépôt a été
+réécrit à cette date : l'ancien `maj.sh` s'arrête sur une erreur git, sans rien changer. À faire une
+fois, sur une plage de maintenance :
+
+```bash
+cp srv-docker.env ../srv-docker.env.copie && chmod 600 ../srv-docker.env.copie
+git status                          # modifications locales : git diff > ../modifications.patch
+git branch avant-maj                # garde l'ancien code
+git fetch --force --tags origin     # remplace les étiquettes locales de même nom
+docker stop rootwarden_laravel rootwarden_python    # le nouveau code est servi dès la ligne suivante
+git reset --keep "$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main)"
+./maj.sh
+```
+
+N'arrêtez pas `rootwarden_db`. En cas de refus de `./maj.sh` :
+`git reset --keep avant-maj && docker start rootwarden_python rootwarden_laravel` rend l'installation
+d'origine (tant que la base n'a pas été convertie).
 
 **Fusion de l'env** (`scripts/env-merge.sh`, appelé par `start.sh` et `maj.sh`) : les clés
 présentes dans `srv-docker.env.example` et absentes de votre `srv-docker.env` y sont ajoutées
@@ -208,8 +254,8 @@ docker exec rootwarden_python python /app/db_migrate.py
 ## Sécuriser une installation de production
 
 1. **Secrets uniques** — générez chaque clé avec `openssl rand -hex 32`.
-2. **`./start.sh`** plutôt que `docker compose up` : il pose `chmod 600`, signale les secrets
-   restés à leur valeur par défaut et demande confirmation avant de démarrer.
+2. **`./start.sh`** plutôt que `docker compose up` : il pose `chmod 600`, refuse les
+   secrets d'exemple et sauvegarde la base avant un changement de version de MySQL.
 3. **Mode production** — dans `laravel/.env` : `APP_ENV=production` et `APP_DEBUG=false`.
 4. **Cookies sécurisés** — `SESSION_SECURE_COOKIE=true` dans `srv-docker.env`.
 5. **Certificat** — `SSL_MODE=custom` avec votre propre certificat.
@@ -237,11 +283,12 @@ S'il est absent, copiez `laravel/.env.example` vers `laravel/.env`, passez `APP_
 
 ### Le backend Python ne démarre pas après un `git pull`
 
-L'image Docker est en cache avec l'ancien code :
+Un `git pull` seul met le nouveau code en service sans reconstruire les images ni sauvegarder la
+base. Terminez la mise à jour, puis lisez le journal si le backend ne répond toujours pas :
 
 ```bash
-docker compose build --no-cache python
-docker compose up -d
+./maj.sh --no-pull      # code en place, sans git ; --sans-etiquette s'il n'est pas étiqueté par la CI
+docker logs --tail 100 rootwarden_python
 ```
 
 ### Le scan CVE ne retourne aucune vulnérabilité
