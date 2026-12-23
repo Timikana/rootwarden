@@ -64,6 +64,8 @@ return [
 
     // Outcomes
     'ajoutee' => 'Machine :nom has been added to the estate.',
+    'cle_a_redeployer' => "The address or the SSH account changed: redeploy the key from the Platform SSH Key page.",
+    'cle_a_tester' => "The address or the SSH account changed: test the key from the Platform SSH Key page. If it does not work, save the SSH and root passwords here, then redeploy it.",
     'modifiee' => 'Machine :nom has been updated.',
     'supprimee' => 'Machine :nom has been removed from the estate.',
 

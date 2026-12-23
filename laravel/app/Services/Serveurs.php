@@ -517,7 +517,8 @@ class Serveurs
      */
     public function modifie(int $id, array $brut, ?bool $nettoieComptes = null): ?string
     {
-        if (DB::table('machines')->where('id', $id)->doesntExist()) {
+        $avant = DB::table('machines')->where('id', $id)->first();
+        if ($avant === null) {
             return 'serveurs.err_introuvable';
         }
 
@@ -552,6 +553,8 @@ class Serveurs
             $valeurs['root_password'] = $mdpRoot;
         }
 
+        $valeurs += $this->cleARedeployer($avant, $valeurs);
+
         try {
             DB::table('machines')->where('id', $id)->update($valeurs);
         } catch (\Illuminate\Database\QueryException $e) {
@@ -564,6 +567,37 @@ class Serveurs
         }
 
         return null;
+    }
+
+    /**
+     * Les drapeaux de la cle de plateforme decrivent une machine a une ADRESSE.
+     *
+     * Ils restaient a 1 apres un changement d'adresse : l'ecran annoncait la cle
+     * deployee sur une machine qui ne l'a peut-etre jamais recue. On les remet a 0
+     * — redeployer sur la meme machine est sans effet —, SAUF s'il manque de quoi
+     * redeployer (mot de passe SSH, et root sauf si le compte est root) : la cle est
+     * alors le seul moyen de joindre la machine, et le backend la verifie avant
+     * d'effacer quoi que ce soit (`rotation_cle.verifie_acces`).
+     *
+     * @param  array<string, mixed>  $valeurs
+     * @return array<string, mixed>
+     */
+    private function cleARedeployer(object $avant, array $valeurs): array
+    {
+        $adresse = (string) $avant->ip !== $valeurs['ip'] || (int) $avant->port !== $valeurs['port'];
+        $mdp = (string) ($valeurs['password'] ?? $avant->password ?? '') !== '';
+        $root = (string) ($valeurs['root_password'] ?? $avant->root_password ?? '') !== '';
+        if (! $mdp || (! $root && $valeurs['user'] !== 'root')) {
+            return [];
+        }
+        $cle = ['platform_key_deployed' => 0, 'platform_key_deployed_at' => null];
+
+        return match (true) {
+            $adresse => $cle + ['service_account_deployed' => 0, 'service_account_deployed_at' => null],
+            // Un autre compte SSH sur la meme machine : le compte de service, lui, reste en place.
+            (string) $avant->user !== $valeurs['user'] => $cle,
+            default => [],
+        };
     }
 
     /* ═══ Etiquettes et notes — sous-lot D6b ════════════════════════════════ */
