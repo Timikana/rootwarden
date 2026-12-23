@@ -132,7 +132,7 @@ def docker_scan():
     except docker_monitor.ScanDockerEchoue as e:
         logger.warning("docker_scan machine_id=%s: %s", machine_id, e)
         return jsonify({'success': False,
-                        'message': f"Scan Docker en echec, inventaire conserve : {e}"}), 502
+                        'message': f"Scan Docker en échec, inventaire conservé : {e}"}), 502
     except Exception as e:
         logger.error("docker_scan machine_id=%s: %s", machine_id, e)
         return jsonify({'success': False, 'message': 'Erreur lors du scan Docker'}), 500

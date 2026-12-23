@@ -179,4 +179,4 @@ def test_la_route_dit_l_echec_et_le_code_n_est_pas_200(monkeypatch, client, admi
     r = client.post('/docker/scan', headers=admin_headers, data=json.dumps({'machine_id': 7}))
 
     assert r.status_code == 502, r.get_json()
-    assert 'inventaire conserve' in r.get_json()['message']
+    assert 'inventaire conservé' in r.get_json()['message']
