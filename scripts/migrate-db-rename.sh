@@ -40,6 +40,11 @@ TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="${BACKUP_DIR}/pre_rename_${TIMESTAMP}.sql.gz"
 ENV_FILE="$(cd "$(dirname "$0")/.." && pwd)/srv-docker.env"
 
+# Les droits d'une installation neuve (l'image mysql les accorde a MYSQL_USER). Une
+# liste plus courte, sans REFERENCES ni DROP, arretait les migrations qui posent
+# une cle etrangere et la restauration d'une sauvegarde.
+GRANT_COMPTE="GRANT ALL PRIVILEGES ON \`${NEW_DB}\`.* TO '${NEW_USER}'@'%';"
+
 # ── Couleurs ─────────────────────────────────────────────────────────────────
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -129,6 +134,14 @@ HAS_NEW_DB=$(mysql_exec "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHE
 if [ "$HAS_OLD_DB" -eq 0 ] && [ "$HAS_NEW_DB" -gt 0 ]; then
     info "La base '${NEW_DB}' existe deja et '${OLD_DB}' n'existe pas."
     info "Migration deja effectuee. Rien a faire."
+    # Les versions precedentes de ce script accordaient une liste trop courte.
+    DROITS=$(mysql_val "SHOW GRANTS FOR '${NEW_USER}'@'%';" | grep -F "ON \`${NEW_DB}\`.*" || true)
+    if [ -n "$DROITS" ] && ! grep -qE 'ALL PRIVILEGES|REFERENCES.*DROP|DROP.*REFERENCES' <<< "$DROITS"; then
+        warn "Il manque des droits au compte '${NEW_USER}' : des migrations et la restauration echoueront."
+        echo "  A lancer une fois dans mysql, en root :"
+        echo "    ${GRANT_COMPTE}"
+        echo "  Commande complete : OPERATIONS.md, « Droits du compte MySQL »."
+    fi
     exit 0
 fi
 
@@ -180,7 +193,9 @@ fi
 # ── Etape 1 : Backup ────────────────────────────────────────────────────────
 info "Etape 1/5 - Sauvegarde de ${OLD_DB}..."
 mkdir -p "$BACKUP_DIR"
-docker_mysql mysqldump -u root --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null </dev/null | gzip > "${BACKUP_FILE}"
+# `--set-gtid-purged=OFF` : MySQL 9.7 numerote ses transactions, et un dump qui
+# porte ces numeros est refuse par le serveur qui vient de le produire.
+docker_mysql mysqldump -u root --single-transaction --set-gtid-purged=OFF --routines --triggers "${OLD_DB}" </dev/null | gzip > "${BACKUP_FILE}"
 # VERIFIER le dump, pas croire la commande : c'est la seule voie de retour une
 # fois l'ancienne base supprimee. (`grep -c` lit tout : un `grep -q` en fin de
 # tube ferait echouer zcat par SIGPIPE sous pipefail.)
@@ -197,8 +212,10 @@ mysql_exec "CREATE DATABASE ${NEW_DB} CHARACTER SET utf8mb4 COLLATE utf8mb4_unic
 
 # ── Etape 3 : Copier les tables ─────────────────────────────────────────────
 info "Etape 3/5 - Copie des tables de ${OLD_DB} vers ${NEW_DB}..."
-docker_mysql mysqldump -u root --single-transaction --routines --triggers "${OLD_DB}" 2>/dev/null </dev/null \
-    | docker_mysql mysql -u root "${NEW_DB}" 2>/dev/null
+if ! docker_mysql mysqldump -u root --single-transaction --set-gtid-purged=OFF --routines --triggers "${OLD_DB}" </dev/null \
+    | docker_mysql mysql -u root "${NEW_DB}"; then
+    error "La copie a echoue (cause ci-dessus). ${OLD_DB} est intacte. Supprimez ${NEW_DB} (copie partielle), corrigez, puis relancez."
+fi
 
 # Verifier le nombre de tables
 OLD_COUNT=$(mysql_exec_db "${OLD_DB}" "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${OLD_DB}';" | tail -1)
@@ -216,7 +233,7 @@ info "Etape 4/5 - Renommage utilisateur ${OLD_USER} → ${NEW_USER}..."
 if [ "$HAS_OLD_USER" -gt 0 ]; then
     mysql_exec "RENAME USER '${OLD_USER}'@'%' TO '${NEW_USER}'@'%';"
     mysql_exec "REVOKE ALL PRIVILEGES ON ${OLD_DB}.* FROM '${NEW_USER}'@'%';" 2>/dev/null || true
-    mysql_exec "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE ON ${NEW_DB}.* TO '${NEW_USER}'@'%';"
+    mysql_exec "${GRANT_COMPTE}"
     mysql_exec "FLUSH PRIVILEGES;"
     info "Utilisateur renomme et privileges mis a jour."
 else
@@ -226,7 +243,7 @@ else
     DB_PASS_SQL="${DB_PASS//\\/\\\\}"
     DB_PASS_SQL="${DB_PASS_SQL//\'/\'\'}"
     mysql_exec "CREATE USER '${NEW_USER}'@'%' IDENTIFIED BY '${DB_PASS_SQL}';"
-    mysql_exec "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE ON ${NEW_DB}.* TO '${NEW_USER}'@'%';"
+    mysql_exec "${GRANT_COMPTE}"
     mysql_exec "FLUSH PRIVILEGES;"
     info "Utilisateur '${NEW_USER}' cree."
 fi

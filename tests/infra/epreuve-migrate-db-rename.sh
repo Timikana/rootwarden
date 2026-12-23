@@ -62,6 +62,29 @@ verifie "la sauvegarde est en 0600 (elle contient toute la base)" \
 verifie "le mot de passe root ne passe pas dans argv de docker" \
     absent "$T/docker.argv" "mdp-racine-epreuve"
 
+# Audit n°3, P6-07 : sans REFERENCES ni DROP, les migrations a cle etrangere et la
+# restauration echouaient. Et MySQL 9.7 refuse de relire un dump qui porte ses GTID :
+# la copie s'arretait, muette, en laissant une base vide.
+verifie "le compte recoit tous les droits sur SA base" \
+    contient "$T/mysql.journal" 'GRANT ALL PRIVILEGES ON `rootwarden`.* TO '"'rootwarden_user'@'%'"
+refute "aucun droit accorde hors de cette base" contient "$T/mysql.journal" 'ON *.*'
+verifie "deux dumps, sauvegarde et copie" test "$(grep -c '^DUMP' "$T/mysql.journal")" -eq 2
+refute "aucun dump ne porte de GTID" grep -E '^DUMP' <(grep -vF -- '--set-gtid-purged=OFF' "$T/mysql.journal")
+
+# ── 2 bis. Base deja renommee : les droits trop courts sont signales ─────────
+deja_faite() {
+    installe_faux_docker
+    reponse_mysql "SCHEMA_NAME='rootwarden'" 'SCHEMA_NAME\nrootwarden'
+    reponse_mysql 'SHOW GRANTS' "$1"
+    joue '' || true
+}
+deja_faite 'GRANT SELECT, CREATE, ALTER ON `rootwarden`.* TO `rootwarden_user`@`%`'
+verifie "droits trop courts : le GRANT a lancer est affiche" contient "$T/sortie" 'GRANT ALL PRIVILEGES ON `rootwarden`.*'
+refute "droits trop courts : rien n'est accorde d'office" grep -q '^SQL GRANT' "$T/mysql.journal"
+deja_faite 'GRANT ALL PRIVILEGES ON `rootwarden`.* TO `rootwarden_user`@`%`'
+verifie "temoin droits complets : rien a faire" contient "$T/sortie" "Rien a faire"
+refute "temoin droits complets : aucune alerte" contient "$T/sortie" "Il manque des droits"
+
 # ── 3. Une table a perdu des lignes : l'ancienne base est CONSERVEE ──────────
 prepare 6
 if joue 'oui\nssh_key_management\n' DB_PASSWORD=mdp-app; then
