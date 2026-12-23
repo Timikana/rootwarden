@@ -138,7 +138,7 @@ def create_ticket_route():
     ref = (data.get('ref') or None)
     if ref is not None and len(ref) > _REF_MAX:
         return jsonify({'success': False,
-                        'message': f'ref trop longue ({_REF_MAX} caracteres au plus)'}), 400
+                        'message': f'ref trop longue ({_REF_MAX} caractères au plus)'}), 400
     machine_id = data.get('machine_id')
     try:
         machine_id = int(machine_id) if machine_id not in (None, '') else None
