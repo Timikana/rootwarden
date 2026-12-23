@@ -1299,6 +1299,123 @@ for (const [cas, flux, attendu] of [
     });
 }
 
+/* ══ AUDIT N°3 : CE QUE LA ROUTE REND SE VOIT (P5-19, P4-09, P4-14) ══ */
+
+/** Une page dont les libelles de planification sont ceux du catalogue. */
+function pageMajPlanif(machine) {
+    const planif = {};
+    const vue = readFileSync(join(ICI, '..', '..', 'resources', 'views', 'mises-a-jour.blade.php'), 'utf8');
+    const ligne = vue.slice(vue.indexOf('@php($planif = ['));
+    for (const m of ligne.slice(0, ligne.indexOf('\n')).matchAll(/'([a-z_]+)' => __\('maj\.([a-z_]+)'\)/g)) {
+        planif[m[1]] = traduit('maj.' + m[2]);
+    }
+    planif.fichiers = {}; planif.jours = ['l', 'm', 'me', 'j', 'v', 's', 'd'];
+    const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
+    const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+    const p = page(`
+        ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
+        ${ilot('maj-parc', [machine])}
+        ${ilot('maj-planif-libelles', planif)}
+        <p id="maj-annonce"></p>
+        <table><tbody id="server-table-body"></tbody></table>
+        ${ids.map((i) => (/-btn$|-(save|confirmer|annuler|cancel)$/.test(i) ? `<button id="${i}">${i}</button>`
+        : /-(etat|existantes|apercu|titre|machine)$/.test(i) ? `<div id="${i}"></div>` : `<input id="${i}">`)).join('\n')}`,
+        'mises-a-jour.js');
+    p.journal = [];
+    p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
+    return p;
+}
+const MACHINE_PLANIFIEE = { id: 5, name: 'srv-cinq', ip: '192.0.2.5', port: 22, online_status: 'ONLINE',
+    maj_secu_date: '2026-12-22T02:30:00', maj_secu_last_exec_date: null };
+
+/** Une reponse de `/scheduled_updates`, tous champs compris (backend/routes/updates.py). */
+function planifsRendues(execution, options) {
+    const o = Object.assign({ suivi: true, present: true }, options);
+    return reponse(200, { success: true, suivi: o.suivi, derniere_execution: execution, planifications: [
+        { fichier: 'auto_update', present: false, expressions: [] },
+        { fichier: 'auto_update_advanced', present: false, expressions: [] },
+        { fichier: 'auto_security_update_advanced', present: o.present, expressions: o.present ? ['30 2 * * *'] : [] }] });
+}
+
+for (const [cas, execution, options, attendu, colonne] of [
+    ['reussie', { le: '2026-12-22T02:31:00+00:00', code: 0 }, {}, /réussie/, '2026-12-22 02:31:00'],
+    ['en echec', { le: '2026-12-22T02:31:00+00:00', code: 100 }, {}, /échec \(code 100\)/, 'execution_non_relevee'],
+    ['pas encore faite', null, {}, /Pas encore exécutée/, 'execution_non_relevee'],
+    ['posee avant le suivi', null, { suivi: false }, /non suivies/, 'execution_non_relevee'],
+    ['unique, deja faite et retiree', { le: '2026-12-22T02:31:00+00:00', code: 0 }, { present: false }, /réussie/, '2026-12-22 02:31:00'],
+]) {
+    scenario('P4-09', `mises a jour : la derniere execution lue sur la machine — ${cas}`, async () => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        const cellule = p.q('.maj-secu-lastexec-date');
+        verifie('la colonne ne dit pas « aucune » a tort', cellule.textContent === 'execution_non_relevee', cellule.textContent);
+        p.rw('planifier-secu-5').click();
+        p.dernier('/scheduled_updates').repond(planifsRendues(execution, options));
+        await laisse();
+        const li = p.rw('planif-derniere-execution');
+        verifie('le panneau dit ce qui a eu lieu', !! li && attendu.test(li.textContent), li && li.textContent);
+        verifie('la colonne suit', p.q('.maj-secu-lastexec-date').textContent === colonne, p.q('.maj-secu-lastexec-date').textContent);
+    });
+}
+
+scenario('P4-14', 'mises a jour : l\'apercu d\'une execution unique ne promet pas de repetition', async () => {
+    const p = pageMajPlanif(MACHINE_PLANIFIEE);
+    p.rw('planifier-secu-5').click();
+    p.q('#sched-date').value = '2027-01-05';
+    p.q('#sched-time').value = '02:30';
+    p.q('#sched-repeat').value = 'none';
+    p.saisit(p.q('#sched-time'), '02:30');
+    p.q('#sched-time').dispatchEvent(new p.fenetre.Event('change'));
+    const apercu = p.q('#sched-apercu').textContent;
+    verifie('l\'apercu porte la date et l\'expression', apercu.includes('5/1') && apercu.includes('30 2 5 1 *'), apercu);
+    verifie('« chaque annee » n\'est plus dit', ! /année|undefined/.test(apercu), apercu);
+});
+
+for (const [cas, avertissement, count, ton] of [
+    ['liste perimee, aucun paquet', 'Un depot au moins ne repond pas', 0, 'attention'],
+    ['liste perimee, un paquet', 'Un depot au moins ne repond pas', 1, 'attention'],
+    ['temoin : liste a jour, aucun paquet', undefined, 0, 'ok'],
+]) {
+    scenario('P5-19', `mises a jour : paquets en attente — ${cas}`, async () => {
+        const p = pageMisesAJour();
+        p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+        p.q('#pending-packages-btn').click();
+        p.dernier('/pending_packages').repond(reponse(200, Object.assign({ success: true, count, machine_id: 5,
+            packages: count ? [{ name: 'openssl', current: '3.0.11', available: '3.0.15' }] : [] },
+        avertissement ? { avertissement } : {})));
+        await laisse();
+        const a = p.q('#maj-annonce');
+        verifie('le ton de l\'annonce', a.className.includes('rw-annonce--' + ton), a.className + ' ' + a.textContent);
+        verifie('l\'avertissement est au journal', p.journal.some((l) => l.t === avertissement) === !! avertissement);
+        verifie('« aucun paquet » en vert seulement si l\'index est a jour',
+            p.journal.some((l) => l.t === 'paquets_aucun' && l.g === 'ok') === (! avertissement && count === 0));
+    });
+}
+
+for (const [cas, requis] of [['requis', true], ['non requis', false], ['inconnu', null]]) {
+    scenario('P5-19', `mises a jour : le redemarrage ${cas} apres le releve`, async () => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        p.rw('reboot-5').click();
+        p.dernier('/last_reboot').repond(reponse(200, { success: true, last_reboot: '2026-12-01 08:00:00', reboot_required: requis }));
+        await laisse();
+        const texte = p.q('.last-reboot').textContent;
+        verifie('la date est la', texte.includes('2026-12-01 08:00:00'), texte);
+        verifie('la marque suit le releve', texte.includes('redemarrage_requis') === (requis === true), texte);
+        verifie('l\'annonce aussi', p.q('#maj-annonce').className.includes(requis ? 'attention' : 'ok'), p.q('#maj-annonce').className);
+    });
+}
+
+scenario('P5-19', 'mises a jour : une planification coupee sur delai dit « issue inconnue »', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#dry-run-btn').click();
+    await laisse();
+    p.dernier('/dry_run_update').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse(20);
+    verifie('le journal dit l\'issue inconnue', p.journal.some((l) => l.t === 'issue_inconnue'),
+        JSON.stringify(p.journal.map((l) => l.t)));
+});
+
 scenario('L6-19', 'mises a jour : frapper dans le champ pendant l\'envoi ne rearme pas le redemarrage', async () => {
     const p = pageMisesAJour();
     p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));

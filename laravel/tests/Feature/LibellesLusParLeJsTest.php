@@ -65,6 +65,13 @@ class LibellesLusParLeJsTest extends TestCase
             'permissions' => ['/permissions', 3, 'can_admin_portal', 'perms-libelles', 'public/js/permissions.js', '/\bL\.([A-Za-z_]+)/'],
             'derive-config' => ['/derive-config', 2, 'can_view_compliance', 'drift-libelles',
                 'public/js/derive-config.js', '/\blibelles\.([A-Za-z_]+)/'],
+            // Audit n°3 : ces deux ilots sont composes a la main dans la vue.
+            'mises-a-jour' => ['/mises-a-jour', 1, 'can_update_linux', 'maj-libelles',
+                'public/js/mises-a-jour.js', '/\blibelles\.([a-z_]+)/'],
+            'mises-a-jour, planification' => ['/mises-a-jour', 1, 'can_update_linux', 'maj-planif-libelles',
+                'public/js/mises-a-jour.js', '/\bplanif\.([a-z_]+)/'],
+            'audit-ssh' => ['/audit-ssh', 2, 'can_audit_ssh', 'audit-ssh-libelles',
+                'public/js/audit-ssh.js', "/\\bt\\('([a-z_]+)'/"],
             'cles distantes' => ['/comptes-distants/1/cles/deploy', 2, 'can_manage_remote_users',
                 'distants-cles-libelles', 'public/js/distants-cles.js', "/\\bt\\('([A-Za-z_]+)'\\)/"],
         ];

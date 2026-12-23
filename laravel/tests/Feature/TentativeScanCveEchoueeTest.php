@@ -97,4 +97,17 @@ class TentativeScanCveEchoueeTest extends TestCase
         $this->assertStringContainsString('data-rw="cve-tentative-2"', $html);
         $this->assertStringContainsString('2026-12-03 03:00:00', $html);
     }
+
+    #[Test]
+    public function chaque_libelle_que_le_script_lit_est_dans_la_page(): void
+    {
+        $html = $this->connecte(3, ['can_scan_cve'], 7)->get('/scan-cve')->assertOk()->getContent();
+        foreach (['cve-libelles' => 'L', 'suivi-libelles' => 'S'] as $ilot => $nom) {
+            $this->assertSame(1, preg_match('#<script id="' . $ilot . '" type="application/json">(.*?)</script>#s', $html, $m));
+            $transmis = json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
+            preg_match_all('/\b' . $nom . '\.([a-z_]+)/', (string) file_get_contents(base_path('public/js/scan-cve.js')), $lus);
+            $this->assertNotEmpty($lus[1]);
+            $this->assertSame([], array_values(array_diff(array_unique($lus[1]), array_keys($transmis))), $ilot);
+        }
+    }
 }

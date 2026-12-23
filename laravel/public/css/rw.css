@@ -1568,7 +1568,6 @@ a.rw-bouton { display: inline-block; }
     color: var(--rw-texte-doux);
 }
 
-.rw-apercu--reserve { border-left-color: var(--rw-avertissement); }
 
 /*
  * Les planifications lues sur la machine elle-meme, dans le panneau

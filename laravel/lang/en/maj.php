@@ -27,6 +27,10 @@ return [
     'th_status'        => 'Availability',
     'th_planification' => 'Scheduling',
     'planif_execution' => 'Last run:',
+    'execution_non_relevee' => 'not checked',
+    'redemarrage_requis'      => 'reboot required',
+    'redemarrage_requis_aide' => ':machine is waiting for a reboot to finish an update.',
+    'issue_inconnue'          => 'Unknown outcome: the server did not answer in time and may still be working. Check its state before trying again.',
     'th_last_reboot'   => 'Last reboot',
     'th_actions'       => 'Actions',
 
@@ -79,7 +83,9 @@ return [
     'paquets_en_cours' => 'Reading pending packages...',
     'paquets_err'      => 'The package reading failed.',
     'paquets_aucun'    => 'No pending package.',
-    'paquets_aucun_reserve' => "Based on the machine's local index: an unreachable repository looks exactly like an up-to-date system.",
+    'paquets_aucun_reserve' => 'Every repository answered: the list is up to date.',
+    'paquets_aucun_perime' => 'No pending package in a list that may be out of date: this does not prove the machine is up to date.',
+    'paquets_fin_perimee'  => ':nombre machine(s) have a repository that does not answer: their list may be out of date. Details are in the log.',
     'paquets_nombre'   => ':nombre package(s) to upgrade:',
     'paquets_fin'      => 'Reading complete on :nombre machine(s).',
     'paquets_fin_partielle' => 'Reading complete, but :nombre machine(s) did not answer.',
@@ -110,8 +116,6 @@ return [
     'apercu_monthly'   => 'On day :jour of every month at :heure',
     'apercu_none'      => 'On :jour/:mois at :heure',
 
-    'reserve_annuel'  => '— and every year after that: cron has no year field, so "do not repeat" never stops.',
-
     'j_lundi'    => 'Monday',
     'j_mardi'    => 'Tuesday',
     'j_mercredi' => 'Wednesday',
@@ -131,6 +135,11 @@ return [
     'existantes_lecture' => "Reading the machine's cron files...",
     'existantes_aucune'  => 'No update schedule on this machine.',
     'existantes_err'     => 'Could not read: :message',
+    // What the machine says about its last security update
+    'execution_ok'         => 'Last run on :date: succeeded.',
+    'execution_echec'      => 'Last run on :date: failed (code :code). Read /var/log/auto_security_update.log on the server.',
+    'execution_aucune'     => 'Not run yet.',
+    'execution_non_suivie' => 'Runs are not tracked: this schedule comes from an earlier version. Save it again to track them.',
     'fichier_auto_security_update_advanced' => 'Current schedule',
     'fichier_auto_update_advanced'          => 'Old "Schedule" button (Monday when weekly, 1st when monthly)',
     'fichier_auto_update'                   => 'Old interval schedule',
@@ -169,7 +178,7 @@ return [
 
     // Simulation and security updates
     'btn_simulation' => 'Dry run',
-    'tip_simulation' => 'Shows what an update would change, without installing anything. Refreshes the package index.',
+    'tip_simulation' => 'Shows what the full update would change, including added and removed packages, without installing anything. Refreshes the package index.',
     'btn_secu_action' => "Security updates",
     'tip_secu_action' => "Applies only the updates coming from a security repository, without removing any package.",
 
@@ -183,7 +192,7 @@ return [
 
     'flux_debut'         => 'Connecting to :machine...',
     'flux_fini'          => 'Done.',
-    'flux_err'           => 'The command could not be started.',
+    'flux_err'           => 'The operation did not complete. Read the server log above.',
     'flux_fin_partielle' => ':nombre machine(s) failed.',
 
     'simulation_en_cours' => 'Dry run in progress...',

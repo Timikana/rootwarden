@@ -27,6 +27,10 @@ return [
     'th_status'        => 'Disponibilité',
     'th_planification' => 'Planification',
     'planif_execution' => 'Dernière exécution :',
+    'execution_non_relevee' => 'non relevée',
+    'redemarrage_requis'      => 'redémarrage requis',
+    'redemarrage_requis_aide' => ':machine attend un redémarrage pour finir une mise à jour.',
+    'issue_inconnue'          => "Issue inconnue : le serveur n'a pas répondu à temps et travaille peut-être encore. Vérifiez son état avant de relancer.",
     'th_last_reboot'   => 'Dernier redémarrage',
     'th_actions'       => 'Actions',
 
@@ -79,7 +83,9 @@ return [
     'paquets_en_cours' => 'Constat des paquets en attente...',
     'paquets_err'      => 'Le constat des paquets a échoué.',
     'paquets_aucun'    => 'Aucun paquet en attente.',
-    'paquets_aucun_reserve' => "Constat fait sur l'index local de la machine : un dépôt injoignable donne le même résultat qu'un système à jour.",
+    'paquets_aucun_reserve' => 'Tous les dépôts ont répondu : la liste est à jour.',
+    'paquets_aucun_perime' => "Aucun paquet en attente dans une liste qui peut être périmée : ce n'est pas la preuve que la machine est à jour.",
+    'paquets_fin_perimee'  => ":nombre machine(s) ont un dépôt qui ne répond pas : leur liste peut être périmée. Le détail est dans le journal.",
     'paquets_nombre'   => ':nombre paquet(s) à mettre à jour :',
     'paquets_fin'      => 'Constat terminé sur :nombre machine(s).',
     'paquets_fin_partielle' => "Constat terminé, mais :nombre machine(s) n'ont pas répondu.",
@@ -110,8 +116,6 @@ return [
     'apercu_monthly'   => 'Le :jour de chaque mois à :heure',
     'apercu_none'      => 'Le :jour/:mois à :heure',
 
-    'reserve_annuel'  => "— et chaque année ensuite : cron n'a pas de champ année, « ne pas répéter » ne s'arrête jamais.",
-
     'j_lundi'    => 'lundis',
     'j_mardi'    => 'mardis',
     'j_mercredi' => 'mercredis',
@@ -131,6 +135,11 @@ return [
     'existantes_lecture' => 'Lecture des fichiers cron de la machine...',
     'existantes_aucune'  => 'Aucune planification de mise à jour sur cette machine.',
     'existantes_err'     => 'Lecture impossible : :message',
+    // Ce que la machine dit de sa dernière mise à jour de sécurité
+    'execution_ok'         => 'Dernière exécution le :date : réussie.',
+    'execution_echec'      => 'Dernière exécution le :date : en échec (code :code). Lisez /var/log/auto_security_update.log sur le serveur.',
+    'execution_aucune'     => 'Pas encore exécutée.',
+    'execution_non_suivie' => 'Exécutions non suivies : cette planification date d’une version antérieure. Enregistrez-la de nouveau pour les suivre.',
     'fichier_auto_security_update_advanced' => 'Planification actuelle',
     'fichier_auto_update_advanced'          => 'Ancien bouton « Planifier » (lundi en hebdomadaire, 1er du mois en mensuel)',
     'fichier_auto_update'                   => 'Ancienne planification par intervalle',
@@ -169,7 +178,7 @@ return [
 
     // Simulation et mises a jour de securite
     'btn_simulation' => 'Simuler',
-    'tip_simulation' => "Montre ce qu'une mise à jour changerait, sans rien installer. Rafraîchit l'index des paquets.",
+    'tip_simulation' => "Montre ce que la mise à jour complète changerait, paquets ajoutés et retirés compris, sans rien installer. Rafraîchit l'index des paquets.",
     'btn_secu_action' => "Mises à jour de sécurité",
     'tip_secu_action' => "Applique les seules mises à jour venues d'un dépôt de sécurité, sans retirer de paquet.",
 
@@ -183,7 +192,7 @@ return [
 
     'flux_debut'         => 'Connexion à :machine...',
     'flux_fini'          => 'Terminé.',
-    'flux_err'           => "La commande n'a pas pu être lancée.",
+    'flux_err'           => "L'opération n'a pas abouti. Lisez le journal du serveur ci-dessus.",
     'flux_fin_partielle' => ':nombre machine(s) ont échoué.',
 
     'simulation_en_cours' => 'Simulation en cours...',
