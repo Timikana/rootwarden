@@ -254,6 +254,12 @@ class Noeud {
         }
         this.dispatchEvent(evenement('click'));
     }
+    replaceWith(autre) {
+        const p = this.parentNode;
+        p.childNodes[p.childNodes.indexOf(this)] = autre;
+        autre.parentNode = p;
+        this.parentNode = null;
+    }
     focus() { this.ownerDocument.activeElement = this; }
     blur() {}
     select() {}

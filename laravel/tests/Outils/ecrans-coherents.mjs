@@ -2516,6 +2516,91 @@ for (const [nomJs, fixture] of Object.entries(FIXTURES_JS9)) {
     });
 }
 
+/* ═══ Audit n°3, P5-15 et P5-17 — sauvegardes.js ═══════════════════════════ */
+
+const FICHIER = 'rootwarden_backup_20260101_020000.sql.gz';
+
+/** La page chargee, ses minuteries retenues (`p.minuteries`) au lieu d'attendre 10 s. */
+async function pageSauvegardes(enCours) {
+    const p = page(FIXTURES_JS9['sauvegardes.js'](), 'sauvegardes.js');
+    p.minuteries = [];
+    p.fenetre.setTimeout = (f) => { p.minuteries.push(f); };
+    p.liste = async (en_cours) => {
+        p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours,
+            backups: [{ filename: FICHIER, size_mb: 1, created_at: '2026-01-01T02:00:00' }] }));
+        await laisse();
+    };
+    p.annonce = () => p.q('#backup-annonce').textContent;
+    await p.liste(enCours || null);
+    return p;
+}
+
+async function demandeRestauration(p) {
+    p.rw('restaurer').click();
+    p.saisit(p.rw('restauration-nom'), FICHIER);
+    p.rw('restauration-confirmer').click();
+    await laisse();
+    return p.dernier('/admin/backups/restore');
+}
+
+scenario('P5-15', 'sauvegardes : restauration coupee par la passerelle — issue inconnue, et rien ne repart', async () => {
+    const p = await pageSauvegardes();
+    const envoi = await demandeRestauration(p);
+    envoi.repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('l\'issue est dite inconnue', p.annonce() === 'issue_inconnue', p.annonce());
+    await p.liste('restauration');
+    verifie('la restauration est dite en cours', p.annonce() === 'en_cours_restauration', p.annonce());
+    verifie('restaurer et creer sont desactives', p.rw('restaurer').disabled && p.q('#create-btn').disabled);
+    p.rw('restaurer').click();
+    verifie('aucun panneau ne s\'ouvre', p.rw('restauration-nom') === null);
+    p.minuteries.shift()();
+    await laisse();
+    await p.liste(null);
+    verifie('a la fin, l\'ecran renvoie au resultat et rend les boutons', p.annonce() === 'operation_finie'
+        && ! p.rw('restaurer').disabled && ! p.q('#create-btn').disabled, p.annonce());
+});
+
+scenario('P5-15', 'sauvegardes : une creation sans reponse n\'est pas un echec ; temoin, un vrai refus en est un', async () => {
+    const p = await pageSauvegardes();
+    p.q('#create-btn').click();
+    await laisse();
+    p.appels.filter((a) => a.methode === 'POST').pop().rejette();
+    await laisse();
+    verifie('reponse perdue : issue inconnue', p.annonce() === 'issue_inconnue', p.annonce());
+    await p.liste(null);
+    p.q('#create-btn').click();
+    await laisse();
+    p.appels.filter((a) => a.methode === 'POST').pop().repond(reponse(409, { success: false, message: 'deja en cours' }));
+    await laisse();
+    verifie('temoin : le refus est dit', p.annonce() === 'deja en cours', p.annonce());
+});
+
+scenario('P5-15', 'sauvegardes : un controle coupe ne dit pas la sauvegarde corrompue', async () => {
+    const p = await pageSauvegardes();
+    p.rw('controler').click();
+    await laisse();
+    p.dernier('/admin/backups/verify').repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('aucun verdict sur le fichier', p.annonce() === 'verify_sans_reponse', p.annonce());
+});
+
+scenario('P5-17', 'sauvegardes : sans empreinte, une seconde confirmation nommee envoie la demande explicite', async () => {
+    const p = await pageSauvegardes();
+    const premier = await demandeRestauration(p);
+    verifie('le premier envoi ne demande pas a passer outre', premier.corps.sans_empreinte === undefined, JSON.stringify(premier.corps));
+    premier.repond(reponse(409, { success: false, empreinte_absente: true, message: 'Empreinte absente' }));
+    await laisse();
+    const bouton = p.rw('restauration-sans-empreinte');
+    verifie('le second bouton est offert, dans le panneau encore ouvert', !! bouton && p.rw('restauration-confirmer') === null);
+    if (! bouton) { return; }
+    bouton.click();
+    await laisse();
+    const second = p.dernier('/admin/backups/restore');
+    verifie('la demande explicite part pour ce fichier', second.corps.sans_empreinte === true && second.corps.filename === FICHIER,
+        JSON.stringify(second.corps));
+});
+
 /* ═══ JS-10 — une reponse perimee n'ecrit pas, un changement de cible vide ══ */
 
 /**

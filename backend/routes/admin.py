@@ -66,8 +66,9 @@ def _refus(message, code=400):
 @require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_backups():
-    from db_backup import list_backups as _list
-    return jsonify({'success': True, 'backups': _list()})
+    from db_backup import list_backups as _list, operation_en_cours
+    # `en_cours` : une operation peut durer plus que la passerelle n'attend.
+    return jsonify({'success': True, 'backups': _list(), 'en_cours': operation_en_cours()})
 
 
 @bp.route('/admin/backups', methods=['POST'])
@@ -76,13 +77,15 @@ def list_backups():
 @require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def create_backup():
-    from db_backup import create_backup as _create, cleanup_old_backups
+    from db_backup import create_backup as _create, cleanup_old_backups, OperationEnCours
     try:
         path = _create()
         cleanup_old_backups()
         # FRT-10 : le NOM du fichier, pas son chemin dans le conteneur — c'est
         # le nom que `/admin/backups/verify` et `/restore` attendent.
         return jsonify({'success': True, 'filename': os.path.basename(str(path))})
+    except OperationEnCours as e:
+        return _refus(str(e), 409)
     except Exception as e:
         return erreur_interne(e)
 
@@ -128,7 +131,7 @@ def restore_backup_route():
     Un backup de securite est cree automatiquement avant ecrasement."""
     from flask import request
     from routes.helpers import get_current_user, logger as _logger
-    from db_backup import restore_backup as _restore
+    from db_backup import restore_backup as _restore, OperationEnCours
     data = corps_json()
     filename = data.get('filename', '')
     # Restaurer sans sauvegarde de securite exige un booleen EXPLICITE (BUG-PY-12).
@@ -141,6 +144,8 @@ def restore_backup_route():
                        sans_empreinte=sans_empreinte)
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
+    except OperationEnCours as e:
+        return _refus(str(e), 409)
     # Journal des commandes (trail bastion) : la restauration est une operation majeure
     try:
         from command_logger import log_command
@@ -152,7 +157,9 @@ def restore_backup_route():
         pass
     if not res.get('success'):
         return jsonify({'success': False, 'message': res.get('error') or 'Restauration echouee',
-                        'safety_backup': res.get('safety_backup')}), 500
+                        'empreinte_absente': bool(res.get('empreinte_absente')),
+                        'safety_backup': res.get('safety_backup')}), (
+                            409 if res.get('empreinte_absente') else 500)
     return jsonify({'success': True, **res})
 
 

@@ -58,4 +58,12 @@ return [
     'err_load'   => "Impossible de charger les sauvegardes.",
     'err_create' => "La sauvegarde a échoué.",
     'err_restore'=> "La restauration a échoué.",
+
+    'en_cours_sauvegarde' => "Une sauvegarde est en cours. Les actions reviendront à sa fin.",
+    'en_cours_restauration' => "Une restauration est en cours : la base est en train d'être remplacée. Ne redémarrez rien. Les actions reviendront à sa fin.",
+    'operation_finie' => "L'opération est terminée. Vérifiez son résultat dans le journal des commandes et dans cette liste.",
+    'issue_inconnue' => "Issue inconnue : la réponse n'est pas arrivée à temps, l'opération est peut-être encore en cours. Ne la relancez pas.",
+    'verify_sans_reponse' => "Le contrôle n'a pas rendu de réponse à temps. Il ne dit rien sur ce fichier.",
+    'sans_empreinte_aide' => "Cette sauvegarde n'a pas d'empreinte : rien ne prouve que le fichier est complet et inchangé. Contrôlez-la d'abord. La restaurer quand même remplace toute la base par son contenu.",
+    'sans_empreinte_confirmer' => "Restaurer sans vérifier l'intégrité",
 ];
