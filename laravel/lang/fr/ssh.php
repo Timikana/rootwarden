@@ -54,6 +54,7 @@ return [
     'a_revoquer' => 'Accès qui seront révoqués (clé retirée, compte conservé) :',
     'noms_refuses' => "Comptes habilités dont le nom n'est pas accepté (tout en majuscules, espace, accent…) — rien ne leur sera posé, renommez-les :",
     'sans_cle' => 'Comptes autorisés sans clé pour cette machine — leurs clés y seront retirées :',
+    'politiques_conservees' => "Droits sudo inchangés, même si Permissions demande autre chose : une politique posée depuis « Droits sudo » s'applique à ces comptes :",
     'lien_comptes_distants' => 'Ouvrir les comptes distants',
 
     // ── Le journal du deploiement ───────────────────────────────────────────

@@ -86,6 +86,10 @@ return [
     'etat_rolled_back'  => 'Rolled back',
     'etat_failed'       => 'Failed',
     'etat_superseded'   => 'Superseded',
+    // The same sudoers file is also written from Permissions.
+    'partage_deploiement' => "These rights come from the Permissions screen: a key deployment set them, and the next one will update them. A policy deployed from here replaces them until you remove it.",
+    'partage_politique'   => "The Permissions screen asks for “:preset” for this account. The policy set here is the one that applies; if you remove it, the next key deployment will set “:preset”.",
+    'partage_a_venir'     => "The Permissions screen asks for “:preset” for this account: the next key deployment will set it. To grant nothing, choose “Access without sudo” in Permissions.",
     'derniere'          => 'Last write',
     'jamais'            => 'never deployed',
     'rollback_titre' => 'Restore an earlier version',

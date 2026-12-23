@@ -31,7 +31,7 @@ CREATE TABLE policy_deployments (id INTEGER PRIMARY KEY AUTOINCREMENT, machine_i
     rollback_reason TEXT);
 CREATE TABLE server_user_sudo_policies (machine_id INTEGER, server_user_id INTEGER,
     created_by INTEGER, preset TEXT, custom_rules TEXT, nopasswd INTEGER, runas TEXT,
-    enabled INTEGER, last_deployed_at TEXT, last_deployed_path TEXT,
+    enabled INTEGER, origine TEXT DEFAULT 'politiques', last_deployed_at TEXT, last_deployed_path TEXT,
     UNIQUE (machine_id, server_user_id));
 CREATE TABLE server_user_sftp_policies (machine_id INTEGER, server_user_id INTEGER,
     created_by INTEGER, sftp_only INTEGER, chroot_dir TEXT, working_dir TEXT,

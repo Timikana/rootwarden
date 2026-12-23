@@ -4836,6 +4836,26 @@ scenario('P2-06', 'rotation faite : ce qui reste a redeployer, et l\'ancienne cl
     verifie('temoin : rien a dire quand tout est passe', ! /redéployez|ancienne clé|Déployer/.test(propre), propre);
 });
 
+/* ═══ P2-10 — la verification dit ce que le deploiement laissera en place ════ */
+
+scenario('P2-10', 'verification avant deploiement : les politiques sudo conservees sont nommees', async () => {
+    const rapport = async (r) => {
+        const p = page(`${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_preflight: '/api/gateway/preflight_check' }))}
+            <div class="machine-item"><input type="checkbox" name="selected_machines[]" value="1" checked><span data-rw="ssh-nom">srv-a</span></div>
+            <button id="verifier-btn">v</button><div id="preflight-rapport" hidden><p id="preflight-cles"></p><div id="preflight-machines"></div></div>`,
+        'cles-ssh.js');
+        p.q('#verifier-btn').click();
+        await laisse();
+        p.dernier('/preflight_check').repond(reponse(200, { success: true, users_with_keys: 1,
+            results: [{ machine_id: 1, name: 'srv-a', ssh_ok: true, errors: [], audit_inventaire: true, users_revoked: [], ...r }] }));
+        await laisse();
+        return p.q('#preflight-machines').textContent;
+    };
+    const avec = await rapport({ politiques_conservees: ['alice'] });
+    verifie('le compte est nomme sous son motif', /politiques_conservees[^]*alice/.test(avec), avec);
+    verifie('temoin : sans politique, rien n\'est annonce', ! (await rapport({ politiques_conservees: [] })).includes('politiques_conservees'));
+});
+
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */
 
 scenario('L6-25', 'toute classe `rw-*` posee par un script existe dans rw.css', async () => {

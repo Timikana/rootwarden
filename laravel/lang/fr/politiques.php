@@ -86,6 +86,10 @@ return [
     'etat_rolled_back'  => 'Annulée',
     'etat_failed'       => 'Échouée',
     'etat_superseded'   => 'Remplacée',
+    // Le meme fichier sudoers s'ecrit aussi depuis Permissions.
+    'partage_deploiement' => "Ces droits viennent de l'écran Permissions : ils ont été posés par un déploiement des clés, et le prochain les remettra à jour. Une politique déployée d'ici les remplace, jusqu'à ce que vous la retiriez.",
+    'partage_politique'   => "L'écran Permissions demande « :preset » pour ce compte. C'est la politique posée ici qui s'applique ; si vous la retirez, le prochain déploiement des clés posera « :preset ».",
+    'partage_a_venir'     => "L'écran Permissions demande « :preset » pour ce compte : le prochain déploiement des clés le posera. Pour ne rien accorder, choisissez « Accès sans sudo » dans Permissions.",
     'derniere'          => 'Dernière écriture',
     'jamais'            => 'jamais déployée',
     'rollback_titre' => 'Restaurer une version antérieure',

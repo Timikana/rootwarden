@@ -59,6 +59,7 @@ from ssh_utils import (
     uid_de_session,
 )
 from identite_distante import en_tant_que
+import magasin_sudo
 
 # Patch A03 (command injection, defense en profondeur) : configure_servers.py
 # etait le SEUL module a interpoler username brut dans des commandes shell root
@@ -912,6 +913,7 @@ class ServerConfigurator:
         self.all_users = all_users
         self.logger = MachineLoggerAdapter(logger or logging.getLogger(__name__), {'machine': self.machine['name']})
         self.echecs = []
+        self.politiques = None      # {compte: prereglage} de l'ecran Politiques ; None : non lues
         self.name = machine['name']
         self.ip = machine['ip']
         self.port = machine.get('port', 22)
@@ -1122,6 +1124,13 @@ class ServerConfigurator:
         # SOUS-annoncerait ce qui va etre detruit.
         comptes_traites = set()
 
+        try:
+            with mysql.connector.connect(**Config.DB_CONFIG) as conn:
+                self.politiques = magasin_sudo.politiques_de_l_ecran(conn, mid)
+        except Exception as e:
+            self.logger.error(f"Politiques sudo illisibles en base : {e}")
+            self.politiques = None
+
         # 1. Deployer les users autorises
         for user in self.all_users:
             if mid in user.get('allowed_servers', []):
@@ -1130,7 +1139,6 @@ class ServerConfigurator:
 
         # 2. Retirer les cles des users managed qui ont perdu l'acces
         try:
-            import mysql.connector
             with mysql.connector.connect(**Config.DB_CONFIG) as conn:
                 cursor = conn.cursor(dictionary=True)
                 cursor.execute(
@@ -1186,12 +1194,59 @@ class ServerConfigurator:
                 if _absence_verifiee(channel, chemins, logger=self.logger):
                     self.logger.info(
                         f"[{uname}] Acces REVOQUE et verifie : cle SSH et regles sudo absentes.")
+                    self._inscrit(uname, magasin_sudo.inscrit_retrait)
                 else:
                     self._echec(uname, f"REVOCATION NON VERIFIEE : au moins un de "
                                        f"{chemins} subsiste ou n'a pas pu etre lu. "
                                        f"L'ACCES DOIT ETRE CONSIDERE COMME ENCORE OUVERT.")
             except Exception as e:
                 self._echec(uname, f"Erreur retrait acces : {e}")
+
+    def _inscrit(self, compte, geste, *args):
+        """Porte l'etat CONSTATE dans la table des politiques sudo (`magasin_sudo`)."""
+        try:
+            with mysql.connector.connect(**Config.DB_CONFIG) as conn:
+                geste(conn, self.machine['id'], compte, *args)
+        except Exception as e:
+            self._echec(compte, f"Droits sudo a jour sur la machine, mais non inscrits en base : {e}")
+
+    def _politique_conservee(self, channel, username):
+        """Une politique de l'ecran Politiques tient-elle ce compte ? (regle : `magasin_sudo`)
+
+        True : elle est en place, le deploiement n'y touche pas. False : aucune, ou
+        elle n'est plus sur la machine (un ancien deploiement l'a effacee ou
+        remplacee) : la base est corrigee. None : on ne sait pas, on ne touche a rien.
+        """
+        if self.politiques is None:
+            self._echec(username, "Droits sudo NON traites : la table des politiques n'a pas pu etre lue.")
+            return None
+        attendu = self.politiques.get(username)
+        if attendu is None:
+            return False
+        import base64
+        chemin = _sudoers_target(username)
+        # Marqueurs assembles par le shell : l'echo du terminal ne les contient pas.
+        sortie = execute_command_as_root(
+            channel, f'if [ -f {chemin} ]; then echo "__RW_""POL__$(base64 -w0 {chemin})"; '
+                     f'else echo "__RW_""POL_ABSENTE__"; fi', logger=self.logger) or ''
+        for ligne in str(sortie).splitlines():
+            if ligne.strip() == '__RW_POL_ABSENTE__':
+                break
+            if ligne.startswith('__RW_POL__'):
+                import sudo_manager
+                contenu = base64.b64decode(ligne[len('__RW_POL__'):].strip()).decode('utf-8', 'replace')
+                en_place = sudo_manager.politique_depuis_contenu(contenu)
+                if en_place and en_place['preset'] == attendu:
+                    self.logger.info(f"[{username}] Politique sudo de l'ecran Politiques conservee ({attendu}).")
+                    return True
+                break
+        else:
+            self._echec(username, "Droits sudo NON traites : la politique en place n'a pas pu etre lue.")
+            return None
+        self.logger.warning(f"[{username}] La politique sudo inscrite ({attendu}) n'est plus sur la machine : "
+                            "le prereglage de Permissions s'applique.")
+        self._inscrit(username, magasin_sudo.inscrit_retrait)
+        return False
 
     def configure_user(self, channel, user: dict):
         """
@@ -1246,10 +1301,14 @@ class ServerConfigurator:
             #
             # Pattern desired/actual state :
             #   - desired = user_machine_access.sudo_preset (configure depuis admin)
-            #   - actual  = /etc/sudoers.d/<user> sur le serveur cible (effet apres deploy)
+            #   - actual  = /etc/sudoers.d/rootwarden-<user>, inscrit dans
+            #               server_user_sudo_policies une fois verifie
+            # Une politique de l'ecran Politiques passe avant (`magasin_sudo`).
             # Si l'user a un preset pour CETTE machine, on l'applique (visudo -cf).
             # Sinon fallback historique sur le bool users.sudo (compat retrocompat).
             if active:
+                if self._politique_conservee(channel, username) is not False:
+                    return
                 machine_id = self.machine.get('id')
                 sudo_policies = user.get('sudo_policies') or {}
                 policy_for_machine = sudo_policies.get(machine_id)
@@ -1258,10 +1317,14 @@ class ServerConfigurator:
                 preset = (policy_for_machine or {}).get('preset')
                 if not (preset != 'none' if preset else sudo):
                     self._retire_sudo(channel, username)
-                elif pose_permise and not add_to_sudoers(
-                        channel, username, logger=self.logger,
-                        policy=policy_for_machine if preset else None):
-                    self._echec(username, "Droits sudo NON poses.")
+                elif pose_permise:
+                    if add_to_sudoers(channel, username, logger=self.logger,
+                                      policy=policy_for_machine if preset else None):
+                        self._inscrit(username, magasin_sudo.inscrit_pose,
+                                      policy_for_machine if preset else {'preset': 'all_nopasswd', 'nopasswd': 1},
+                                      _sudoers_target(username))
+                    else:
+                        self._echec(username, "Droits sudo NON poses.")
             else:
                 # Pour les utilisateurs inactifs, on réinitialise le mot de passe et on retire le sudo
                 import base64 as _b64
@@ -1279,7 +1342,9 @@ class ServerConfigurator:
     def _retire_sudo(self, channel, username):
         """Retire les regles sudo du compte, et compte un echec si elles subsistent."""
         remove_from_sudoers(channel, username, logger=self.logger)
-        if not _absence_verifiee(channel, _fichiers_sudoers(username), logger=self.logger):
+        if _absence_verifiee(channel, _fichiers_sudoers(username), logger=self.logger):
+            self._inscrit(username, magasin_sudo.inscrit_retrait)
+        else:
             self._echec(username, "RETRAIT SUDO NON VERIFIE : une regle subsiste ou n'a pas pu etre lue.")
 
     def run(self):

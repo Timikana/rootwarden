@@ -332,6 +332,29 @@ def render_policy(policy: dict) -> str:
     return header + body + '\n'
 
 
+_ENTETE_RE = re.compile(r'# user=\S+ preset=(\w+) nopasswd=(True|False) runas=(\S+)')
+
+
+def politique_depuis_contenu(contenu: str):
+    """Ce qu'un fichier `rootwarden-<compte>` accorde, lu dans son contenu ; None s'il est vide.
+
+    L'inverse de `render_policy` : l'en-tete porte le prereglage. Un fichier sans
+    en-tete (ancien deploiement, edition a la main) est une politique `custom`
+    dont les regles sont le fichier lui-meme — jamais un prereglage devine.
+    """
+    lignes = (contenu or '').strip().splitlines()
+    if not lignes:
+        return None
+    m = _ENTETE_RE.fullmatch(lignes[2].strip()) if len(lignes) > 2 else None
+    if m and m.group(1) in (*PRESET_RENDERERS, 'custom'):
+        preset, nopasswd, runas = m.group(1), m.group(2) == 'True', m.group(3)
+        regles = '\n'.join(lignes[3:]) if preset == 'custom' else None
+    else:
+        preset, nopasswd, runas = 'custom', 'NOPASSWD' in contenu, 'root'
+        regles = '\n'.join(lignes)
+    return {'preset': preset, 'nopasswd': nopasswd, 'runas': runas, 'custom_rules': regles}
+
+
 # ── Operations SSH : audit / deploy / rollback / remove ─────────────────────
 
 def audit_policy(client, root_password: str, username: str) -> tuple[bool, str]:
@@ -516,7 +539,9 @@ def rollback_policy(client, root_password: str, username: str,
     """Restaure le contenu precedent (issu de policy_deployments.previous_file_content).
     Si previous_content est vide ou None, equivalent a remove_policy().
 
-    Meme contrat que `deploy_policy` (audit n°2, L1-06)."""
+    Meme contrat que `deploy_policy` (audit n°2, L1-06) — y compris
+    `previous_content` et `new_content` : sans eux, l'historique inscrivait un
+    retour arriere « vide », et l'annuler SUPPRIMAIT la politique (P2-08)."""
     if not previous_content or not previous_content.strip():
         return remove_policy(client, root_password, username)
 
@@ -524,21 +549,25 @@ def rollback_policy(client, root_password: str, username: str,
     username = _validate_username(username)
     target = _target_path(username)
 
+    existed, courant = audit_policy(client, root_password, username)
+    base = {'target_path': target, 'previous_content': courant if existed else None,
+            'new_content': previous_content}
+
     # Meme sequence que deploy_policy mais avec previous_content
     try:
         tmpfile = _make_tmpfile(client, root_password)
     except RuntimeError as e:
-        return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
+        return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
     try:
         try:
             _write_to_remote(client, root_password, previous_content, tmpfile)
         except RuntimeError as e:
-            return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
+            return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
         ok, validation_output = validate_sudoers(client, root_password, tmpfile)
         if not ok:
             return {
+                **base,
                 'success': False,
-                'target_path': target,
                 'validation_output': validation_output,
                 'error': 'visudo -cf : contenu precedent invalide, rollback impossible',
             }
@@ -548,14 +577,14 @@ def rollback_policy(client, root_password: str, username: str,
         _, err, code = execute_as_root(client, cmd, root_password, timeout=15)
         if code != 0:
             return {
+                **base,
                 'success': False,
-                'target_path': target,
                 'validation_output': validation_output,
                 'error': f"restauration de {target} echouee (code {code}) : {(err or '').strip()[:200]}",
             }
         return {
+            **base,
             'success': True,
-            'target_path': target,
             'restored_content': previous_content,
             'validation_output': validation_output,
         }

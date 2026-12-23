@@ -33,6 +33,7 @@ from routes.helpers import (
     get_db_connection, server_decrypt_password, logger, get_current_user,
 )
 from ssh_utils import ssh_session
+import magasin_sudo
 import sudo_manager
 import sftp_manager
 
@@ -163,6 +164,45 @@ def _audit_log(user_id: int, action: str, details: str):
         sha = hashlib.sha256(details.encode('utf-8')).hexdigest()[:16]
         details = f"{details[:180]}... [scrubbed-sha256:{sha}]"
     journalise(int(user_id or 0), f"[policy] {action} - {details}")
+
+
+def _origine_avant(machine_id, server_user_id):
+    """Qui avait pose la politique sudo que ce geste remplace (`magasin_sudo`), ou None.
+
+    Gardee avec le deploiement : l'annuler doit rendre la politique d'avant A SON
+    ecran, sans quoi un prereglage de Permissions retabli passerait pour une
+    politique de l'ecran Politiques et ne suivrait plus Permissions.
+    """
+    try:
+        with get_db_connection() as conn:
+            return magasin_sudo.origine_en_vigueur(conn, int(machine_id), int(server_user_id))
+    except Exception as e:
+        logger.warning("[policies] origine de la politique illisible : %s", e)
+        return None
+
+
+def _date_politique(table, machine_id, server_user_id):
+    """`last_deployed_at = NOW()` : la date du serveur de base, pas celle du backend."""
+    try:
+        with get_db_connection() as conn:
+            conn.cursor().execute(
+                f"UPDATE {table} SET last_deployed_at = NOW() WHERE machine_id=%s AND server_user_id=%s",
+                (int(machine_id), int(server_user_id)))
+            conn.commit()
+    except Exception as e:
+        logger.error("[policies] date de %s non inscrite : %s", table, e)
+
+
+def _inscrit_etat_retabli(policy_type, machine_id, server_user_id, contenu, origine, chemin):
+    """Apres un retour arriere, la ligne de politique decrit ce qui est REELLEMENT en place."""
+    manager = sudo_manager if policy_type == 'sudo' else sftp_manager
+    table = f'server_user_{policy_type}_policies'
+    politique = manager.politique_depuis_contenu(contenu)
+    champs = {**politique, 'enabled': True} if politique else {'enabled': False}
+    if policy_type == 'sudo':
+        champs['origine'] = origine or magasin_sudo.POLITIQUES
+    _upsert_policy_row(table, machine_id, server_user_id, _actor_id(), last_deployed_path=chemin, **champs)
+    _date_politique(table, machine_id, server_user_id)
 
 
 def _record_deployment(machine_id: int, server_user_id: int, policy_type: str,
@@ -305,6 +345,7 @@ def sudo_deploy():
 
     reussi = _reussi(result)
     status = 'applied' if reussi else 'failed'
+    instantane = {**policy, 'origine_avant': _origine_avant(mid, server_user_id)}
     if reussi:
         _mark_supersede_previous(mid, server_user_id, 'sudo')
         _upsert_policy_row(
@@ -314,24 +355,13 @@ def sudo_deploy():
             nopasswd=policy['nopasswd'],
             runas=policy['runas'],
             enabled=True,
-            last_deployed_at=None,  # NOW() preferable, but ON DUPLICATE preserves; SET below
+            origine=magasin_sudo.POLITIQUES,
             last_deployed_path=result.get('target_path', ''),
         )
-        # last_deployed_at est ON UPDATE CURRENT_TIMESTAMP par defaut, donc set explicite:
-        try:
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute(
-                "UPDATE server_user_sudo_policies SET last_deployed_at = NOW() "
-                "WHERE machine_id=%s AND server_user_id=%s",
-                (int(mid), int(server_user_id)))
-            conn.commit()
-            conn.close()
-        except Exception:
-            pass
+        _date_politique('server_user_sudo_policies', mid, server_user_id)
 
     deployment_id = _record_deployment(
-        mid, server_user_id, 'sudo', policy, result, _actor_id(), status)
+        mid, server_user_id, 'sudo', instantane, result, _actor_id(), status)
 
     _audit_log(_actor_id(),
         f"sudo_deploy machine_id={mid} server_user_id={server_user_id} preset={policy['preset']} status={status}",
@@ -414,7 +444,8 @@ def sudo_remove():
         _mark_supersede_previous(mid, server_user_id, 'sudo')
     deployment_id = _record_deployment(
         mid, server_user_id, 'sudo',
-        {'username': username, 'preset': 'removed'},
+        {'username': username, 'preset': 'removed',
+         'origine_avant': _origine_avant(mid, server_user_id)},
         result, _actor_id(), 'applied' if reussi else 'failed'
     )
     if reussi:
@@ -493,17 +524,7 @@ def sftp_deploy():
             enabled=True,
             last_deployed_path=result.get('target_path', ''),
         )
-        try:
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute(
-                "UPDATE server_user_sftp_policies SET last_deployed_at = NOW() "
-                "WHERE machine_id=%s AND server_user_id=%s",
-                (int(mid), int(server_user_id)))
-            conn.commit()
-            conn.close()
-        except Exception:
-            pass
+        _date_politique('server_user_sftp_policies', mid, server_user_id)
 
     deployment_id = _record_deployment(
         mid, server_user_id, 'sftp', policy, result, _actor_id(), status)
@@ -667,7 +688,8 @@ def rollback():
             cur = conn.cursor(dictionary=True)
             cur.execute(
                 "SELECT id, machine_id, server_user_id, policy_type, "
-                "previous_file_content, target_path, status FROM policy_deployments WHERE id = %s",
+                "previous_file_content, new_file_content, policy_snapshot, target_path, status "
+                "FROM policy_deployments WHERE id = %s",
                 (int(deployment_id),))
             dep = cur.fetchone()
     except Exception as e:
@@ -683,6 +705,18 @@ def rollback():
     username = _get_username_from_server_user_id(dep['server_user_id'], mid)
     if not username:
         return jsonify({'success': False, 'message': 'server_user introuvable'}), 404
+
+    try:
+        instantane = json.loads(dep.get('policy_snapshot') or '{}')
+    except (TypeError, ValueError):
+        instantane = {}
+    # Une annulation inscrite avant l'audit n°3 (P2-08) ne garde ni l'etat d'avant
+    # ni celui d'apres : la « annuler » supprimerait la politique en place.
+    if (instantane.get('rollback_of') and dep['previous_file_content'] is None
+            and not dep.get('new_file_content')):
+        return jsonify({'success': False, 'message': (
+            "Cette ligne ne garde pas la configuration d'avant : rien n'a ete modifie. "
+            "Deployez la politique voulue, ou annulez une autre ligne.")}), 409
 
     previous = dep['previous_file_content'] or ''
     policy_type = dep['policy_type']
@@ -717,11 +751,15 @@ def rollback():
     # sont supersedes QUE si la restauration a abouti (audit n°2, L2-07) : un
     # retour arriere rate laisse la machine dans l'etat precedent, et la base
     # doit continuer de le dire.
+    retabli = {'rollback_of': int(deployment_id), 'reason': reason}
+    if policy_type == 'sudo':
+        retabli['origine_avant'] = _origine_avant(mid, dep['server_user_id'])
     if reussi:
         _mark_supersede_previous(mid, dep['server_user_id'], policy_type)
+        _inscrit_etat_retabli(policy_type, mid, dep['server_user_id'], previous,
+                              instantane.get('origine_avant'), result.get('target_path', ''))
     new_deployment_id = _record_deployment(
-        mid, dep['server_user_id'], policy_type,
-        {'rollback_of': int(deployment_id), 'reason': reason},
+        mid, dep['server_user_id'], policy_type, retabli,
         result, _actor_id(), 'applied' if reussi else 'failed'
     )
 

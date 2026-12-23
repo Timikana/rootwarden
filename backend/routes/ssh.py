@@ -37,6 +37,7 @@ from configure_servers import (
     _valid_username as _valid_username_decouvert,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
+import magasin_sudo
 import rotation_cle
 from identite_distante import en_tant_que, nom_sur_pour_retrait, nom_utilisable_dans_sudoers
 from config import Config
@@ -887,7 +888,7 @@ def _audit_impact(machine_id):
     """Ce qu'un deploiement changerait sur la machine, lu dans l'inventaire.
 
     Rend ``comptes_sans_cle``, ``user_impact``, ``users_to_create``,
-    ``noms_refuses`` et ``users_revoked``. Leve si la base ne repond pas : l'appelant (le preflight)
+    ``noms_refuses``, ``politiques_conservees`` et ``users_revoked``. Leve si la base ne repond pas : l'appelant (le preflight)
     le DIT a l'ecran (E-194) au lieu de rendre des listes vides.
     """
     impact = {}
@@ -921,9 +922,12 @@ def _audit_impact(machine_id):
             (machine_id, machine_id)
         )
         avec_cle = {r['name'] for r in cur_inv.fetchall()}
+        politiques = magasin_sudo.politiques_de_l_ecran(conn_inv, machine_id)
     finally:
         conn_inv.close()
     impact['comptes_sans_cle'] = sorted(authorized - avec_cle)
+    # Leur sudo ne suivra pas Permissions : l'ecran Politiques l'emporte.
+    impact['politiques_conservees'] = sorted(authorized & set(politiques))
 
     user_impact = []
     for row in inventory:

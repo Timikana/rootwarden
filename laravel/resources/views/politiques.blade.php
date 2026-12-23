@@ -160,6 +160,9 @@
         </div>
     </div>
 
+    @if ($partage)
+        <p class="rw-aide rw-prose" data-rw="politique-partage">{{ __('politiques.' . $partage, ['preset' => __('politiques.preset_' . $permissions)]) }}</p>
+    @endif
     @if ($politique)
         <p class="rw-aide" data-rw="politique-derniere">
             {{ __('politiques.derniere') }} :
