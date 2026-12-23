@@ -94,7 +94,7 @@
                         <td>
                             @if ($l['deploiement'])
                                 {{ __('bashrc.deploye_le', [
-                                    'date' => $l['deploiement']['date'],
+                                    'date' => \App\Support\Horodatage::affiche($l['deploiement']['date']),
                                     'auteur' => $l['deploiement']['auteur'] ?? '—']) }}
                             @else
                                 <span class="rw-tableau__discret">{{ __('bashrc.jamais') }}</span>
@@ -119,7 +119,7 @@
                                 --}}
                                 <div class="rw-aide" data-rw="bashrc-simulation-{{ $l['machine']->id }}">
                                     {{ __('bashrc.simule_le', [
-                                        'date' => $l['simulation']['date'],
+                                        'date' => \App\Support\Horodatage::affiche($l['simulation']['date']),
                                         'auteur' => $l['simulation']['auteur'] ?? '—']) }}
                                 </div>
                             @endif

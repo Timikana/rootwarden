@@ -171,7 +171,7 @@
 
     @if ($politique)
         <p class="rw-aide" data-rw="sftp-derniere">
-            {{ __('sftp.derniere') }} : {{ $politique->last_deployed_at ?? __('sftp.jamais') }}
+            {{ __('sftp.derniere') }} : {{ \App\Support\Horodatage::affiche($politique->last_deployed_at) ?: __('sftp.jamais') }}
         </p>
     @endif
 
@@ -203,7 +203,7 @@
                 <tbody>
                     @foreach ($historique as $h)
                         <tr>
-                            <td>{{ $h->deployed_at }}</td>
+                            <td>{{ \App\Support\Horodatage::affiche($h->deployed_at) }}</td>
                             <td>{{ $h->auteur ?? '—' }}</td>
                             <td>
                                 <span class="rw-pastille rw-pastille--{{ $h->status === 'applied' ? 'ok' : ($h->status === 'failed' ? 'echec' : 'neutre') }}">

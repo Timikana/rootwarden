@@ -44,7 +44,7 @@ class ExportConformiteController extends Controller
 
     public function __invoke(): Response
     {
-        $r = $this->conformite->rapport(\App\Support\Horodatage::maintenant()->format('d/m/Y H:i'));
+        $r = $this->conformite->rapport(\App\Support\Horodatage::maintenant()->format('Y-m-d H:i'));
         $nom = 'rapport_conformite_' . date('Y-m-d') . '.csv';
 
         return response($this->csv($r), 200, [
@@ -104,7 +104,8 @@ class ExportConformiteController extends Controller
         foreach ($r['serveurs'] as $s) {
             $ligne([$s->name, $s->ip, $s->online_status ?? '', $s->environment ?? '',
                     (int) ($s->cve_count ?? 0), (int) ($s->critical_count ?? 0),
-                    (int) ($s->high_count ?? 0), $s->last_scan ?? '', $s->last_checked ?? '']);
+                    (int) ($s->high_count ?? 0), \App\Support\Horodatage::affiche($s->last_scan),
+                    \App\Support\Horodatage::affiche($s->last_checked)]);
         }
 
         // TOUS les comptes, actifs ou non — c'est ce que fait le legacy.
@@ -120,7 +121,7 @@ class ExportConformiteController extends Controller
                 : '';
             $ligne([$c->name, $c->role_name, $c->active ? $oui : $non,
                     ! empty($c->deux_facteurs) ? $oui : $non, $c->ssh_key ? $oui : $non,
-                    $ageCle, $c->password_updated_at ?? '']);
+                    $ageCle, \App\Support\Horodatage::affiche($c->password_updated_at)]);
         }
 
         $ligne([]);

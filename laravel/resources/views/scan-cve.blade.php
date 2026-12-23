@@ -402,7 +402,7 @@
                          elle, une vieille date passe pour l'etat du jour. --}}
                     @if ($echec = $echecs[$id] ?? null)
                         <p class="rw-annonce rw-annonce--attention" data-rw="cve-tentative-{{ $id }}">
-                            {{ __($scan ? 'cve.tentative_echouee' : 'cve.tentative_echouee_seule', ['date' => $echec->scan_date]) }}
+                            {{ __($scan ? 'cve.tentative_echouee' : 'cve.tentative_echouee_seule', ['date' => \App\Support\Horodatage::affiche($echec->scan_date)]) }}
                         </p>
                     @endif
 
@@ -418,7 +418,7 @@
                         <div id="results-detail-{{ $id }}" hidden></div>
                     @else
                         <p class="rw-aide" id="last-scan-{{ $id }}">
-                            {{ __('cve.dernier_scan') }} : {{ $scan->scan_date }}
+                            {{ __('cve.dernier_scan') }} : {{ \App\Support\Horodatage::affiche($scan->scan_date) }}
                             — {{ (int) $scan->packages_scanned }} {{ __('cve.paquets_scannes') }}
                             — {{ __('cve.seuil_du_scan') }} {{ $scan->min_cvss }}
                         </p>

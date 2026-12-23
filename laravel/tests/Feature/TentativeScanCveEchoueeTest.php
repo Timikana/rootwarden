@@ -95,7 +95,9 @@ class TentativeScanCveEchoueeTest extends TestCase
 
         $this->assertStringNotContainsString('data-rw="cve-tentative-1"', $html);
         $this->assertStringContainsString('data-rw="cve-tentative-2"', $html);
-        $this->assertStringContainsString('2026-12-03 03:00:00', $html);
+        // Stockee en UTC, affichee a l'heure du portail.
+        $this->assertStringContainsString('2026-12-03 04:00:00', $html);
+        $this->assertStringNotContainsString('2026-12-03 03:00:00', $html);
     }
 
     #[Test]

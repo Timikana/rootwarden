@@ -116,4 +116,40 @@ class FuseauAffichageTest extends TestCase
             __('planif.apercu_titre', ['fuseau' => Horodatage::nomFuseau(),
                 'fuseau_planificateur' => Horodatage::fuseauStockage()->getName()], 'fr'));
     }
+
+    public function test_les_pages_transmettent_le_fuseau_aux_scripts(): void
+    {
+        config(['rootwarden.fuseau_affichage' => 'America/New_York']);
+
+        $this->get('/connexion')->assertOk()
+            ->assertSee('<meta name="rw-fuseau" content="America/New_York">', false);
+        $this->assertStringContainsString("@include('composants.theme-tete')",
+            (string) file_get_contents(resource_path('views/layouts/portail.blade.php')));
+    }
+
+    /**
+     * Une vue qui ecrit une date de la base telle quelle la montre en UTC, sans le
+     * dire. La liste des colonnes vient du schema, pas de ce que les vues lisent.
+     */
+    public function test_aucune_vue_n_affiche_une_date_de_la_base_sans_la_convertir(): void
+    {
+        $fautives = [];
+        $vues = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(resource_path('views'),
+            \FilesystemIterator::SKIP_DOTS));
+        $lues = 0;
+        foreach ($vues as $vue) {
+            $lues++;
+            $source = preg_replace('/\{\{--.*?--\}\}/s', '', (string) file_get_contents((string) $vue));
+            preg_match_all('/\{\{.*?\}\}/s', $source, $echos);
+            foreach ($echos[0] as $echo) {
+                if (preg_match("/(->|\\[')(\w+_at|scan_date|last_scan|last_checked|last_run|next_run|releve_le|depuis|vue)\b/", $echo)
+                    && ! str_contains($echo, 'Horodatage::')) {
+                    $fautives[] = basename((string) $vue) . ' : ' . $echo;
+                }
+            }
+        }
+
+        $this->assertGreaterThan(40, $lues);
+        $this->assertSame([], $fautives);
+    }
 }

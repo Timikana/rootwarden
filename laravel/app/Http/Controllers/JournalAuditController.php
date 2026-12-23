@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\JournalAudit;
 use App\Support\Csv;
+use App\Support\Horodatage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -82,7 +83,8 @@ class JournalAuditController extends Controller
         // Chaque cellule passe par `Csv::ligne` : le nom du compte et l'action
         // sont des textes que le portail ne choisit pas (INJ-2).
         Csv::ligne($tampon, [
-            __('audit.col_id'), __('audit.col_date'),
+            // Valeurs telles que stockees : le fuseau est nomme.
+            __('audit.col_id'), __('audit.col_date') . ' (' . Horodatage::fuseauStockage()->getName() . ')',
             __('audit.col_utilisateur'), __('audit.col_action'),
         ]);
 

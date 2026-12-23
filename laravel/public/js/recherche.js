@@ -132,10 +132,10 @@
             principal.textContent = item.label || '';
             a.appendChild(principal);
 
-            if (item.sub) {
+            if (item.sub || item.quand) {
                 const secondaire = document.createElement('div');
                 secondaire.className = 'rw-resultat__detail';
-                secondaire.textContent = item.sub;
+                secondaire.textContent = [item.sub, window.RW.date(item.quand)].filter(Boolean).join(' · ');
                 a.appendChild(secondaire);
             }
 

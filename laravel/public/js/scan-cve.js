@@ -787,14 +787,6 @@
     // qu'une fois ouvert.
 
     // ── Comparaison des deux derniers scans, au clic ─────────────────────────
-    function dateLocale(valeur) {
-        if (!valeur) return '';
-        const d = new Date(String(valeur).replace(' ', 'T'));
-        if (isNaN(d.getTime())) return String(valeur);
-        // La langue de la SESSION, jamais 'fr-FR' en dur.
-        return d.toLocaleString(L.langue || undefined);
-    }
-
     document.querySelectorAll('[data-machine][data-rw^="comparer-"]').forEach((bouton) => {
         bouton.addEventListener('click', async () => {
             const mid = bouton.dataset.machine;
@@ -831,7 +823,7 @@
                     (L.comparaison_corrigees || '') + ' : ' + r.corrigees.length + ' · ' +
                     (L.comparaison_inchangees || '') + ' : ' + r.inchangees, 'rw-aide'));
                 if (r.scan1 && r.scan2) {
-                    panneau.appendChild(texte(dateLocale(r.scan1.date) + ' → ' + dateLocale(r.scan2.date), 'rw-aide'));
+                    panneau.appendChild(texte(window.RW.date(r.scan1.date) + ' → ' + window.RW.date(r.scan2.date), 'rw-aide'));
                 }
             }
 

@@ -131,7 +131,7 @@
                             </td>
                             <td class="rw-colonne-secondaire">
                                 @if ($c['last_used_at'])
-                                    {{ $c['last_used_at'] }}
+                                    {{ \App\Support\Horodatage::affiche($c['last_used_at']) }}
                                     @if ($c['last_used_ip'])<span class="rw-aide">{{ $c['last_used_ip'] }}</span>@endif
                                 @else
                                     <span class="rw-aide">{{ __('cles.jamais_utilisee') }}</span>

@@ -199,7 +199,7 @@
                             <span data-rw="cle-mdp-{{ $m->id }}">{{ __('plateforme.mdp_' . $l['mots_de_passe']) }}</span>
                         </td>
                         <td class="rw-colonne-secondaire rw-tableau__discret">
-                            {{ $m->platform_key_deployed_at ?: __('plateforme.jamais') }}
+                            {{ \App\Support\Horodatage::affiche($m->platform_key_deployed_at) ?: __('plateforme.jamais') }}
                         </td>
                         <td>
                             {{-- P2 : LE TEST EST OFFERT MEME AVANT DEPLOIEMENT, et

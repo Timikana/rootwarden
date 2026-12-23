@@ -499,7 +499,7 @@
             blocsCopie.appendChild(blocDeTexte(t('copie_bloc_v6'), r.corps.rules_v6, 'copie'));
             blocsCopie.hidden = false;
 
-            var morceaux = [t('copie_le', { date: String(r.corps.enregistre_le || '') })];
+            var morceaux = [t('copie_le', { date: window.RW.date(r.corps.enregistre_le) })];
             /*
              * PLUSIEURS COPIES : ON LE DIT.
              *
@@ -654,7 +654,7 @@
 
                 var tdDate = document.createElement('td');
                 tdDate.className = 'rw-tableau__fort';
-                tdDate.textContent = String(v.date || '');
+                tdDate.textContent = window.RW.date(v.date);
 
                 var tdAuteur = document.createElement('td');
                 tdAuteur.textContent = auteurTexte(v.auteur);
@@ -679,7 +679,7 @@
                 bRb.textContent = t('rb_bouton');
                 bRb.addEventListener('click', (function (id, date) {
                     return function () { litLaVersion(id, date); };
-                }(v.id, String(v.date || ''))));
+                }(v.id, window.RW.date(v.date))));
                 tdAction.appendChild(bRb);
 
                 tr.append(tdDate, tdAuteur, tdMotif, tdAction);
@@ -1349,7 +1349,7 @@
                 if (rbApercu) {
                     rbApercu.textContent = v.regles + (regles6 ? '\n\n# ip6tables\n' + regles6 : '');
                 }
-                if (rbArchive) { rbArchive.textContent = t('rb_archive_le', { date: date || corps.created_at }); }
+                if (rbArchive) { rbArchive.textContent = t('rb_archive_le', { date: date || window.RW.date(corps.created_at) }); }
                 rbDire('');
 
                 if (!window.rwLaisseLeSshOuvert || !port) {

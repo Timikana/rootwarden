@@ -141,7 +141,7 @@
                             </span>
                             <span>
                                 {{ $s['ip'] }} ·
-                                {{ __('profil.sessions_vue', ['date' => substr($s['vue'], 0, 16)]) }}
+                                {{ __('profil.sessions_vue', ['date' => \App\Support\Horodatage::affiche($s['vue'])]) }}
                                 @if (! $s['courante'])
                                     <form method="POST" action="{{ route('profil.sessions.fermer') }}" class="rw-actions__gauche">
                                         @csrf

@@ -248,7 +248,7 @@
                  suivi d'un trou. `critiques`, lui, agrege le perimetre et ne
                  nomme personne. --}}
             <div class="rw-tuile" data-rw="accueil-cve-date">
-                <span class="rw-tuile__valeur">{{ $cve['date'] }}</span>
+                <span class="rw-tuile__valeur">{{ \App\Support\Horodatage::affiche($cve['date']) }}</span>
                 <p class="rw-tuile__texte" data-rw="accueil-cve-date-libelle">{{ $cve['machine'] !== '' ? __('accueil.ind_cve_date_machine', ['machine' => $cve['machine']]) : __('accueil.ind_cve_date') }}</p>
             </div>
             <div class="rw-tuile" data-rw="accueil-cve-nombre">

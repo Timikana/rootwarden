@@ -91,21 +91,14 @@
         if (window.rwJournal) window.rwJournal.ajoute(texte, ton === 'echec' ? 'error' : (ton || 'info'));
     }
 
-    function heure() { return new Date().toLocaleTimeString(); }
+    function heure() { return window.RW.heure(); }
 
     /**
-     * Normalise un horodatage, d'ou qu'il vienne.
-     *
-     * Les quatre colonnes de dates arrivent sous DEUX formes : le premier rendu
-     * les tient du controleur, qui rend le format MySQL (`2026-08-19 14:03:00`),
-     * et les relectures les tiennent de `/filter_servers`, qui applique
-     * `isoformat()` cote Python (`2026-08-19T14:03:00`). Quatre colonnes
-     * changeaient donc de forme au premier « Rafraichir ». Le rendu etant
-     * commun, la normalisation l'est aussi : un seul endroit, pas six.
+     * La date de PLANIFICATION, telle qu'elle a ete saisie : cron l'applique a
+     * l'heure de la MACHINE. La convertir afficherait une heure ou rien ne part.
      */
-    function horodatage(valeur) {
-        if (!valeur) return valeur;
-        return String(valeur).replace('T', ' ').slice(0, 19);
+    function heureMachine(valeur) {
+        return valeur ? String(valeur).replace('T', ' ').slice(0, 19) : '';
     }
 
     function cellule(texte, classes) {
@@ -259,7 +252,7 @@
             tr.appendChild(tdActions);
 
             tr.appendChild(cellule(m.linux_version || libelles.non_verifie, 'linux-version'));
-            tr.appendChild(cellule(horodatage(m.last_checked) || libelles.non_verifie, 'last-checked rw-tableau__discret'));
+            tr.appendChild(cellule(window.RW.date(m.last_checked) || libelles.non_verifie, 'last-checked rw-tableau__discret'));
             const tdEtat = cellule('', 'online-status');
             tdEtat.replaceChildren(pastilleEtat(m.online_status));
             tr.appendChild(tdEtat);
@@ -270,12 +263,14 @@
             execution.append(`${libelles.planif_execution || ''} `,
                 // Planifiee mais jamais relevee : « aucune » affirmerait qu'elle n'a
                 // pas eu lieu. Le panneau de planification la relit sur la machine.
-                sousValeur(horodatage(m.maj_secu_last_exec_date)
+                sousValeur(window.RW.date(m.maj_secu_last_exec_date)
                     || (m.maj_secu_date ? libelles.execution_non_relevee : libelles.aucune), 'maj-secu-lastexec-date'));
-            tdPlanif.append(sousValeur(horodatage(m.maj_secu_date) || libelles.aucune, 'maj-secu-date'), execution);
+            tdPlanif.append(sousValeur(heureMachine(m.maj_secu_date) || libelles.aucune, 'maj-secu-date'));
+            if (m.maj_secu_date) tdPlanif.append(' ', sousValeur(libelles.heure_machine, 'rw-aide'));
+            tdPlanif.append(execution);
             tr.appendChild(tdPlanif);
 
-            const tdRedemarrage = cellule(horodatage(m.last_reboot) || libelles.aucune, 'last-reboot rw-tableau__discret');
+            const tdRedemarrage = cellule(window.RW.date(m.last_reboot) || libelles.aucune, 'last-reboot rw-tableau__discret');
             tdRedemarrage.id = 'last-reboot-' + id;
             tr.appendChild(tdRedemarrage);
 
@@ -388,7 +383,7 @@
             () => appelle('/linux_version', { method: 'POST', body: JSON.stringify({ machine_id: id }) }),
             (c) => {
                 if (c.linux_version) ecrit(tr, 'linux-version', c.linux_version);
-                if (c.last_checked) ecrit(tr, 'last-checked', horodatage(c.last_checked));
+                if (c.last_checked) ecrit(tr, 'last-checked', window.RW.date(c.last_checked));
             });
     }
 
@@ -402,7 +397,7 @@
         return releve(bouton,
             () => appelle('/last_reboot', { method: 'POST', body: JSON.stringify({ machine_id: id }) }),
             (c) => {
-                if (c.last_reboot) ecrit(tr, 'last-reboot', horodatage(c.last_reboot));
+                if (c.last_reboot) ecrit(tr, 'last-reboot', window.RW.date(c.last_reboot));
                 if (c.reboot_required !== true) return null;
                 const s = document.createElement('span');
                 s.className = 'rw-badge rw-badge--attention';
@@ -720,7 +715,7 @@
         // Le backend vient d'inscrire cette date en base : la colonne la suit.
         const faite = c.derniere_execution;
         const tr = corps.querySelector(`tr[data-machine-id="${id}"]`);
-        if (tr && faite && faite.code === 0) ecrit(tr, 'maj-secu-lastexec-date', horodatage(faite.le));
+        if (tr && faite && faite.code === 0) ecrit(tr, 'maj-secu-lastexec-date', window.RW.date(faite.le));
     }
 
     /**
@@ -732,7 +727,7 @@
         const e = c.derniere_execution;
         if (e) {
             return (e.code === 0 ? planif.execution_ok : planif.execution_echec)
-                .replace(':date', () => new Date(e.le).toLocaleString())
+                .replace(':date', () => window.RW.date(e.le))
                 .replace(':code', () => String(e.code));
         }
         const secu = (c.planifications || []).find((p) => p.fichier === 'auto_security_update_advanced');
