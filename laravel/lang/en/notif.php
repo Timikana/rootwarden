@@ -45,11 +45,11 @@ return [
 
     // The TWELVE types the backend can emit.
     'type_cve_scan' => 'CVE scan',
-    'type_cve_scan_desc' => 'When a vulnerability scan completes',
+    'type_cve_scan_desc' => 'When a scan, scheduled or not, finds vulnerabilities',
     'type_security_alert' => 'Security alert',
-    'type_security_alert_desc' => 'Critical vulnerability detected',
+    'type_security_alert_desc' => 'Critical vulnerability detected, or SSH audit graded D or F',
     'type_ssh_audit' => 'SSH audit',
-    'type_ssh_audit_desc' => 'When an SSH configuration audit completes',
+    'type_ssh_audit_desc' => 'When an SSH configuration audit completes, scheduled or not',
     'type_compliance_report' => 'Compliance report',
     'type_compliance_report_desc' => 'When a report is produced',
     'type_backup_status' => 'Backup',

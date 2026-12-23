@@ -13,6 +13,9 @@ from datetime import date
 
 import pytest
 
+import routes.cve
+import routes.ssh_audit  # noqa: F401 (charge avant que _Parc ne simule ssh_utils)
+
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -126,7 +129,7 @@ class _Parc:
                 raise OSError('connexion refusee')
             yield object()
 
-        def scan_server(client, mid, name, min_cvss, scan_source='hybrid'):
+        def scan_server(client, mid, name, min_cvss, scan_source='hybrid', ip=''):
             parc.seuils.append(min_cvss)
             yield from evenements.get(name, [{'type': 'done', 'total_findings': 0}])
 
@@ -152,6 +155,16 @@ class _Parc:
                 return machines
             return []
         self.base = _Base(repond)
+        # Le verrou de scan : pris, puis rendu (`self.verrou` finit a 0).
+        self.verrou = 0
+
+        def attend_verrou_scan():
+            parc.verrou += 1
+
+            def libere():
+                parc.verrou -= 1
+            return libere
+        monkeypatch.setattr(routes.cve, 'attend_verrou_scan', attend_verrou_scan)
 
 
 def _planif(**k):
@@ -201,6 +214,7 @@ def test_machine_sans_aucun_moyen_reste_ignoree_et_la_tache_le_dit(sched, monkey
     with pytest.raises(RuntimeError, match=r"1/2 .*ignoree.*rien"):
         sched._run_scheduled_scan(_planif())
     assert parc.sessions == ['ok'], 'les autres machines sont scannees quand meme'
+    assert parc.verrou == 0, 'le verrou est rendu meme en echec'
 
 
 @pytest.mark.parametrize('portee,dit', [

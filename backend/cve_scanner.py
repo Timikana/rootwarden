@@ -1115,7 +1115,7 @@ _ERREURS_SOURCE_CONSECUTIVES_MAX = 5
 
 
 def scan_server(ssh_client, machine_id: int, machine_name: str,
-                min_cvss: float = 0.0, scan_source: str = 'hybrid'):
+                min_cvss: float = 0.0, scan_source: str = 'hybrid', ip: str = ''):
     """
     Générateur qui scanne un serveur et yield des dicts d'événements.
 
@@ -1379,6 +1379,11 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                 notify_cve_scan(machine_name, len(comptes), counts['CRITICAL'], counts['HIGH'], counts['MEDIUM'], total)
             except Exception as wh_err:
                 _log.debug("Webhook notification skipped: %s", wh_err)
+            try:
+                from notify import previent_scan_cve
+                previent_scan_cve(machine_id, machine_name, ip, findings, min_cvss)
+            except Exception as nt_err:
+                _log.warning("Notification du scan CVE de %s non emise : %s", machine_name, nt_err)
 
         _suit_remediations(machine_id, machine_name, {f['cve_id'] for f in findings},
                            min_cvss, complet=not incomplet)

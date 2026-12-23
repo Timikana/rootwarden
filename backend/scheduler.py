@@ -229,6 +229,7 @@ def _run_scheduled_scan(schedule: dict):
     """Execute un scan CVE pour une planification donnee."""
     from ssh_utils import db_config, connect_ssh, ssh_session
     from cve_scanner import scan_server, enregistre_tentative_echouee
+    from routes.cve import attend_verrou_scan
     from encryption import Encryption
 
     encryption = Encryption()
@@ -334,34 +335,44 @@ def _run_scheduled_scan(schedule: dict):
     echecs = []
     incomplets = []
 
-    for m in machines:
-        try:
-            svc = bool(m.get('service_account_deployed'))
-            has_keypair = svc or bool(m.get('platform_key_deployed'))
-            ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
-            if not ssh_pass and not has_keypair:
-                skipped.append(m['name'])
+    # Meme verrou que le scan a la demande et celui de groupe : deux scans
+    # simultanes doublent la charge sur le parc et sur la source CVE.
+    libere = attend_verrou_scan()
+    if libere is None:
+        raise RuntimeError(f"Scan planifie '{schedule['name']}' : non lance, un autre scan CVE "
+                           "tournait toujours. Il repartira a la prochaine echeance.")
+    try:
+        for m in machines:
+            try:
+                svc = bool(m.get('service_account_deployed'))
+                has_keypair = svc or bool(m.get('platform_key_deployed'))
+                ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
+                if not ssh_pass and not has_keypair:
+                    skipped.append(m['name'])
+                    enregistre_tentative_echouee(m['id'], min_cvss)
+                    continue
+                with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
+                                 logger=_log, service_account=svc) as client:
+                    termine = False
+                    for event in scan_server(client, m['id'], m['name'], min_cvss,
+                                             scan_source=scan_source, ip=m['ip']):
+                        if event.get('type') == 'done':
+                            termine = True
+                            total_findings += event.get('total_findings', 0)
+                            if event.get('incomplete'):
+                                incomplets.append(m['name'])
+                            else:
+                                scanned += 1
+                        elif event.get('type') == 'error':
+                            echecs.append(f"{m['name']} ({str(event.get('message', ''))[:120]})")
+                    if not termine and not any(e.startswith(f"{m['name']} (") for e in echecs):
+                        echecs.append(f"{m['name']} (scan interrompu)")
+            except Exception as e:
+                _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
                 enregistre_tentative_echouee(m['id'], min_cvss)
-                continue
-            with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
-                             logger=_log, service_account=svc) as client:
-                termine = False
-                for event in scan_server(client, m['id'], m['name'], min_cvss, scan_source=scan_source):
-                    if event.get('type') == 'done':
-                        termine = True
-                        total_findings += event.get('total_findings', 0)
-                        if event.get('incomplete'):
-                            incomplets.append(m['name'])
-                        else:
-                            scanned += 1
-                    elif event.get('type') == 'error':
-                        echecs.append(f"{m['name']} ({str(event.get('message', ''))[:120]})")
-                if not termine and not any(e.startswith(f"{m['name']} (") for e in echecs):
-                    echecs.append(f"{m['name']} (scan interrompu)")
-        except Exception as e:
-            _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
-            enregistre_tentative_echouee(m['id'], min_cvss)
-            echecs.append(f"{m['name']} ({str(e)[:120]})")
+                echecs.append(f"{m['name']} ({str(e)[:120]})")
+    finally:
+        libere()
 
     if skipped:
         _log.warning(
@@ -372,10 +383,9 @@ def _run_scheduled_scan(schedule: dict):
     _log.info("Scheduler: scan '%s' termine - %d/%d serveur(s) complet(s), %d CVE",
               schedule['name'], scanned, len(machines), total_findings)
 
-    # PAS de notification agregee ici (BUG-PY-15). Elle partait toujours en
-    # `cve_medium` (critical/high/medium passes a 0), comptait les CVE de la
-    # liste blanche, et doublait celles que scan_server emet deja, machine par
-    # machine, avec les bons compteurs.
+    # PAS de notification agregee ici (BUG-PY-15) : `scan_server` previent deja,
+    # machine par machine (webhook, courriel, notifications), avec les bons
+    # compteurs et sans les CVE en liste blanche.
 
     if echecs or incomplets or skipped:
         morceaux = []

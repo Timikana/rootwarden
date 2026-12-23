@@ -297,3 +297,14 @@ def test_P4_01_l_audit_planifie_applique_les_politiques(sched, monkeypatch):
                       politiques=[{'directive': 'PermitRootLogin', 'policy': 'ignore'}])
     sched._run_scheduled_ssh_audit(_planif(target_type='all'))
     assert parc.notes()[0][1] == 100
+
+
+def test_P4_06_l_audit_ssh_planifie_previent_les_abonnes(sched, monkeypatch):
+    """Audit n°3 : seul l'audit a la demande notifiait."""
+    import notify
+    notes = []
+    monkeypatch.setattr(notify, 'notify_subscribed', lambda **k: notes.append(k))
+    _audit_ssh(sched, monkeypatch, [_m('a', 'a')],
+               rendu=lambda cmd: ('PermitRootLogin yes\nPermitEmptyPasswords yes\nPasswordAuthentication yes\n', '', 0))
+    sched._run_scheduled_ssh_audit(_planif(target_type='all'))
+    assert [n['event_type'] for n in notes] == ['ssh_audit', 'security_alert']

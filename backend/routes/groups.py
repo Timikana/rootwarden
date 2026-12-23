@@ -266,21 +266,44 @@ def _run_bulk(action, ids, min_cvss, user_id):
     elif action == 'cve_scan':
         # Reutilise tout le pipeline CVE (SSH + enrichissement + persistance)
         # via le generateur de streaming, draine sans renvoyer au client.
-        from routes.cve import _stream_cve_scan, _scan_lock
-        if not _scan_lock.acquire(blocking=False):
-            logger.info("bulk cve_scan: un scan est deja en cours, abandon")
-            return
+        # Le verrou est celui de /cve_scan : partage par tous les workers.
+        from routes.cve import attend_verrou_scan
+        libere = attend_verrou_scan()
         try:
             for mid in ids:
                 try:
                     with track('cve_scan', f'Scan CVE groupe - machine {mid}',
                                machine_id=mid, created_by=user_id):
-                        for _line in _stream_cve_scan([mid], min_cvss):
-                            pass
+                        if libere is None:
+                            raise RuntimeError("Scan non lance : un autre scan CVE tourne "
+                                               "toujours. Relancez-le plus tard.")
+                        _draine_scan_cve(mid, min_cvss)
                 except Exception as e:
                     logger.warning("bulk cve machine %s: %s", mid, e)
         finally:
-            _scan_lock.release()
+            if libere is not None:
+                libere()
+
+
+def _draine_scan_cve(mid, min_cvss):
+    """Joue le scan d'une machine et LEVE s'il n'est pas complet.
+
+    `_stream_cve_scan` rend ses echecs en EVENEMENTS : les jeter laissait la
+    tache en succes sur une machine injoignable (audit n°3, P4-10).
+    """
+    from routes.cve import _stream_cve_scan
+    fin = None
+    for ligne in _stream_cve_scan([mid], min_cvss):
+        evenement = json.loads(ligne)
+        if evenement.get('type') == 'error':
+            raise RuntimeError(str(evenement.get('message') or 'scan en echec')[:300])
+        if evenement.get('type') == 'done':
+            fin = evenement
+    if fin is None:
+        raise RuntimeError('scan interrompu sans conclusion')
+    if fin.get('status') != 'completed':
+        sources = ', '.join(fin.get('sources_failed') or []) or 'duree maximale atteinte'
+        raise RuntimeError(f'scan incomplet ({sources})')
 
 
 @bp.route('/groups/<int:group_id>/run', methods=['POST'])

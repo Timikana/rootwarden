@@ -10,7 +10,6 @@ from ssh_utils import ssh_session, validate_machine_id
 from config import Config
 from cve_scanner import (scan_server, get_last_scan_results, get_scan_history, get_opencve_client,
                          enregistre_tentative_echouee)
-from mail_utils import send_cve_report
 from audit_chain import journalise
 
 bp = Blueprint('cve', __name__)
@@ -73,6 +72,26 @@ def _prend_verrou_scan():
     if not _scan_lock.acquire(blocking=False):
         return None
     return _scan_lock.release
+
+
+# Un scan de groupe ou planifie n'a personne devant l'ecran : il ATTEND le scan
+# en cours au lieu d'etre abandonne (audit n°3, P4-10).
+_ATTENTE_VERROU_SCAN_S = 1800
+_PAS_VERROU_SCAN_S = 10
+_dors = time.sleep
+
+
+def attend_verrou_scan():
+    """La fonction qui libere le verrou de scan, ou None apres l'attente maximale."""
+    attendu = 0
+    while True:
+        libere = _prend_verrou_scan()
+        if libere is not None or attendu >= _ATTENTE_VERROU_SCAN_S:
+            return libere
+        if attendu == 0:
+            logger.info("Scan CVE : un autre scan tourne, attente de la fin")
+        _dors(_PAS_VERROU_SCAN_S)
+        attendu += _PAS_VERROU_SCAN_S
 
 
 def _attente_avant_scan(user_id, maintenant=None):
@@ -182,45 +201,9 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
             machine_cvss = max(0.0, min(10.0, machine_cvss))
 
             with ssh_session(m['ip'], m['port'], ssh_user, ssh_pass, logger=logger, service_account=m.get('service_account_deployed', False)) as client:
-                all_findings = []
-                for event in scan_server(client, m['id'], m['name'], machine_cvss, scan_source=scan_source):
+                for event in scan_server(client, m['id'], m['name'], machine_cvss,
+                                         scan_source=scan_source, ip=m['ip']):
                     yield json.dumps(event, default=str) + '\n'
-                    if event['type'] == 'finding':
-                        all_findings.append(event)
-                    elif event['type'] == 'done' and all_findings:
-                        # Envoyer rapport email via MAIL_TO global (legacy)
-                        send_cve_report(
-                            machine_name=m['name'],
-                            ip=m['ip'],
-                            findings=all_findings,
-                            min_cvss=min_cvss,
-                        )
-                        # Notifications ciblees via preferences utilisateur
-                        try:
-                            from notify import notify_subscribed
-                            notify_subscribed(
-                                event_type='cve_scan',
-                                title=f"Scan CVE : {len(all_findings)} finding(s) sur {m['name']}",
-                                message=f"{m['name']} ({m['ip']}) - {len(all_findings)} CVE detectee(s)",
-                                link='/security/',
-                                machine_id=m['id'],
-                            )
-                        except Exception:
-                            pass
-                        # Alerte securite si CVE critiques
-                        criticals = [f for f in all_findings if f.get('severity') == 'CRITICAL']
-                        if criticals:
-                            try:
-                                from notify import notify_subscribed as _ns
-                                _ns(
-                                    event_type='security_alert',
-                                    title=f"{len(criticals)} CVE critique(s) sur {m['name']}",
-                                    message=f"{criticals[0].get('cve_id', '?')} (CVSS {criticals[0].get('cvss_score', '?')}) + {len(criticals)-1} autre(s)" if len(criticals) > 1 else f"{criticals[0].get('cve_id', '?')} - CVSS {criticals[0].get('cvss_score', '?')}",
-                                    link='/security/',
-                                    machine_id=m['id'],
-                                )
-                            except Exception:
-                                pass
         except Exception as e:
             logger.error("CVE scan (%s) : %s", m['name'], e)
             enregistre_tentative_echouee(m['id'], min_cvss)
