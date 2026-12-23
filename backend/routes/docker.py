@@ -187,7 +187,9 @@ def docker_results():
     """Etat stocke. Query : ?machine_id= (optionnel : sinon toutes les machines accessibles)."""
     machine_id = request.args.get('machine_id')
     q = ("SELECT d.*, m.name AS machine_name FROM docker_inventory d "
-         "JOIN machines m ON d.machine_id = m.id WHERE 1=1 ")
+         # Comme le selecteur et `scan_all` : une machine archivee n'est plus relue.
+         "JOIN machines m ON d.machine_id = m.id "
+         "WHERE (m.lifecycle_status IS NULL OR m.lifecycle_status <> 'archived') ")
     params = []
     if machine_id:
         try:
