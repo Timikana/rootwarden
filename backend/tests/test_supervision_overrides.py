@@ -123,8 +123,8 @@ class TestValidationALEcriture:
         assert d['rejected'][0]['param'] == 'Timeout'
         assert 'multiligne' in d['rejected'][0]['raison']
         # Le message chiffre les deux : rien n'est passe sous silence.
-        assert '1 override(s) enregistre(s)' in d['message']
-        assert '1 refuse(s)' in d['message']
+        assert '1 override(s) enregistré(s)' in d['message']
+        assert '1 refusé(s)' in d['message']
 
     def test_un_nom_invalide_est_refuse_ET_NOMME(self, client, admin_headers, mock_db):
         r = client.post('/supervision/overrides/2', headers=admin_headers,
@@ -141,7 +141,7 @@ class TestValidationALEcriture:
         d = r.get_json()
         assert d['saved'] == 2
         assert d['rejected'] == []
-        assert d['message'] == 'Overrides sauvegardes'
+        assert d['message'] == 'Overrides sauvegardés'
 
     def test_un_role_1_est_refuse(self, client, user_headers, mock_db):
         r = client.post('/supervision/overrides/2', headers=user_headers,

@@ -130,7 +130,7 @@ class TestEcritureGenerique:
         d = r.get_json()
         assert d['success'] is True, "la configuration EST ecrite"
         assert d['restarted'] is False, "mais l'agent n'a pas redemarre"
-        assert 'restart echoue' in d['message']
+        assert 'restart échoué' in d['message']
 
     def test_tout_reussi_le_dit_par_un_booleen(
             self, client, admin_headers, mock_db, monkeypatch):
@@ -181,7 +181,7 @@ class TestRestauration:
         d = r.get_json()
         assert d['success'] is True
         assert d['restarted'] is False
-        assert 'restart echoue' in d['message']
+        assert 'restart échoué' in d['message']
 
     def test_le_redemarrage_apres_restauration_est_verifie_ZABBIX(
             self, client, admin_headers, mock_db, monkeypatch):
@@ -203,7 +203,7 @@ class TestRestauration:
         d = r.get_json()
         assert d['success'] is True
         assert d['restarted'] is False
-        assert 'restart echoue' in d['message']
+        assert 'restart échoué' in d['message']
 
     def test_un_nom_de_backup_hors_motif_est_refuse_avant_toute_session(
             self, client, admin_headers, mock_db, monkeypatch):
