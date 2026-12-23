@@ -111,8 +111,58 @@ _VALID_PROTOCOLS = {'udp', 'tcp', 'tls', 'relp'}
 #       (C'est la meme classe que les 58 conversions de `c869144b`.)
 _CA_PATH_RE = re.compile(r'^/[A-Za-z0-9._/-]{0,254}$')
 
-_RW_CONF_PREFIX = '/etc/rsyslog.d/50-rootwarden-'
-_RW_FORWARD_CONF = '/etc/rsyslog.d/99-rootwarden-graylog-forward.conf'
+_RSYSLOG_D = '/etc/rsyslog.d'
+_RW_CONF_PREFIX = _RSYSLOG_D + '/50-rootwarden-'
+_NOM_FORWARD = '99-rootwarden-graylog-forward.conf'
+_RW_FORWARD_CONF = f'{_RSYSLOG_D}/{_NOM_FORWARD}'
+
+# Le paquet que chaque protocole ajoute a rsyslog.
+_PAQUETS = {'tls': 'rsyslog-gnutls', 'relp': 'rsyslog-relp'}
+
+# Un seul script distant : sauvegarde, pose, controle (`rsyslogd -N1`),
+# redemarrage — et REMISE des fichiers precedents a tout echec. Un transfert qui
+# marchait ne doit pas s'arreter parce que le suivant est refuse. Une coupure de
+# la session ne peut pas laisser la machine entre deux etapes.
+_SCRIPT_POSE = r"""trap '' HUP
+avait=non; remis=sans_objet; reste=inconnu; relance=sans_objet
+sauvegarde=$(mktemp -d "$d/.rootwarden.XXXXXX") || { echo "RW_ISSUE=sauvegarde"; exit 0; }
+issue() {
+  copie=
+  if [ "$remis" = non ]; then copie=$sauvegarde
+  else rm -f "$sauvegarde"/*.conf; rmdir "$sauvegarde"; fi
+  printf 'RW_ISSUE=%s AVAIT=%s REMIS=%s RESTE=%s RELANCE=%s COPIE=%s\n' \
+    "$1" "$avait" "$remis" "$reste" "$relance" "$copie"
+  printf '%s\n' "$2" | head -n 40
+  exit 0
+}
+retire() { rm -f "$d"/50-rootwarden-*.conf "$d/$forward"; }
+remet() {
+  remis=non
+  retire || return
+  for f in "$sauvegarde"/*.conf; do
+    [ -e "$f" ] || continue
+    cp -p "$f" "$d"/ || return
+  done
+  remis=oui
+  if rsyslogd -N1 >/dev/null 2>&1; then reste=valide; else reste=refuse; fi
+}
+pose() { printf '%s' "$2" | base64 -d > "$d/$1" && chmod 644 "$d/$1"; }
+for f in "$d"/50-rootwarden-*.conf "$d/$forward"; do
+  [ -e "$f" ] || continue
+  cp -p "$f" "$sauvegarde"/ || issue sauvegarde
+done
+[ ! -e "$d/$forward" ] || avait=oui
+"""
+
+_SCRIPT_POSE_FIN = r"""
+sortie=$(rsyslogd -N1 2>&1) || { remet; issue controle "$sortie"; }
+sortie=$(systemctl restart rsyslog 2>&1 && systemctl is-active rsyslog 2>&1) || {
+  remet
+  if systemctl restart rsyslog >/dev/null 2>&1; then relance=oui; else relance=non; fi
+  issue redemarrage "$sortie"
+}
+issue ok
+"""
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -207,15 +257,30 @@ def _build_forward_conf(cfg):
         f"# Genere le {datetime.datetime.now().isoformat(timespec='seconds')}",
         "",
     ]
-    if rl_burst > 0 and rl_interval > 0:
-        lines.append(f'$SystemLogRateLimitBurst {rl_burst}')
-        lines.append(f'$SystemLogRateLimitInterval {rl_interval}')
-        lines.append("")
+    # La limite porte sur le TRANSFERT (`omfwd`), pas sur la collecte. Les
+    # directives `$SystemLogRateLimit*` sont refusees par rsyslog des que
+    # `imuxsock` est charge par `module(...)`, ce que fait Debian.
+    limite = ''
+    if rl_burst > 0 and rl_interval > 0 and proto != 'relp':
+        limite = f' ratelimit.interval="{rl_interval}" ratelimit.burst="{rl_burst}")'
 
-    if proto == 'udp':
+    if limite and proto in ('udp', 'tcp'):
+        lines.append(f'*.* action(type="omfwd" target="{host}" port="{port}" '
+                     f'protocol="{proto}"{limite}')
+    elif proto == 'udp':
         lines.append(f'*.* @{host}:{port}')
     elif proto == 'tcp':
         lines.append(f'*.* @@{host}:{port}')
+    elif proto == 'tls' and limite:
+        ca = cfg.get('tls_ca_path') or '/etc/ssl/certs/ca-certificates.crt'
+        lines.extend([
+            '# TLS : necessite rsyslog-gnutls installe',
+            f'$DefaultNetstreamDriverCAFile {ca}',
+            f'*.* action(type="omfwd" target="{host}" port="{port}" protocol="tcp" '
+            'tcp_framing="octet-counted" template="RSYSLOG_SyslogProtocol23Format" '
+            'StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name" '
+            f'StreamDriverPermittedPeers="{host}"{limite}',
+        ])
     elif proto == 'tls':
         ca = cfg.get('tls_ca_path') or '/etc/ssl/certs/ca-certificates.crt'
         lines.extend([
@@ -249,6 +314,44 @@ def _build_forward_conf(cfg):
                 f'un saut de ligne et injecterait une directive non demandee'
             )
     return '\n'.join(lines)
+
+
+def _script_pose(fichiers):
+    """Le script qui pose `fichiers` ({nom: contenu}) dans /etc/rsyslog.d."""
+    # Les noms passent `_NAME_RE` ou sont des constantes ; base64 n'a pas d'apostrophe.
+    poses = ' && '.join(
+        f"pose '{nom}' '{base64.b64encode(contenu.encode('utf-8')).decode('ascii')}'"
+        for nom, contenu in fichiers.items())
+    return (f"d='{_RSYSLOG_D}'; forward='{_NOM_FORWARD}'\n" + _SCRIPT_POSE
+            + '{ sortie=$({ retire && ' + poses + '; } 2>&1); } '
+            '|| { remet; issue ecriture "$sortie"; }\n' + _SCRIPT_POSE_FIN)
+
+
+def _message_echec(v):
+    """Ce qui s'est passe, et dans quel etat est la machine."""
+    debut = {
+        'sauvegarde': "Les fichiers en place n'ont pas pu être sauvegardés : rien n'a été modifié.",
+        'ecriture': "La configuration n'a pas pu être écrite ; rsyslog n'a pas été redémarré.",
+        'controle': "rsyslog refuse cette configuration ; il n'a pas été redémarré.",
+        'redemarrage': "rsyslog n'a pas redémarré avec cette configuration.",
+    }.get(v['ISSUE'])
+    if debut is None:
+        return "Issue inconnue : vérifiez rsyslog sur la machine avant de recommencer."
+    if v['ISSUE'] == 'sauvegarde':
+        return debut
+    if v['REMIS'] == 'non':
+        return (f"{debut} ATTENTION : les fichiers précédents n'ont PAS pu être remis ; "
+                f"leur copie est dans {v['COPIE']} sur la machine.")
+    if v['RELANCE'] == 'non':
+        return (f"{debut} Les fichiers précédents sont remis, mais rsyslog EST ARRÊTÉ : cette "
+                "machine n'enregistre plus ses journaux.")
+    suite = ("Les fichiers précédents sont remis : le transfert en place continue."
+             if v['AVAIT'] == 'oui' else
+             "Les fichiers posés sont retirés ; aucun transfert n'était en place.")
+    if v['RESTE'] == 'refuse':
+        suite += (" rsyslog refuse aussi la configuration qui reste sur cette machine : "
+                  "corrigez-la avant de redéployer.")
+    return f'{debut} {suite}'
 
 
 # ── Config ───────────────────────────────────────────────────────────────────
@@ -310,6 +413,10 @@ def save_config():
         return jsonify({'success': False, 'message': 'tls_ca_path invalide'}), 400
     if rl_burst < 0 or rl_interval < 0 or rl_burst > 1_000_000 or rl_interval > 86400:
         return jsonify({'success': False, 'message': 'Rate limit hors bornes'}), 400
+    if protocol == 'relp' and rl_burst and rl_interval:
+        return jsonify({'success': False, 'message':
+                        "rsyslog ne sait pas limiter le débit en RELP : mettez la rafale et "
+                        "l'intervalle à zéro, ou choisissez un autre protocole"}), 400
 
     user_id, _ = get_current_user()
     try:
@@ -388,11 +495,13 @@ def deploy():
     ip, port, ssh_user, pwd, root_pwd, svc = _get_ssh_creds(row)
     forward_conf = _build_forward_conf(cfg)
 
+    paquet = _PAQUETS.get(cfg['protocol'])
     install_cmd = (
-        "export DEBIAN_FRONTEND=noninteractive && "
-        "if ! command -v rsyslogd >/dev/null 2>&1; then "
-        "apt-get update -qq && apt-get install -y rsyslog; "
-        f"fi && {'apt-get install -y rsyslog-gnutls' if cfg['protocol'] == 'tls' else 'true'}"
+        "export DEBIAN_FRONTEND=noninteractive; "
+        "present() { dpkg-query -W -f='${Status}' \"$1\" 2>/dev/null | grep -q 'ok installed'; }; "
+        "manque=; command -v rsyslogd >/dev/null 2>&1 || manque=rsyslog; "
+        + (f"present {paquet} || manque=\"$manque {paquet}\"; " if paquet else '')
+        + '[ -z "$manque" ] || { apt-get update -qq; apt-get install -y $manque; }'
     )
 
     try:
@@ -410,109 +519,51 @@ def deploy():
                 root_pwd, logger=logger, timeout=5)
             version = (v_out or '').strip()[:40]
 
-            # Ecriture conf forward
-            b64 = base64.b64encode(forward_conf.encode('utf-8')).decode('ascii')
-            write_cmd = (
-                f"printf '%s' '{b64}' | base64 -d > {_RW_FORWARD_CONF} && "
-                f"chmod 644 {_RW_FORWARD_CONF}"
-            )
-            _, err2, code2 = execute_as_root(client, write_cmd, root_pwd, logger=logger, timeout=10)
-            if code2 != 0:
-                _audit(user_id, 'deploy_fail_write', f"machine_id={row['id']} code={code2}")
-                return jsonify({'success': False, 'message': 'Ecriture conf echouee',
-                                'stderr': (err2 or '')[-1500:]}), 500
+            fichiers = {_NOM_FORWARD: forward_conf}
+            fichiers.update((f"50-rootwarden-{t['name']}.conf", t['content'] or '')
+                            for t in templates if _NAME_RE.fullmatch(t['name']))
+            script = _script_pose(fichiers)
+            out, err_out, code = execute_as_root(client, script, root_pwd,
+                                                 logger=logger, timeout=90)
 
-            # Nettoyer anciens snippets RootWarden puis pousser ceux enabled
-            #   `_RW_CONF_PREFIX` est une constante de module (:58,
-            #   '/etc/rsyslog.d/50-rootwarden-') avec UNE seule affectation dans tout
-            #   `backend/`. Le `*` du glob est litteral dans la f-string, pas une
-            #   valeur interpolee.
-            # nosemgrep: rw-shell-fstring-execute-as-root
-            _, _, rm_code = execute_as_root(client, f"rm -f {_RW_CONF_PREFIX}*.conf",
-                                            root_pwd, logger=logger, timeout=5)
+        tete, _, detail = (out or '').partition('\n')
+        v = {'ISSUE': 'inconnue', 'AVAIT': '', 'REMIS': '', 'RESTE': '', 'RELANCE': '', 'COPIE': ''}
+        if code == 0 and tete.startswith('RW_ISSUE='):
+            v.update(x.split('=', 1) for x in tete[3:].split())
+        else:
+            detail = err_out or out
+        actif = v['ISSUE'] == 'ok'
 
-            # ══ CHAQUE ECRITURE ET LE CONTROLE DE SYNTAXE DECIDENT — L2-08 ═══
-            #
-            # Les codes d'ecriture des modeles etaient JETES et `pushed` complete
-            # quoi qu'il arrive. Le controle `rsyslogd -N1 2>&1 | head -40` est
-            # execute par `sh` sans `pipefail` : son code etait celui de `head`,
-            # donc `syntax_ok` valait TOUJOURS vrai, et `systemctl restart
-            # rsyslog` partait sur une configuration refusee.
-            pushed, modeles_en_echec = [], []
-            for tpl in templates:
-                if not _NAME_RE.fullmatch(tpl['name']):
-                    continue
-                path = f"{_RW_CONF_PREFIX}{tpl['name']}.conf"
-                b = base64.b64encode((tpl['content'] or '').encode('utf-8')).decode('ascii')
-                _, _, tpl_code = execute_as_root(client,
-                    f"printf '%s' '{b}' | base64 -d > {path} && chmod 644 {path}",
-                    root_pwd, logger=logger, timeout=10)
-                (pushed if tpl_code == 0 else modeles_en_echec).append(tpl['name'])
-
-            # Le code rendu est celui de `rsyslogd -N1`, la sortie reste bornee.
-            chk_out, chk_err, chk_code = execute_as_root(client,
-                'out=$(rsyslogd -N1 2>&1); rc=$?; printf \'%s\\n\' "$out" | head -40; exit $rc',
-                root_pwd, logger=logger, timeout=15)
-            syntax_ok = (chk_code == 0)
-            ecritures_ok = rm_code == 0 and not modeles_en_echec
-
-            if syntax_ok and ecritures_ok:
-                _, rst_err, rst_code = execute_as_root(client,
-                    "systemctl restart rsyslog", root_pwd, logger=logger, timeout=30)
-                restart_ok = (rst_code == 0)
-            else:
-                # PAS de redemarrage sur une configuration refusee ou incomplete :
-                # rsyslog continue avec celle qu'il a chargee. Les fichiers
-                # RootWarden poses sont RETIRES, pour que le prochain demarrage
-                # (redemarrage, reboot) ne charge pas une configuration refusee.
-                restart_ok, rst_err = False, ''
-                #   Les deux interpolations sont les constantes de module
-                #   `_RW_FORWARD_CONF` et `_RW_CONF_PREFIX` (une seule affectation
-                #   chacune) : aucune donnee de requete ne les atteint.
-                # nosemgrep: rw-shell-fstring-execute-as-root
-                _, _, ret_code = execute_as_root(client,
-                    f"rm -f {_RW_FORWARD_CONF} {_RW_CONF_PREFIX}*.conf",
-                    root_pwd, logger=logger, timeout=5)
-                if ret_code != 0:
-                    logger.error("[graylog/deploy] machine_id=%s : fichiers RootWarden "
-                                 "NON retires apres echec (code %s)", row['id'], ret_code)
-
-        # ══ L'ETAT PERSISTE SUIT LE VERDICT, IL NE LE PRECEDE PAS ═══════════
-        #
-        # Ce bloc ecrivait `forward_deployed=True` SANS regarder `syntax_ok` ni
-        # `restart_ok`, alors que la reponse rendait `success: false`. Un
-        # deploiement dont rsyslog refusait la configuration ou ne redemarrait
-        # pas laissait donc en base une machine marquee « transfert actif », et
-        # l'interface affichait cette pastille APRES avoir montre l'echec : le
-        # message disparait au rechargement, la pastille reste.
+        # ══ L'ETAT PERSISTE SUIT LE VERDICT ═════════════════════════════════
         #
         # `forward_deployed` signifie « la configuration RootWarden est ACTIVE
-        # sur cette machine ». Elle ne l'est que si la syntaxe a ete acceptee ET
-        # si le service a redemarre : les fichiers sont ecrits avant ces deux
-        # controles, donc leur presence sur le disque ne prouve rien.
-        #
-        # `last_deploy_at` n'est pose qu'en cas de succes : une tentative ratee
-        # n'est pas un deploiement, et l'afficher comme tel ferait croire que la
-        # machine a ete servie a cette date.
-        # `restart_ok` n'est vrai que si le redemarrage a ete TENTE, donc si la
-        # syntaxe et toutes les ecritures etaient bonnes (L2-08).
-        actif = bool(syntax_ok and restart_ok)
-        etat = {'rsyslog_version': version, 'forward_deployed': actif}
+        # sur cette machine ». Apres un echec, elle l'est si celle d'avant a ete
+        # remise et que rsyslog l'accepte. `last_deploy_at` ne date qu'une
+        # reussite. Une issue inconnue ne touche pas a l'etat.
+        etat = {'rsyslog_version': version}
+        if v['ISSUE'] != 'inconnue' and v['ISSUE'] != 'sauvegarde':
+            etat['forward_deployed'] = actif or (
+                v['AVAIT'] == 'oui' and v['REMIS'] == 'oui' and v['RESTE'] == 'valide'
+                and v['RELANCE'] != 'non')
         if actif:
             etat['last_deploy_at'] = datetime.datetime.now()
         _upsert_state(row['id'], **etat)
+        modeles = sorted(n[len('50-rootwarden-'):-len('.conf')]
+                         for n in fichiers if n != _NOM_FORWARD)
+        # rsyslog cite le fichier fautif : c'est lui qui nomme le modele a corriger.
+        cites = [m for m in modeles if f'50-rootwarden-{m}.conf' in detail]
         _audit(user_id, 'deploy',
-               f"machine_id={row['id']} version={version} templates={len(pushed)} "
-               f"echecs_modeles={len(modeles_en_echec)} syntax={syntax_ok} "
-               f"restart={restart_ok}")
+               f"machine_id={row['id']} version={version} templates={len(modeles)} "
+               f"resultat={v['ISSUE']} anciens_fichiers_remis={v['REMIS'] or 'inconnu'}")
         return jsonify({
             'success': actif,
+            'message': '' if actif else _message_echec(v),
             'rsyslog_version': version,
-            'templates_pushed': pushed,
-            'templates_failed': modeles_en_echec,
-            'syntax_ok': syntax_ok,
-            'restart_ok': restart_ok,
-            'stderr': (rst_err or chk_out or chk_err or '')[-1000:] if not actif else '',
+            'templates_pushed': modeles if actif else [],
+            'templates_failed': [] if actif else cites,
+            'syntax_ok': v['ISSUE'] in ('ok', 'redemarrage'),
+            'restart_ok': actif,
+            'stderr': '' if actif else detail[-1000:],
         })
     except Exception as e:
         logger.exception("Erreur deploy graylog : %s", e)
@@ -553,7 +604,8 @@ def test_forward():
             _, err_out, code = execute_as_root(client,
                 f"logger -t {tag_q} {msg}",
                 root_pwd, logger=logger, timeout=5)
-        _audit(user_id, 'test_forward', f"machine_id={row['id']} tag={tag}")
+        _audit(user_id, 'test_forward',
+               f"machine_id={row['id']} tag={tag} resultat={'ok' if code == 0 else 'echec'}")
         return jsonify({'success': code == 0, 'tag': tag,
                         'hint': "Cherche le tag ci-dessus dans Graylog Search"})
     except Exception as e:

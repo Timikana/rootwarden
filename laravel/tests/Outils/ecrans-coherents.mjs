@@ -2922,6 +2922,33 @@ scenario('LOT-D', 'graylog : un deploiement refuse nomme les gabarits en echec (
     verifie('les gabarits refuses sont nommes', dit === 'err_config · en echec : tpl-x, tpl-y', dit);
 });
 
+for (const [nom, rep, attendu, interdit] of [
+    ['un echec dit l\'etat de la machine et le motif de rsyslog',
+        () => reponse(200, { success: false, message: 'refuse, anciens fichiers remis', stderr: 'ligne 6' }),
+        /anciens fichiers remis.*ligne 6/, /geste_incertain/],
+    ['504 incertain : issue inconnue, pas un echec',
+        () => reponse(504, { success: false, incertain: true, message: 'delai' }), /^geste_incertain$/, /delai/],
+    ['reponse illisible : issue inconnue', () => reponse(502, '<html>'), /^geste_incertain$/, /err_/],
+]) {
+    scenario('P3-05', `graylog : ${nom}`, async () => {
+        const p = page(`
+            ${ilot('graylog-libelles', libellesDe('graylog.js'))}
+            <button data-onglet="deploy" data-rw="onglet-deploy">deployer</button><p data-rw="graylog-machines-etat"></p>
+            ${fixtureParAncres('graylog.js', { 'graylog-gabarit-panneau': '<div data-rw="graylog-gabarit-panneau" hidden></div>' })}`,
+        'graylog.js');
+        p.rw('onglet-deploy').click();
+        p.dernier('/graylog/servers').repond(reponse(200, { success: true, servers: [{ id: 4, name: 'srv-g', ip: '192.0.2.4' }] }));
+        await laisse();
+        p.rw('graylog-machine-deploy').click();
+        p.rw('graylog-machine-confirmer').click();
+        p.dernier('/graylog/deploy').repond(rep());
+        await laisse();
+        const dit = p.rw('graylog-machines-etat').textContent;
+        verifie('ce qui doit se lire', attendu.test(dit), dit);
+        verifie('ce qui ne doit pas s\'y lire', ! interdit.test(dit), dit);
+    });
+}
+
 scenario('LOT-D', 'wazuh : aucun ecran n\'emet `set_group` (501 au lot D) — la liste fermee le rend inexprimable', async () => {
     const sources = readdirSync(JS).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(JS, f), 'utf8'));
     verifie('temoin : la liste fermee de wazuh porte ses chemins', sources.some((s) => s.includes("'/wazuh/rules/'")));

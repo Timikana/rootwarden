@@ -226,9 +226,12 @@
         });
         panneau.remove();
 
-        if (r.reseau) { annonce('graylog-machines-etat', L.err_reseau, 'echec'); return; }
         const corps = r.corps || {};
-        if (r.ok && corps.success === true) {
+        if (r.reseau || ! r.corps || corps.incertain === true) {
+            // La requete est peut-etre partie : ni reussite, ni echec, et on
+            // n'invite pas a recommencer un `apt` peut-etre en cours.
+            annonce('graylog-machines-etat', L.geste_incertain, 'echec');
+        } else if (r.ok && corps.success === true) {
             /* Le detail est UTILE et il est rendu dans la page : version de
              * rsyslog, nombre de gabarits pousses, etiquette du test. Le legacy
              * le mettait dans un `alert()`, donc illisible et non copiable. */
@@ -263,11 +266,11 @@
              */
             const enEchec = Array.isArray(corps.templates_failed)
                 ? corps.templates_failed.map(String).filter((x) => x !== '') : [];
-            const motif = corps.message || corps.stderr || L.err_config;
+            const motif = corps.message || L.err_deploiement;
             const noms = enEchec.join(', ');
             const detail = enEchec.length === 0 ? ''
                 : (L.gabarits_echec ? window.RW.remplit(L.gabarits_echec, { noms: noms }) : noms);
-            annonce('graylog-machines-etat', [motif, detail].filter((x) => x).join(' · '), 'echec');
+            annonce('graylog-machines-etat', [motif, detail, corps.stderr].filter((x) => x).join(' · '), 'echec');
         }
         chargeMachines();
     }
