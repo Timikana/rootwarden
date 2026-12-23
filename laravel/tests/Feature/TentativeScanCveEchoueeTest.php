@@ -110,4 +110,28 @@ class TentativeScanCveEchoueeTest extends TestCase
             $this->assertSame([], array_values(array_diff(array_unique($lus[1]), array_keys($transmis))), $ilot);
         }
     }
+
+    #[Test]
+    public function un_scan_echoue_ne_valide_pas_l_etape_du_premier_releve(): void
+    {
+        Schema::create('users', function (Blueprint $t) {
+            $t->increments('id');
+            $t->integer('role_id')->default(3);
+            $t->integer('active')->default(1);
+            $t->string('totp_secret')->nullable();
+        });
+        Schema::create('user_ssh_keys', fn (Blueprint $t) => $t->integer('user_id'));
+        Schema::create('ssh_audit_results', fn (Blueprint $t) => $t->increments('id'));
+        Schema::create('api_keys', function (Blueprint $t) {
+            $t->integer('auto_generated')->nullable();
+            $t->dateTime('revoked_at')->nullable();
+        });
+        Schema::table('machines', function (Blueprint $t) {
+            $t->integer('platform_key_deployed')->default(0);
+            $t->string('password')->nullable();
+            $t->string('root_password')->nullable();
+        });
+
+        $this->assertSame(2, app(\App\Services\Onboarding::class)->mesures(1)['releves']);
+    }
 }
