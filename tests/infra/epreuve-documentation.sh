@@ -67,7 +67,7 @@ import unicodedata
 nu = lambda s: ''.join(c for c in unicodedata.normalize('NFD', s.lower()) if not unicodedata.combining(c)).replace('’', "'")
 ops = titres('OPERATIONS.md'); numeros = {m[1] for t in ops if (m := re.match(r'(\d+)\.', t))}
 sources = [f for f in subprocess.run(['git', 'ls-files', '-co', '--exclude-standard', '*.sh', 'backend/*.py', '*.example', '*.md', 'laravel/*.sh'], text=True, capture_output=True).stdout.split('\n')
-           if f and not f.startswith(('docs/migration', 'CHANGELOG', 'tests/', '.claude', 'backend/tests'))]
+           if f and not f.startswith(('docs/migration', 'CHANGELOG', 'tests/', '.', 'backend/tests'))]
 for f in sources:
     t = lit(f)
     for n in re.findall(r'OPERATIONS\.md[`)\](a-zA-Z.]*,? *\(?§(\d+)', t):

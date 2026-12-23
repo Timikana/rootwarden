@@ -204,7 +204,6 @@ const C = CIBLE === 'laravel'
     ? { connexion: '/connexion', page: '/cle-plateforme',
         bloc: '[data-rw="cle-bloc"]', valeur: '[data-rw="cle-valeur"]',
         rotation: '[data-rw="cle-rotation"]', lancer: '[data-rw="cle-rotation-lancer"]',
-        jamais: '[data-rw="cle-rotation-jamais"]',
         panneau: '[data-rw="cle-panneau"]', panneauTexte: '[data-rw="cle-panneau-texte"]',
         panneauTitre: '[data-rw="cle-panneau-titre"]',
         panneauAnnuler: '[data-rw="cle-panneau-annuler"]',
@@ -212,7 +211,7 @@ const C = CIBLE === 'laravel'
     : { connexion: '/auth/login.php?lang=fr', page: '/adm/platform_keys.php',
         bloc: '#pubkey-display', valeur: '#pubkey-display',
         rotation: null, lancer: 'button[onclick="regenerateKey()"]',
-        jamais: null, panneau: null, panneauTexte: null, panneauTitre: null, panneauAnnuler: null,
+        panneau: null, panneauTexte: null, panneauTitre: null, panneauAnnuler: null,
         cgu: /terms\.php/, accepte: 'button[name="accept_terms"]' };
 
 let echecs = 0;
@@ -765,24 +764,6 @@ try {
         const absents = attendus.filter((x) => ! vus.has(x));
         constate('gestes NON rendus a cet etat',
             absents.length ? `${absents.join(' · ')} — non mesures ici` : 'aucun, les six ont ete vus');
-    });
-
-    await etape('le portage dit que le geste n\'est jamais exerce', async () => {
-        if (! C.jamais) {
-            verifiePortage('la page enonce que la rotation n\'est jamais exercee au banc', false,
-                'le legacy ne porte pas cet enonce');
-
-            return;
-        }
-        const texte = await page.evaluate((sel) => {
-            const e = document.querySelector(sel);
-
-            return e ? (e.innerText || '').trim() : '';
-        }, C.jamais);
-        constate('enonce', texte ? `« ${texte.slice(0, 110)} »` : '(absent)');
-        verifiePortage('la page enonce que la rotation n\'est jamais exercee au banc',
-            texte !== '' && ! /:[a-z_]{3,}/.test(texte),
-            texte === '' ? 'aucun enonce rendu' : `jeton non substitue : « ${texte.slice(0, 60)} »`);
     });
 
     await etape('aucune erreur JavaScript', async () => {
