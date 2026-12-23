@@ -51,15 +51,14 @@ use Illuminate\Support\Facades\DB;
  *   `notify()` / `notify_admins()`  -> INSERT direct, IGNORE les preferences
  *       cve_critical · server_offline · perm_granted · perm_expired · password_expiry
  *   `notify_subscribed()`           -> filtre sur `notification_preferences`
- *       cve_scan · security_alert · ssh_audit
+ *       cve_scan · security_alert · ssh_audit · backup_status · update_status
  *
  * La page du legacy nomme exactement les cinq premiers et affiche « Autre » pour
  * les autres — donc precisement pour ceux dont on a regle la preference. Ici,
  * `TYPES` porte les DOUZE, et un type inconnu s'affiche sous son nom brut : un
  * libelle qu'on peut diagnostiquer vaut mieux qu'un « Autre » qui ne dit rien.
  *
- * `TYPES_REGLABLES` est la sous-liste que la page de reglages propose — c'est
- * `$allowedTypes` du legacy, inchangee. Les cinq du chemin direct restent
+ * `TYPES_REGLABLES` est la sous-liste que la page de reglages propose. Les cinq du chemin direct restent
  * inconfigurables tant que `notify()` ne consulte pas les preferences : c'est
  * une decision de comportement du backend, pas un detour de portage.
  */
@@ -68,17 +67,21 @@ class Notifications
     /** Les douze types que le backend peut emettre. Mesure, pas devinee. */
     public const TYPES = [
         // Chemin `notify_subscribed()` — gouverne par les preferences.
-        'cve_scan', 'security_alert', 'ssh_audit',
-        // Declares reglables mais jamais emis par ce chemin a ce jour.
-        'compliance_report', 'backup_status', 'update_status',
+        'cve_scan', 'security_alert', 'ssh_audit', 'backup_status', 'update_status',
+        // Jamais emis ; garde pour lire d'eventuelles anciennes lignes.
+        'compliance_report',
         // Chemin direct `notify()` / `notify_admins()` — ignore les preferences.
         'cve_critical', 'server_offline', 'perm_granted', 'perm_expired',
         'password_expiry', 'info',
     ];
 
-    /** Ce que la page de reglages propose — `$allowedTypes` du legacy, tel quel. */
+    /**
+     * Ce que la page de reglages propose : les types que le backend emet VRAIMENT en
+     * consultant les preferences. `compliance_report` n'y est plus (audit n°3, P4-19) :
+     * un rapport se produit a la demande, a l'ecran, et rien ne l'a jamais notifie.
+     */
     public const TYPES_REGLABLES = [
-        'cve_scan', 'ssh_audit', 'compliance_report',
+        'cve_scan', 'ssh_audit',
         'security_alert', 'backup_status', 'update_status',
     ];
 

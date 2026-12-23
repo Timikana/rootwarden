@@ -433,6 +433,55 @@ def test_le_releve_des_mises_a_jour_lit_chaque_serveur_planifie(sched, monkeypat
     assert (fait, lues, taches, erreur) == (True, [1, 2], ['releve_maj_secu'], None)
 
 
+def test_P4_19_un_echec_de_mise_a_jour_s_annonce_une_seule_fois(sched, monkeypatch):
+    import notify
+    notes = []
+    monkeypatch.setattr(notify, 'notify_subscribed', lambda **k: notes.append((k['event_type'], k['machine_id'])))
+    ce_matin = int(_dt(2026, 12, 23, 3, 0).timestamp())
+    _releve(sched, monkeypatch, {1: {'epoque': ce_matin, 'code': 100},
+                                 2: {'epoque': ce_matin - 7 * 86400, 'code': 100},
+                                 3: {'epoque': ce_matin, 'code': 0}})
+    assert notes == [('update_status', 1)]
+
+
+@pytest.mark.parametrize('reussit', [True, False])
+def test_P4_19_une_sauvegarde_ratee_fait_echouer_la_tache_et_previent(sched, monkeypatch, reussit):
+    """`run_backup` inscrit son echec sans lever : la tache finissait en succes, et la
+    preference « Sauvegarde » ne declenchait rien. Le vrai `run_backup` tourne."""
+    import contextlib
+
+    import db_backup
+    import notify
+    notes, issues = [], []
+
+    @contextlib.contextmanager
+    def track(*a, **k):
+        try:
+            yield
+            issues.append('success')
+        except Exception as e:
+            issues.append(str(e))
+            raise
+    monkeypatch.setitem(sys.modules, 'task_tracker', types.SimpleNamespace(track=track))
+    monkeypatch.setattr(notify, 'notify_subscribed', lambda **k: notes.append(k))
+    monkeypatch.setenv('BACKUP_ENABLED', 'true')
+
+    def cree():
+        if not reussit:
+            raise OSError('No space left on device')
+        f = db_backup.BACKUP_DIR / 'rootwarden_backup_20261223_030000.sql.gz'
+        f.write_bytes(b'x')
+        return str(f)
+    db_backup.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(db_backup, 'create_backup', cree)
+    sched._tache('sauvegarde', sched._sauvegarde_si_due)
+    if reussit:
+        assert issues == ['success'] and notes == []
+    else:
+        assert 'No space left' in issues[0]
+        assert [n['event_type'] for n in notes] == ['backup_status'] and 'No space left' in notes[0]['message']
+
+
 def test_le_releve_dit_les_echecs_et_lit_les_autres(sched, monkeypatch):
     _, lues, _, erreur = _releve(sched, monkeypatch, {
         1: OSError('injoignable'), 2: {'epoque': 1, 'code': 100}, 3: {'epoque': 1, 'code': 0}})
@@ -454,9 +503,55 @@ def test_la_boucle_horaire_appelle_le_releve(sched, monkeypatch):
     appels = []
     for nom in ('_expire_stale_tasks', '_purge_old_logs', '_purge_taches_terminees', '_sauvegarde_si_due',
                 '_purge_cve_bornee', '_check_password_expiry_in_app', '_purge_expired_temp_permissions',
-                '_drift_scan_all'):
+                '_drift_scan_all', '_purge_audits_ssh'):
         monkeypatch.setattr(sched, nom, lambda *a, **k: None)
     monkeypatch.setattr(sched, '_releve_maj_secu_si_du', lambda: appels.append(1))
     monkeypatch.setattr(sched, '_get_db', _Base(lambda s, p: []))
     sched._taches_horaires()
     assert appels == [1]
+
+
+# ── Audit n°3, P4-17 : ce qui n'etait jamais purge ──────────────────────────
+
+def test_les_vieilles_diffusions_sont_purgees_pas_les_individuelles_non_lues(monkeypatch):
+    import notify
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite('CREATE TABLE notifications (id INTEGER, user_id INT, read_at TEXT, created_at TEXT);')
+    vieux, neuf = '2020-01-01 00:00:00', _dt.now()
+    for i, u, lue, cree in [(1, 0, None, vieux), (2, 0, None, neuf), (3, 7, vieux, vieux),
+                            (4, 7, None, vieux), (5, 7, neuf, neuf)]:
+        base.ecrit('INSERT INTO notifications VALUES (?,?,?,?)', (i, u, lue, cree))
+    monkeypatch.setattr(notify, 'get_db_connection', base.connexion)
+    notify.cleanup_old_notifications(days=90)
+    assert [r['id'] for r in base.lit('SELECT id FROM notifications')] == [2, 4, 5]
+
+
+@pytest.mark.parametrize('jours,restants', [('365', 21), ('0', 41), ('abc', 21), (None, 21)])
+def test_les_audits_ssh_sont_bornes_et_les_derniers_gardes(sched, monkeypatch, jours, restants):
+    """Serveur 1 : 30 vieux audits. Serveur 2 : un seul, vieux. Serveur 3 : 10 vieux."""
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite('CREATE TABLE ssh_audit_results (id INTEGER PRIMARY KEY, machine_id INT, audited_at TEXT);')
+    for machine, nombre in ((1, 30), (2, 1), (3, 10)):
+        for _ in range(nombre):
+            base.ecrit("INSERT INTO ssh_audit_results (machine_id, audited_at) VALUES (?, '2020-01-01 00:00:00')", (machine,))
+    if jours is None:
+        monkeypatch.delenv('SSH_AUDIT_RETENTION_DAYS', raising=False)
+    else:
+        monkeypatch.setenv('SSH_AUDIT_RETENTION_DAYS', jours)
+    monkeypatch.setattr(sched, '_get_db', base.connexion)
+    monkeypatch.setattr(sched, '_LOT_AUDITS_SSH', 7)          # plusieurs lots
+    sched._purge_audits_ssh()
+    par_machine = {r['machine_id']: r['n'] for r in base.lit(
+        'SELECT machine_id, COUNT(*) AS n, MAX(id) AS dernier FROM ssh_audit_results GROUP BY machine_id')}
+    assert sum(par_machine.values()) == restants
+    assert par_machine[2] == 1, 'le seul audit d un serveur reste'
+    assert base.lit('SELECT MAX(id) AS m FROM ssh_audit_results WHERE machine_id = 1')[0]['m'] == 30
+
+
+def test_un_audit_recent_n_est_jamais_purge(sched, monkeypatch):
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite('CREATE TABLE ssh_audit_results (id INTEGER PRIMARY KEY, machine_id INT, audited_at TEXT);')
+    for _ in range(30):
+        base.ecrit('INSERT INTO ssh_audit_results (machine_id, audited_at) VALUES (1, ?)', (_dt.now(),))
+    monkeypatch.setattr(sched, '_get_db', base.connexion)
+    assert sched._purge_audits_ssh() == 0

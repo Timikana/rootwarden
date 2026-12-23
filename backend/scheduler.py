@@ -617,6 +617,45 @@ _purge_counter = 0
 _PURGE_INTERVAL = 60  # toutes les 60 iterations = 1h
 
 
+# ── Retention des audits SSH ────────────────────────────────────────────────
+#
+# `ssh_audit_results` garde la configuration ENTIERE de chaque audit et n'avait
+# aucune purge (audit n°3, P4-17). Les plus recents de chaque serveur restent
+# toujours : la conformite et l'accueil lisent le dernier.
+_AUDITS_SSH_GARDES = 10
+_LOT_AUDITS_SSH = 500
+_LOTS_AUDITS_SSH_MAX = 20
+
+
+def _purge_audits_ssh():
+    jours = _entier_env('SSH_AUDIT_RETENTION_DAYS', 365)
+    if jours <= 0:
+        return 0
+    conn = _get_db()
+    total = 0
+    try:
+        cur = conn.cursor()
+        for _ in range(_LOTS_AUDITS_SSH_MAX):
+            cur.execute(
+                "SELECT id FROM (SELECT id, audited_at, ROW_NUMBER() OVER "
+                "(PARTITION BY machine_id ORDER BY id DESC) AS rang FROM ssh_audit_results) r "
+                "WHERE r.rang > %s AND r.audited_at < DATE_SUB(NOW(), INTERVAL %s DAY) "
+                "ORDER BY id LIMIT %s", (_AUDITS_SSH_GARDES, jours, _LOT_AUDITS_SSH))
+            ids = [r[0] for r in cur.fetchall()]
+            if not ids:
+                break
+            marques = ','.join(['%s'] * len(ids))
+            # `marques` ne porte que des `%s` : les valeurs passent en parametres.
+            cur.execute(f"DELETE FROM ssh_audit_results WHERE id IN ({marques})", ids)
+            conn.commit()
+            total += len(ids)
+    finally:
+        conn.close()
+    if total:
+        _log.info("Retention des audits SSH : %d audit(s) de plus de %d jours supprime(s)", total, jours)
+    return total
+
+
 # Duree maximale de la retention CVE par passage horaire.
 _BUDGET_RETENTION_CVE_S = 120
 
@@ -779,6 +818,15 @@ def _releve_maj_secu_si_du(maintenant: datetime = None) -> bool:
                 etat = releve_maj_secu(mid)
                 if etat and etat['code'] != 0:
                     echecs.append(f"{nom} (mise a jour en echec, code {etat['code']})")
+                    # Un echec s'annonce UNE fois : celui de la derniere journee.
+                    if maintenant.timestamp() - etat['epoque'] < 86400:
+                        from notify import notify_subscribed
+                        notify_subscribed(
+                            event_type='update_status',
+                            title=f"Mise a jour de securite en echec sur {nom}",
+                            message=(f"Code {etat['code']}. Le detail est sur le serveur, dans "
+                                     "/var/log/auto_security_update.log."),
+                            link='/update/', machine_id=mid)
             except Exception as e:
                 _log.warning("Releve des mises a jour de securite, %s : %s", nom, e)
                 echecs.append(f"{nom} (non lue : {str(e)[:100]})")
@@ -979,18 +1027,34 @@ def _sauvegarde_si_due():
     # Backup quotidien : suivi comme tache seulement quand il est DU
     # (BACKUP_ENABLED et aucune sauvegarde du jour) — sinon run_backup()
     # ne fait rien et creerait une tache vide chaque heure.
-    from db_backup import run_backup, sauvegarde_due
+    from db_backup import etat_sauvegarde, run_backup, sauvegarde_due
     if sauvegarde_due():
         from task_tracker import track
         with track('db_backup', 'Backup BDD'):
             run_backup()
+            # `run_backup` ne leve pas : il INSCRIT son echec. Sans cette lecture, la
+            # tache d'une sauvegarde ratee finissait en succes.
+            etat = etat_sauvegarde()
+            if etat.get('niveau') == 'echec':
+                cause = str((etat.get('derniere_tentative') or {}).get('cause') or 'cause inconnue')
+                _previent_sauvegarde_en_echec(cause)
+                raise RuntimeError(f"Sauvegarde en echec : {cause}")
+
+
+def _previent_sauvegarde_en_echec(cause):
+    from notify import notify_subscribed
+    notify_subscribed(event_type='backup_status', title='Sauvegarde de la base en echec',
+                      message=f"{cause} Verifiez l'espace disque et le journal du backend.",
+                      link='/backups/')
 
 
 def _controle_sauvegardes_au_demarrage():
     # Une sauvegarde tuee (memoire) n'a rien pu journaliser : c'est ICI
     # qu'elle est declaree en echec, et que ses .tmp sont retires.
     from db_backup import signale_sauvegarde_interrompue, nettoie_tmp_orphelins
-    signale_sauvegarde_interrompue()
+    if signale_sauvegarde_interrompue():
+        _previent_sauvegarde_en_echec('La sauvegarde automatique a ete interrompue '
+                                      '(memoire insuffisante ou redemarrage).')
     nettoie_tmp_orphelins()
 
 
@@ -1013,6 +1077,7 @@ def _taches_horaires():
     # Retention des scans CVE : APRES la sauvegarde (ce qui est supprime
     # a d'abord ete sauvegarde), et independante de LOG_RETENTION_DAYS.
     _tache('retention CVE', _purge_cve_bornee)
+    _tache('retention des audits SSH', _purge_audits_ssh)
     # Mots de passe expirant bientot : notification in-app ET courriel,
     # une fois par jour et par utilisateur (voir _check_password_expiry_in_app).
     _tache('expiration des mots de passe', _check_password_expiry_in_app)

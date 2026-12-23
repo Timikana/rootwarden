@@ -159,13 +159,20 @@ def previent_scan_cve(machine_id: int, machine_name: str, ip: str,
 
 
 def cleanup_old_notifications(days: int = 90):
-    """Supprime les notifications lues de plus de N jours."""
+    """Supprime les notifications de plus de N jours : lues, ou de DIFFUSION.
+
+    Une diffusion (`user_id = 0`) garde son `read_at` vide : chaque administrateur a
+    son propre etat (migration 069). La condition « lue » ne la prenait donc jamais, et
+    la table grossissait sans fin (audit n°3, P4-17). Une notification individuelle non
+    lue, elle, reste.
+    """
     try:
         conn = get_db_connection()
         try:
             cur = conn.cursor()
             cur.execute(
-                "DELETE FROM notifications WHERE read_at IS NOT NULL AND created_at < DATE_SUB(NOW(), INTERVAL %s DAY)",
+                "DELETE FROM notifications WHERE (read_at IS NOT NULL OR user_id = 0) "
+                "AND created_at < DATE_SUB(NOW(), INTERVAL %s DAY)",
                 (days,)
             )
             deleted = cur.rowcount
