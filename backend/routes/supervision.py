@@ -986,7 +986,10 @@ def save_config():
     try:
         with get_db_connection() as conn:
             cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT id, tls_psk_value FROM supervision_config ORDER BY id DESC LIMIT 1")
+            # Le filtre de plateforme : sans lui, la ligne la plus recente — celle
+            # de Centreon ou de Telegraf — recevait la configuration Zabbix.
+            cur.execute("SELECT id, tls_psk_value FROM supervision_config "
+                        "WHERE platform = 'zabbix' ORDER BY id DESC LIMIT 1")
             existing = cur.fetchone()
 
             if existing:
@@ -1005,14 +1008,14 @@ def save_config():
                         updated_by = %s
                     WHERE id = %s
                 """, (
-                    data.get('agent_type', 'zabbix-agent2'),
+                    data.get('agent_type') or 'zabbix-agent2',
                     agent_version,
                     zabbix_server,
                     data.get('zabbix_server_active') or None,
                     listen_port,
-                    data.get('hostname_pattern', '{machine.name}'),
-                    data.get('tls_connect', 'unencrypted'),
-                    data.get('tls_accept', 'unencrypted'),
+                    data.get('hostname_pattern') or '{machine.name}',
+                    data.get('tls_connect') or 'unencrypted',
+                    data.get('tls_accept') or 'unencrypted',
                     data.get('tls_psk_identity') or None,
                     psk_final,
                     data.get('host_metadata_template') or None,
@@ -1030,14 +1033,14 @@ def save_config():
                         extra_config, updated_by
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
-                    data.get('agent_type', 'zabbix-agent2'),
+                    data.get('agent_type') or 'zabbix-agent2',
                     agent_version,
                     zabbix_server,
                     data.get('zabbix_server_active') or None,
                     listen_port,
-                    data.get('hostname_pattern', '{machine.name}'),
-                    data.get('tls_connect', 'unencrypted'),
-                    data.get('tls_accept', 'unencrypted'),
+                    data.get('hostname_pattern') or '{machine.name}',
+                    data.get('tls_connect') or 'unencrypted',
+                    data.get('tls_accept') or 'unencrypted',
                     data.get('tls_psk_identity') or None,
                     psk_encrypted,
                     data.get('host_metadata_template') or None,
@@ -2773,11 +2776,8 @@ def save_platform_config(platform):
         'telegraf_output_url', 'telegraf_output_org', 'telegraf_output_bucket',
         'telegraf_inputs')}
     invalides = _champs_generes_invalides(champs_generes)
-    try:
-        centreon_port = int(data.get('centreon_port', 4317))
-        if not 1 <= centreon_port <= 65535:
-            raise ValueError
-    except (TypeError, ValueError):
+    centreon_port = _port_ou_none(data.get('centreon_port'), 4317)
+    if centreon_port is None:
         invalides.append('centreon_port')
     tls_insecure = data.get('centreon_tls_insecure')
     if tls_insecure is not None and tls_insecure not in (True, False, 0, 1):
@@ -2812,12 +2812,12 @@ def save_platform_config(platform):
                         telegraf_inputs = %s, updated_by = %s
                     WHERE id = %s
                 """, (
-                    data.get('hostname_pattern', '{machine.name}'),
+                    data.get('hostname_pattern') or '{machine.name}',
                     data.get('extra_config') or None,
                     data.get('centreon_host') or None,
                     centreon_port,
                     tls_insecure,
-                    data.get('prometheus_listen', ':9100'),
+                    data.get('prometheus_listen') or ':9100',
                     data.get('prometheus_collectors') or None,
                     data.get('telegraf_output_url') or None,
                     telegraf_token,
@@ -2838,12 +2838,12 @@ def save_platform_config(platform):
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     platform,
-                    data.get('hostname_pattern', '{machine.name}'),
+                    data.get('hostname_pattern') or '{machine.name}',
                     data.get('extra_config') or None,
                     data.get('centreon_host') or None,
                     centreon_port,
                     tls_insecure or 0,
-                    data.get('prometheus_listen', ':9100'),
+                    data.get('prometheus_listen') or ':9100',
                     data.get('prometheus_collectors') or None,
                     data.get('telegraf_output_url') or None,
                     telegraf_token,

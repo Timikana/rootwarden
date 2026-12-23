@@ -141,6 +141,31 @@ class SupervisionController extends Controller
      */
     private const COLONNES_PORT = ['listen_port', 'centreon_port'];
 
+    /**
+     * Ce que vaut une colonne laissee VIDE : le defaut de la base (migrations
+     * 022 et 023), repris aussi par le backend. Quatre de ces colonnes sont
+     * `NOT NULL` : y ecrire NULL rendait une erreur 500 a la premiere
+     * configuration. L'ecran affiche ces valeurs quand rien n'est enregistre.
+     */
+    private const DEFAUT_PAR_COLONNE = [
+        'agent_type' => 'zabbix-agent2',
+        'agent_version' => '7.0',
+        'listen_port' => 10050,
+        'hostname_pattern' => '{machine.name}',
+        'tls_connect' => 'unencrypted',
+        'tls_accept' => 'unencrypted',
+        'centreon_port' => 4317,
+        'prometheus_listen' => ':9100',
+    ];
+
+    /** Les colonnes plus courtes que 255 caracteres : au-dela, la base refuse l'ecriture. */
+    private const LONGUEUR_PAR_COLONNE = [
+        'tls_psk_identity' => 128,
+        'prometheus_listen' => 50,
+        'telegraf_output_org' => 100,
+        'telegraf_output_bucket' => 100,
+    ];
+
     private const MOTIF_SERVEURS =
         '/^[A-Za-z0-9.:\[\]\/_{}-]+(?:\s*[,;]\s*[A-Za-z0-9.:\[\]\/_{}-]+)*$/D';
 
@@ -230,6 +255,7 @@ class SupervisionController extends Controller
              */
             'champs' => self::CHAMPS_PAR_PLATEFORME,
             'choix' => self::CHOIX_PAR_COLONNE,
+            'defauts' => self::DEFAUT_PAR_COLONNE,
             // Migration 073 : le reglage n'est propose que si la colonne existe.
             'tlsCentreon' => $this->supervision->tlsCentreonConfigurable(),
             'champsProfil' => self::CHAMPS_PROFIL,
@@ -306,8 +332,11 @@ class SupervisionController extends Controller
             $brut = is_string($brut) ? trim($brut) : $brut;
             // Une colonne nullable vide se stocke a NULL, pas a la chaine vide :
             // la lecture (V3) distingue « non renseigne » de « renseigne vide »,
-            // et l'ecriture doit lui donner de quoi le faire.
-            $valeurs[$colonne] = ($brut === '' || $brut === null) ? null : $brut;
+            // et l'ecriture doit lui donner de quoi le faire. Une colonne qui a
+            // un defaut le prend : vide n'y veut rien dire.
+            $valeurs[$colonne] = ($brut === '' || $brut === null)
+                ? (isset(self::CHOIX_PAR_COLONNE[$colonne]) ? null : (self::DEFAUT_PAR_COLONNE[$colonne] ?? null))
+                : $brut;
 
             /*
              * UNE COLONNE A CHOIX FERME NE PREND QUE SES VALEURS. La liste est
@@ -414,7 +443,7 @@ class SupervisionController extends Controller
 
                 continue;
             }
-            $longueurMax = $colonne === 'tls_psk_identity' ? 128 : 255;
+            $longueurMax = self::LONGUEUR_PAR_COLONNE[$colonne] ?? 255;
             if (preg_match('/[\x00-\x1f\x7f]/', $texte) === 1 || mb_strlen($texte) > $longueurMax) {
                 $invalides[] = $colonne;
 

@@ -3,11 +3,10 @@
 namespace Tests\Feature;
 
 use App\Services\Supervision;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\ParcDeTest;
+use Tests\Support\TablesSupervision;
 use Tests\TestCase;
 
 /**
@@ -27,6 +26,7 @@ class SupervisionCentreonTlsTest extends TestCase
 {
     // Pour le gabarit de la page (cloche des notifications) et le compte connecte.
     use ParcDeTest;
+    use TablesSupervision;
 
     protected function setUp(): void
     {
@@ -36,23 +36,7 @@ class SupervisionCentreonTlsTest extends TestCase
 
     private function poseLaTable(bool $avecColonne): void
     {
-        Schema::create('supervision_config', function (Blueprint $t) use ($avecColonne) {
-            $t->increments('id');
-            $t->string('platform');
-            foreach (['agent_type', 'agent_version', 'zabbix_server', 'zabbix_server_active', 'hostname_pattern',
-                      'tls_connect', 'tls_accept', 'tls_psk_identity', 'host_metadata_template', 'tls_psk_value',
-                      'centreon_host', 'telegraf_output_token'] as $c) {
-                $t->string($c)->nullable();
-            }
-            $t->text('extra_config')->nullable();
-            $t->integer('listen_port')->nullable();
-            $t->integer('centreon_port')->nullable();
-            if ($avecColonne) {
-                $t->integer('centreon_tls_insecure')->default(0);
-            }
-            $t->integer('updated_by')->nullable();
-            $t->timestamp('updated_at')->nullable();
-        });
+        $this->poseConfigurationSupervision($avecColonne);
     }
 
     private function enregistreCentreon(array $champs)

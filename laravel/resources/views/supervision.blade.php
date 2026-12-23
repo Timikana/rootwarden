@@ -80,8 +80,8 @@
 
                     @if ($config === null)
                         {{-- L'ABSENCE SE DIT. Sans ligne en base, le formulaire
-                             part vide : sans avertissement, un exploitant lirait
-                             ses champs vides comme une configuration enregistree. --}}
+                             part avec les valeurs par defaut : sans avertissement, un
+                             exploitant les lirait comme une configuration enregistree. --}}
                         <div class="rw-vide" data-rw="superv-config-vide">
                             <p class="rw-vide__titre">{{ __('superv.config_aucune') }}</p>
                             <p class="rw-vide__texte rw-prose">{{ __('superv.config_aucune_aide', ['plateforme' => ucfirst($plateforme)]) }}</p>
@@ -112,7 +112,7 @@
                                                             name="{{ $colonne }}"
                                                             data-rw="superv-config-champ-{{ $colonne }}">
                                                         @foreach ($choix[$colonne] as $valeur)
-                                                            <option value="{{ $valeur }}" @selected(($config->$colonne ?? '') === $valeur)>{{ $valeur }}</option>
+                                                            <option value="{{ $valeur }}" @selected(($config->$colonne ?? $defauts[$colonne] ?? '') === $valeur)>{{ $valeur }}</option>
                                                         @endforeach
                                                     </select>
                                                 @elseif ($colonne === 'extra_config')
@@ -124,7 +124,7 @@
                                                     <input class="rw-saisie" type="text"
                                                            id="cfg-{{ $plateforme }}-{{ $colonne }}"
                                                            name="{{ $colonne }}"
-                                                           value="{{ $config->$colonne ?? '' }}"
+                                                           value="{{ $config->$colonne ?? $defauts[$colonne] ?? '' }}"
                                                            data-rw="superv-config-champ-{{ $colonne }}">
                                                 @endif
                                             </td>
