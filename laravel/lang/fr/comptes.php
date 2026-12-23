@@ -160,10 +160,6 @@ return [
     'err_dernier_sa' => "C'est le dernier super-administrateur actif : il ne peut pas être retiré.",
     'err_journal_present' => "Ce compte porte :nombre ligne(s) de journal d'audit : la suppression les emporterait et romprait la chaîne. Anonymisez-le.",
     'err_step_up' => "Cette action demande une confirmation par votre second facteur.",
-    'step_up_titre' => 'Confirmez avec votre second facteur',
-    'step_up_aide' => "Ce geste est irréversible. Saisissez le code à six chiffres de votre authentificateur.",
-    'step_up_code' => 'Code à six chiffres',
-    'step_up_valider' => "Valider le code",
     'lien_cles_api' => "Gérer les clés d'API",
     'imp_cle_refusee' => 'Clé SSH refusée, compte créé sans clé : :raison',
     /*

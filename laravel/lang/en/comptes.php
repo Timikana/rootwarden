@@ -147,10 +147,6 @@ return [
     'err_dernier_sa' => 'This is the last active super administrator: it cannot be removed.',
     'err_journal_present' => 'This account carries :nombre audit log line(s): deleting it would take them along and break the chain. Anonymise it instead.',
     'err_step_up' => 'This action requires confirmation with your second factor.',
-    'step_up_titre' => 'Confirm with your second factor',
-    'step_up_aide' => 'This gesture is irreversible. Type the six-digit code from your authenticator.',
-    'step_up_code' => 'Six-digit code',
-    'step_up_valider' => "Verify code",
     'lien_cles_api' => 'Manage API keys',
     'imp_cle_refusee' => 'SSH key refused, account created without a key: :raison',
     /*

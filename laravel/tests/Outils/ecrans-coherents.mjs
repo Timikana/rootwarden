@@ -1700,7 +1700,7 @@ function pagePermissions() {
                     <option value="">aucun</option><option value="none" selected>acces sans sudo</option>
                     <option value="all_nopasswd">sudo complet sans mot de passe</option></select></li></ul>
         </details>
-        <div data-rw="perms-panneau-stepup" hidden></div>`, 'permissions.js');
+        <div data-rw="perms-panneau-stepup" hidden></div>`, ['step-up.js', 'permissions.js']);
 }
 
 scenario('L6-20', 'permissions : le prereglage sudo demande une confirmation qui nomme compte, machine et prereglage', async () => {
@@ -1772,7 +1772,7 @@ function pageComptes() {
             <button data-rw="comptes-suppression-anonymiser">anonymiser</button>
             <button data-rw="comptes-suppression-annuler">non</button></div>
         <div data-rw="comptes-panneau-stepup" hidden><input data-rw="comptes-stepup-code">
-            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, 'comptes.js');
+            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, ['step-up.js', 'comptes.js']);
 }
 
 for (const [geste, joue, route, attendu] of [
@@ -1887,6 +1887,57 @@ scenario('STEPUP', 'comptes : temoin — un 403 SANS step_up_required reste un e
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
 });
 
+/** Un geste refuse pour step-up, la saisie ouverte et le code envoye : rend le defi en vol. */
+async function codeEnVol(p, prefixe, route, action) {
+    p.dernier(route).repond(reponse(403, { success: false, step_up_required: true, action, message: 'code exige' }));
+    await laisse();
+    p.rw(prefixe + '-stepup-code').value = '123456';
+    p.rw(prefixe + '-stepup-valider').click();
+    await laisse();
+    return p.dernier('/profil/step-up');
+}
+
+scenario('P1-08', 'comptes : annuler pendant l\'envoi du code ne rejoue rien et ne leve pas', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    const defi = await codeEnVol(p, 'comptes', '/comptes/7/sudo', 'compte_sudo_global');
+    verifie('temoin : le code est en vol', !! defi && ! defi.regle);
+    p.rw('comptes-stepup-annuler').click();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le geste annule n\'est pas rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
+});
+
+scenario('P1-08', 'comptes : le code donne pour un geste n\'en rejoue pas un autre', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    const defi = await codeEnVol(p, 'comptes', '/comptes/7/sudo', 'compte_sudo_global');
+    p.rw('compte-lien-7').click();
+    await laisse();
+    p.dernier('/comptes/7/lien-acces').repond(
+        reponse(403, { success: false, step_up_required: true, action: 'compte_lien_acces', message: 'code exige' }));
+    await laisse();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le second geste attend son propre code', p.appels.filter((a) => a.url.includes('/lien-acces')).length === 1);
+    verifie('sa saisie reste ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+});
+
+scenario('P1-08', 'permissions : annuler pendant l\'envoi du code ne rejoue rien et ne leve pas', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = true;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    const defi = await codeEnVol(p, 'perms', '/permissions/4/cles/5', 'cle_ssh_basculer');
+    p.rw('perms-stepup-annuler').click();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('la pose annulee n\'est pas rejouee', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
+});
+
 function pagePermissionsCles() {
     return page(`
         ${ilot('perms-libelles', libellesDe('permissions.js'))}
@@ -1895,7 +1946,7 @@ function pagePermissionsCles() {
             <input type="checkbox" data-rw="cle-5-2" data-user-id="4" data-cle-id="5" data-cle-machine="2"></details>
         <div data-rw="perms-panneau-stepup" hidden><input data-rw="perms-stepup-code">
             <button data-rw="perms-stepup-valider">valider</button><button data-rw="perms-stepup-annuler">annuler</button></div>`,
-    'permissions.js');
+    ['step-up.js', 'permissions.js']);
 }
 
 scenario('STEPUP', 'permissions : poser une cle — un refus step_up_required ouvre la saisie, la pose repart avec le code', async () => {

@@ -19,6 +19,7 @@ return [
     // copies of one label diverge, and this one describes a guard.
     'panneau_titre'   => 'Confirm with your second factor',
     'panneau_aide'    => "This action writes to a real machine. Enter your six-digit code: it is valid for fifteen minutes, for this action only.",
+    'panneau_aide_geste' => "Enter the six-digit code from your authenticator: it is valid for fifteen minutes, for this action only.",
     'panneau_aide_acces' => "This action opens an access. Enter your six-digit code: it is valid for fifteen minutes, for this action only.",
     'panneau_code'    => 'Six-digit code',
     'panneau_valider' => "Verify code",

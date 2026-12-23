@@ -102,9 +102,9 @@
      * Rend `true` si le refus etait un step-up (l'appelant s'arrete la).
      */
     function siStepUp(r, rejouer) {
-        if (! r.corps || r.corps.step_up_required !== true) return false;
+        if (! stepUp.intercepte(r, rejouer)) return false;
+        if (panneauSuppr) panneauSuppr.hidden = true;
         dis(messageDe(r), 'attention');
-        demandeStepUp(r.corps.action, rejouer);
 
         return true;
     }
@@ -317,52 +317,11 @@
     /* ── Suppression / anonymisation, et le step-up qui les garde ────────── */
 
     const panneauSuppr = document.querySelector('[data-rw="comptes-panneau-suppression"]');
-    const panneauStepUp = document.querySelector('[data-rw="comptes-panneau-stepup"]');
-    /** Le geste en attente, remis en jeu apres un step-up reussi. */
-    let enAttente = null;
+    const stepUp = window.rwStepUp.installePour('comptes', dis);
 
     function fermeLesPanneaux() {
         if (panneauSuppr) panneauSuppr.hidden = true;
-        if (panneauStepUp) panneauStepUp.hidden = true;
-    }
-
-    /**
-     * Un 403 qui NOMME son action ouvre le panneau de step-up et met le geste en
-     * attente. C'est la piece que le sous-lot A5 avait differee « a son premier
-     * consommateur » : D4 est ce consommateur.
-     */
-    function demandeStepUp(action, rejouer) {
-        enAttente = { action, rejouer };
-        const champ = panneauStepUp.querySelector('[data-rw="comptes-stepup-code"]');
-        champ.value = '';
-        panneauSuppr.hidden = true;
-        panneauStepUp.hidden = false;
-        champ.focus();
-    }
-
-    async function valideStepUp() {
-        if (! enAttente) return;
-        const champ = panneauStepUp.querySelector('[data-rw="comptes-stepup-code"]');
-        const bouton = panneauStepUp.querySelector('[data-rw="comptes-stepup-valider"]');
-        // Un envoi en cours : le meme code renvoye serait refuse par l'anti-rejeu.
-        if (bouton.disabled) return;
-        bouton.disabled = true;
-        const r = await appelle('/profil/step-up',
-            { action: enAttente.action, code: champ.value.trim() });
-        bouton.disabled = false;
-
-        if (! r.corps || ! r.ok || r.corps.success !== true) {
-            dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
-
-            return;
-        }
-        panneauStepUp.hidden = true;
-        const rejouer = enAttente.rejouer;
-        enAttente = null;
-        // Le geste repart de lui-meme : sans cela, l'operateur devrait
-        // recommencer, et une re-authentification qui ne sert a rien se
-        // transforme en gene qu'on cherche a contourner.
-        await rejouer();
+        stepUp.ferme();
     }
 
     /** Ouvre le panneau de suppression APRES avoir demande l'etat au serveur. */
@@ -402,7 +361,7 @@
         anon.hidden = false;
         anon.dataset.id = id;
         anon.dataset.nom = nom;
-        panneauStepUp.hidden = true;
+        stepUp.ferme();
         panneauSuppr.hidden = false;
     }
 
@@ -418,9 +377,7 @@
         effacementEnVol = true;
         let r;
         try { r = await appelle(`/comptes/${id}`, null, 'DELETE'); } finally { effacementEnVol = false; }
-        if (r.corps && r.corps.step_up_required) {
-            return demandeStepUp(r.corps.action, () => supprime(id, nom));
-        }
+        if (siStepUp(r, () => supprime(id, nom))) return;
         fermeLesPanneaux();
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
         dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
@@ -432,9 +389,7 @@
         effacementEnVol = true;
         let r;
         try { r = await appelle(`/comptes/${id}/anonymiser`, {}); } finally { effacementEnVol = false; }
-        if (r.corps && r.corps.step_up_required) {
-            return demandeStepUp(r.corps.action, () => anonymise(id, nom));
-        }
+        if (siStepUp(r, () => anonymise(id, nom))) return;
         fermeLesPanneaux();
         if (! r.corps) { dis(garnis(L.err_reseau, { statut: r.statut }), 'echec'); return; }
         dis(messageDe(r), r.ok && r.corps.success === true ? 'ok' : 'echec');
@@ -491,7 +446,7 @@
 
         if (rw.startsWith('compte-supprimer-')) return ouvreSuppression(el);
         if (rw.startsWith('compte-anonymiser-')) {
-            panneauStepUp.hidden = true;
+            stepUp.ferme();
             panneauSuppr.querySelector('[data-rw="comptes-suppression-texte"]').textContent =
                 garnis(L.anon_question, { nom: el.dataset.nom || '' });
             panneauSuppr.querySelector('[data-rw="comptes-suppression-detail"]').textContent = '';
@@ -512,8 +467,6 @@
             return supprime(s.dataset.id, s.dataset.nom);
         }
         if (rw === 'comptes-suppression-anonymiser') return anonymise(el.dataset.id, el.dataset.nom);
-        if (rw === 'comptes-stepup-annuler') { fermeLesPanneaux(); enAttente = null; return; }
-        if (rw === 'comptes-stepup-valider') return valideStepUp();
         if (rw.startsWith('compte-mdp-poser-')) return poseMotDePasse(el, false);
         if (rw.startsWith('compte-mdp-generer-')) return poseMotDePasse(el, true);
         if (rw.startsWith('compte-lien-')) return envoieLien(el);
@@ -538,13 +491,5 @@
             secret.querySelector('[data-rw="comptes-secret-valeur"]').textContent = '';
             secret.hidden = true;
         }
-    });
-
-    // ENTREE VALIDE LE CODE. Le panneau n'est pas un formulaire : sans cet
-    // ecouteur, Entree ne faisait rien et le geste restait en attente, muet.
-    document.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Enter' || ! ev.target.matches('[data-rw="comptes-stepup-code"]')) return;
-        ev.preventDefault();
-        valideStepUp();
     });
 })();
