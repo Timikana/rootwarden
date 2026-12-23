@@ -186,9 +186,9 @@ def get_jail_status(client, root_password: str, jail: str) -> dict:
       {jail, currently_banned, total_banned, banned_ips[], file_list[]}
     """
     jail = _validate_jail(jail)
-    out, _, _ = execute_as_root(
-        client, f'fail2ban-client status {shlex.quote(jail)} 2>/dev/null',
-        root_password, timeout=10)
+    out = _etape(client, root_password,
+                 f'fail2ban-client status {shlex.quote(jail)} 2>/dev/null',
+                 f'lecture de la jail {jail}')
 
     result = {
         'jail': jail,
@@ -342,6 +342,9 @@ def get_config_file(client, root_password: str) -> str:
     return out
 
 
+_DOSSIER = '/etc/fail2ban'
+
+
 # ── Whitelist (ignoreip) ─────────────────────────────────────────────────────
 
 def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> dict:
@@ -464,12 +467,32 @@ def manage_whitelist(client, root_password: str, action: str, ip: str = '') -> d
             'message': f'Whitelist mise a jour ({action} {ip})'}
 
 
-def unban_all(client, root_password: str, jail: str) -> tuple[str, str, int]:
-    """Debannit toutes les IPs d'un jail."""
+def unban_all(client, root_password: str, jail: str) -> dict:
+    """Debannit les adresses d'une jail, puis RELIT la jail pour le constater.
+
+    `unbanip --all` n'existe pas : fail2ban y lit une adresse nommee « --all »,
+    ne la trouve pas, et sort en 0. Rend {avant, debannies, restantes, nouvelles}.
+    """
     jail = _validate_jail(jail)
-    return execute_as_root(
-        client, f'fail2ban-client set {shlex.quote(jail)} unbanip --all 2>&1',
-        root_password, timeout=10)
+    avant = get_jail_status(client, root_password, jail)['banned_ips']
+    # Une adresse bannie peut etre un reseau ; rien d'autre ne part en commande.
+    visees = [x for x in avant if _entree_whitelist_sure(x)]
+    for i in range(0, len(visees), 200):
+        lot = ' '.join(shlex.quote(x) for x in visees[i:i + 200])
+        execute_as_root(client, f'fail2ban-client set {shlex.quote(jail)} unbanip {lot}',
+                        root_password, timeout=60)
+    apres = set(get_jail_status(client, root_password, jail)['banned_ips']) if avant else set()
+    restantes = [x for x in visees if x in apres]
+    if restantes:
+        # Avant fail2ban 0.11, une commande ne prend qu'une adresse.
+        lot = ' '.join(shlex.quote(x) for x in restantes)
+        execute_as_root(
+            client, f'for ip in {lot}; do fail2ban-client set {shlex.quote(jail)} '
+                    'unbanip "$ip"; done', root_password, timeout=100)
+        apres = set(get_jail_status(client, root_password, jail)['banned_ips'])
+    restantes = [x for x in avant if x in apres]
+    return {'avant': len(avant), 'debannies': len(avant) - len(restantes),
+            'restantes': restantes, 'nouvelles': len(apres - set(avant))}
 
 
 def get_fail2ban_logs(client, root_password: str, lines: int = 50) -> str:

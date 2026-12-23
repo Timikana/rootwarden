@@ -178,6 +178,8 @@ def fail2ban_jail():
             status = get_jail_status(client, root_pass, jail)
             config = get_jail_config(client, root_pass, jail)
             return jsonify({'success': True, **status, 'config': config})
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -554,22 +556,24 @@ def fail2ban_unban_all():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            # `rc` n'etait meme pas nomme ici : `out, _, _`. Voir la note de
-            # `/fail2ban/ban` (E-165).
-            out, stderr, rc = unban_all(client, root_pass, jail)
-            if rc != 0:
-                return jsonify({
-                    'success': False,
-                    'message': f'Les IPs de {jail} n\'ont PAS ete debannies',
-                    'output': (out or '') + (stderr or ''),
-                    'exit_code': rc,
-                })
-            _log_ban_action(mid, jail, '*', 'unban',
-                            _auteur())
-            return jsonify({'success': True, 'message': f'Toutes les IPs debannies de {jail}', 'output': out})
+            b = unban_all(client, root_pass, jail)
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Fail2banEchec as e:
+        return jsonify({'success': False, 'message': str(e)}), 502
     except Exception as e:
         logger.error("[fail2ban/unban_all] %s", e)
         return erreur_interne(e)
+    if b['restantes']:
+        return jsonify({'success': False, 'message':
+                        f"{b['debannies']} adresse(s) debannie(s) sur {b['avant']} dans {jail} ; "
+                        f"{len(b['restantes'])} reste(nt) bannie(s)"}), 502
+    if not b['avant']:
+        return jsonify({'success': True, 'debannies': 0,
+                        'message': f"Aucune adresse n'etait bannie dans {jail}"})
+    _log_ban_action(mid, jail, '*', 'unban', _auteur())
+    return jsonify({'success': True, 'debannies': b['debannies'],
+                    'message': f"{b['debannies']} adresse(s) debannie(s) de {jail}"})
 
 
 # ── Ban cross-serveur ───────────────────────────────────────────────────────

@@ -169,7 +169,6 @@ VERDICT_A_200_CONNU = {
     ('cve.py', 'cve_compare'),
     ('fail2ban.py', 'fail2ban_ban'),
     ('fail2ban.py', 'fail2ban_unban'),
-    ('fail2ban.py', 'fail2ban_unban_all'),
     ('iptables.py', 'validate_iptables'),
     ('monitoring.py', 'check_linux_version'),
     ('ssh.py', 'test_platform_key'),

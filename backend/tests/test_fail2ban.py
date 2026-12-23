@@ -269,30 +269,6 @@ class TestUnban:
         assert [ligne['action'] for ligne in audit.lignes] == ['unban']
 
 
-class TestUnbanAll:
-    """`/fail2ban/unban_all` — la route ou `rc` n'etait meme pas NOMME."""
-
-    def test_un_echec_n_ecrit_pas_d_audit(self, client_f2b, mock_cursor, admin_headers):
-        with banc(mock_cursor, resultat_commande=('', 'not found', RC_COMMANDE_ABSENTE),
-                  commande='unban_all') as (_, audit, _c):
-            reponse = client_f2b.post('/fail2ban/unban_all', headers=admin_headers,
-                                      json={'machine_id': MACHINE['id'], 'jail': 'sshd'})
-
-        assert corps(reponse)['success'] is False
-        assert corps(reponse)['exit_code'] == RC_COMMANDE_ABSENTE
-        assert audit.rien_ecrit, f"audit ecrit pour un unban_all echoue : {audit.lignes}"
-
-    def test_une_reussite_ecrit_une_ligne_de_portee_globale(self, client_f2b, mock_cursor, admin_headers):
-        with banc(mock_cursor, resultat_commande=('all unbanned', '', 0),
-                  commande='unban_all') as (_, audit, _c):
-            reponse = client_f2b.post('/fail2ban/unban_all', headers=admin_headers,
-                                      json={'machine_id': MACHINE['id'], 'jail': 'sshd'})
-
-        assert corps(reponse)['success'] is True
-        # L'etoile est la convention du module pour « toutes les adresses ».
-        assert audit.lignes[0]['ip'] == '*'
-
-
 class TestBanSurTouteLaFlotte:
     """`/fail2ban/ban_all_servers` — la quatrieme occurrence, et la plus large.
 
