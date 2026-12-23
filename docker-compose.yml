@@ -17,7 +17,7 @@ name: rootwarden
 # ⚠ C'est une liste d'EXCLUSION : un secret AJOUTE demain a srv-docker.env
 # arrivera dans les trois conteneurs tant qu'il n'est pas inscrit ici. Une liste
 # d'inclusion exigerait l'interpolation `${VAR}`, donc `--env-file` sur CHAQUE
-# commande compose (le README documente `docker compose up -d` sans lui) : un
+# commande compose (taper `docker compose up -d` sans lui reste possible) : un
 # oubli donnerait une base sans mot de passe root a l'initialisation.
 x-secrets-racine-mysql: &secrets_racine_mysql
   MYSQL_ROOT_PASSWORD: ""
