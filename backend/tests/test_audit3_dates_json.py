@@ -68,19 +68,22 @@ ROUTES = [
 
 
 @pytest.fixture
-def application_complete(app):
-    # Le banc commun n'enregistre pas fail2ban.
+def client_complet(app):
+    """L'application du banc, plus fail2ban qu'elle n'enregistre pas."""
+    from flask import Flask
     from routes.fail2ban import bp
-    if bp.name not in app.blueprints:
-        app.register_blueprint(bp)
-    return app.test_client()
+    complete = Flask('dates')
+    dates_json.installe(complete)
+    for b in (*app.blueprints.values(), bp):
+        complete.register_blueprint(b)
+    return complete.test_client()
 
 
 @pytest.mark.parametrize('route, cle, ligne, champs', ROUTES, ids=[r[0] for r in ROUTES])
-def test_chaque_route_rend_ses_dates_avec_leur_decalage(application_complete, superadmin_headers, mock_cursor,
+def test_chaque_route_rend_ses_dates_avec_leur_decalage(client_complet, superadmin_headers, mock_cursor,
                                                         route, cle, ligne, champs):
     mock_cursor._results = [{**ligne, **{c: INSTANT for c in champs}}]
-    r = application_complete.get(route, headers=superadmin_headers)
+    r = client_complet.get(route, headers=superadmin_headers)
     assert r.status_code == 200, r.get_data(as_text=True)[:300]
     rendue = r.get_json()[cle][0]
     assert {c: rendue[c] for c in champs} == {c: RENDU for c in champs}
