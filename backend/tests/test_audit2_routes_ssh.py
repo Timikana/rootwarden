@@ -716,7 +716,7 @@ def rotation(client, superadmin_headers, mock_db, monkeypatch):
     skm = sys.modules['ssh_key_manager']
 
     def lance(echec=None):
-        regen = (lambda: (_ for _ in ()).throw(echec)) if echec else (lambda: None)
+        regen = (lambda *_a: (_ for _ in ()).throw(echec)) if echec else (lambda *_a: None)
         with patch.object(skm, 'get_platform_public_key', side_effect=[_PUB_ANCIENNE, _PUB_NOUVELLE]), \
              patch.object(skm, 'regenerate_platform_key', regen):
             try:

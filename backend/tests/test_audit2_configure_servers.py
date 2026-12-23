@@ -223,6 +223,7 @@ def test_preset_none_retire_le_sudo_au_lieu_de_le_deployer(monkeypatch):
     conf = cs.ServerConfigurator.__new__(cs.ServerConfigurator)
     conf.machine = {'id': 7, 'name': 'srv'}
     conf.logger = logging.getLogger('t')
+    conf.politiques = {}
     user = {'name': 'alice', 'active': True, 'sudo': True,
             'sudo_policies': {7: {'preset': 'none'}}}
     conf.configure_user(object(), user)

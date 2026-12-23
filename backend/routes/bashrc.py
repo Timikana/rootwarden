@@ -420,7 +420,7 @@ def install_prerequisites():
             if _check_figlet(client, root_pwd):
                 return jsonify({
                     'success': True, 'already_installed': True,
-                    'message': 'figlet deja present.'
+                    'message': 'figlet déjà présent.'
                 })
 
             cmd = "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get install -y figlet"
@@ -436,7 +436,7 @@ def install_prerequisites():
                 'exit_code': code,
                 'stdout': (out or '')[-2000:],
                 'stderr': (err_out or '')[-500:],
-                'message': 'figlet installe.' if ok else "Echec d'installation de figlet.",
+                'message': 'figlet installé.' if ok else "Échec d'installation de figlet.",
             }), (200 if ok else 500)
     except Exception as e:
         logger.exception("Erreur install_prerequisites : %s", e)
@@ -533,7 +533,7 @@ def _deploie_bashrc(client, root_pwd, uname, u, template, template_sha, mode, dr
     if current and current_sha == template_sha and mode == 'overwrite':
         return {
             'user': uname, 'ok': True, 'skipped': True,
-            'reason': 'Deja conforme au template (sha256 identique).',
+            'reason': 'Déjà conforme au template (sha256 identique).',
         }
 
     effective = template
@@ -738,7 +738,7 @@ def restore():
             return jsonify({
                 'success': ok,
                 'user': uname, 'backup': backup,
-                'message': 'Backup restaure.' if ok else f"Echec : {err_out.strip()}",
+                'message': 'Backup restauré.' if ok else f"Échec : {err_out.strip()}",
             }), (200 if ok else 500)
     except LectureEchouee as e:
         return jsonify({'success': False, 'message': str(e)}), 502

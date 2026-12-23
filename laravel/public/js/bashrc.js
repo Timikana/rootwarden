@@ -399,7 +399,7 @@
         var n = parseInt(secondes, 10);
         if (! n) { return '—'; }
 
-        return new Date(n * 1000).toLocaleString();
+        return window.RW.date(new Date(n * 1000));
     }
 
     function annonce(cible, texte, echec) {

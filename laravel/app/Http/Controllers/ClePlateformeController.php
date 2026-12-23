@@ -78,7 +78,8 @@ class ClePlateformeController extends Controller
             // E-220 : le privilege orphelin, nomme par le backend
             'geste_sudoers_orphelin',
             // P4 — la rotation
-            'rotation_jours_inconnus',
+            'rotation_jours_inconnus', 'rotation_refusee', 'rotation_bloquante', 'rotation_faite',
+            'rotation_a_redeployer', 'rotation_archivee', 'rotation_ancienne_restante', 'rotation_motifs',
         ] as $cle) {
             $textes[$cle] = __('plateforme.' . $cle);
         }

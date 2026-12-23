@@ -192,7 +192,7 @@ def _applique_sous_garde(client, root_password, data, mid,
     # **Deux gardes en amont valent moins qu'une garde en aval : il faut les
     # repeter, et on ne repete pas ce qu'on ne voit pas.**
     if not (rules_v4 or '').strip():
-        return jsonify({"success": False, "message": "Regles IPv4 manquantes."}), 400
+        return jsonify({"success": False, "message": "Règles IPv4 manquantes."}), 400
 
     # ══ Audit 2026-11-24 : LA GARDE ANTI-COUPURE SSH, ICI ET PAS SEULEMENT A L'ECRAN ══
     #
@@ -411,7 +411,7 @@ def validate_iptables():
         if err:
             return jsonify({"success": False, "message": err}), 400
         if not rules_v4.strip():
-            return jsonify({"success": False, "message": "Regles IPv4 vides."}), 400
+            return jsonify({"success": False, "message": "Règles IPv4 vides."}), 400
         with ssh_session(server_ip, server_port, ssh_user, ssh_password, service_account=svc_account) as client:
             test_cmd = _commande_test_regles(rules_v4)
             # ══ E-461 : CE GENERATEUR REND DES FRAGMENTS, PAS DES LIGNES ══════
@@ -438,7 +438,7 @@ def validate_iptables():
             marqueurs = [l.strip() for l in lignes if l.strip().startswith('EXIT_CODE=')]
             exit_code = 0 if marqueurs and marqueurs[-1] == 'EXIT_CODE=0' else 1
             if exit_code == 0:
-                return jsonify({"success": True, "message": "Regles valides.", "output": output})
+                return jsonify({"success": True, "message": "Règles valides.", "output": output})
             else:
                 return jsonify({"success": False, "message": "Erreur de syntaxe.", "output": output})
     except Exception as e:
@@ -502,11 +502,11 @@ def manage_iptables_restore():
             )
             rules = cursor.fetchone()
         if not rules:
-            return jsonify({"success": False, "message": "Aucune regle en BDD."}), 404
+            return jsonify({"success": False, "message": "Aucune règle en BDD."}), 404
         # Une copie vide n'est pas une copie : l'appliquer viderait le pare-feu
         # de la machine. Meme garde que sur le retour a une version anterieure.
         if not (rules.get('rules_v4') or '').strip():
-            return jsonify({"success": False, "message": "Copie enregistree vide, restauration refusee."}), 409
+            return jsonify({"success": False, "message": "Copie enregistrée vide, restauration refusée."}), 409
         with ssh_session(server_ip, server_port, ssh_user, ssh_password, service_account=svc_account) as client:
             # LE MEME CHEMIN QUE LES TROIS AUTRES. Cette route appliquait sans
             # archiver : l'etat COURANT de la machine etait perdu, et un rollback
@@ -540,8 +540,6 @@ def iptables_history():
             (int(server_id),)
         )
         history = cur.fetchall()
-        for h in history:
-            h['created_at'] = h['created_at'].isoformat() if hasattr(h['created_at'], 'isoformat') else str(h['created_at'])
         return jsonify({'success': True, 'history': history})
     finally:
         conn.close()
@@ -590,11 +588,11 @@ def iptables_rollback():
                 "[iptables-rollback] acces refuse machine_id=%s pour user_id=%s role=%s depuis %s",
                 row['server_id'], user_id, role_id, request.remote_addr
             )
-            return jsonify({'success': False, 'message': 'Acces refuse a cette machine'}), 403
+            return jsonify({'success': False, 'message': 'Accès refusé à cette machine'}), 403
         # Une version vide n'est pas une version : l'appliquer ecraserait le
         # fichier de regles persistant de la machine par du vide.
         if not (row.get('rules_v4') or '').strip():
-            return jsonify({'success': False, 'message': 'Version vide, restauration refusee'}), 409
+            return jsonify({'success': False, 'message': 'Version vide, restauration refusée'}), 409
         ssh_pass = server_decrypt_password(row.get('password', '')) or ''
         root_pass = server_decrypt_password(row.get('root_password', '')) or ''
         with ssh_session(row['ip'], row['port'], row['user'], ssh_pass, logger=logger, service_account=row.get('service_account_deployed', False)) as client:

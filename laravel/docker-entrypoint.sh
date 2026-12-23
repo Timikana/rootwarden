@@ -175,16 +175,23 @@ else
         # auto : meme nommage que le legacy, donc meme fichier reutilise.
         SSL_CERT="${CERT_DIR}/${SERVER_NAME}.crt"
         SSL_KEY="${CERT_DIR}/${SERVER_NAME}.pem"
-        if [ ! -f "$SSL_CERT" ] || [ ! -f "$SSL_KEY" ]; then
-            echo "[laravel] certificat auto-signe absent, generation : ${SSL_CERT}"
-            openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-                -keyout "$SSL_KEY" -out "$SSL_CERT" \
-                -subj "${CERT_INFO:-/C=FR/ST=IDF/L=Paris/O=RootWarden/OU=IT/CN=${SERVER_NAME}}" \
-                2>/dev/null
-        else
-            echo "[laravel] certificat existant reutilise : ${SSL_CERT}"
-        fi
     fi
+    # Genere, renouvele avant l'echeance ou previent, puis reverifie chaque jour :
+    # le conteneur peut tourner des mois sans redemarrer.
+    verifie_certificat() {
+        rc=0
+        if [ "$SSL_MODE" = "custom" ]; then rootwarden-certificat-auto fourni "$SSL_CERT" || rc=$?
+        else rootwarden-certificat-auto auto "$SSL_CERT" "$SSL_KEY" || rc=$?; fi
+        return "$rc"
+    }
+    rc_certificat=0; verifie_certificat || rc_certificat=$?
+    [ "$rc_certificat" -ne 1 ] || exit 1
+    (
+        while sleep "${CERTIFICAT_INTERVALLE:-86400}"; do
+            rc_certificat=0; verifie_certificat || rc_certificat=$?
+            [ "$rc_certificat" -ne 10 ] || apache2ctl -k graceful || true
+        done
+    ) &
 
     # ⚠ LA LISTE D'envsubst EST EXHAUSTIVE ET C'EST OBLIGATOIRE. Sans liste,
     # envsubst remplacerait AUSSI `${APACHE_LOG_DIR}` et `${APACHE_DOCUMENT_ROOT}`

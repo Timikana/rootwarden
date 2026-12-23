@@ -64,6 +64,8 @@ return [
 
     // Retours
     'ajoutee' => 'La machine :nom est ajoutée au parc.',
+    'cle_a_redeployer' => "L'adresse ou le compte SSH a changé : redéployez la clé depuis la page Clé de plateforme.",
+    'cle_a_tester' => "L'adresse ou le compte SSH a changé : testez la clé depuis la page Clé de plateforme. Si elle ne fonctionne pas, enregistrez ici les mots de passe SSH et root, puis redéployez-la.",
     'modifiee' => 'La machine :nom est modifiée.',
     'supprimee' => 'La machine :nom est retirée du parc.',
 

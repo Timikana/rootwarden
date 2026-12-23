@@ -146,7 +146,7 @@
             const tr = document.createElement('tr');
 
             tr.appendChild(cellule(
-                t.created_at ? new Date(t.created_at).toLocaleString() : '—',
+                window.RW.date(t.created_at) || '—',
                 'rw-tableau__discret'));
 
             const tdSource = document.createElement('td');

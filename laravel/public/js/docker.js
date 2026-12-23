@@ -154,7 +154,7 @@
         }
         lignes.forEach((c, i) => {
             const tr = document.createElement('tr');
-            const quand = c.checked_at ? new Date(c.checked_at).toLocaleString() : '—';
+            const quand = window.RW.date(c.checked_at) || '—';
             tr.appendChild(cellule(c.machine_name));
             const conteneur = cellule(c.container_name);
             if (c.compose_project) {

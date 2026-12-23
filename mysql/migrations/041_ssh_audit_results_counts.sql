@@ -22,4 +22,10 @@ ALTER TABLE ssh_audit_results ADD COLUMN audited_by     VARCHAR(64) DEFAULT NULL
 ALTER TABLE ssh_audit_results ADD COLUMN audited_at     TIMESTAMP NULL DEFAULT NULL;
 
 -- Backfill audited_at depuis created_at pour les rows historiques.
-UPDATE ssh_audit_results SET audited_at = created_at WHERE audited_at IS NULL;
+-- Une base nee en v1.11.0 tient sa table de la migration 021, sans created_at :
+-- lire cette colonne arretait la mise a jour ici (1054). La 068 l ajoute.
+SET @col = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ssh_audit_results' AND COLUMN_NAME = 'created_at');
+SET @sql = IF(@col > 0, 'UPDATE ssh_audit_results SET audited_at = created_at WHERE audited_at IS NULL', 'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

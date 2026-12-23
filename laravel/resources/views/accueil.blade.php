@@ -248,16 +248,22 @@
                  suivi d'un trou. `critiques`, lui, agrege le perimetre et ne
                  nomme personne. --}}
             <div class="rw-tuile" data-rw="accueil-cve-date">
-                <span class="rw-tuile__valeur">{{ $cve['date'] }}</span>
+                <span class="rw-tuile__valeur">{{ \App\Support\Horodatage::affiche($cve['date']) }}</span>
                 <p class="rw-tuile__texte" data-rw="accueil-cve-date-libelle">{{ $cve['machine'] !== '' ? __('accueil.ind_cve_date_machine', ['machine' => $cve['machine']]) : __('accueil.ind_cve_date') }}</p>
             </div>
             <div class="rw-tuile" data-rw="accueil-cve-nombre">
                 <span class="rw-tuile__valeur">{{ $cve['cve'] }}</span>
                 <p class="rw-tuile__texte" data-rw="accueil-cve-nombre-libelle">{{ $cve['machine'] !== '' ? __('accueil.ind_cve_nombre_machine', ['machine' => $cve['machine']]) : __('accueil.ind_cve_nombre') }}</p>
             </div>
-            <div @class(['rw-tuile', (int) $cve['critiques'] > 0 ? 'rw-tuile--alerte' : 'rw-tuile--ok']) data-rw="accueil-cve-critiques">
+            {{-- Vert seulement si toutes les machines ont ete scannees. --}}
+            @php($cvePartiel = $cve['scannes'] < $cve['machines'])
+            <div @class(['rw-tuile', 'rw-tuile--alerte' => (int) $cve['critiques'] > 0,
+                         'rw-tuile--ok' => (int) $cve['critiques'] === 0 && ! $cvePartiel]) data-rw="accueil-cve-critiques">
                 <span class="rw-tuile__valeur">{{ $cve['critiques'] }}</span>
                 <p class="rw-tuile__texte">{{ __('accueil.ind_cve_critiques') }}</p>
+                @if ($cvePartiel)
+                    <p class="rw-tuile__texte" data-rw="accueil-cve-couverture">{{ trans_choice('cve.couverture', $cve['machines'], ['scannes' => $cve['scannes'], 'total' => $cve['machines']]) }}</p>
+                @endif
             </div>
         </div>
     @endif

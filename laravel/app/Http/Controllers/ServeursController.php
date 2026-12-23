@@ -165,7 +165,8 @@ class ServeursController extends Controller
         $brut['root_password'] = Saisie::texte($requete->input('root_password', ''));
 
         // Lu AVANT : la trace dit ce qui a change, pas seulement « modifie ».
-        $avant = DB::table('machines')->where('id', $id)->first(['name', 'ip', 'port', 'user']);
+        $avant = DB::table('machines')->where('id', $id)
+            ->first(['name', 'ip', 'port', 'user', 'platform_key_deployed', 'service_account_deployed']);
 
         // `cleanup_users` n'est plus offert (option sans effet) : null laisse la
         // colonne telle quelle au lieu de la remettre a 0 a chaque enregistrement.
@@ -176,7 +177,26 @@ class ServeursController extends Controller
         $this->journalise($this->auteur($requete),
             "Serveur modifie: '{$brut['name']}' (#{$id})" . $this->ecarts($avant, $brut));
 
-        return back()->with('succes', __('serveurs.modifiee', ['nom' => $brut['name']]));
+        return back()->with('succes', trim(__('serveurs.modifiee', ['nom' => $brut['name']]) . ' '
+            . $this->suiteDeLaCle($id, $avant, $brut)));
+    }
+
+    /**
+     * Ce qu'un changement d'adresse ou de compte SSH laisse a faire pour la cle de plateforme.
+     *
+     * @param  array<string, mixed>  $brut
+     */
+    private function suiteDeLaCle(int $id, ?object $avant, array $brut): string
+    {
+        $portait = $avant !== null && ((int) $avant->platform_key_deployed || (int) $avant->service_account_deployed);
+        $deplacee = $portait && ((string) $avant->ip !== trim((string) $brut['ip']) || (int) $avant->port !== (int) $brut['port']
+            || (string) $avant->user !== trim((string) $brut['user']));
+        if (! $deplacee) {
+            return '';
+        }
+        $reste = (int) DB::table('machines')->where('id', $id)->value('platform_key_deployed');
+
+        return __($reste ? 'serveurs.cle_a_tester' : 'serveurs.cle_a_redeployer');
     }
 
     /**

@@ -205,6 +205,41 @@ def render_policy(policy: dict) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def politique_depuis_contenu(contenu: str):
+    """Ce qu'un bloc `Match User` impose, lu dans son contenu ; None s'il est vide.
+
+    L'inverse de `render_policy`. Une directive absente vaut le defaut de sshd.
+    """
+    if not (contenu or '').strip():
+        return None
+    directives = {}
+    working_dir = None
+    for ligne in contenu.splitlines():
+        ligne = ligne.strip()
+        m = re.match(r'# working_dir=(\S+) \(informatif', ligne)
+        if m:
+            working_dir = m.group(1)
+        elif ligne and not ligne.startswith('#'):
+            cle, _, valeur = ligne.partition(' ')
+            directives.setdefault(cle.lower(), valeur.strip())
+    commande = directives.get('forcecommand', '').split()
+    sftp_only = commande[:1] == ['internal-sftp']
+    if sftp_only and '-d' in commande[:-1]:
+        working_dir = commande[commande.index('-d') + 1]
+
+    def oui(cle, defaut):
+        return directives.get(cle, defaut).lower() == 'yes'
+    return {
+        'sftp_only': sftp_only,
+        'chroot_dir': directives.get('chrootdirectory') or None,
+        'working_dir': working_dir,
+        'allow_password_auth': oui('passwordauthentication', 'yes'),
+        'allow_tcp_forwarding': oui('allowtcpforwarding', 'yes'),
+        'allow_agent_forwarding': oui('allowagentforwarding', 'yes'),
+        'x11_forwarding': oui('x11forwarding', 'no'),
+    }
+
+
 # ── Operations SSH : audit / deploy / rollback / remove ─────────────────────
 
 def audit_policy(client, root_password: str, username: str) -> tuple[bool, str]:
@@ -449,7 +484,8 @@ def rollback_policy(client, root_password: str, username: str,
                      previous_content: str) -> dict:
     """Restaure le contenu precedent. Si previous_content est vide -> remove.
 
-    Meme contrat que `deploy_policy` (audit n°2, L1-06)."""
+    Meme contrat que `deploy_policy`, `previous_content` et `new_content`
+    compris (voir `sudo_manager.rollback_policy`)."""
     if not previous_content or not previous_content.strip():
         return remove_policy(client, root_password, username)
 
@@ -459,18 +495,20 @@ def rollback_policy(client, root_password: str, username: str,
     # Construire un dict policy depuis le contenu serait fragile. On ecrit
     # directement le contenu brut, en s'assurant que sshd -t passe.
     target = _target_path(username)
+    existed, courant = audit_policy(client, root_password, username)
+    base = {'target_path': target, 'previous_content': courant if existed else None,
+            'new_content': previous_content}
     try:
         tmpfile = _make_tmpfile(client, root_password)
     except RuntimeError as e:
-        return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
+        return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
     backup_in_place = f"{target}.rwbak"
 
     try:
         try:
             _write_to_remote(client, root_password, previous_content, tmpfile)
-            existed, _ = audit_policy(client, root_password, username)
         except RuntimeError as e:
-            return {'success': False, 'target_path': target, 'validation_output': '', 'error': str(e)}
+            return {**base, 'success': False, 'validation_output': '', 'error': str(e)}
         if existed:
             #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
             #   `target` — meme provenance qu'au premier site annote.
@@ -478,7 +516,7 @@ def rollback_policy(client, root_password: str, username: str,
             _, err, code = execute_as_root(client, f"cp -a {target} {backup_in_place}",
                                            root_password, timeout=10)
             if code != 0:
-                return {'success': False, 'target_path': target, 'validation_output': '',
+                return {**base, 'success': False, 'validation_output': '',
                         'error': f"sauvegarde de {target} impossible (code {code}) - rien n'a ete modifie"}
         #   `target` — meme provenance qu'au premier site annote.
         #   `tmpfile` — alphabet hexadecimal seul, cf. `_make_tmpfile`.
@@ -490,7 +528,7 @@ def rollback_policy(client, root_password: str, username: str,
         )
         if code != 0:
             restaure = _restaure(client, root_password, existed, target, backup_in_place)
-            return {'success': False, 'target_path': target, 'validation_output': '',
+            return {**base, 'success': False, 'validation_output': '',
                     'restaure': restaure,
                     'error': f"installation de {target} echouee (code {code}) : {(err or '').strip()[:200]}"}
 
@@ -498,8 +536,8 @@ def rollback_policy(client, root_password: str, username: str,
         if not ok:
             restaure = _restaure(client, root_password, existed, target, backup_in_place)
             return {
+                **base,
                 'success': False,
-                'target_path': target,
                 'validation_output': validation_output,
                 'restaure': restaure,
                 'error': 'sshd -t : contenu precedent invalide, rollback annule',
@@ -509,15 +547,15 @@ def rollback_policy(client, root_password: str, username: str,
                                   root_password, timeout=20)
         if code != 0:
             restaure = _restaure(client, root_password, existed, target, backup_in_place)
-            return {'success': False, 'target_path': target, 'validation_output': validation_output,
+            return {**base, 'success': False, 'validation_output': validation_output,
                     'restaure': restaure, 'error': f"systemctl reload ssh echoue : {out}"}
         #   `backup_in_place` — derive de `target`, suffixe `.rwbak` litteral.
         # nosemgrep: rw-shell-fstring-execute-as-root
         execute_as_root(client, f"rm -f {backup_in_place}", root_password, timeout=5)
 
         return {
+            **base,
             'success': True,
-            'target_path': target,
             'restored_content': previous_content,
             'validation_output': validation_output,
         }

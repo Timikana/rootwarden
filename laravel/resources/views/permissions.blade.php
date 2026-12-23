@@ -107,7 +107,7 @@
             <div class="rw-ligne-note" data-rw="temp-ligne" data-id="{{ $t['id'] }}">
                 <strong>{{ $t['compte'] }}</strong>
                 <span>{{ __('perms.p_' . $t['permission']) === 'perms.p_' . $t['permission'] ? $t['permission'] : __('perms.p_' . $t['permission']) }}</span>
-                <span class="rw-badge rw-badge--attention">{{ __('perms.temp_jusqua', ['date' => $t['expires_at']]) }}</span>
+                <span class="rw-badge rw-badge--attention">{{ __('perms.temp_jusqua', ['date' => \App\Support\Horodatage::affiche($t['expires_at'])]) }}</span>
                 @if ($t['machine'])
                     {{-- `machine_id` est DÉCLARÉ et jamais filtré par la
                          vérification (E-134) : un octroi « limité » à une machine

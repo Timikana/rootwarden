@@ -40,7 +40,7 @@ def chatops_command():
     PAS de require_api_key (Slack/Teams ne fournissent pas la cle) : l'auth est
     la signature/jeton. Backend joignable uniquement via le passthrough PHP."""
     if not Config.CHATOPS_ENABLED:
-        return jsonify({'text': 'ChatOps desactive.'}), 403
+        return jsonify({'text': 'ChatOps désactivé.'}), 403
 
     raw_body = request.get_data(as_text=True) or ''
     authed = False
@@ -106,8 +106,6 @@ def list_chatops_users():
             "ORDER BY c.platform, c.label")
         rows = cur.fetchall()
         for r in rows:
-            if r.get('created_at') and hasattr(r['created_at'], 'isoformat'):
-                r['created_at'] = r['created_at'].isoformat()
             r['confirmee'] = r.pop('confirmed_at') is not None
             r['a_moi'] = r['user_id'] == moi
             r['retirable'] = _peut_retirer(moi, role, r['user_id'], r.pop('role_id'))
@@ -165,7 +163,7 @@ def add_chatops_user():
         if pris:
             conn.rollback()
             return jsonify({'success': False, 'message':
-                            "Cet identifiant est deja associe a un autre compte. Faites retirer "
+                            "Cet identifiant est déjà associé à un autre compte. Faites retirer "
                             "cette association d'abord."}), 409
         journalise(moi, f"[chatops] {platform}:{chat_user_id} associe a son propre compte", conn=conn)
         conn.commit()

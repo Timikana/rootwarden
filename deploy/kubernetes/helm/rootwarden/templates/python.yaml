@@ -56,6 +56,8 @@ spec:
       labels:
         {{- include "rw.etiquettes" . | nindent 8 }}
         app.kubernetes.io/component: python
+      annotations:
+        rootwarden/empreinte-secret: {{ include "rw.empreinte-secret" . | quote }}
     spec:
       {{- include "rw.pod-securite" (dict "utilisateur" .Values.python.utilisateur) | nindent 6 }}
       {{- with .Values.imagePullSecrets }}
@@ -73,11 +75,9 @@ spec:
         # rendue par defaut (audit n°2, L7-05) : `fsGroup` (pod) rend les volumes
         # inscriptibles par `rootwarden` sans aucun conteneur root.
         # Ce que fsGroup ne fait pas : donner la PROPRIETE de la racine du volume.
-        # `generate_platform_key` (backend/ssh_key_manager.py) y fait un chmod,
-        # qui echoue alors sur un volume NEUF tant qu'il n'est pas tolerant (voir
-        # docs/KUBERNETES.md, « Profil restricted »). Pour une premiere
-        # installation avec un backend anterieur : python.initDroitsVolumes=true
-        # (le pod repasse alors au profil baseline, le temps d'un demarrage).
+        # Le backend s'en passe (il avertit et continue). Si le volume n'est pas
+        # inscriptible malgre fsGroup : python.initDroitsVolumes=true (le pod
+        # repasse alors au profil baseline, le temps d'un demarrage).
         {{- if .Values.python.initDroitsVolumes }}
         - name: droits-volumes
           image: {{ include "rw.image" (dict "root" . "nom" "python") }}

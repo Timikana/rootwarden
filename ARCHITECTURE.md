@@ -787,16 +787,19 @@ srv-docker.env :
   SECRET_KEY=nouvelle_cle
   OLD_SECRET_KEY=ancienne_cle
 
-PHP → decryptPassword() essaie OLD_SECRET_KEY en fallback
-PHP → scripts/migrate_crypto.php → re-chiffre toutes les données avec SECRET_KEY
-      ⚠ CLI SEULEMENT (garde PHP_SAPI !== 'cli' → 403 ; l'ancienne description
-        « CLI/web » de ce document était fausse). Lancement :
-          docker cp scripts/migrate_crypto.php rootwarden_php:/tmp/ \
-            && docker exec rootwarden_php php /tmp/migrate_crypto.php
-        Après l'extinction du legacy, toute image php:cli ayant accès à la base
-        convient : le script ne dépend plus d'aucun fichier du portail.
-Python → decrypt_password() essaie OLD_SECRET_KEY en fallback
+Lecture  : le backend (encryption.py) et le portail (TotpCrypto) essaient SECRET_KEY, puis OLD_SECRET_KEY
+Écriture : sous SECRET_KEY seulement, et refusée si elle n'est pas 64 caractères hexadécimaux
+
+Rechiffrement, un outil par côté (sans option : simulation) :
+  backend  → python rechiffrer_secrets.py [--appliquer]
+             machines, supervision_config, wazuh_config
+  portail  → php artisan rootwarden:rechiffrer-totp [--appliquer]
+             users.totp_secret
 ```
+
+La procédure complète, avec ses vérifications, est dans
+[OPERATIONS.md](OPERATIONS.md#rotation-de-secret_key). `scripts/migrate_crypto.php` est l'outil de
+l'ancien portail : il ne traite que `users` et n'est pas rejouable. Ne l'employez plus.
 
 ---
 
@@ -806,7 +809,9 @@ Python → decrypt_password() essaie OLD_SECRET_KEY en fallback
 
 1. Créer `mysql/migrations/NNN_description.sql` (numéro séquentiel)
 2. Rendre idempotente (`CREATE TABLE IF NOT EXISTS`, vérifier `information_schema` avant ALTER)
-3. Ajouter `INSERT IGNORE INTO schema_migrations (version) VALUES ('NNN')` dans `init.sql`
+3. Si elle touche une table que `init.sql` crée aussi, y porter le même changement : `CREATE TABLE IF
+   NOT EXISTS` ne corrige pas une table déjà là (`tests/infra/epreuve-schema-init-et-migrations.sh`).
+   Ne pas pré-marquer la version dans `init.sql` : le backend joue toutes les migrations sur une base neuve
 4. Documenter dans `CHANGELOG.md`
 
 ### Nouvelle route API Python
@@ -986,18 +991,17 @@ Python → GET /api/cve?vendor=debian&product=bash
 
 ## Flux de donnees ajoutes (v1.9.0)
 
-### Premier demarrage Docker (install.sh)
+### Premier demarrage Docker
 
 ```
-docker-compose up -d
-  → MySQL init.sql (users avec $PLACEHOLDER$)
-  → PHP entrypoint.sh
-    → install.sh (si .installed absent)
-      → Genere mdp aleatoire ou lit INIT_SUPERADMIN_PASSWORD
-      → PHP CLI : password_hash() → UPDATE users
-      → Affiche mdp dans Docker logs
-      → Touch .installed
+./start.sh -d
+  → MySQL init.sql (compte superadmin avec le mot de passe factice $PLACEHOLDER$)
+  → backend : migrations
+docker exec -u www-data rootwarden_laravel php artisan rootwarden:premier-compte
+  → mot de passe aleatoire, affiche une seule fois, a changer a la premiere connexion
 ```
+
+(Jusqu'a la v1.x, `install.sh` de l'ancien portail faisait ce second pas.)
 
 ### Reset mot de passe par email
 
@@ -1056,26 +1060,9 @@ Route API (update, iptables, cve...)
   → chmod 600 srv-docker.env (proprietaire uniquement)
   → chmod 600 certs/* (si existants)
   → Verifie SECRET_KEY, API_KEY, DB_PASSWORD, MYSQL_ROOT_PASSWORD
-    → Si valeurs par defaut → WARNING rouge + confirmation
-  → docker-compose --env-file srv-docker.env up -d
-```
-
-### Premier demarrage securise (install.sh v1.10.1)
-
-```
-docker-compose up -d
-  → MySQL init.sql (users avec $PLACEHOLDER$, GRANT restreints)
-  → PHP entrypoint.sh
-    → install.sh (si .installed absent)
-      → Genere mdp aleatoire ou lit INIT_SUPERADMIN_PASSWORD
-      → PHP CLI : password_hash() → UPDATE users SET password, force_password_change=1
-      → Ecrit mdp dans .first_run_credentials (chmod 600)
-      → Affiche mdp MASQUE dans Docker logs (sup***min)
-      → Touch .installed
-  → Premier login superadmin
-    → verify.php detecte force_password_change=1
-    → Redirect profile.php (navigation bloquee)
-    → Changement mot de passe obligatoire
+    → Valeur avec laquelle le backend ne demarre pas → refus ; autre valeur d'exemple → confirmation
+  → Sauvegarde la base si sa version MySQL va changer (backups-maj/)
+  → docker compose --env-file srv-docker.env up -d
 ```
 
 ---

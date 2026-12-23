@@ -144,7 +144,7 @@ _dump_verifie() {
     # PIPESTATUS ne decrit plus le tube.
     ( umask 077
       docker exec "$conteneur" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot \
-          --single-transaction --routines --triggers --events --all-databases' | gzip > "${fichier}.partiel"
+          --single-transaction --set-gtid-purged=OFF --routines --triggers --events --all-databases' | gzip > "${fichier}.partiel"
       exit "${PIPESTATUS[0]}" ) || rc_dump=$?
     # VERIFIER le dump, pas croire la commande : archive lisible ET contenu reel.
     # Ecrit dans `.partiel`, renomme SEULEMENT apres verification : un echec ne peut

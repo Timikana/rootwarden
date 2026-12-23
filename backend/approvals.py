@@ -267,6 +267,9 @@ def gate(action_type, machine_id, target, payload, requested_by, role=None):
                   action_type, target)
         return None
 
+    # Un geste de flotte ne vise aucune machine. La colonne est une cle etrangere :
+    # 0 y est refuse, et la rotation de la cle de plateforme rendait 500.
+    machine_id = machine_id or None
     target = (target or '')[:255]
     empreinte = empreinte_contenu(payload)
     try:

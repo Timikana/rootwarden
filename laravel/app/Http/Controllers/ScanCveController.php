@@ -162,7 +162,9 @@ class ScanCveController extends Controller
             ]),
             'scan_termine' => __('cve.scan_termine', ['paquets' => '{paquets}', 'cve' => '{cve}']),
             'scan_incomplet' => __('cve.scan_incomplet', ['cause' => '{cause}']),
-            'scan_incomplet_source' => __('cve.scan_incomplet_source', ['sources' => '{sources}', 'nombre' => '{nombre}']),
+            'scan_incomplet_sources' => __('cve.scan_incomplet_sources', ['sources' => '{sources}']),
+            'scan_incomplet_composants' => __('cve.scan_incomplet_composants', ['nombre' => '{nombre}']),
+            'liaison_et' => __('cve.liaison_et'),
             'scan_incomplet_delai' => __('cve.scan_incomplet_delai'),
             'scan_incomplet_autre' => __('cve.scan_incomplet_autre'),
             'scan_erreur' => __('cve.scan_erreur', ['message' => '{message}']),
@@ -177,10 +179,6 @@ class ScanCveController extends Controller
             'voir_details' => __('cve.voir_details'),
             'replier' => __('cve.replier'),
             'url_comparaison' => route('scan-cve.comparaison'),
-            // La langue de la SESSION, jamais 'fr-FR' en dur : le legacy fige la
-            // locale de ses dates a trois endroits, donc un utilisateur anglais y
-            // lit des dates francaises.
-            'langue' => app()->getLocale(),
         ];
     }
 
@@ -256,7 +254,6 @@ class ScanCveController extends Controller
         ]);
         $libelles['url_planifs'] = route('scan-cve.planifs');
         $libelles['url_apercu'] = route('scan-cve.apercu-cron');
-        $libelles['langue'] = app()->getLocale();
 
         return $libelles;
     }
@@ -281,7 +278,6 @@ class ScanCveController extends Controller
             $libelles[$c] = __('liste_blanche.' . $c);
         }
         $libelles['url_liste'] = route('scan-cve.liste-blanche');
-        $libelles['langue'] = app()->getLocale();
 
         return $libelles;
     }

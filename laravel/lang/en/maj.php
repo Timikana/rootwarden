@@ -27,6 +27,7 @@ return [
     'th_status'        => 'Availability',
     'th_planification' => 'Scheduling',
     'planif_execution' => 'Last run:',
+    'heure_machine'    => '(machine time)',
     'execution_non_relevee' => 'not checked',
     'redemarrage_requis'      => 'reboot required',
     'redemarrage_requis_aide' => ':machine is waiting for a reboot to finish an update.',

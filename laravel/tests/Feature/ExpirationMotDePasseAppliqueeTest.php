@@ -117,7 +117,7 @@ class ExpirationMotDePasseAppliqueeTest extends TestCase
             ->assertOk()->assertJson(['message' => __('comptes.exp_pose_echue')]);
         $this->connecte(3, ['can_admin_portal'])->postJson('/comptes/7/expiration', ['override' => 365])
             ->assertOk()->assertJson(['message' => __('comptes.exp_pose_echeance',
-                ['date' => now()->addDays(265)->format('d/m/Y')])]);
+                ['date' => now()->addDays(265)->format('Y-m-d')])]);
         $this->connecte(3, ['can_admin_portal'])->postJson('/comptes/7/expiration', ['override' => 0])
             ->assertOk()->assertJson(['message' => __('comptes.exp_pose')]);
     }

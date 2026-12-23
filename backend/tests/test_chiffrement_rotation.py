@@ -347,6 +347,59 @@ def test_le_rechiffrement_s_arrete_sur_une_cle_non_conforme(cles):
         rs.rechiffre_table(_Conn(), e, 'machines', 'id', ('password',), appliquer=False)
 
 
+# ── Rotation depuis une cle NON conforme (audit n°3, P6-14) ─────────────────
+#
+# Vecteurs produits par le portail lui-meme (CleSecrete::pourLecture, HKDF,
+# secretbox, nonce fixe) : le clair est « mdp-portail ».
+_NONCE = 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH'
+SOUS_CLE_NULLE = 'sodium:' + _NONCE + '+8BMXKbW2zO0pPBnd3mht1o/i8ZQE743snge'
+DU_PORTAIL = [('ab' * 16, 'sodium:' + _NONCE + 'ArPsUP3NEXtAWzs1koVvLz09mIGvRhaHhmga'),
+              (ANCIENNE_BRUTE, SOUS_CLE_NULLE),
+              ('c4' * 40, 'sodium:' + _NONCE + 'qNRM/lfl7W3RVP1KkzkL8DMkb8rG21rvGYBz'),
+              ('a' * 65, SOUS_CLE_NULLE)]
+
+
+@pytest.mark.parametrize('ancienne,blob', DU_PORTAIL, ids=['32 hexa', 'non hexa', '80 hexa', 'impaire'])
+def test_l_outil_recupere_un_secret_ecrit_par_le_portail(cles, ancienne, blob, monkeypatch, caplog):
+    from config import Config
+    e = cles(NOUVELLE, ancienne)
+    # Le service, lui, ne lit pas sous une cle completee par des zeros.
+    with pytest.raises(ValueError):
+        e.decrypt_password(blob)
+    ecrits = []
+    outil, conn = _outil_et_conn([{'id': 7, 'password': blob, 'root_password': None}], ecrits)
+    conn.close = lambda: None
+    monkeypatch.setattr(outil, 'CIBLES', (('machines', 'id', ('password', 'root_password'), {}),))
+    monkeypatch.setitem(__import__('sys').modules, 'encryption', enc_mod)
+    monkeypatch.setattr('mysql.connector.connect', lambda **k: conn)
+    assert Config.OLD_SECRET_KEY == ancienne
+    assert outil.main(['--appliquer']) == 0
+    assert cles(NOUVELLE).decrypt_password(ecrits[0][0]) == 'mdp-portail'
+
+
+def test_une_ancienne_cle_conforme_n_ajoute_aucune_lecture(cles):
+    e = cles(NOUVELLE, ANCIENNE)
+    avant = list(e._cles)
+    e.lit_aussi_comme_le_portail()
+    assert e._cles == avant
+    with pytest.raises(ValueError):
+        e.decrypt_password(SOUS_CLE_NULLE)
+
+
+def test_un_secret_toujours_illisible_est_nomme_avec_la_marche_a_suivre(cles, monkeypatch, caplog):
+    perdu = cles('d5' * 32).encrypt_password('x')
+    cles(NOUVELLE, ANCIENNE_BRUTE)
+    ecrits = []
+    outil, conn = _outil_et_conn([{'id': 9, 'password': perdu}], ecrits)
+    conn.close = lambda: None
+    monkeypatch.setattr(outil, 'CIBLES', (('machines', 'id', ('password',), {}),))
+    monkeypatch.setitem(__import__('sys').modules, 'encryption', enc_mod)
+    monkeypatch.setattr('mysql.connector.connect', lambda **k: conn)
+    assert outil.main(['--appliquer']) == 2
+    assert ecrits == []
+    assert 'id=9' in caplog.text and 'Valeurs illisibles apres une rotation' in caplog.text
+
+
 # ── E04 / E07 : les echecs restent des ValueError, jamais un repli ──────────
 
 def test_E04_le_cbc_herite_d_une_autre_cle_leve(cles):

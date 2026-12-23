@@ -181,7 +181,7 @@ def require_api_key(func):
         key = request.headers.get('X-API-KEY', '')
         if not key:
             logger.warning("Requete refusee : X-API-KEY absent depuis %s", request.remote_addr)
-            return jsonify({'success': False, 'message': 'Non autorise'}), 401
+            return jsonify({'success': False, 'message': 'Non autorisé'}), 401
 
         # Priorite 1 : table api_keys (nouvelle architecture segmentee)
         db_ok, key_id = _validate_api_key_from_db(key, request.path)
@@ -192,7 +192,7 @@ def require_api_key(func):
                 "API key refusee (DB) : key_id=%s path=%s depuis %s",
                 key_id, request.path, request.remote_addr
             )
-            return jsonify({'success': False, 'message': 'Non autorise'}), 401
+            return jsonify({'success': False, 'message': 'Non autorisé'}), 401
 
         # Patch A07-02 (OWASP A07) : fallback Config.API_KEY uniquement en
         # mode bootstrap explicite (flag env API_KEY_BOOTSTRAP=1). Avant :
@@ -216,7 +216,7 @@ def require_api_key(func):
             )
         else:
             logger.warning("Requete refusee : X-API-KEY invalide depuis %s", request.remote_addr)
-        return jsonify({'success': False, 'message': 'Non autorise'}), 401
+        return jsonify({'success': False, 'message': 'Non autorisé'}), 401
     return decorated
 
 
@@ -596,7 +596,7 @@ def require_machine_access(func):
                 "Acces machine refuse (ids=%s) pour user_id=%s role=%s sur %s depuis %s",
                 denied, user_id, role_id, request.path, request.remote_addr
             )
-            return jsonify({'success': False, 'message': 'Acces refuse a cette machine'}), 403
+            return jsonify({'success': False, 'message': 'Accès refusé à cette machine'}), 403
         return func(*args, **kwargs)
     return wrapper
 

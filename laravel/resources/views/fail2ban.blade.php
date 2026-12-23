@@ -199,7 +199,7 @@
                         </td>
                         <td>{{ $c === null ? '—' : $c['bannis'] }}</td>
                         <td class="rw-tableau__discret">
-                            {{ $c === null ? __('fail2ban.cache_jamais') : __('fail2ban.cache_le', ['date' => $c['releve_le']]) }}
+                            {{ $c === null ? __('fail2ban.cache_jamais') : __('fail2ban.cache_le', ['date' => \App\Support\Horodatage::affiche($c['releve_le'])]) }}
                         </td>
                     </tr>
                 @endforeach

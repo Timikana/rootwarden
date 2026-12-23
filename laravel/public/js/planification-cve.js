@@ -42,11 +42,10 @@
         return td;
     }
 
-    function dateLocale(valeur) {
-        if (!valeur) return L.jamais || '';
-        const d = new Date(String(valeur).replace(' ', 'T'));
-        if (isNaN(d.getTime())) return String(valeur);
-        return d.toLocaleString(L.langue || undefined);
+    /** Le portail a DEJA mis ces dates dans le fuseau d'affichage : les convertir
+     *  ici les decalerait une seconde fois. */
+    function dateAffichee(valeur) {
+        return valeur ? String(valeur) : (L.jamais || '');
     }
 
     /** La cible, en clair. */
@@ -117,8 +116,8 @@
             tr.appendChild(cellule(p.name || '', 'rw-tableau__fort'));
             tr.appendChild(cellule(p.cron_expression || ''));
             tr.appendChild(cellule(cible(p), 'rw-colonne-secondaire'));
-            tr.appendChild(cellule(dateLocale(p.next_run)));
-            tr.appendChild(cellule(dateLocale(p.last_run), 'rw-colonne-secondaire'));
+            tr.appendChild(cellule(dateAffichee(p.next_run)));
+            tr.appendChild(cellule(dateAffichee(p.last_run), 'rw-colonne-secondaire'));
             tr.appendChild(cellule(p.auteur || L.auteur_inconnu || '', 'rw-colonne-secondaire'));
 
             const tdEtat = document.createElement('td');
@@ -334,7 +333,7 @@
         }
         zone.className = 'rw-aide';
         zone.textContent = (L.apercu_titre || '') + ' : ' +
-            (r.d.prochaines || []).map(dateLocale).join(' · ');
+            (r.d.prochaines || []).map(dateAffichee).join(' · ');
     }
 
     // ── Cablage ─────────────────────────────────────────────────────────────

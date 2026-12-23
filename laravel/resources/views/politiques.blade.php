@@ -160,10 +160,13 @@
         </div>
     </div>
 
+    @if ($partage)
+        <p class="rw-aide rw-prose" data-rw="politique-partage">{{ __('politiques.' . $partage, ['preset' => __('politiques.preset_' . $permissions)]) }}</p>
+    @endif
     @if ($politique)
         <p class="rw-aide" data-rw="politique-derniere">
             {{ __('politiques.derniere') }} :
-            {{ $politique->last_deployed_at ?? __('politiques.jamais') }}
+            {{ \App\Support\Horodatage::affiche($politique->last_deployed_at) ?: __('politiques.jamais') }}
         </p>
     @endif
 
@@ -195,7 +198,7 @@
                 <tbody>
                     @foreach ($historique as $h)
                         <tr>
-                            <td>{{ $h->deployed_at }}</td>
+                            <td>{{ \App\Support\Horodatage::affiche($h->deployed_at) }}</td>
                             <td>{{ $h->auteur ?? '—' }}</td>
                             <td>
                                 <span class="rw-pastille rw-pastille--{{ $h->status === 'applied' ? 'ok' : ($h->status === 'failed' ? 'echec' : 'neutre') }}">

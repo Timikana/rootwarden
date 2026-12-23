@@ -1646,11 +1646,6 @@ def get_last_scan_results(machine_id: int) -> dict | None:
         if not scan:
             return None
 
-        # Convert datetime to ISO string for JSON serialization
-        for key in ('scan_date',):
-            if key in scan and hasattr(scan[key], 'isoformat'):
-                scan[key] = scan[key].isoformat()
-
         cur.execute("""
             SELECT package_name, package_version, cve_id,
                    cvss_score, severity, summary,
@@ -1665,9 +1660,6 @@ def get_last_scan_results(machine_id: int) -> dict | None:
                 cvss_score DESC
         """, (scan['id'],))
         findings = cur.fetchall()
-        for f in findings:
-            if f.get('kev_date_added') and hasattr(f['kev_date_added'], 'isoformat'):
-                f['kev_date_added'] = f['kev_date_added'].isoformat()
 
         return {
             'scan':     scan,

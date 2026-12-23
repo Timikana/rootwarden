@@ -103,7 +103,8 @@ WORKDIR /var/www/html
 # storage/ et bootstrap/cache doivent etre inscriptibles par Apache.
 # Le code est monte en volume : on ajuste les droits au demarrage.
 COPY laravel/docker-entrypoint.sh /usr/local/bin/rootwarden-laravel-entrypoint
-RUN chmod +x /usr/local/bin/rootwarden-laravel-entrypoint
+COPY laravel/certificat-auto.sh /usr/local/bin/rootwarden-certificat-auto
+RUN chmod +x /usr/local/bin/rootwarden-laravel-entrypoint /usr/local/bin/rootwarden-certificat-auto
 
 ENTRYPOINT ["rootwarden-laravel-entrypoint"]
 CMD ["apache2-foreground"]

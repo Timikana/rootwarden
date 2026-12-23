@@ -760,7 +760,7 @@
             dis(planifMessage, '');
             annoncePlanif(t('planif_creee', {
                 nom: nom,
-                quand: String(r.corps.next_run || '').slice(0, 16),
+                quand: window.RW.date(r.corps.next_run),
             }));
             chargePlanifs();
         });
@@ -810,7 +810,7 @@
                     Number(x.high_count || 0) + ' ' + t('sev_haute'),
                     Number(x.medium_count || 0) + ' ' + t('sev_moyenne'),
                     Number(x.low_count || 0) + ' ' + t('sev_basse'),
-                    t('le') + ' ' + String(x.audited_at || '').slice(0, 16),
+                    t('le') + ' ' + window.RW.date(x.audited_at),
                 ].join(' · ');
 
                 ligne.appendChild(g);
@@ -907,7 +907,7 @@
                     m.score == null ? '—' : String(m.score),
                     String(m.grade || '—'),
                     m.critical_count == null ? '—' : String(m.critical_count),
-                    String(m.last_scan || '—').slice(0, 16),
+                    window.RW.date(m.last_scan) || '—',
                 ].forEach(function (v) {
                     var td = document.createElement('td');
                     td.textContent = v;
@@ -997,7 +997,7 @@
                     String(p.cron_expression || ''),
                     cible(p),
                     p.enabled ? t('planif_active') : t('planif_suspendue'),
-                    p.next_run ? t('planif_prochaine') + ' ' + String(p.next_run).slice(0, 16) : '',
+                    p.next_run ? t('planif_prochaine') + ' ' + window.RW.date(p.next_run) : '',
                 ].filter(Boolean).join(' · ');
 
                 ligne.appendChild(n);
@@ -1024,7 +1024,7 @@
                     ouvrePanneau(t('planif_ce_qui_est_arme'), [
                         String(p.name || ''),
                         cible(p),
-                        t('planif_prochaine_le') + ' ' + (p.next_run ? String(p.next_run).slice(0, 16) : t('planif_aucune_echeance')),
+                        t('planif_prochaine_le') + ' ' + (p.next_run ? window.RW.date(p.next_run) : t('planif_aucune_echeance')),
                         t('planif_bascule_aveugle'),
                     ], t('planif_reactiver'));
                     if (pLegacy) { pLegacy.hidden = true; }
@@ -1057,7 +1057,7 @@
                     ouvrePanneau(t('planif_suppr_texte'), [
                         String(p.name || ''),
                         cible(p),
-                        t('planif_prochaine_le') + ' ' + (p.next_run ? String(p.next_run).slice(0, 16) : t('planif_aucune_echeance')),
+                        t('planif_prochaine_le') + ' ' + (p.next_run ? window.RW.date(p.next_run) : t('planif_aucune_echeance')),
                     ], t('planif_suppr_titre'));
                     if (pLegacy) { pLegacy.hidden = true; }
                     if (pConfirmer) {

@@ -100,7 +100,7 @@
             <td>{{ (int) ($s->cve_count ?? 0) }}</td>
             <td class="{{ (int) ($s->critical_count ?? 0) > 0 ? 'alerte' : '' }}">{{ (int) ($s->critical_count ?? 0) }}</td>
             <td>{{ (int) ($s->high_count ?? 0) }}</td>
-            <td>{{ $s->last_scan ? date('d/m/Y H:i', strtotime((string) $s->last_scan)) : __('conformite.never') }}</td>
+            <td>{{ $s->last_scan ? \App\Support\Horodatage::affiche((string) $s->last_scan, 'Y-m-d H:i') : __('conformite.never') }}</td>
         </tr>
     @endforeach
     </tbody>
@@ -150,7 +150,7 @@
                 <td class="{{ in_array($a->grade, ['D', 'F'], true) ? 'alerte' : ($a->grade === 'A' ? 'ok' : '') }}"><b>{{ $a->grade }}</b></td>
                 <td>{{ (int) ($a->critical_count ?? 0) }}</td>
                 <td>{{ (int) ($a->high_count ?? 0) }}</td>
-                <td>{{ $a->audited_at ? date('d/m/Y H:i', strtotime((string) $a->audited_at)) : '—' }}</td>
+                <td>{{ $a->audited_at ? \App\Support\Horodatage::affiche((string) $a->audited_at, 'Y-m-d H:i') : '—' }}</td>
             </tr>
         @endforeach
         </tbody>
@@ -169,7 +169,7 @@
         <tbody>
         @foreach ($parefeu as $h)
             <tr>
-                <td>{{ date('d/m/Y H:i', strtotime((string) $h->created_at)) }}</td>
+                <td>{{ \App\Support\Horodatage::affiche((string) $h->created_at, 'Y-m-d H:i') }}</td>
                 <td>{{ $h->name }}</td><td>{{ $h->changed_by ?? '—' }}</td>
             </tr>
         @endforeach

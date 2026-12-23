@@ -19,11 +19,11 @@ pytestmark = pytest.mark.accorde('can_view_compliance')
 
 DDL = """
 CREATE TABLE machines (id INTEGER PRIMARY KEY, name TEXT, lifecycle_status TEXT);
-CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, active INTEGER DEFAULT 1);
 CREATE TABLE user_machine_access (user_id INTEGER, machine_id INTEGER, sudo_preset TEXT);
 CREATE TABLE server_user_inventory (id INTEGER PRIMARY KEY, machine_id INTEGER, username TEXT);
 CREATE TABLE server_user_sudo_policies (machine_id INTEGER, server_user_id INTEGER,
-    enabled INTEGER);
+    enabled INTEGER, preset TEXT DEFAULT 'apt_only', origine TEXT DEFAULT 'deploiement');
 CREATE TABLE ssh_audit_results (machine_id INTEGER, grade TEXT, created_at TEXT);
 CREATE TABLE fail2ban_status (server_id INTEGER, installed INTEGER, running INTEGER);
 CREATE TABLE config_drift (machine_id INTEGER, category TEXT, status TEXT, detail TEXT,
@@ -31,8 +31,8 @@ CREATE TABLE config_drift (machine_id INTEGER, category TEXT, status TEXT, detai
 INSERT INTO machines VALUES (1, 'srv-prod-a', NULL);
 INSERT INTO machines VALUES (2, 'srv-prod-b', NULL);
 INSERT INTO machines VALUES (3, 'srv-archive', 'archived');
-INSERT INTO users VALUES (20, 'alice');
-INSERT INTO users VALUES (21, 'bob');
+INSERT INTO users (id, name) VALUES (20, 'alice');
+INSERT INTO users (id, name) VALUES (21, 'bob');
 INSERT INTO server_user_inventory VALUES (7, 1, 'alice');
 INSERT INTO server_user_inventory VALUES (8, 1, 'bob');
 """
@@ -51,7 +51,7 @@ def _sudo(base, desires=(), deployes=(), machine=1):
         base.ecrit("INSERT INTO user_machine_access VALUES (?, ?, 'apt_only')",
                    (ids[nom][0], machine))
     for nom in deployes:
-        base.ecrit("INSERT INTO server_user_sudo_policies VALUES (?, ?, 1)",
+        base.ecrit("INSERT INTO server_user_sudo_policies (machine_id, server_user_id, enabled) VALUES (?, ?, 1)",
                    (machine, ids[nom][1]))
 
 
@@ -80,8 +80,34 @@ class TestDeriveSudo:
 
     def test_une_politique_desactivee_n_est_pas_deployee(self, base):
         _sudo(base, desires=['alice'])
-        base.ecrit("INSERT INTO server_user_sudo_policies VALUES (1, 7, 0)")
+        base.ecrit("INSERT INTO server_user_sudo_policies (machine_id, server_user_id, enabled) VALUES (1, 7, 0)")
         assert _statut(base, 'sudo')['status'] == 'drift'
+
+    # ── Audit n°3, P2-10 : deux ecrans, un seul fichier (`magasin_sudo`)
+
+    def test_une_politique_de_l_ecran_politiques_n_est_pas_une_derive(self, base):
+        _sudo(base, deployes=['alice'])
+        assert _statut(base, 'sudo')['status'] == 'drift'      # temoin : origine deploiement
+        base.ecrit("UPDATE server_user_sudo_policies SET origine = 'politiques', preset = 'custom'")
+        assert _statut(base, 'sudo')['status'] == 'ok'
+        _sudo(base, desires=['alice'])                          # Permissions demande autre chose
+        assert _statut(base, 'sudo')['status'] == 'ok'
+
+    def test_un_prereglage_change_depuis_le_deploiement_est_une_derive(self, base):
+        _sudo(base, desires=['alice'], deployes=['alice'])
+        base.ecrit("UPDATE user_machine_access SET sudo_preset = 'read_logs'")
+        constat = _statut(base, 'sudo')
+        assert constat['status'] == 'drift' and 'prereglage modifie depuis : alice' in constat['detail']
+
+    @pytest.mark.parametrize('origine', ['politiques', 'deploiement'])
+    def test_un_compte_desactive(self, base, origine):
+        """Rien n'est voulu pour lui : seule une politique encore en place est une derive."""
+        _sudo(base, desires=['alice'])
+        base.ecrit("UPDATE users SET active = 0 WHERE name = 'alice'")
+        assert _statut(base, 'sudo')['status'] == 'ok'
+        _sudo(base, deployes=['alice'])
+        base.ecrit("UPDATE server_user_sudo_policies SET origine = ?", (origine,))
+        assert 'non desiree(s) : alice' in _statut(base, 'sudo')['detail']
 
     def test_l_autre_machine_ne_compte_pas(self, base):
         _sudo(base, desires=['alice'], deployes=['alice'], machine=2)

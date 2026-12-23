@@ -34,6 +34,7 @@ return [
     'scan_source_comptes' => "the account list",
     'scan_source_cles_root' => "the keys read as root",
     'scan_source_cles_utilisateur' => "the keys read by the service account",
+    'scan_incertain' => 'Unknown outcome: no response received. The scan may still be running; wait, then reload the page before running it again.',
     'scan_echec' => 'The scan did not complete.',
     'en_attente_titre' => ':n account(s) await review.',
     'en_attente_aide' => "Classifying is final: an account never goes back to « awaiting review ».",

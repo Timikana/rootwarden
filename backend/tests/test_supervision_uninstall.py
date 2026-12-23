@@ -161,5 +161,5 @@ class TestSauvegarde:
         appelants (`if backup_path:`) au moment precis ou il servait."""
         self._client(monkeypatch, ('', 'cp: disque plein', 1))
 
-        with pytest.raises(RuntimeError, match='Echec backup'):
+        with pytest.raises(RuntimeError, match='Échec backup'):
             sup._backup_agent_config(object(), 'mdp', '/etc/zabbix/x.conf')

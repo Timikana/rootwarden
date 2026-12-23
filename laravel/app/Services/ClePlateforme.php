@@ -53,7 +53,7 @@ class ClePlateforme
          * ne retrecit aucune portee qu'ils annoncent.
          */
         $requete = DB::table('machines')->selectRaw(
-            'id, name, ip, port, user, online_status, environment, criticality, '
+            'id, name, ip, port, user, online_status, environment, criticality, lifecycle_status, '
             . 'platform_key_deployed, platform_key_deployed_at, ssh_password_required, '
             . 'service_account_deployed, service_account_deployed_at, '
             // ── LES DEUX COLONNES QUE LE LEGACY NE REGARDE PAS ────────────
@@ -104,8 +104,8 @@ class ClePlateforme
      *
      * Une machine dont la cle est deployee et dont RootWarden ne detient plus
      * AUCUN mot de passe n'a plus qu'une voie d'acces : cette cle. La rotation
-     * (P4) detruit la cle privee sans copie — pour ces machines-la, elle est
-     * sans retour. Le nombre est calcule, jamais suppose : aujourd'hui il vaut
+     * est refusee si la nouvelle cle ne fonctionne pas sur l'une d'elles
+     * (`backend/rotation_cle.py`). Le nombre est calcule, jamais suppose : aujourd'hui il vaut
      * zero, et il ne doit pas etre ecrit en dur pour autant.
      */
     public function compteurs(array $machines): array
@@ -121,8 +121,16 @@ class ClePlateforme
             && ! $vrai($m->a_mot_de_passe_root));
 
         // SANS RETOUR : la cle est le seul acces restant.
-        $sansRetour = array_filter($machines, fn ($m) => $vrai($m->platform_key_deployed)
+        $sansRetour = array_filter($machines, fn ($m) => ($vrai($m->platform_key_deployed)
+                || $vrai($m->service_account_deployed))
             && ! $vrai($m->a_mot_de_passe) && ! $vrai($m->a_mot_de_passe_root));
+
+        // A REPRENDRE A LA MAIN : sans cle, et sans de quoi la poser (le
+        // deploiement se connecte par mot de passe, puis passe root).
+        $aTraiter = array_filter($machines, fn ($m) => ! $vrai($m->platform_key_deployed)
+            && ($m->lifecycle_status ?? '') !== 'archived'
+            && (! $vrai($m->a_mot_de_passe)
+                || (! $vrai($m->a_mot_de_passe_root) && ($m->user ?? '') !== 'root')));
 
         // LA JAUGE COMPTE LES MEMES ETATS QUE LE TABLEAU. Elle peignait en
         // « cle seule » les machines SANS MOT DE PASSE CONNU, cle ou non :
@@ -142,6 +150,7 @@ class ClePlateforme
             'en_attente'       => $total - count($cle),
             'sans_mot_de_passe' => count($sansMotDePasse),
             'sans_retour'      => count($sansRetour),
+            'noms_a_traiter'   => array_values(array_map(fn ($m) => $m->name, $aTraiter)),
             'noms_sans_retour' => array_values(array_map(fn ($m) => $m->name, $sansRetour)),
             'par_etat'         => $parEtat,
             // La barre de progression, en POURCENTAGE d'un total qui peut valoir
@@ -166,7 +175,8 @@ class ClePlateforme
      */
     public function etatAuth(object $m): string
     {
-        $cle = (bool) ((int) $m->platform_key_deployed);
+        // Le compte de service se joint par la meme cle.
+        $cle = ((int) $m->platform_key_deployed) || ((int) $m->service_account_deployed);
         $mdp = ((int) $m->a_mot_de_passe) || ((int) $m->a_mot_de_passe_root);
 
         if ($cle && ! $mdp) {

@@ -66,6 +66,12 @@
  * `server_user_remove_key`, compte par compte et machine par machine. C'est
  * desagreable a ecrire et c'est ce qu'il faut ecrire.
  *
+ * (c) Audit n°3 : la rotation pose et verifie la nouvelle cle AVANT de retirer
+ *     l'ancienne, et refuse si une machine sans mot de passe ne l'accepte pas
+ *     (`backend/rotation_cle.py`). Sa reussite est mesuree sur de vrais sshd
+ *     jetables et dans `backend/tests/test_audit3_rotation_cle.py`. La regle
+ *     ci-dessus reste : cette suite ne la lance pas sur un parc reel.
+ *
  * ══ CE QUE LA SUITE MESURE A LA PLACE ═════════════════════════════════════
  *
  * La propriete utile n'est pas « le geste aboutit » mais **« avant tout
@@ -198,7 +204,6 @@ const C = CIBLE === 'laravel'
     ? { connexion: '/connexion', page: '/cle-plateforme',
         bloc: '[data-rw="cle-bloc"]', valeur: '[data-rw="cle-valeur"]',
         rotation: '[data-rw="cle-rotation"]', lancer: '[data-rw="cle-rotation-lancer"]',
-        jamais: '[data-rw="cle-rotation-jamais"]',
         panneau: '[data-rw="cle-panneau"]', panneauTexte: '[data-rw="cle-panneau-texte"]',
         panneauTitre: '[data-rw="cle-panneau-titre"]',
         panneauAnnuler: '[data-rw="cle-panneau-annuler"]',
@@ -206,7 +211,7 @@ const C = CIBLE === 'laravel'
     : { connexion: '/auth/login.php?lang=fr', page: '/adm/platform_keys.php',
         bloc: '#pubkey-display', valeur: '#pubkey-display',
         rotation: null, lancer: 'button[onclick="regenerateKey()"]',
-        jamais: null, panneau: null, panneauTexte: null, panneauTitre: null, panneauAnnuler: null,
+        panneau: null, panneauTexte: null, panneauTitre: null, panneauAnnuler: null,
         cgu: /terms\.php/, accepte: 'button[name="accept_terms"]' };
 
 let echecs = 0;
@@ -759,24 +764,6 @@ try {
         const absents = attendus.filter((x) => ! vus.has(x));
         constate('gestes NON rendus a cet etat',
             absents.length ? `${absents.join(' · ')} — non mesures ici` : 'aucun, les six ont ete vus');
-    });
-
-    await etape('le portage dit que le geste n\'est jamais exerce', async () => {
-        if (! C.jamais) {
-            verifiePortage('la page enonce que la rotation n\'est jamais exercee au banc', false,
-                'le legacy ne porte pas cet enonce');
-
-            return;
-        }
-        const texte = await page.evaluate((sel) => {
-            const e = document.querySelector(sel);
-
-            return e ? (e.innerText || '').trim() : '';
-        }, C.jamais);
-        constate('enonce', texte ? `« ${texte.slice(0, 110)} »` : '(absent)');
-        verifiePortage('la page enonce que la rotation n\'est jamais exercee au banc',
-            texte !== '' && ! /:[a-z_]{3,}/.test(texte),
-            texte === '' ? 'aucun enonce rendu' : `jeton non substitue : « ${texte.slice(0, 60)} »`);
     });
 
     await etape('aucune erreur JavaScript', async () => {

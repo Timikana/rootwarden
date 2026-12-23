@@ -194,7 +194,7 @@ class AppelantsDuBackendTest extends TestCase
             // 78 -> 84 (audit n°2, L6-22) : `charge()` porte desormais un
             // numero de chargement, plus haut. Site RELU : meme route Laravel,
             // meme lecture de `rep.ok`.
-            'planification-cve.js:84',    // route Laravel
+            'planification-cve.js:83',    // route Laravel
             /*
              * 2026-11-24 — le detail CVE n'est plus dans la page (85 133 findings
              * y epuisaient les 128 Mo de PHP) : il arrive par page.
@@ -209,7 +209,7 @@ class AppelantsDuBackendTest extends TestCase
              * 775 -> 778 (deux commentaires de JS-6 plus haut). Site RELU.
              */
             'scan-cve.js:90',             // route Laravel
-            'scan-cve.js:809',            // route Laravel
+            'scan-cve.js:805',            // route Laravel
         ];
 
         $reels = array_map(

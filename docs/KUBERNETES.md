@@ -53,6 +53,34 @@ déconnecterait tout le monde et rendrait illisible ce que Laravel a chiffré.
 Adapter `APP_URL` et `LARAVEL_HTTPS_PORT` à l'adresse publique du portail (port 443 derrière un
 Ingress).
 
+## Changer un réglage ou un secret
+
+Un pod lit ses variables au démarrage. Modifier le Secret seul ne change rien aux pods en service.
+
+```sh
+# 1. Mettre le Secret à jour depuis le fichier modifié
+deploy/kubernetes/preparer.sh /chemin/vers/srv-docker.env rootwarden
+
+# 2. Recréer les pods qui le lisent
+kubectl -n rootwarden rollout restart deployment/python deployment/laravel
+
+# 3. Vérifier
+kubectl -n rootwarden rollout status deployment/python
+kubectl -n rootwarden rollout status deployment/laravel
+```
+
+- `helm upgrade` fait l'étape 2 tout seul : le chart porte une empreinte du Secret, et recrée
+  `python` et `laravel` si une valeur a changé. Avec un outil GitOps qui rend le chart hors du
+  cluster, l'empreinte vaut « inconnue » : faites toujours l'étape 2.
+- La base n'est pas recréée. `MYSQL_*` ne sert qu'à sa première initialisation : changer
+  `DB_PASSWORD` demande aussi de changer le mot de passe du compte dans MySQL.
+- Retour arrière : remettre l'ancienne valeur dans le fichier, puis refaire les trois étapes.
+
+**Certificat auto-signé** (`sslMode: auto`) : il vit dans le pod. Chaque nouveau pod en génère un
+autre. Pour un certificat stable, utilisez `sslMode: custom` avec `laravel.tlsSecret`, ou un Ingress.
+Un certificat fourni n'est pas renouvelé par RootWarden : le portail avertit dans son journal 60 jours
+avant l'échéance.
+
 ## Exposer le portail
 
 Sans Ingress : `kubectl -n rootwarden port-forward svc/laravel 8443:443`.
@@ -118,12 +146,10 @@ retirées (`drop: [ALL]`), seccomp `RuntimeDefault`. Les volumes reçoivent le g
 - **Le sysctl** `net.ipv4.ip_unprivileged_port_start` fait partie des sysctls « sûrs » (Kubernetes
   ≥ 1.22). Un cluster qui le refuse ne démarre pas le pod `laravel` : l'événement le nomme.
 - **`python.initDroitsVolumes`** (défaut `false`) ajoute un conteneur d'initialisation **root** qui
-  remet les droits des volumes. Il sort du profil restricted : à réserver à un volume dont la racine
-  n'appartient pas à l'utilisateur 999 et que `fsGroup` ne suffit pas à rendre inscriptible.
-  Dépendance connue : `backend/ssh_key_manager.py` fait un `chmod` non protégé sur le dossier de la
-  paire de clés. Si la racine du volume `rootwarden-platform-ssh` n'appartient pas à 999, ce `chmod`
-  échoue et la paire de clés n'est pas générée (le backend le journalise en avertissement). Dans ce
-  cas, activer `initDroitsVolumes` ou préparer le volume.
+  remet les droits des volumes. Il sort du profil restricted : à réserver à un volume que `fsGroup`
+  ne suffit pas à rendre inscriptible. Si la racine du volume `rootwarden-platform-ssh` n'appartient
+  pas à 999, le backend l'écrit en avertissement et continue : la clé privée, elle, est toujours en
+  mode 600.
 - **Premier compte** : l'image tourne déjà en `www-data`, d'où le `kubectl exec ... php artisan`
   sans `runuser` (qui exigerait root).
 - Sous Docker Compose, rien ne change : le portail y démarre en root (il remet les droits des
@@ -144,7 +170,15 @@ retirées (`drop: [ALL]`), seccomp `RuntimeDefault`. Les volumes reçoivent le g
 
 - La base : le volume `donnees-db-0`, ou les dumps du backend dans `rootwarden-backups`.
 - **La paire de clés de la plateforme** : le volume `rootwarden-platform-ssh`. La perdre coupe
-  l'accès aux machines dont les mots de passe ont été effacés.
+  l'accès aux machines dont les mots de passe ont été effacés. Une copie, en clair, à ranger hors
+  du cluster :
+
+  ```sh
+  ( umask 077; kubectl -n rootwarden exec deploy/python -c python -- tar -cf - -C /app platform_ssh > cles-plateforme.tar )
+  tar -tf cles-plateforme.tar     # doit lister rootwarden_ed25519 et rootwarden_ed25519.pub
+  ```
+- **Le fichier `srv-docker.env`** et l'`APP_KEY` du Secret : sans `SECRET_KEY`, les secrets de la base
+  sont illisibles.
 
 ## Essai local (kind)
 

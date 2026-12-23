@@ -117,9 +117,12 @@ def _ecrire_atomique(cible: Path, contenu: bytes, mode: int):
 
 
 def _archive_platform_key():
-    """Deplace la paire courante dans l'archive. Rend le prefixe, ou None.
+    """Copie la paire courante dans l'archive. Rend le prefixe, ou None.
 
-    DEPLACE, ne copie pas : laisser la cle a sa place la garderait utilisable.
+    Une COPIE, et l'appelant remplace aussitot la paire courante : a aucun
+    instant la plateforme n'est sans cle. La copie porte la date de l'ARCHIVAGE :
+    un fichier deplace gardait celle de sa creation, et la purge qui suit
+    detruisait sur-le-champ une cle de plus de 30 jours.
     """
     if not PRIVATE_KEY_PATH.exists() and not PUBLIC_KEY_PATH.exists():
         return None
@@ -129,9 +132,7 @@ def _archive_platform_key():
     prefixe = ARCHIVE_DIR / f'rootwarden_ed25519.{horodatage}'
     for source, suffixe in ((PRIVATE_KEY_PATH, ''), (PUBLIC_KEY_PATH, '.pub')):
         if source.exists():
-            cible = Path(str(prefixe) + suffixe)
-            source.replace(cible)
-            os.chmod(str(cible), 0o600)
+            _ecrire_atomique(Path(str(prefixe) + suffixe), source.read_bytes(), 0o600)
     _log.warning("Ancienne keypair ARCHIVEE dans %s (destruction dans %d jours)",
                  prefixe, ARCHIVE_RETENTION_DAYS)
     return str(prefixe)
@@ -168,6 +169,49 @@ def purge_platform_key_archives():
     return detruits
 
 
+def _ecrire_paire(privee: Path, publique: Path) -> str:
+    """Tire une paire Ed25519, l'ecrit, et rend la ligne publique."""
+    cle = Ed25519PrivateKey.generate()
+    pem = cle.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.OpenSSH,
+        encryption_algorithm=serialization.NoEncryption()
+    )
+    pub = cle.public_key().public_bytes(
+        encoding=serialization.Encoding.OpenSSH,
+        format=serialization.PublicFormat.OpenSSH
+    ).decode()
+    ligne = f"{pub} rootwarden-platform"
+    _ecrire_atomique(privee, pem, 0o600)
+    _ecrire_atomique(publique, (ligne + '\n').encode(), 0o644)
+    for chemin in (privee, publique):
+        try:
+            os.chown(str(chemin), os.getuid(), os.getgid())
+        except OSError:
+            pass
+    return ligne
+
+
+def _publique_accordee() -> bool:
+    """La cle publique est la, et c'est celle de la cle privee ; la reecrit sinon.
+
+    Un arret entre les deux remplacements d'une rotation laisse la nouvelle cle
+    privee avec l'ancienne publique, ou sans publique. Regenerer couperait tout
+    le parc ; la publique se deduit de la privee.
+    """
+    try:
+        cle = paramiko.Ed25519Key.from_private_key_file(str(PRIVATE_KEY_PATH))
+    except Exception as e:
+        _log.error("Cle plateforme privee illisible : %s", type(e).__name__)
+        return PUBLIC_KEY_PATH.exists()
+    if PUBLIC_KEY_PATH.exists() and cle.get_base64() in PUBLIC_KEY_PATH.read_text().split():
+        return True
+    _log.warning("Cle publique de la plateforme absente ou d'une autre paire : reecrite")
+    _ecrire_atomique(PUBLIC_KEY_PATH,
+                     f"{cle.get_name()} {cle.get_base64()} rootwarden-platform\n".encode(), 0o644)
+    return True
+
+
 def generate_platform_key():
     """
     Genere une paire de cles Ed25519 si elle n'existe pas encore.
@@ -186,46 +230,19 @@ def generate_platform_key():
         _log.warning("Droits 0700 impossibles sur %s (%s) : verifier le proprietaire du volume.",
                      PLATFORM_SSH_DIR, type(e).__name__)
     # S'assurer que le dossier appartient au process courant
-    _uid = os.getuid()
-    _gid = os.getgid()
     try:
-        os.chown(str(PLATFORM_SSH_DIR), _uid, _gid)
+        os.chown(str(PLATFORM_SSH_DIR), os.getuid(), os.getgid())
     except OSError:
         pass
 
-    if PRIVATE_KEY_PATH.exists() and PUBLIC_KEY_PATH.exists():
+    if PRIVATE_KEY_PATH.exists() and _publique_accordee():
         pubkey = PUBLIC_KEY_PATH.read_text().strip()
         _log.info("Cle plateforme existante : %s", pubkey[:80] + '...')
         return
 
     _log.info("Generation de la keypair Ed25519 de la plateforme...")
 
-    # Generer via cryptography
-    private_key = Ed25519PrivateKey.generate()
-
-    # Sauvegarder la cle privee au format OpenSSH
-    pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.OpenSSH,
-        encryption_algorithm=serialization.NoEncryption()
-    )
-    _ecrire_atomique(PRIVATE_KEY_PATH, pem, 0o600)
-    try:
-        os.chown(str(PRIVATE_KEY_PATH), _uid, _gid)
-    except OSError:
-        pass
-
-    # Sauvegarder la cle publique au format OpenSSH
-    pub = private_key.public_key().public_bytes(
-        encoding=serialization.Encoding.OpenSSH,
-        format=serialization.PublicFormat.OpenSSH
-    ).decode()
-    pubkey_str = f"{pub} rootwarden-platform"
-    _ecrire_atomique(PUBLIC_KEY_PATH, (pubkey_str + '\n').encode(), 0o644)
-    try:
-        os.chown(str(PUBLIC_KEY_PATH), _uid, _gid)
-    except OSError:
-        pass
+    pubkey_str = _ecrire_paire(PRIVATE_KEY_PATH, PUBLIC_KEY_PATH)
 
     _log.info("=" * 60)
     _log.info("CLE PUBLIQUE DE LA PLATEFORME :")
@@ -259,17 +276,67 @@ def get_platform_public_key() -> str:
     return None
 
 
-def regenerate_platform_key():
+# ══ LA ROTATION EN DEUX TEMPS (audit n°3, P2-06) ═══════════════════════════
+#
+# L'ancienne cle etait archivee AVANT que la nouvelle soit posee : une machine
+# sans mot de passe enregistre n'acceptait plus rien de ce que la plateforme
+# savait presenter. La cle SUIVANTE est d'abord creee a cote ; l'appelant la
+# pose sur les machines avec la cle courante, encore valide, puis appelle
+# `regenerate_platform_key()`, qui la met en service.
+#
+# Une cle suivante est reprise d'une tentative a l'autre (une rotation refusee
+# se relance), mais pas au-dela d'un jour : une vieille cle qui a attendu sur le
+# meme volume que l'ancienne ne vaut pas une cle neuve si ce volume a fuite.
+SUIVANTE_DUREE_MAX = 86400
+
+
+def _chemins_suivante():
+    return (PRIVATE_KEY_PATH.with_name(PRIVATE_KEY_PATH.name + '.suivante'),
+            PRIVATE_KEY_PATH.with_name(PRIVATE_KEY_PATH.name + '.suivante.pub'))
+
+
+def prepare_next_key():
+    """Rend `(cle paramiko, ligne publique, reprise)` de la cle SUIVANTE.
+
+    `reprise` est vrai si elle vient d'une tentative precedente : des machines
+    la portent peut-etre deja. La cle courante n'est pas touchee.
     """
-    Supprime et regenere la keypair. Necessite un re-deploiement
-    sur tous les serveurs.
+    privee, publique = _chemins_suivante()
+    if privee.exists() and publique.exists() \
+            and 0 <= time.time() - privee.stat().st_mtime < SUIVANTE_DUREE_MAX:
+        try:
+            cle = paramiko.Ed25519Key.from_private_key_file(str(privee))
+            ligne = publique.read_text().strip()
+            if cle.get_base64() in ligne.split():
+                return cle, ligne, True
+        except Exception as e:
+            _log.warning("Cle suivante illisible (%s) : une autre est tiree", type(e).__name__)
+    ligne = _ecrire_paire(privee, publique)
+    return paramiko.Ed25519Key.from_private_key_file(str(privee)), ligne, False
+
+
+def regenerate_platform_key(posee=None):
+    """Met la cle SUIVANTE en service et archive l'ancienne.
+
+    `posee` : la ligne publique que l'appelant a posee sur les machines
+    (`rotation_cle`). Leve si ce n'est pas elle qui attend : en servir une autre
+    couperait tout le parc. Sans `posee`, la cle suivante est tiree au besoin.
     """
-    # ON ARCHIVE, ON NE DETRUIT PLUS. `unlink()` portait sur LA SEULE COPIE AU
-    # MONDE : le volume `platform_ssh` n'est pas sauvegarde, ni par
-    # l'infrastructure ni par RootWarden (mesure de l'exploitant, 2026-08-27).
-    # Le geste detruisait donc un secret NON REPRODUCTIBLE, et une rotation
-    # lancee par erreur etait irreversible.
+    # ON ARCHIVE, ON NE DETRUIT PAS. Le volume `platform_ssh` n'est pas
+    # sauvegarde : `unlink()` portait sur la seule copie existante, et une
+    # rotation lancee par erreur etait irreversible.
+    suivante = _chemins_suivante()
+    if posee is None:
+        prepare_next_key()
+    elif not suivante[0].exists() or suivante[1].read_text().strip() != posee.strip():
+        raise RuntimeError("la cle suivante n'est plus celle qui a ete posee sur les machines")
     _archive_platform_key()
-    purge_platform_key_archives()
-    _log.warning("Ancienne keypair archivee - regeneration en cours")
-    generate_platform_key()
+    # La privee d'abord : si le processus meurt entre les deux, la publique se
+    # deduit d'elle au demarrage suivant (`_publique_accordee`).
+    for source, cible in zip(suivante, (PRIVATE_KEY_PATH, PUBLIC_KEY_PATH)):
+        os.replace(str(source), str(cible))
+    try:
+        purge_platform_key_archives()
+    except OSError as e:      # la nouvelle cle est deja en service : ce n'est pas un echec
+        _log.error("Purge archive impossible : %s", type(e).__name__)
+    _log.warning("Nouvelle keypair de plateforme en service, l'ancienne est archivee")

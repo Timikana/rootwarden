@@ -54,6 +54,7 @@ return [
     'a_revoquer' => 'Access that will be revoked (key removed, account kept):',
     'noms_refuses' => 'Authorised accounts whose name is not accepted (all uppercase, space, accent…) — nothing will be set for them, rename them:',
     'sans_cle' => 'Authorised accounts with no key for this machine — their keys will be removed there:',
+    'politiques_conservees' => 'Sudo rights left unchanged, even if Permissions asks for something else: a policy set from “Sudo rights” applies to these accounts:',
     'lien_comptes_distants' => 'Open remote accounts',
 
     // ── Deployment log ──────────────────────────────────────────────────────

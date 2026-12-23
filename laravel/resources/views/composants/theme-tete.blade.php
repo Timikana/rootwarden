@@ -23,4 +23,6 @@
     pages (bascule de theme, selecteurs qui soumettent, impression) : voir son
     en-tete.
 --}}
+{{-- Le fuseau d'affichage, lu par `RW.date` (socle.js). --}}
+<meta name="rw-fuseau" content="{{ \App\Support\Horodatage::nomFuseau() }}">
 <script src="/js/socle.js?v={{ @filemtime(public_path('js/socle.js')) ?: '0' }}"></script>

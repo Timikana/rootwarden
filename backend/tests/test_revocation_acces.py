@@ -194,11 +194,14 @@ class _CurseurInventaire:
     def __init__(self, noms):
         self._noms = noms
 
-    def execute(self, *a, **k):
-        pass
+    def execute(self, requete='', *a, **k):
+        self._politiques = 'server_user_sudo_policies' in requete
+
+    def fetchone(self):
+        return {'id': 1}
 
     def fetchall(self):
-        return [{'username': n} for n in self._noms]
+        return [] if self._politiques else [{'username': n} for n in self._noms]
 
     def close(self):
         pass
@@ -216,6 +219,9 @@ class _ConnexionInventaire:
 
     def __exit__(self, *a):
         return False
+
+    def commit(self):
+        pass
 
     def close(self):
         pass

@@ -142,7 +142,7 @@
                             <td class="rw-tableau__nombre">{{ (int) ($s->critical_count ?? 0) }}</td>
                             <td class="rw-tableau__nombre">{{ (int) ($s->high_count ?? 0) }}</td>
                             <td class="rw-tableau__nombre">{{ (int) ($s->cve_count ?? 0) }}</td>
-                            <td class="rw-tableau__discret">{{ $s->last_scan ? date('d/m/Y H:i', strtotime((string) $s->last_scan)) : __('conformite.never') }}</td>
+                            <td class="rw-tableau__discret">{{ $s->last_scan ? \App\Support\Horodatage::affiche((string) $s->last_scan, 'Y-m-d H:i') : __('conformite.never') }}</td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -201,7 +201,7 @@
                                 ? '<span class="rw-badge rw-badge--ok">&#10003;</span>'
                                 : '<span class="rw-tableau__discret">&mdash;</span>' !!}</td>
                             <td class="rw-tableau__nombre {{ $ageCle !== null && $ageCle > 90 ? 'rw-tableau__fort' : 'rw-tableau__discret' }}">{{ $ageCle !== null ? $ageCle . ' j' : '—' }}</td>
-                            <td class="rw-tableau__discret">{{ $c->password_updated_at ? date('d/m/Y', strtotime((string) $c->password_updated_at)) : '—' }}</td>
+                            <td class="rw-tableau__discret">{{ $c->password_updated_at ? \App\Support\Horodatage::affiche((string) $c->password_updated_at, 'Y-m-d') : '—' }}</td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -226,7 +226,7 @@
                     <tbody>
                         @foreach ($parefeu as $h)
                             <tr>
-                                <td class="rw-tableau__discret">{{ date('d/m/Y H:i', strtotime((string) $h->created_at)) }}</td>
+                                <td class="rw-tableau__discret">{{ \App\Support\Horodatage::affiche((string) $h->created_at, 'Y-m-d H:i') }}</td>
                                 <td class="rw-tableau__fort">{{ $h->name }}</td>
                                 <td>{{ $h->changed_by ?? '—' }}</td>
                             </tr>
@@ -263,7 +263,7 @@
                                 <td><span class="rw-badge rw-badge--note {{ in_array($a->grade, ['D', 'F'], true) ? 'rw-badge--alerte' : ($a->grade === 'A' ? 'rw-badge--ok' : 'rw-badge--attention') }}">{{ $a->grade }}</span></td>
                                 <td class="rw-tableau__nombre">{{ (int) ($a->critical_count ?? 0) }}</td>
                                 <td class="rw-tableau__nombre">{{ (int) ($a->high_count ?? 0) }}</td>
-                                <td class="rw-tableau__discret">{{ $a->audited_at ? date('d/m/Y H:i', strtotime((string) $a->audited_at)) : '—' }}</td>
+                                <td class="rw-tableau__discret">{{ $a->audited_at ? \App\Support\Horodatage::affiche((string) $a->audited_at, 'Y-m-d H:i') : '—' }}</td>
                             </tr>
                         @endforeach
                     </tbody>

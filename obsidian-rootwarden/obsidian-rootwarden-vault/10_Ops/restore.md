@@ -2,13 +2,13 @@
 type: ops
 layer: transverse
 tags: [ops, db]
-last_reviewed: 2026-04-21
+last_reviewed: 2026-12-23
 ---
 
 # Restore
 
-```bash
-gunzip -c backups/rootwarden-YYYYMMDD.sql.gz | docker exec -i rootwarden_db mysql -u root -p rootwarden
-```
+Depuis le portail : page Sauvegardes, « Contrôler » puis « Restaurer » (superadmin). Sans le portail : `OPERATIONS.md` §18.
 
-⚠️ Après restore, vérifier [[08_DB/tables/user_logs|hash chain]] : un mismatch est attendu si des rows ont été ré-injectées - seal manuel via [[05_Fonctions/audit_seal]].
+⚠️ `mysql` a besoin de `--init-command="SET FOREIGN_KEY_CHECKS=0"` : les tables du dump sont dans l'ordre alphabétique.
+
+Après restauration, vérifier [[08_DB/tables/user_logs|hash chain]] : elle doit être intacte.

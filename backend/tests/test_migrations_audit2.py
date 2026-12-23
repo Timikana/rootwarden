@@ -144,7 +144,10 @@ def test_G02_temoin_une_erreur_d_idempotence_est_toleree(tmp_path, errno):
 
 class _ConnEmpreintes:
     def __init__(self, lignes):
-        self.lignes = lignes
+        self.lignes, self.ecrites, self.commits = lignes, [], 0
+
+    def commit(self):
+        self.commits += 1
 
     def cursor(self, *a, **k):
         conn = self
@@ -152,6 +155,9 @@ class _ConnEmpreintes:
         class C:
             def execute(self, *a):
                 pass
+
+            def executemany(self, sql, lignes):
+                conn.ecrites += lignes
 
             def fetchall(self):
                 return conn.lignes
@@ -177,6 +183,75 @@ def test_temoin_empreinte_identique_ou_absente_rien_a_signaler(tmp_path):
     conn = _ConnEmpreintes([('001', dm._compute_checksum('CREATE TABLE a (x INT);'))])
     assert dm._verifie_empreintes(conn, [{'version': '001', 'path': f},
                                          {'version': '002', 'path': g}]) == []
+
+
+def test_un_commentaire_retouche_n_est_pas_signale(tmp_path, caplog):
+    f = tmp_path / '001_a.sql'
+    f.write_text("-- redige autrement\nCREATE TABLE a (x INT); -- fin\n/* note */\nSELECT 'a -- b';")
+    avant = dm._compute_checksum("CREATE TABLE a (x INT);\n-- ancienne note\n\nSELECT 'a -- b';")
+    conn = _ConnEmpreintes([('001', avant)])
+    assert dm._verifie_empreintes(conn, [{'version': '001', 'path': f}]) == []
+    assert not caplog.records
+
+
+@pytest.mark.parametrize('sql', ["CREATE TABLE a (y INT);\nSELECT 'a -- b';",
+                                 "CREATE TABLE a (x INT);\nSELECT 'a -- c';",
+                                 "CREATE TABLE a (x INT);\n/*!50100 SELECT 1 */;\nSELECT 'a -- b';"])
+def test_un_sql_modifie_reste_signale(tmp_path, sql):
+    f = tmp_path / '001_a.sql'
+    f.write_text(sql)
+    conn = _ConnEmpreintes([('001', dm._compute_checksum("CREATE TABLE a (x INT);\nSELECT 'a -- b';"))])
+    assert dm._verifie_empreintes(conn, [{'version': '001', 'path': f}]) == ['001']
+
+
+def test_une_ancienne_empreinte_reconnue_est_remplacee(tmp_path):
+    f, g = tmp_path / '001_a.sql', tmp_path / '057_b.sql'
+    f.write_text('-- note\nCREATE TABLE a (x INT);')
+    g.write_text('CREATE TABLE b (x INT);')
+    publiee = dm._EMPREINTES_CONNUES['057'][0]
+    brute = dm._empreinte_brute(f.read_text())
+    dispo = [{'version': '001', 'path': f}, {'version': '057', 'path': g}]
+    conn = _ConnEmpreintes([('001', brute), ('057', publiee)])
+    assert dm._verifie_empreintes(conn, dispo) == []
+    assert conn.ecrites == [(dm._compute_checksum(f.read_text()), '001', brute),
+                            (dm._compute_checksum(g.read_text()), '057', publiee)]
+    assert conn.commits == 1
+    simulation = _ConnEmpreintes([('001', brute)])
+    assert dm._verifie_empreintes(simulation, dispo, enregistre=False) == []
+    assert simulation.ecrites == []
+
+
+def test_une_ancienne_empreinte_inconnue_reste_signalee_et_n_est_pas_remplacee(tmp_path):
+    f = tmp_path / '057_a.sql'
+    f.write_text('CREATE TABLE a (x INT);')
+    conn = _ConnEmpreintes([('057', '0123456789abcdef')])
+    assert dm._verifie_empreintes(conn, [{'version': '057', 'path': f}]) == ['057']
+    assert conn.ecrites == []
+
+
+# ── Droits manquants (audit n°3, P6-07) ─────────────────────────────────────
+
+@pytest.mark.parametrize('errno,texte,attendu', [
+    (1142, "REFERENCES command denied to user 'app'@'10.0.0.2' for table 'machines'", 'le droit REFERENCES'),
+    (1142, "DROP command denied to user 'app'@'10.0.0.2' for table 't'", 'le droit DROP'),
+    (1044, "Access denied for user 'app'@'%' to database 'rootwarden'", 'un droit'),
+])
+def test_un_refus_de_droit_nomme_le_droit_et_le_remede(errno, texte, attendu, monkeypatch):
+    monkeypatch.setattr(dm.Config, 'DB_CONFIG', {'user': 'app', 'database': 'rootwarden'})
+    phrase = dm._droit_manquant(dm.mysql.connector.Error(msg=texte, errno=errno))
+    assert attendu in phrase
+    assert "GRANT ALL PRIVILEGES ON `rootwarden`.* TO 'app'@'%'" in phrase
+
+
+def test_un_privilege_de_serveur_n_invite_pas_a_l_accorder():
+    e = dm.mysql.connector.Error(errno=1227, msg='Access denied; you need (at least one of) the '
+                                                 'SYSTEM_VARIABLES_ADMIN privilege(s) for this operation')
+    phrase = dm._droit_manquant(e)
+    assert 'SYSTEM_VARIABLES_ADMIN' in phrase and 'GRANT' not in phrase
+
+
+def test_temoin_une_faute_de_sql_n_est_pas_un_droit():
+    assert dm._droit_manquant(dm.mysql.connector.Error(msg='Unknown column', errno=1054)) == ''
 
 
 # ── Demarrage ───────────────────────────────────────────────────────────────

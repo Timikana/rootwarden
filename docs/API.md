@@ -1,7 +1,8 @@
-# API Reference - RootWarden v1.37.x
+# API Reference - RootWarden
 
 > Toutes les routes (sauf `/test` et `/chatops/command`) exigent le header `X-API-KEY`.  
-> Le frontend PHP appelle l'API via le proxy `/api_proxy.php` qui injecte la cle automatiquement.
+> Le portail appelle l'API par sa passerelle, `/api/gateway/<route>`, qui ajoute la cle, l'identite et
+> les droits de la session. `/api_proxy.php` n'existe plus.
 
 ---
 
@@ -18,8 +19,8 @@ Blueprints récents (auth : `@require_api_key` + `@require_role`/`@require_permi
 | `GET/POST /maintenance/windows` · `PUT/DELETE …/<id>` · `GET /maintenance/check` | 2 (check: machine) | Fenêtres de maintenance |
 | `GET /approvals` · `POST /approvals/<id>/approve|reject` · `GET /approvals/stats` | 2 | Workflow 4-eyes (approve ≠ demandeur) |
 | `GET /command_log` · `/command_log/contexts` | 2 | Journal des commandes (bastion) |
-| `POST /chatops/command` | signature/jeton | Endpoint ChatOps entrant (public via `webhook.php`) |
-| `GET/POST/DELETE /chatops/users` | 2 | Mapping chat ↔ utilisateur |
+| `POST /chatops/command` | signature/jeton | Endpoint ChatOps entrant (public via `/chatops/webhook` du portail) |
+| `GET/POST/DELETE /chatops/users` | 2 | Mapping chat ↔ utilisateur. Sans effet tant que le titulaire du compte ne l'a pas confirmé |
 | `GET/POST /tickets` | 2 | Ticketing ITSM (CVE → ticket) |
 | `GET /search?q=` | 2 | Recherche globale (serveurs/users/CVE/tickets/audit) |
 | `POST /docker/scan` · `/docker/scan_all` · `GET /docker/results` | machine / 2 | Inventaire & veille conteneurs Docker |
@@ -32,13 +33,32 @@ Blueprints récents (auth : `@require_api_key` + `@require_role`/`@require_permi
 | Header | Description |
 |--------|-------------|
 | `X-API-KEY` | Cle API (obligatoire sauf `/test`) |
-| `X-User-ID` | ID utilisateur (injecte par api_proxy.php) |
+| `X-User-ID` | ID utilisateur (injecte par la passerelle du portail) |
 | `X-User-Role` | Role : 1=user, 2=admin, 3=superadmin |
 
 **Codes communs :**
 - `401` - API key manquante ou invalide
 - `403` - Permission insuffisante ou acces machine refuse
+- `409` - Refuse dans l'etat actuel : autre operation en cours, garde de securite, approbateur manquant
+- `202` - `pending_approval: true` : demande creee, **rien n'est encore fait**. Refaire le meme appel apres
+  l'approbation d'un second administrateur
 - `500` - Erreur serveur
+
+### Echec, ou issue inconnue
+
+Une action sur une machine peut finir de trois facons. Un client doit les distinguer, et tester
+`incertain` **avant** `success` :
+
+| Reponse | Sens | Que faire |
+|---|---|---|
+| `200`, `success: true` | fait | - |
+| `502`, `success: false` | la machine a refuse ou echoue, ou n'a pas pu etre jointe | lire `message`, corriger, relancer |
+| `504`, `success: false`, `incertain: true` | la demande est partie, la reponse n'est pas arrivee a temps : l'action se poursuit peut-etre | **verifier l'etat de la machine avant de relancer** |
+
+La passerelle du portail suit la meme regle : `502` si le backend n'a pas pu etre joint (rien n'est
+parti), `504` avec `incertain: true` si son delai est depasse (`BACKEND_TIMEOUT`, 120 s ;
+`BACKEND_TIMEOUT_FLUX`, 900 s, pour les flux). Avant l'audit n°3, les gestes sur les services et
+fail2ban rendaient `200` avec `success: false` pour un echec.
 
 ---
 
@@ -269,12 +289,17 @@ Re-saisit un password SSH (rollback apres suppression).
 ---
 
 ### `POST /regenerate_platform_key`
-Regenere la keypair Ed25519. Tous les serveurs sont marques comme non-deployes.
+Fait tourner la clé de plateforme. La nouvelle clé est ajoutée à côté de l'ancienne sur chaque machine, puis
+vérifiée par une connexion. L'ancienne n'est retirée du service qu'ensuite.
 
-```json
-// Response 200
-{ "success": true, "message": "Keypair regeneree - re-deploiement requis", "public_key": "ssh-ed25519 AAAA..." }
-```
+- `200` - rotation faite. `machines_pretes` : la nouvelle clé y est vérifiée ; `a_redeployer` : machines à
+  reprendre par mot de passe ; `ancienne_cle_restante` : machines où l'ancienne clé n'a pas pu être retirée du
+  compte de service.
+- `202` `pending_approval` - un second administrateur doit valider, puis il faut refaire l'appel.
+- `409` `approbateur_manquant` - aucun autre compte ne peut approuver.
+- `409` `rotation_refusee` - une machine sans mot de passe enregistré n'accepte pas la nouvelle clé (`machines`
+  donne le nom et le motif). Rien n'a changé.
+- `409` - un autre geste sur la clé de plateforme est en cours.
 
 ---
 
@@ -350,7 +375,8 @@ Supprime un utilisateur Linux (`userdel`). Decorateur `@require_machine_access`.
 ## 3. CVE (16 routes)
 
 ### `POST /cve_scan`
-Lance un scan CVE sur un ou plusieurs serveurs. Retourne un flux JSON-lines.
+Lance un scan CVE sur un ou plusieurs serveurs. Retourne un flux JSON-lines. Le statut HTTP est `200`
+des que le flux s'ouvre : le verdict est dans la **derniere** ligne de chaque machine.
 
 ```json
 // Request
@@ -359,9 +385,15 @@ Lance un scan CVE sur un ou plusieurs serveurs. Retourne un flux JSON-lines.
 
 // Response (stream text/plain)
 {"type": "progress", "machine_id": 1, "message": "Scanning packages..."}
-{"type": "finding", "machine_id": 1, "cve_id": "CVE-2024-1234", "cvss_score": 9.8, "severity": "CRITICAL"}
-{"type": "done", "machine_id": 1, "cve_count": 42}
+{"type": "finding", "machine_id": 1, "cve_id": "CVE-2024-1234", "cvss": 9.8, "severity": "CRITICAL"}
+{"type": "done", "machine_id": 1, "scan_id": 12, "total_findings": 42, "status": "completed",
+ "incomplete": false, "sources_failed": [], "timed_out": false}
+{"type": "error", "machine_id": 2, "message": "..."}
 ```
+
+`incomplete: true` (`status: "failed"`) : une source n'a pas repondu (`sources_failed`) ou le temps est
+depasse (`timed_out`). Le scan n'est pas pris comme resultat de la machine, et « 0 CVE » n'y veut rien
+dire. Un flux qui se termine sans `done` ni `error` pour une machine est un scan sans verdict.
 
 ---
 
@@ -466,20 +498,31 @@ Suivi de remediation CVE.
 ## 4. Iptables (7 routes)
 
 ### `POST /iptables`
-Charge ou applique les regles iptables.
+Lit (`action: "get"`) ou applique (`action: "apply"`) les regles iptables.
 
 ```json
 // Request (get)
 { "action": "get", "server_ip": "10.0.0.1", "ssh_user": "admin", "ssh_password": "encrypted", "root_password": "encrypted" }
 
 // Response 200
-{ "success": true, "current_rules_v4": "...", "current_rules_v6": "...", "file_rules_v4": "...", "file_rules_v6": "..." }
+{
+  "success": true, "current_rules_v4": "...", "current_rules_v6": "...", "file_rules_v4": "...", "file_rules_v6": "...",
+  "chemin": { "source": "192.0.2.10", "destination": "192.0.2.20", "interface": "eth0", "port": 22, "famille": 4, "traduite": false },
+  "retour": { "possible": true, "motif": null, "famille": null }
+}
 ```
+
+- `chemin` : par ou RootWarden arrive sur la machine. Un champ `null` n'a pas pu etre lu. `traduite` :
+  l'adresse ou le port change en route.
+- `retour` : pourra-t-on revenir a l'etat en place ? Sinon, `motif` vaut `etat_vide`, `ferme` (ces regles
+  coupent SSH), `indecidable` (rien ne prouve que SSH reste ouvert) ou `illisible`.
+- `502` - Une lecture a echoue ; `famille` dit laquelle (avant : `200` et des champs vides). Une machine
+  sans IPv6 n'est pas un echec.
 
 ---
 
 ### `POST /iptables-validate`
-Validation dry-run (`iptables-restore --test`).
+Validation dry-run (`iptables-restore --test`). Ne dit rien de l'acces SSH : c'est l'application qui le juge.
 
 ```json
 // Request
@@ -492,12 +535,26 @@ Validation dry-run (`iptables-restore --test`).
 ---
 
 ### `POST /iptables-apply`
-Applique les regles avec sauvegarde dans l'historique.
+Applique les regles, apres archivage de l'etat en place dans l'historique. Corps : `action: "apply"`,
+`rules_v4`, `rules_v6`, `change_reason`. `POST /iptables` avec `action: "apply"`, `/iptables-restore` et
+`/iptables-rollback` suivent le meme chemin et rendent les memes champs.
+
+```json
+// Response 200
+{ "success": true, "message": "...", "archive": true, "retour": { "possible": true, "motif": null, "famille": null } }
+```
+
+- `archive: false` avec `archive_motif` (`etat_precedent_vide`, `echec_archivage`) : applique, mais aucune
+  version n'a ete gardee pour revenir en arriere.
+- `409` avec `ssh_ouvert` et `famille` - Refuse : les regles coupent l'acces SSH de RootWarden (`false`), ou
+  rien ne prouve qu'elles le laissent (`null`). Rien n'a ete change.
+- `409` avec `applique: false` - `/etc/iptables` absent : installer `iptables-persistent`.
+- `502` avec `applique: false` - Lecture impossible avant l'application. Rien n'a ete change.
 
 ---
 
 ### `POST /iptables-restore`
-Restaure les regles depuis la BDD.
+Restaure les regles depuis la BDD. `404` : aucune copie ; `409` : copie vide, ou refus de la garde SSH.
 
 ---
 
@@ -524,7 +581,8 @@ Stream SSE temps reel du fichier `iptables.log`.
 ## 5. Mises a jour Linux (11 routes)
 
 ### `POST /update`
-Mise a jour APT complete en streaming. Decorateur `@require_machine_access`.
+Mise a jour APT complete en streaming. Decorateur `@require_machine_access`. Un depot qui ne repond pas
+arrete la mise a jour et le dit ; `/security_updates` installe ce qu'elle peut, puis finit en erreur.
 
 ```json
 // Request
@@ -597,12 +655,20 @@ Stream SSE temps reel du fichier `update_servers.log`.
 Gestion des sauvegardes BDD.
 
 ```json
-// GET Response 200
-{ "success": true, "backups": ["backup_2026-04-04_10-00.sql.gz", ...] }
+// GET Response 200 ; `en_cours` decrit l'operation qui tourne, ou null
+{ "success": true, "backups": [{ "filename": "rootwarden_backup_20260404_100000.sql.gz", "size_mb": 1.2, "created_at": "..." }], "en_cours": null }
 
 // POST Response 200
-{ "success": true, "path": "/app/backups/backup_2026-04-04_10-00.sql.gz" }
+{ "success": true, "filename": "rootwarden_backup_20260404_100000.sql.gz" }
 ```
+
+Une seule sauvegarde ou restauration a la fois, pour tous les processus : la seconde recoit `409`.
+
+- `GET /admin/backups/etat` - Etat de la sauvegarde automatique.
+- `POST /admin/backups/verify` `{ "filename": "..." }` - Empreinte et lisibilite, sans rien rejouer.
+- `POST /admin/backups/restore` `{ "filename": "..." }` - Superadmin. Remplace la base, apres une sauvegarde de
+  securite. `409` avec `empreinte_absente: true` : le fichier n'a pas d'empreinte ; le restaurer quand meme
+  demande `sans_empreinte: true`.
 
 ---
 
@@ -655,6 +721,10 @@ CRUD des permissions temporaires.
 
 ## 7. Fail2ban (19 routes)
 
+Sur une machine : `502` = echec, avec son motif ; `409` = refus (adresse d'administration protegee, avec
+`garde: "anti-coupure"`, ou reglage fixe par un fichier `jail.d/*.local` de la machine) ; `504` avec
+`incertain: true` = issue inconnue.
+
 ### `POST /fail2ban/status`
 Statut Fail2ban sur un serveur (installe, running, jails).
 
@@ -702,7 +772,8 @@ Debannir une IP sur une jail.
 ---
 
 ### `POST /fail2ban/unban_all`
-Debannir toutes les IPs d'une jail.
+Debannir toutes les IPs d'une jail. Rend `debannies`, le nombre constate en relisant la jail. `502` s'il en
+reste.
 
 ---
 
@@ -752,17 +823,27 @@ Gerer la whitelist (ajouter/supprimer IP de ignoreip).
 ---
 
 ### `POST /fail2ban/ban_all_servers`
-Bannir une IP sur tous les serveurs geres. Necessite role admin (2+).
+Bannir une IP sur tous les serveurs ou fail2ban est actif. Necessite role admin (2+). Rend un flux
+JSON-lines ; les refus restent en JSON (`400` saisie, `409` aucun serveur avec fail2ban actif).
 
 ```json
 // Request
-{"ip": "1.2.3.4", "jail": "sshd"}
+{"ip": "203.0.113.10", "jail": "sshd"}
+
+// Response 200 (stream text/plain, une ligne par evenement)
+{"type": "debut", "server": "srv-prod"}
+{"type": "resultat", "server": "srv-prod", "success": true}
+{"type": "debut", "server": "srv-web"}
+{"type": "resultat", "server": "srv-web", "success": false, "error": "..."}
+{"type": "fin", "success": false, "message": "203.0.113.10 banni sur 1/2 serveurs", "total": 2, "reussis": 1}
 ```
+
+Un flux sans ligne `fin` a ete interrompu : les machines sans ligne `resultat` sont dans un etat inconnu.
 
 ---
 
 ### `POST /fail2ban/install_all`
-Installer Fail2ban sur tous les serveurs. Necessite role admin (2+).
+Installer Fail2ban sur tous les serveurs. Necessite role admin (2+). Meme flux que `ban_all_servers`.
 
 ---
 
@@ -816,10 +897,20 @@ non reussie). Une IP invalide rend 400.
 | `POST /security_updates` | text/plain | Sortie APT securite |
 | `POST /dry_run_update` | text/plain | Simulation APT |
 | `POST /update_zabbix` | text/plain (JSON-lines) | Mise a jour agent Zabbix |
+| `POST /fail2ban/ban_all_servers` · `/fail2ban/install_all` | text/plain (JSON-lines) | Une machine apres l'autre : `debut`, `resultat`, `fin` |
+
+Le statut `200` d'un flux dit qu'il s'est ouvert, pas que l'action a reussi. Lisez sa derniere ligne.
 
 ---
 
 ## 8. Services (8 routes)
+
+Demarrer, arreter, redemarrer, activer, desactiver :
+
+- `403` - Unite protegee. L'identite reelle est demandee a systemd : un alias ne contourne pas la
+  protection. Certaines unites reseau demandent le role 2.
+- `502` - Le geste a echoue, avec la sortie de systemctl (`200` et `success: false` avant l'audit n°3).
+- `504` avec `incertain: true` - systemd poursuit le geste : relever l'etat avant de recommencer.
 
 ### `POST /services/list`
 Liste tous les services systemd d'un serveur.

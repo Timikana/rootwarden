@@ -145,6 +145,15 @@
     @endif
 </div>
 
+{{-- Sans cle et sans mot de passe pour la poser : « Deployer » echouerait. --}}
+@if ($estAdmin && count($compteurs['noms_a_traiter']) > 0)
+    <div class="rw-encart" data-rw="cle-a-traiter">
+        <p class="rw-sous-titre-fort">{{ __('plateforme.a_traiter_titre', ['n' => count($compteurs['noms_a_traiter'])]) }}</p>
+        <p class="rw-prose">{{ __('plateforme.a_traiter_texte') }}</p>
+        <p class="rw-tableau__mono">{{ implode(', ', $compteurs['noms_a_traiter']) }}</p>
+    </div>
+@endif
+
 <div class="rw-section">
     <h2 class="rw-section__entete">{{ __('plateforme.th_machine') }}</h2>
     <div class="rw-tableau-cadre">
@@ -199,7 +208,7 @@
                             <span data-rw="cle-mdp-{{ $m->id }}">{{ __('plateforme.mdp_' . $l['mots_de_passe']) }}</span>
                         </td>
                         <td class="rw-colonne-secondaire rw-tableau__discret">
-                            {{ $m->platform_key_deployed_at ?: __('plateforme.jamais') }}
+                            {{ \App\Support\Horodatage::affiche($m->platform_key_deployed_at) ?: __('plateforme.jamais') }}
                         </td>
                         <td>
                             {{-- P2 : LE TEST EST OFFERT MEME AVANT DEPLOIEMENT, et
@@ -272,7 +281,7 @@
                                 </button>
                             @endif
 
-                            @if ($estAdmin && (int) $m->platform_key_deployed && $l['mots_de_passe'] !== 'les_deux')
+                            @if ($estAdmin && ((int) $m->platform_key_deployed ? $l['mots_de_passe'] !== 'les_deux' : in_array($l['mots_de_passe'], ['aucun', 'root'], true)))
                                 {{-- « RESSAISIR » EST OFFERT DES QU'UN MOT DE PASSE
                                      MANQUE, et non seulement quand le drapeau dit
                                      « supprime » : c'est le FAIT qui decide, comme
@@ -369,8 +378,7 @@
         ═══ P4 — LA ROTATION : PORTEE, ET JAMAIS EXERCEE ═══════════════════
 
         Le geste le plus large du portail. Il ne prend AUCUN `machine_id` : son
-        corps est vide et il fait un `UPDATE machines SET platform_key_deployed
-        = FALSE` **sans clause de restriction**. C'est pourquoi
+        corps est vide et il porte sur tout le parc. C'est pourquoi
         `@require_machine_access` ne serait pas une garde ici mais un decor : un
         decorateur qui cherche un identifiant dans un corps qui n'en a pas
         laisserait tout passer. La garde juste est celle qui est la,
@@ -439,7 +447,6 @@
                 </p>
             @endif
 
-            <p class="rw-aide rw-prose" data-rw="cle-rotation-jamais">{{ __('plateforme.rotation_jamais_exercee') }}</p>
 
             <div class="rw-actions">
                 <button type="button" class="rw-bouton rw-bouton--danger"

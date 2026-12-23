@@ -49,7 +49,7 @@ def _texte(data, cle, defaut=''):
 
 
 def _refus_type(cle):
-    return jsonify({'success': False, 'message': f'{cle} doit etre une chaine'}), 400
+    return jsonify({'success': False, 'message': f'{cle} doit être une chaîne'}), 400
 
 
 # Audit n°2, L2-16 : les gestes de PARC n'atteignent pas une machine archivee —
@@ -133,7 +133,7 @@ def _log_ban_action(machine_id: int, jail: str, ip: str, action: str, user: str 
 def _dernieres(*sorties) -> str:
     """La fin d'une sortie distante, bornee : c'est la qu'apt dit pourquoi."""
     lignes = [l.strip() for x in sorties for l in (x or '').splitlines() if l.strip()]
-    return ' ; '.join(lignes[-3:])[:300] or 'aucun detail'
+    return ' ; '.join(lignes[-3:])[:300] or 'aucun détail'
 
 
 def _audit(machine_id, geste: str, resultat: str, auteur=None):
@@ -254,8 +254,8 @@ def fail2ban_install_route():
     def installe(client, root_pass, _mid):
         out, _stderr, rc = install_fail2ban(client, root_pass)
         if rc != 0:
-            raise Fail2banEchec(f"installation : echec d'apt-get (code {rc}) : {_dernieres(out, _stderr)}")
-        return {'success': True, 'message': 'Fail2ban installe avec succes', 'output': out[:3000]}
+            raise Fail2banEchec(f"installation : échec d'apt-get (code {rc}) : {_dernieres(out, _stderr)}")
+        return {'success': True, 'message': 'Fail2ban installé avec succès', 'output': out[:3000]}
 
     return _geste(data, 'installation', installe)
 
@@ -307,13 +307,13 @@ def fail2ban_ban():
                 _audit(mid, f'ban ip={target_ip} jail={jail}', 'echec')
                 return jsonify({
                     'success': False,
-                    'message': f'{target_ip} n\'a PAS ete banni dans {jail}',
+                    'message': f'{target_ip} n\'a PAS été banni dans {jail}',
                     'output': (out or '') + (stderr or ''),
                     'exit_code': rc,
                 })
             if out.strip() == '0':  # fail2ban rend le nombre d'adresses ajoutees
                 return jsonify({'success': True, 'output': out,
-                                'message': f'{target_ip} etait deja banni dans {jail}'})
+                                'message': f'{target_ip} était déjà banni dans {jail}'})
             _log_ban_action(mid, jail, target_ip, 'ban',
                             _auteur())
             return jsonify({'success': True, 'message': f'{target_ip} banni dans {jail}', 'output': out})
@@ -351,16 +351,16 @@ def fail2ban_unban():
                 _audit(mid, f'unban ip={target_ip} jail={jail}', 'echec')
                 return jsonify({
                     'success': False,
-                    'message': f'{target_ip} n\'a PAS ete debanni de {jail}',
+                    'message': f'{target_ip} n\'a PAS été débanni de {jail}',
                     'output': (out or '') + (stderr or ''),
                     'exit_code': rc,
                 })
             if out.strip() == '0':  # le nombre d'adresses retirees
                 return jsonify({'success': True, 'output': out,
-                                'message': f"{target_ip} n'etait pas banni dans {jail}"})
+                                'message': f"{target_ip} n'était pas banni dans {jail}"})
             _log_ban_action(mid, jail, target_ip, 'unban',
                             _auteur())
-            return jsonify({'success': True, 'message': f'{target_ip} debanni de {jail}', 'output': out})
+            return jsonify({'success': True, 'message': f'{target_ip} débanni de {jail}', 'output': out})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
@@ -431,7 +431,7 @@ def fail2ban_history():
     try:
         server_id = int(server_id)
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'server_id doit etre un nombre'}), 400
+        return jsonify({'success': False, 'message': 'server_id doit être un nombre'}), 400
 
     try:
         conn = get_db_connection()
@@ -445,11 +445,6 @@ def fail2ban_history():
         """, (server_id,))
         history = cur.fetchall()
         conn.close()
-
-        # Serialize datetimes
-        for h in history:
-            if hasattr(h.get('created_at'), 'isoformat'):
-                h['created_at'] = h['created_at'].isoformat()
 
         return jsonify({'success': True, 'history': history})
     except Exception as e:
@@ -496,7 +491,7 @@ def fail2ban_enable_jail():
         bantime = int(data.get('bantime', 3600))
         findtime = int(data.get('findtime', 600))
     except (ValueError, TypeError):
-        return jsonify({'success': False, 'message': 'Parametres numeriques invalides'}), 400
+        return jsonify({'success': False, 'message': 'Paramètres numériques invalides'}), 400
 
     if not jail:
         return jsonify({'success': False, 'message': 'Jail requis'}), 400
@@ -506,7 +501,7 @@ def fail2ban_enable_jail():
         lambda client, root_pass, _mid: {
             'success': True,
             'message': enable_jail(client, root_pass, jail, maxretry, bantime, findtime)},
-        f'Jail {jail} NON activee : ')
+        f'Jail {jail} NON activée : ')
 
 
 @bp.route('/fail2ban/disable_jail', methods=['POST'])
@@ -527,7 +522,7 @@ def fail2ban_disable_jail():
         data, f'desactivation jail={jail[:64]}',
         lambda client, root_pass, _mid: {'success': True,
                                    'message': disable_jail(client, root_pass, jail)},
-        f'Jail {jail} NON desactivee : ')
+        f'Jail {jail} NON désactivée : ')
 
 
 # ── Whitelist ───────────────────────────────────────────────────────────────
@@ -553,7 +548,7 @@ def fail2ban_whitelist():
     if action != 'list':
         return _geste(data, f'liste blanche {action} ip={target_ip[:64]}',
                       lambda client, root_pass, _mid: manage_whitelist(client, root_pass, action, target_ip),
-                      'Liste blanche NON modifiee : ')
+                      'Liste blanche NON modifiée : ')
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -590,7 +585,7 @@ def fail2ban_unban_all():
                 f"{b['debannies']} adresse(s) debannie(s) sur {b['avant']} dans {jail} ; "
                 f"{len(b['restantes'])} reste(nt) bannie(s)")
         if not b['avant']:
-            return {'success': True, 'message': f"Aucune adresse n'etait bannie dans {jail}",
+            return {'success': True, 'message': f"Aucune adresse n'était bannie dans {jail}",
                     'debannies': 0, 'audit': 'ok debannies=0'}
         _historique(mid, jail, '*', 'unban', _auteur())
         nouvelles = (f" ; {b['nouvelles']} nouvelle(s) bannie(s) entre-temps"
@@ -677,7 +672,7 @@ def fail2ban_ban_all_servers():
 
     if not machines:
         return jsonify({'success': False, 'total': 0, 'reussis': 0, 'results': [],
-                        'message': 'Aucun serveur avec fail2ban actif : rien n\'a ete fait'}), 409
+                        'message': 'Aucun serveur avec fail2ban actif : rien n\'a été fait'}), 409
     auteur = _auteur()
 
     def bannit(client, root_pass, m):
@@ -733,7 +728,7 @@ def fail2ban_logs():
     try:
         lines = int(data.get('lines', 50))
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'lines doit etre un nombre'}), 400
+        return jsonify({'success': False, 'message': 'lines doit être un nombre'}), 400
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -767,7 +762,7 @@ def fail2ban_stats():
     try:
         days = min(max(1, int(request.args.get('days', 30))), 90)
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'days doit etre un nombre'}), 400
+        return jsonify({'success': False, 'message': 'days doit être un nombre'}), 400
 
     if not server_id:
         return jsonify({'success': False, 'message': 'server_id requis'}), 400
@@ -778,7 +773,7 @@ def fail2ban_stats():
     try:
         server_id = int(server_id)
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'server_id doit etre un nombre'}), 400
+        return jsonify({'success': False, 'message': 'server_id doit être un nombre'}), 400
 
     try:
         conn = get_db_connection()
@@ -792,10 +787,6 @@ def fail2ban_stats():
         """, (server_id, days))
         rows = cur.fetchall()
         conn.close()
-
-        for r in rows:
-            if hasattr(r.get('day'), 'isoformat'):
-                r['day'] = r['day'].isoformat()
 
         return jsonify({'success': True, 'stats': rows})
     except Exception as e:
@@ -825,12 +816,12 @@ def fail2ban_install_all():
     if machine_ids is not None:
         if not isinstance(machine_ids, list) or not machine_ids:
             return jsonify({'success': False,
-                            'message': 'machine_ids doit etre une liste non vide'}), 400
+                            'message': 'machine_ids doit être une liste non vide'}), 400
         try:
             machine_ids = [int(x) for x in machine_ids]
         except (TypeError, ValueError):
             return jsonify({'success': False,
-                            'message': "machine_ids doit etre une liste d'entiers"}), 400
+                            'message': "machine_ids doit être une liste d'entiers"}), 400
     try:
         conn = get_db_connection()
         cur = conn.cursor(dictionary=True)
@@ -851,7 +842,7 @@ def fail2ban_install_all():
         return erreur_interne(e)
 
     if not machines:
-        return jsonify({'success': True, 'message': 'Tous les serveurs ont deja Fail2ban', 'results': []})
+        return jsonify({'success': True, 'message': 'Tous les serveurs ont déjà Fail2ban', 'results': []})
 
     def installe(client, root_pass, m):
         out, stderr, rc = install_fail2ban(client, root_pass)
@@ -860,7 +851,7 @@ def fail2ban_install_all():
         return {'success': True}
 
     flux = _par_machine(machines, 'installation', installe,
-                        lambda ok, n: f'Fail2ban installe sur {ok}/{n} serveurs')
+                        lambda ok, n: f'Fail2ban installé sur {ok}/{n} serveurs')
     return Response(flux(), mimetype='text/plain')
 
 

@@ -25,6 +25,7 @@ import logging
 from flask import Flask, Response, request
 
 from config import Config
+from dates_json import installe as installe_dates_json
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Migrations de base de donnees - executees au demarrage
@@ -72,6 +73,7 @@ except Exception as _key_err:
 # Application Flask
 # ─────────────────────────────────────────────────────────────────────────────
 app = Flask(__name__)
+installe_dates_json(app)
 app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024  # 10 MB max request body
 
 # ─────────────────────────────────────────────────────────────────────────────

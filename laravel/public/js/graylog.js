@@ -317,7 +317,7 @@
             tr.appendChild(cellule(m.ip));
             tr.appendChild(pastilleEtat(m));
             tr.appendChild(cellule(m.rsyslog_version));
-            tr.appendChild(cellule(m.last_deploy_at));
+            tr.appendChild(cellule(window.RW.date(m.last_deploy_at)));
 
             const td = document.createElement('td');
             const groupe = document.createElement('div');

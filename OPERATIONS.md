@@ -1,131 +1,123 @@
 # RootWarden — Guide d'exploitation
 
-Tout ce qu'il faut savoir pour déployer, mettre à jour et opérer RootWarden en prod. Procédures dérivées des audits OWASP 2026-05-19 (branche `security/owasp-audit-2026-05`).
+Installer, mettre à jour, sauvegarder et dépanner RootWarden sous Docker Compose. Pour Kubernetes :
+[docs/KUBERNETES.md](docs/KUBERNETES.md).
+
+**En cas d'urgence** : [clé de plateforme volée](#8-kill-switch-durgence-compromission-suspectée) ·
+[mise à jour ratée](#17-retour-arrière-après-une-mise-à-jour) ·
+[restaurer une sauvegarde](#18-restaurer-une-sauvegarde) ·
+[droits MySQL manquants](#19-droits-du-compte-mysql).
 
 ---
 
-## 0. Deux frontends à exploiter, pas un
+## 0. Repères
 
-Pendant la migration vers Laravel, **deux conteneurs servent une interface** contre la même
-base et le même backend :
-
-| conteneur | port | rôle |
+| Conteneur | Rôle | Publié sur l'hôte |
 |---|---|---|
-| `rootwarden_laravel` | **8444** | le portage, la cible |
-| `rootwarden_php` | **8443** | l'ancien portail, déprécié partie par partie |
+| `rootwarden_laravel` | le portail (Apache, Laravel) | `8443` en HTTPS ; `8080` redirige vers HTTPS |
+| `rootwarden_python` | le backend, qui joint les serveurs en SSH | non |
+| `rootwarden_db` | MySQL | non |
 
-**Conséquences pour l'exploitation :**
-
-- **une mise à jour rebâtit les deux.** Ne pas conclure qu'un portail va bien parce que
-  l'autre répond ;
-- **aucune migration de schéma côté Laravel.** La base appartient au backend Python et
-  évolue par `mysql/migrations/*.sql`, appliquées par `db_migrate.py`. Ne jamais lancer
-  `php artisan migrate` ;
-- **après un déploiement du portage** : `php artisan view:clear && php artisan view:cache`
-  dans `rootwarden_laravel`. Sans le cache de vues, Blade recompile à chaque requête (2 à
-  4,6 s contre 0,21 s) ;
-- **ne pas ajouter `config:cache` ni `route:cache`** pendant la migration : ils figeraient
-  des valeurs encore en mouvement ;
-- `laravel/.env` est généré au premier démarrage (`APP_KEY`) et **n'est pas versionné**. Toute
-  variable nouvelle passe par `srv-docker.env.example`, que `./maj.sh` fusionne ;
-- l'ancien portail (`legacy/`) est retiré du dépôt ; son dernier état est conservé par le tag
-  `legacy-final`.
-
-**État et suite des opérations : [ROADMAP.md](ROADMAP.md).** Il porte aussi les décisions en
-attente, dont **le rétroportage vers `main` de `v1.37.16` et `v1.37.17`, deux correctifs de
-sécurité qui n'existent que sur la branche de migration**, et une **vulnérabilité présente en
-production** sur le chemin d'enrôlement 2FA.
+- **Un seul fichier de réglages** : `srv-docker.env`. Pour appliquer un changement :
+  `./start.sh -d`, jamais `docker compose up -d` seul. Sans `--env-file`, Compose ignore les ports, le
+  durcissement et le profil que ce fichier choisit. Il convertirait aussi la base sans sauvegarde
+  lors d'un changement de version de MySQL.
+- **Le schéma de la base** évolue par `mysql/migrations/*.sql`, jouées par le backend
+  (`db_migrate.py`) à chaque démarrage et par `./maj.sh`. Ne lancez jamais `php artisan migrate`.
+- **Le cache des vues** est refait à chaque démarrage du portail. N'ajoutez ni `config:cache`, ni
+  `route:cache`, ni `optimize` : les réglages seraient figés, et une mise à jour ne les vide pas.
+- `laravel/.env` est créé au premier démarrage, en mode production, avec son `APP_KEY`. Il n'est pas
+  versionné.
+- L'ancien portail (`legacy/`) n'existe plus ; son dernier état est à l'étiquette `legacy-final`.
 
 ---
 
 ## 1. Déploiement initial
 
-```bash
-git clone <repo>
-cd Gestion_SSH_KEY
-cp srv-docker.env.example srv-docker.env
-# Editer srv-docker.env : SECRET_KEY (obligatoire), API_KEY (obligatoire),
-# DB_PASSWORD, OPENCVE_*, etc.
+1. Récupérer le code et préparer le fichier de réglages :
 
-./start.sh                 # premier boot
-```
+   ```bash
+   git clone https://github.com/Timikana/rootwarden.git
+   cd rootwarden
+   cp srv-docker.env.example srv-docker.env
+   chmod 600 srv-docker.env
+   ```
 
-L'`env-merge.sh` (intégré à `start.sh` et `maj.sh`) **génère automatiquement** :
-- `AUDIT_HMAC_KEY` (32 octets hex) via `openssl rand -hex 32` si vide
+2. Dans `srv-docker.env`, remplacer chaque `CHANGEZ_MOI…` :
+   - `SECRET_KEY` et `API_KEY` : une valeur différente chacune, `openssl rand -hex 32` ;
+   - `DB_PASSWORD` et `MYSQL_ROOT_PASSWORD` : `openssl rand -base64 24` ;
+   - `SERVER_NAME` : le nom ou l'adresse que les postes utilisent pour joindre le portail.
 
-→ Aucun secret crypto à générer manuellement.
+   `AUDIT_HMAC_KEY` est la seule clé générée pour vous, au premier démarrage.
+
+3. Démarrer : `./start.sh -d`. Le script refuse une clé vide, d'exemple ou trop courte.
+4. Créer le premier compte. Son mot de passe s'affiche **une seule fois** :
+
+   ```bash
+   docker exec -u www-data rootwarden_laravel php artisan rootwarden:premier-compte
+   ```
+
+5. Se connecter sur `https://<SERVER_NAME>:8443`, changer ce mot de passe et enrôler le second
+   facteur.
+6. Désigner dès maintenant un **second approbateur** (§8) et sauvegarder les volumes (§16).
+
+**Vérifier** : `docker ps` montre les trois conteneurs `healthy`, et
+`docker exec rootwarden_python python /app/db_migrate.py --status` ne montre aucune migration en
+attente.
 
 ---
 
 ## 2. Mise à jour (`./maj.sh`)
 
-Tout est automatisé en 5 étapes :
+1. Simuler : `./maj.sh --check`. Rien n'est modifié ; code de sortie 3 si la mise à jour serait
+   refusée.
+2. Mettre à jour : `./maj.sh`.
+3. Vérifier : `[maj] OK` veut dire que le backend et le portail répondent. Sinon, le script sort en
+   erreur, avec la cause et la commande des journaux.
 
-| Étape | Action | Patch sécu associé |
+| Étape | Ce que fait `maj.sh` | Un échec laisse |
 |---|---|---|
-| 1 | avance (`merge --ff-only`) jusqu'à la dernière étiquette `vX.Y.Z` posée par la CI (`auto-tag`), refuse un commit sans étiquette ; verify GPG (permissif par défaut, strict via `MAJ_REQUIRE_SIGNED=1`) | A08-NEW-01, INF-2 |
-| 2 | `env-merge.sh` : ajoute les nouvelles vars + auto-gen crypto (`AUDIT_HMAC_KEY` seulement à l'installation neuve, voir §7) ; une option inconnue arrête `maj.sh` sans rien faire | A02-NEW-03, audit n°2 L7-01/L7-09 |
-| 2b | `srv-docker.env` remis en 600 ; les secrets restés à leur valeur d'exemple sont signalés (sans bloquer, comme le fait `start.sh` qui, lui, demande confirmation) | INF-17 |
-| 3 | `docker compose build` (outils de test du backend seulement si `OUTILS_TEST=1`) + entrypoint PHP fait `composer install` si vendor manquant — `--no-dev` en production (`laravel/options-composer.sh`, partagé avec l'étape 5a) | composer.lock, INF-14 |
-| 4 | `db_migrate.py` joue les migrations en attente | migration runner |
-| 5 | `docker compose up -d --force-recreate` + clear OPcache | UX |
+| 1 | cherche la dernière version étiquetée par la CI, contrôle sa signature (exigée avec `MAJ_REQUIRE_SIGNED=1`) et la copie à part | rien n'a changé |
+| 2 | contrôle les secrets, l'état de la base, la place et les droits pour le dump | rien n'a changé |
+| 3 | construit les images depuis la copie | rien n'a changé |
+| 4 | sauvegarde la base dans `backups-maj/` si sa version de MySQL change | rien n'a changé |
+| 5 | bascule le code, ajoute les nouveaux réglages (`env-merge.sh`), joue les migrations, `up -d`, met à jour les paquets PHP, redémarre le backend | le nouveau code est en place : corriger, puis relancer |
+| 6 | attend que `python` et `laravel` répondent (300 s chacun, `MAJ_ATTENTE_SANTE`) | idem |
 
-Le verdict final compte les échecs : une migration en échec ou un redémarrage de `laravel` ou du
-backend qui échoue ne laissent plus afficher « OK » (audit n°2, L7-02).
+La mise à jour ne convient pas ? Voir le [retour arrière](#17-retour-arrière-après-une-mise-à-jour).
+Le cas de la première mise à jour vers ce mécanisme et celui d'un historique réécrit sont dans le
+[README](README.md#mettre-à-jour).
 
-**Après la mise à jour qui intègre l'audit n°2** : le cookie de session prend le préfixe
-`__Host-` quand il est `Secure` ; chacun se reconnecte **une fois**. Les sessions ont aussi une
-durée absolue (`SESSION_ABSOLUTE_LIFETIME`, 720 min par défaut) ; une session ouverte avant la
-mise à jour démarre la sienne au premier passage, elle n'est pas fermée.
-
-### Canal beta / release (v1.37+)
-
-`maj.sh` propose le canal de mise à jour : **release** (branche `main`, stable) ou
-**beta** (branche `beta`, nouveautés en avant-première). Choix mémorisé dans
-`.update_channel`.
-
-**Seul un commit étiqueté par la CI est déployé** (audit 2026-11-24, INF-2). Le job `auto-tag`
-pose `vX.Y.Z` sur `main` après toutes les portes ; `maj.sh` avance jusqu'à la dernière de ces
-étiquettes et refuse de construire un commit qui n'en porte pas. La CI tourne aussi sur `beta`,
-mais `auto-tag` ne l'étiquette pas : suivre le canal beta demande `--sans-etiquette`
-(ou `MAJ_SANS_ETIQUETTE=1`).
+### Options
 
 ```bash
-./maj.sh                                # mode normal (propose le canal si interactif)
-./maj.sh --beta                         # force le canal beta (branche beta)
-./maj.sh --release                      # force le canal release (branche main)
-./maj.sh --no-pull                      # skip git pull (deploy local, HEAD doit etre etiquete)
-./maj.sh --dry-run                      # affiche sans exécuter
-./maj.sh --sans-etiquette               # deploie la TETE de la branche, validee par la CI ou non
-MAJ_REQUIRE_SIGNED=1 ./maj.sh           # strict : refuse les commits non-signés GPG
+./maj.sh --release                      # canal release (branche main), le défaut
+./maj.sh --beta                         # canal beta (branche beta)
+./maj.sh --no-pull                      # déploie le code en place, sans git
+./maj.sh --no-build                     # ne reconstruit pas les images
+./maj.sh --check                        # simulation (aussi : --dry-run)
+./maj.sh --sans-etiquette               # déploie la tête de la branche, validée par la CI ou non
+MAJ_REQUIRE_SIGNED=1 ./maj.sh           # refuse un commit non signé GPG
 ```
 
-> ⚠️ La branche `main` est actuellement en **bêta** (features v1.24→v1.37 validées
-> en dev seulement). Tester en pré-production avant usage critique.
+Le canal choisi est retenu dans `.update_channel` après une mise à jour réussie. La CI n'étiquette que
+`main` : le canal beta demande donc `--sans-etiquette`. Une option inconnue arrête le script sans rien
+faire.
 
-### Migrations & features récentes (v1.24 → v1.37)
+- **« dubious ownership »** (dépôt possédé par un autre compte) :
+  `git config --global --add safe.directory "$PWD"`.
+- **Signature exigée et absente** : `unset MAJ_REQUIRE_SIGNED`, puis relancer, ou attendre une version
+  signée.
 
-- **Migrations 052 → 061** appliquées automatiquement par l'étape 4 (`db_migrate.py`) :
-  `config_drift`, `tasks`, `cve_findings`(EPSS/KEV), `machine_groups(_members)`,
-  `maintenance_windows`, `approval_requests`, `command_log`, `chatops_users`,
-  `tickets`, `docker_inventory`.
-- **Features opt-in** (OFF par défaut, à activer dans `srv-docker.env` si besoin,
-  récupérées via `env-merge.sh`) :
-  `APPROVAL_ENABLED` (4-eyes), `CHATOPS_ENABLED` + `CHATOPS_SLACK_SIGNING_SECRET`/`CHATOPS_TOKEN`,
-  `TICKETING_ENABLED` + `TICKETING_PROVIDER/URL/...`, `DOCKER_REGISTRY_TOKENS` (registres privés).
-- Si `git pull` échoue avec **« dubious ownership »** (dépôt possédé par un autre user) :
-  `git config --global --add safe.directory /srv/rootwarden` (ou `--system` pour tous les users).
+### Fonctions à activer dans `srv-docker.env`
 
-### Si verify-commit GPG échoue avec `MAJ_REQUIRE_SIGNED=1`
-
-Soit configurer GPG localement :
-```bash
-gpg --gen-key
-git config --global user.signingkey <KEY_ID>
-git config --global commit.gpgsign true
-```
-
-Soit accepter temporairement : `unset MAJ_REQUIRE_SIGNED` puis relancer.
+| Réglage | Défaut | Effet |
+|---|---|---|
+| `APPROVAL_ENABLED` | **`true`** | deux administrateurs pour les gestes sensibles (§8) |
+| `BACKUP_ENABLED` | `false` | sauvegarde quotidienne de la base |
+| `CHATOPS_ENABLED` | `false` | approbations depuis Slack ou Teams |
+| `TICKETING_ENABLED` | `false` | tickets transmis à un outil externe |
+| `MAIL_ENABLED`, `MAIL_MAILER=smtp` | éteints | courriels du backend, courriels du portail |
 
 ---
 
@@ -319,34 +311,104 @@ Au moins 32 caractères mais pas 64 hexadécimaux : `start.sh` démarre (les sec
 chiffré tant que la rotation n'est pas faite. Dans tous ces refus, le code et les conteneurs en
 place n'ont pas changé.
 
+#### Valeurs illisibles après une rotation
+
+`rechiffrer_secrets.py` sort en code 2 et nomme chaque valeur (table, colonne, id). Il ne la modifie
+pas. Il essaie la nouvelle clé, puis l'ancienne sous toutes ses lectures : si l'ancienne n'était pas
+64 caractères hexadécimaux, le portail et le backend ne la lisaient pas pareil, et l'outil connaît les
+deux lectures. Ce qui reste a été chiffré sous une clé que vous n'avez plus.
+
+1. Vérifier que `OLD_SECRET_KEY` est bien la clé **juste avant** celle-ci, sans espace ni guillemet
+   ajouté. Une clé plus ancienne retrouvée dans une copie de `srv-docker.env` peut y être mise à la
+   place, le temps de relancer l'outil.
+2. Sinon, saisir de nouveau la valeur :
+
+   | Table | Où la saisir |
+   |---|---|
+   | `machines` | page **Serveurs** : mot de passe SSH, mot de passe root |
+   | `supervision_config` | page **Supervision** : clé PSK Zabbix. Le jeton Telegraf ne se saisit pas à l'écran : `POST /supervision/config` (docs/API.md) |
+   | `wazuh_config` | page **Wazuh** : mots de passe d'enrôlement et de l'API |
+   | `users.totp_secret` | page **Comptes** : réinitialiser le second facteur ; la personne l'enrôle à sa prochaine connexion |
+
+3. Relancer la simulation : elle doit annoncer 0 illisible avant de vider `OLD_SECRET_KEY`.
+
+Une autre chose dépend de la clé : le jeton de rappel posé sur les machines par les planifications de
+mise à jour de sécurité antérieures à l'audit n°3. Enregistrez de nouveau ces planifications (page
+**Mises à jour**).
+
 ---
 
 ## 8. Kill-switch d'urgence (compromission suspectée)
 
-### Service account compromis (clé Ed25519 plateforme volée)
+### Avant l'urgence : désigner un second approbateur
+
+`APPROVAL_ENABLED=true` par défaut. Faire tourner la clé de plateforme ou supprimer le compte
+d'administration exige l'accord d'un **second** administrateur, même pour un superadmin. Avec un seul
+compte habilité, ces deux gestes sont refusés.
+
+1. Page **Comptes** : créer un second compte, rôle administrateur ou superadmin, pour une autre
+   personne.
+2. S'il est administrateur, page **Accès & permissions** : lui accorder « Administrer le portail ».
+3. Vérifier que cette personne se connecte et ouvre la page **Approbations**.
+
+En dernier recours, si personne ne peut approuver : `APPROVAL_ENABLED=false` dans `srv-docker.env`,
+`./start.sh -d`, faire le geste, puis remettre `true` et relancer `./start.sh -d`.
+
+### Clé SSH de la plateforme volée
+
+Une rotation remplace la clé que RootWarden **emploie**. Elle ne retire pas l'ancienne des machines :
+c'est l'étape 5 qui ferme l'accès au voleur.
+
+1. « Faire tourner la clé de plateforme » (superadmin, page **Clé de plateforme**). Une demande part en
+   approbation : **rien n'est encore fait**.
+2. Le second administrateur l'approuve (page **Approbations**, sous 24 h). Revenir sur la page et
+   refaire le même geste : il s'exécute. La nouvelle clé est posée et vérifiée sur chaque machine avant
+   que l'ancienne cesse de servir.
+3. Si la rotation est **refusée**, rien n'a changé : l'écran nomme les machines en cause. Pour chacune,
+   au choix : la rétablir, enregistrer ses mots de passe SSH et root, ou l'archiver. Puis reprendre à
+   l'étape 1 (une nouvelle approbation est demandée).
+4. Pour les machines annoncées « à redéployer » : « Déployer », puis « Tester la connexion ».
+5. Retirer l'ancienne clé, machine par machine. Page **Utilisateurs distants** : « Scanner la
+   machine », ouvrir les clés du compte SSH, puis « Retirer » celle dont l'empreinte est l'ancienne.
+   Faire de même pour `root` s'il la porte. Le compte `rootwarden` n'a plus que la nouvelle depuis
+   la rotation, sauf si l'écran a signalé une ancienne clé restante. L'empreinte à chercher, sur l'hôte :
+
+   ```bash
+   docker exec -u rootwarden rootwarden_python sh -c 'cat /app/platform_ssh/archive/*.pub' | ssh-keygen -lf -
+   ```
+
+6. Vérifier : un nouveau scan ne montre plus cette empreinte, et la page **Journal d'audit** porte la
+   ligne `regenerate_platform_key` avec les deux empreintes.
+
+**Retour arrière**, tant que l'archive existe (30 jours) et que l'ancienne clé est encore sur les
+machines. Ne le faites pas si la clé a été volée.
 
 ```bash
-# Via API (superadmin only) :
-curl -k -b cookies.txt -X POST \
-  -H "Content-Type: application/json" \
-  -d '{"machine_ids":[1,2,3],"reason":"key_compromise_2026-05-20"}' \
-  https://localhost:8443/api_proxy.php/revoke_service_account
-
-# Réponse : userdel + sudoers retiré sur chaque machine, BDD mise à jour.
+docker exec -u rootwarden rootwarden_python ls -l /app/platform_ssh/archive    # noter <date>, ex. 20260115T093000
+docker exec -u rootwarden rootwarden_python sh -c 'cd /app/platform_ssh && mkdir -m 700 -p ecartee &&
+  mv rootwarden_ed25519 rootwarden_ed25519.pub ecartee/ &&
+  cp -p archive/rootwarden_ed25519.<date> rootwarden_ed25519 &&
+  cp -p archive/rootwarden_ed25519.<date>.pub rootwarden_ed25519.pub'
+echo 'UPDATE machines SET platform_key_deployed = TRUE;' | docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"'
+docker restart rootwarden_python
 ```
 
-### Régénération clé plateforme
+La rotation avait marqué la clé comme non déployée partout, d'où la ligne SQL. Vérifiez ensuite
+chaque machine par « Tester la connexion » : celles qui n'avaient pas la clé répondent « refusée », à
+redéployer.
 
-```bash
-curl -k -b cookies.txt -X POST \
-  https://localhost:8443/api_proxy.php/regenerate_platform_key
+### Supprimer le compte d'administration d'une machine
 
-# Puis redéployer le service account sur chaque machine via /deploy_service_account
-```
+Page **Clé de plateforme**, « Supprimer le compte d'administration » (superadmin, avec un motif) :
+retire les droits sudo du compte `rootwarden`, puis le compte. Même double validation que ci-dessus.
+La clé de plateforme reste autorisée pour le compte SSH : ce geste ne répond pas à un vol de clé.
+
+### Archive de l'ancienne clé
 
 L'ancienne paire est **archivée** dans `platform_ssh/archive/`, hors du chemin
 d'authentification, puis détruite après `PLATFORM_KEY_ARCHIVE_DAYS` jours. La
-purge tourne à chaque rotation et par l'ordonnanceur.
+purge tourne à chaque rotation et par l'ordonnanceur. L'archive est dans le **même volume** que la clé
+active : elle ne remplace pas une sauvegarde (§16).
 
 | `PLATFORM_KEY_ARCHIVE_DAYS` | effet |
 |---|---|
@@ -378,20 +440,34 @@ il ajoute la variable à une installation existante.
 
 ---
 
-## 9. Step-up authentification (re-2FA)
+## 9. Code demandé avant un geste sensible
 
-Les actions sensibles exigent une re-vérification TOTP fraîche (15 min) :
-- `delete_user`
-- `update_permissions`
+Certains gestes demandent un code du second facteur, même en session ouverte. Il vaut 15 minutes, pour
+ce geste et cette session seulement :
 
-**Côté UI** : automatique. Un modal demande le code 2FA quand l'utilisateur clique sur l'action. Voir [legacy/js/utils.js](legacy/js/utils.js) (`window.rwOpenStepUpModal`).
+- supprimer ou anonymiser un compte, effacer ses propres données ;
+- changer le mot de passe, le rôle, le second facteur ou l'accès sudo d'un autre compte, lui envoyer un
+  lien d'accès ;
+- créer ou importer un administrateur ;
+- accorder une permission, permanente ou temporaire ;
+- poser une clé SSH pour un compte ;
+- déployer, retirer ou rétablir une politique sudo ou SFTP ;
+- créer une clé d'API, associer un identifiant ChatOps.
 
-**Côté API** : si tu appelles `/adm/api/delete_user.php` sans step-up, tu reçois :
+Les gestes qui retirent un droit n'en demandent pas.
+
+**Dans le portail** : la fenêtre s'ouvre seule. Dix essais en dix minutes par compte
+(`STEP_UP_TENTATIVES`).
+
+**Depuis un script** : la route répond `403` et nomme l'action :
+
 ```json
-HTTP 403
-{"success": false, "step_up_required": true, "action": "delete_user"}
+{"success": false, "step_up_required": true, "action": "policy_sudo_deploy", "message": "…"}
 ```
-Tu dois alors POST `/auth/step_up_verify.php` avec le code TOTP puis retry.
+
+Le script envoie alors le code à `POST /profil/step-up` (champs `action` et `code`, jeton CSRF et cookie de
+session du portail), puis refait l'appel. Une clé d'API n'a pas de second facteur : elle s'adresse au
+backend directement, selon sa portée (docs/API.md).
 
 ---
 
@@ -444,7 +520,7 @@ Pour accélérer : récupérer une clé NVD gratuite sur https://nvd.nist.gov/de
 | Reset password / IP | 3 / heure | A07 v1.17 |
 | Cron schedule min interval | 10 minutes | A04-INSEC-N1 |
 | CVE scan par user | 60 s entre 2 scans | A04-INSEC-N2 |
-| Step-up 2FA / session | 5 / minute | A04-INSEC-N4 |
+| Code avant un geste sensible (§9), par compte | 10 / 10 minutes | A04-INSEC-N4 |
 
 ---
 
@@ -494,8 +570,11 @@ Réglages (`srv-docker.env`) :
 
 - [ ] `srv-docker.env` rempli (SECRET_KEY + API_KEY au minimum)
 - [ ] `AUDIT_HMAC_KEY` posée : générée à l'installation neuve, sinon voir « Clé du journal d'audit »
-- [ ] `docker-compose.prod.yml` inclus dans le up : `-f docker-compose.yml -f docker-compose.prod.yml`
-- [ ] Login + 2FA superadmin testé
+- [ ] `COMPOSE_DURCI=true` dans `srv-docker.env`, puis `./start.sh -d` (§3)
+- [ ] Premier compte créé, connexion et second facteur testés (§1)
+- [ ] Second approbateur désigné et testé (§8)
+- [ ] `BACKUP_ENABLED=true`, et les volumes copiés hors du serveur (§16)
+- [ ] Une restauration essayée au moins une fois sur une machine à part (§18)
 - [ ] Journal d'audit → Vérifier : `integre: true`
 - [ ] `cve_test_connection` retourne `success: true`
 - [ ] (optionnel) GPG signing configuré + `MAJ_REQUIRE_SIGNED=1`
@@ -565,6 +644,228 @@ prochain déploiement de la politique** : il faut redéployer les politiques
 
 ---
 
+## 16. Ce qu'il faut sauvegarder
+
+| Quoi | Où | Perte |
+|---|---|---|
+| La base | volume `rootwarden_db_data` | tout : comptes, serveurs, journal |
+| **Les clés SSH de la plateforme** | volume `rootwarden_platform_ssh_keys` | l'accès aux machines dont le mot de passe a été effacé |
+| `srv-docker.env` | racine du dépôt | sans `SECRET_KEY`, les secrets de la base sont illisibles, même avec un dump |
+| `laravel/.env` | dépôt | `APP_KEY` : les sessions ouvertes |
+| `certs/` | dépôt | votre certificat, en `SSL_MODE=custom` |
+
+La sauvegarde automatique (`BACKUP_ENABLED=true`) ne couvre que **la base**, dans `backups/`, sur le
+même serveur. Les autres lignes sont à copier par vous.
+
+1. La base : page **Sauvegardes** → « Créer une sauvegarde », ou :
+
+   ```bash
+   docker exec -u rootwarden rootwarden_python python /app/db_backup.py
+   docker exec rootwarden_python python /app/db_backup.py --etat     # sortie 1 : échec ou retard
+   ```
+
+2. Les clés de la plateforme et les réglages, dans un dossier à part :
+
+   ```bash
+   umask 077; mkdir -p ../sauvegarde-rootwarden
+   docker cp rootwarden_python:/app/platform_ssh - > ../sauvegarde-rootwarden/cles-plateforme.tar
+   docker cp rootwarden_python:/app/backups - > ../sauvegarde-rootwarden/dumps.tar
+   cp srv-docker.env ../sauvegarde-rootwarden/
+   docker cp rootwarden_laravel:/var/www/html/.env ../sauvegarde-rootwarden/laravel.env
+   ```
+
+3. Vérifier : `tar -tf ../sauvegarde-rootwarden/cles-plateforme.tar` liste `rootwarden_ed25519` et
+   `rootwarden_ed25519.pub`.
+4. Ranger ce dossier **chiffré**, hors du serveur : il contient une clé privée et tous les secrets.
+   Refaire l'étape 2 après chaque rotation de la clé de plateforme ou de `SECRET_KEY`.
+
+**Remettre les clés de la plateforme** (volume perdu, nouveau serveur) :
+
+```bash
+docker stop rootwarden_python
+docker run --rm -i --network none -v rootwarden_platform_ssh_keys:/platform_ssh \
+  --entrypoint tar mysql:9.7 -xpf - -C / < ../sauvegarde-rootwarden/cles-plateforme.tar
+docker start rootwarden_python
+```
+
+Vérifier : page **Clé de plateforme** → « Tester la connexion » sur une machine. L'image `mysql:9.7`
+est déjà sur le serveur ; elle ne sert ici que pour son `tar`.
+
+`scripts/migrer-vers-vm.sh`, qui recopie une installation de développement vers une VM, emporte aussi
+ce volume.
+
+---
+
+## 17. Retour arrière après une mise à jour
+
+`./maj.sh` qui s'arrête **avant** la bascule n'a rien changé : il n'y a rien à défaire. Il le dit.
+
+### La version de MySQL n'a pas changé
+
+Les migrations ne se défont pas, mais elles ajoutent : l'ancien code fonctionne en général sur la base
+à jour.
+
+1. Sauvegarder la base (§16).
+2. Revenir au code d'avant. `maj.sh` affiche les deux versions ; `git reflog -5` les retrouve :
+
+   ```bash
+   git reset --keep <version d'avant>        # ex. v2.0.140
+   ./maj.sh --no-pull
+   ```
+
+3. Vérifier : `[maj] OK`, puis se connecter.
+4. Si l'ancien code ne supporte pas la nouvelle base, restaurer la sauvegarde prise avant la mise à
+   jour (§18).
+
+Le prochain `./maj.sh` remettra la dernière version. Attendez le correctif avant de le relancer.
+
+### MySQL est passé de 9.2 à 9.7
+
+La conversion est irréversible : MySQL 9.2 ne sait pas lire les données de 9.7. Le retour passe par le
+dump pris juste avant, dans `backups-maj/`. **Tout ce qui a été écrit depuis est perdu.**
+
+1. Vérifier le dump, et en garder une copie ailleurs. Le compte de tables doit dépasser 60 :
+
+   ```bash
+   DUMP=$(ls -t backups-maj/avant-changement-image-db_*.sql.gz | head -n 1); echo "$DUMP"
+   gzip -t "$DUMP" && zcat "$DUMP" | grep -c 'CREATE TABLE'
+   ```
+
+2. Si la base 9.7 répond, la sauvegarder aussi (§16) : c'est la seule trace des écritures récentes.
+3. Revenir au code d'avant, conteneurs arrêtés :
+
+   ```bash
+   ./stop.sh
+   git reset --keep <version d'avant>        # ex. v2.0.140
+   grep 'image: mysql' docker-compose.yml    # doit montrer mysql:9.2.0
+   ```
+
+4. **Supprimer la base convertie.** Sans retour : ne le faites qu'après l'étape 1.
+
+   ```bash
+   docker volume rm rootwarden_db_data
+   ```
+
+5. Recréer une base vide, seule, et attendre qu'elle réponde :
+
+   ```bash
+   docker compose --env-file srv-docker.env up -d db
+   until docker exec rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -h127.0.0.1 -e "SELECT 1"' >/dev/null 2>&1; do sleep 3; done
+   ```
+
+6. Recharger le dump :
+
+   ```bash
+   zcat "$DUMP" | docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot'
+   echo 'FLUSH PRIVILEGES;' | docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot'
+   ```
+
+7. Redémarrer le reste : `./maj.sh --no-pull`.
+8. Vérifier : se connecter, puis **Journal d'audit → Vérifier l'intégrité**.
+
+L'étape 5 est le seul cas où `docker compose up` s'emploie directement : la base est vide.
+
+---
+
+## 18. Restaurer une sauvegarde
+
+La restauration **remplace** la base. Une seule opération à la fois : les autres sont refusées.
+
+**Depuis le portail** (superadmin) : page **Sauvegardes** → « Contrôler », puis « Restaurer ». Une
+sauvegarde de sécurité est prise juste avant. Si l'écran dit « issue inconnue », ne relancez pas :
+attendez la fin de l'opération affichée.
+
+**Sans le portail** :
+
+1. Choisir la sauvegarde, et la copier hors du conteneur :
+
+   ```bash
+   docker exec rootwarden_python ls -l /app/backups
+   F=rootwarden_backup_AAAAMMJJ_HHMMSS.sql.gz
+   ( umask 077; docker cp "rootwarden_python:/app/backups/$F" "../$F" ) && gzip -t "../$F"
+   ```
+
+2. Arrêter ce qui écrit dans la base : `docker stop rootwarden_laravel rootwarden_python`.
+3. Charger la sauvegarde. L'option sur les clés étrangères est nécessaire : les tables y sont dans
+   l'ordre alphabétique.
+
+   ```bash
+   zcat "../$F" | docker exec -i rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot \
+     --default-character-set=utf8mb4 --init-command="SET FOREIGN_KEY_CHECKS=0" "$MYSQL_DATABASE"'
+   ```
+
+4. Redémarrer : `docker start rootwarden_python rootwarden_laravel`. Le backend rejoue les migrations
+   plus récentes que la sauvegarde.
+5. Vérifier : `docker exec rootwarden_python python /app/db_migrate.py --status` ne montre rien en
+   attente ; se connecter ; **Journal d'audit → Vérifier l'intégrité**.
+
+Une sauvegarde ne se lit qu'avec la `SECRET_KEY` de son époque. Si elle a tourné depuis, mettre
+l'ancienne dans `OLD_SECRET_KEY` et refaire les étapes 4 et 5 de la rotation (§7).
+
+Un dump de `backups-maj/` contient **tout** le serveur MySQL, comptes compris : il se recharge selon le
+§17, pas ici.
+
+---
+
+## 19. Droits du compte MySQL
+
+Le compte applicatif (`DB_USER`) a tous les droits sur **sa** base, et aucun sur le reste. Une base
+renommée par une ancienne version de `scripts/migrate-db-rename.sh` a reçu une liste plus courte :
+des migrations échouent (`REFERENCES command denied`), et la restauration aussi (`DROP command
+denied`). Le journal du backend nomme alors le droit qui manque.
+
+1. Rendre les droits :
+
+   ```bash
+   docker exec rootwarden_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot \
+     -e "GRANT ALL PRIVILEGES ON \`$MYSQL_DATABASE\`.* TO \"$MYSQL_USER\"@\"%\""'
+   ```
+
+2. Rejouer les migrations : `docker restart rootwarden_python`.
+3. Vérifier : `docker exec rootwarden_python python /app/db_migrate.py --status`.
+
+**Une base créée en v1.11.0** s'arrêtait à la migration 041 (`Unknown column 'created_at'`). C'est
+corrigé : la mise à jour suffit.
+
+---
+
+## 20. Certificat du portail
+
+| `SSL_MODE` | Certificat | Renouvellement |
+|---|---|---|
+| `auto` | auto-signé, un an, dans `certs/<SERVER_NAME>.crt` | automatique, 15 jours avant l'échéance |
+| `custom` | le vôtre (`SSL_CERT_PATH`, `SSL_KEY_PATH`) | **par vous** |
+| `disabled` | aucun : un frontal termine le TLS | sur le frontal |
+
+Le portail contrôle la date à son démarrage, puis chaque jour. Il avertit dans son journal 60 jours
+avant l'échéance. Il ne remplace jamais un certificat qu'il n'a pas généré.
+
+Un certificat expiré bloque les navigateurs qui ont retenu HSTS : ils n'offrent plus de passer outre.
+Un certificat auto-signé renouvelé est un **nouveau** certificat : les postes qui avaient l'ancien dans
+leur magasin de confiance doivent recevoir le nouveau. Prévoyez-le dès l'avertissement, ou utilisez un
+certificat de votre autorité.
+
+- **Lire l'échéance** :
+
+  ```bash
+  docker exec rootwarden_laravel sh -c 'openssl x509 -in "/var/www/certs/$SERVER_NAME.crt" -noout -enddate -fingerprint -sha256'
+  docker logs rootwarden_laravel 2>&1 | grep -i certificat
+  ```
+
+- **Renouveler l'auto-signé à la date de votre choix** : l'écarter, puis redémarrer le portail.
+
+  ```bash
+  docker exec rootwarden_laravel sh -c 'cd /var/www/certs && mkdir -p anciens && mv "$SERVER_NAME.crt" "$SERVER_NAME.pem" anciens/'
+  docker restart rootwarden_laravel
+  ```
+
+  Retour arrière : remettre les deux fichiers de `certs/anciens/`, puis redémarrer.
+
+- **Remplacer un certificat fourni** : copier les nouveaux fichiers sous les mêmes noms dans `certs/`,
+  puis `docker exec rootwarden_laravel apache2ctl -k graceful`.
+
+---
+
 ## Références internes
 
 - [CONTRIBUTING-SECURITY.md](CONTRIBUTING-SECURITY.md) — conventions code sécurité
@@ -573,4 +874,4 @@ prochain déploiement de la politique** : il faut redéployer les politiques
 
 ---
 
-Dernière mise à jour : 2026-12-22 (audit n°2 : §5, §7, clé du journal, rotation de `SECRET_KEY`, §8 clé plateforme, §13, §15).
+Dernière mise à jour : 2026-12-23 (audit n°3 : §0 à §2, §7 à §9, §16 à §20).
