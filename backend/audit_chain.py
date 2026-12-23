@@ -152,7 +152,7 @@ def signature_ancre(jusqua: int, tete: str) -> str:
 VERROU = 'sha256_legacy_max_id'
 
 #: Tentatives en transaction propre, sur interblocage ou attente depassee.
-TENTATIVES = 5
+TENTATIVES = 3
 
 _TABLE_ABSENTE = 1146
 _ERREURS_DE_CONCURRENCE = (1205, 1213)

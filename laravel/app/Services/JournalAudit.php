@@ -80,7 +80,7 @@ class JournalAudit
      * Tentatives d'`ajoute()` en transaction propre. Le cadre ne rejoue que les
      * erreurs de concurrence (interblocage, attente de verrou depassee).
      */
-    public const TENTATIVES = 5;
+    public const TENTATIVES = 3;
 
     /**
      * La ligne d'`audit_chain_settings` (migration 071) verrouillee AVANT de lire
