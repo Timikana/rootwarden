@@ -256,7 +256,7 @@
                     <th>{{ __('fail2ban.bannies_th_action') }}</th>
                 </tr>
             </thead>
-            <tbody data-rw="f2b-bannies-corps"></tbody>
+            <tbody data-rw="f2b-bannies-corps" data-geo="{{ $peutParc ? '1' : '0' }}"></tbody>
         </table>
     </div>
 

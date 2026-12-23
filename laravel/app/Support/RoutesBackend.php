@@ -464,6 +464,7 @@ class RoutesBackend
         '/cve_scan',
         '/cve_scan_all',
         '/docker/scan_all',
+        '/fail2ban/ban_all_servers', '/fail2ban/install_all',
         '/logs',
         '/update-logs',
         '/iptables-logs',

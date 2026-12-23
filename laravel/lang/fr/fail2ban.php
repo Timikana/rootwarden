@@ -225,12 +225,13 @@ return [
     'geste_vide' => 'Aucune action effectuée.',
     'geste_reussi' => ':message',
     'geste_echoue' => 'Échec — :message',
+    'geste_incertain' => "Issue inconnue : la réponse n'est pas parvenue. Le geste a peut-être eu lieu ; relevez l'état de la machine avant de recommencer.",
     'ban_invalide' => 'Adresse IP invalide : rien n\'a été envoyé.',
 
     // ── Sous-lot F5 : jails et liste blanche ─────────────────────────────
     'blanche_titre' => 'Adresses jamais bannies (liste blanche)',
     'blanche_aide' => 'Fail2ban ne bannira jamais ces adresses, quelle que soit la jail.',
-    'blanche_lue' => 'Lue dans /etc/fail2ban/jail.local sur :machine.',
+    'blanche_lue' => 'Lue dans /etc/fail2ban/:fichier sur :machine.',
     'blanche_supposee_titre' => 'Valeurs par défaut, absentes de la configuration',
     'blanche_supposee' => 'jail.local ne contient pas de ligne ignoreip sur :machine : ces entrées sont les valeurs par défaut de Fail2ban, rien à retirer.',
     'blanche_vide_titre' => 'Aucune adresse exemptée',
@@ -239,7 +240,8 @@ return [
     'blanche_ajouter' => 'Exempter cette adresse',
     'blanche_retirer' => 'Retirer',
     'blanche_non_retirable' => 'Ne peut pas être retirée',
-    'blanche_non_retirable_aide' => ':ip est un réseau : seules des adresses peuvent être retirées.',
+    'blanche_non_retirable_aide' => ":ip n'est pas une adresse seule (réseau, nom d'hôte ou variable) : cette entrée se retire sur la machine.",
+    'blanche_ailleurs_aide' => "Cette liste vient de /etc/fail2ban/:fichier, qui l'emporte sur jail.local : modifiez ce fichier sur la machine.",
     'conf_titre_blanche_ajout' => 'Exempter :ip sur :machine ?',
     'conf_texte_blanche_ajout' => ':ip ne sera plus jamais bannie sur :machine. ⚠ Fail2ban redémarre : les bans en cours sur cette machine seront perdus.',
     'conf_titre_blanche_retrait' => 'Retirer l\'exemption de :ip sur :machine ?',
@@ -301,12 +303,13 @@ return [
     'recopie_aide' => "Cette action touche plusieurs machines à la fois.",
     'recopie_faux' => "Le nombre recopié ne correspond pas.",
     'parc_envoi' => "Geste de parc envoyé vers :nb machine(s)…",
+    'parc_debut' => ":machine : en cours…",
+    'parc_interrompu' => "Compte rendu incomplet : :nb machine(s) sur :total ont répondu. Le travail continue peut-être sur les autres ; relevez leur état avant de recommencer.",
     'parc_resultat_machine' => ":machine : :etat",
     'parc_ok' => "abouti",
     'parc_echec' => "échoué — :message",
     'parc_echec_muet' => "échoué, sans motif rapporté",
     'parc_apres_install' => "Cette action ne met pas le relevé à jour : relevez chaque machine pour actualiser la portée.",
-    'parc_rien' => "Aucune machine dans la réponse.",
 
     // UNE CLE SANS LECTEUR AUJOURD'HUI, ET C'EST DIT PLUTOT QUE CORRIGE.
     // `histo_choisir` n'est lue ni par la vue ni par le script.
@@ -322,7 +325,7 @@ return [
     // (`disable_jail` appelle `restart_fail2ban`) : les bans en cours sont perdus.
     // Le panneau nomme la CONSEQUENCE, pas le mecanisme.
     'conf_titre_desact' => "Désactiver :jail sur :machine ?",
-    'conf_texte_desact' => "La jail :jail cessera de surveiller :machine. ⚠ Le service redémarre : les bans en cours sur cette machine seront perdus. « Activer » rétablit la jail.",
+    'conf_texte_desact' => "La jail :jail cessera de surveiller :machine. ⚠ Le service redémarre : les bans en cours sur cette machine seront perdus. « Activer » la relance avec les seuils que vous saisirez ; ses autres réglages sont conservés.",
 
     /*
      * ══ LES DEUX GESTES PAR MACHINE — ISO-PERIMETRE ══════════════════

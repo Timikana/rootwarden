@@ -4,11 +4,11 @@
   "totaux": {
     "fichiers": 44,
     "appels": 77,
-    "verifie": 35,
+    "verifie": 33,
     "lache": 0,
     "delegue_lache": 0,
-    "flux": 7,
-    "delegue": 31,
+    "flux": 8,
+    "delegue": 32,
     "delegue_sans_lecteur": 1,
     "ignore": 3,
     "illisible": 0
@@ -26,7 +26,7 @@
     "derive-config.js": "dd57e63ff8435862",
     "distants-cles.js": "d0c09a887561b4e3",
     "docker.js": "842439d97237dd7b",
-    "fail2ban.js": "ae8e85ae86a0add4",
+    "fail2ban.js": "c3cc05c4ce1e4018",
     "graylog.js": "4c8925c36a520afc",
     "groupes.js": "3d26fb56284317a4",
     "journal-audit.js": "c3cf8f0e852d2447",

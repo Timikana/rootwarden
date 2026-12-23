@@ -2599,6 +2599,113 @@ scenario('L6-13', 'fail2ban : un geste de liste blanche de A revenu sous B est j
     verifie('le verdict est journalise avec le nom de A', j.includes('srv-a — '), j);
 });
 
+/* ── Audit n°3 : le motif d'un geste fail2ban, l'issue inconnue, le flux de parc ── */
+
+const journalF2b = (p) => [...p.rw('f2b-journal').querySelectorAll('p')]
+    .map((l) => ({ texte: l.textContent, erreur: l.className === 'rw-non-resolu' }));
+const TEXTES_F2B = { geste_echoue: 'ECHEC :message', geste_reussi: ':message',
+    geste_incertain: 'ISSUE INCONNUE', parc_resultat_machine: ':machine=:etat', parc_ok: 'OK',
+    parc_echec: 'KO :message', parc_interrompu: 'INCOMPLET :nb/:total' };
+
+/** Redemarrer sur srv-a, et rendre la requete en attente. */
+async function f2bRedemarre() {
+    const p = pageFail2ban(undefined, TEXTES_F2B);
+    await f2bReleveSurA(p);
+    p.rw('f2b-redemarrer').click();
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    return { p, geste: p.dernier('/fail2ban/restart') };
+}
+const releves = (p) => p.appels.filter((a) => a.url.endsWith('/fail2ban/status')).length;
+
+scenario('P5-06', 'fail2ban : un redemarrage refuse affiche le motif du backend', async () => {
+    const { p, geste } = await f2bRedemarre();
+    geste.repond(reponse(502, { success: false, message: 'Have not found any log file' }));
+    await laisse();
+    const j = journalF2b(p);
+    verifie('le motif est a l\'ecran, en erreur', j.some((l) => l.erreur && l.texte.includes('Have not found any log file')),
+        JSON.stringify(j));
+});
+
+for (const [forme, rep] of [['504 incertain', () => reponse(504, { success: false, incertain: true, message: 'delai' })],
+    ['reponse illisible', () => reponse(502, '<html>')]]) {
+    scenario('P5-06', `fail2ban : ${forme} — l'issue est dite inconnue, pas un echec`, async () => {
+        const { p, geste } = await f2bRedemarre();
+        geste.repond(rep());
+        await laisse();
+        const j = journalF2b(p);
+        verifie('« issue inconnue »', j.some((l) => l.erreur && l.texte === 'ISSUE INCONNUE'), JSON.stringify(j));
+        verifie('aucun « ECHEC »', ! j.some((l) => l.texte.startsWith('ECHEC')), JSON.stringify(j));
+    });
+}
+
+scenario('P5-20', 'fail2ban : un geste sur A revenu sous B nomme A et ne releve pas B', async () => {
+    const { p, geste } = await f2bRedemarre();
+    const avant = releves(p);
+    p.choisit(p.rw('f2b-serveur'), '2');
+    geste.repond(reponse(200, { success: true, message: 'redemarre' }));
+    await laisse();
+    verifie('le verdict nomme srv-a', journalF2b(p).some((l) => l.texte.includes('srv-a — redemarre')), JSON.stringify(journalF2b(p)));
+    verifie('aucun releve de B', releves(p) === avant, releves(p) - avant);
+});
+
+scenario('P5-20', 'fail2ban : temoin — reste sur A, le geste est suivi d\'un releve', async () => {
+    const { p, geste } = await f2bRedemarre();
+    const avant = releves(p);
+    geste.repond(reponse(200, { success: true, message: 'redemarre' }));
+    await laisse();
+    verifie('un releve part', releves(p) === avant + 1, releves(p) - avant);
+});
+
+scenario('P5-20', 'fail2ban : un debannissement sur A revenu sous B n\'ouvre pas la jail sur B', async () => {
+    const p = pageFail2ban(undefined, TEXTES_F2B);
+    await f2bJailOuverte(p);
+    p.rw('f2b-tout-debannir').click();
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    const geste = p.dernier('/fail2ban/unban_all');
+    const avant = p.appels.filter((a) => a.url.endsWith('/fail2ban/jail')).length;
+    p.choisit(p.rw('f2b-serveur'), '2');
+    geste.repond(reponse(200, { success: true, message: '2 debannies' }));
+    await laisse();
+    verifie('aucune jail lue sur B', p.appels.filter((a) => a.url.endsWith('/fail2ban/jail')).length === avant);
+});
+
+async function f2bInstalleParc(corps, statut) {
+    const parc = [{ id: 1, nom: 'srv-a', sensible: false, jamais: false }, { id: 2, nom: 'srv-b', sensible: false, jamais: false }];
+    const p = pageFail2ban({ installer: parc, bannir: [] }, TEXTES_F2B);
+    p.rw('f2b-installer-parc').click();
+    p.saisit(p.rw('f2b-recopie'), '2');
+    p.rw('f2b-confirmer').click();
+    await laisse();
+    p.dernier('/fail2ban/install_all').repond(reponse(statut || 200, corps));
+    await laisse(20);
+    return journalF2b(p);
+}
+const LIGNES_PARC = [{ type: 'debut', server: 'srv-a' }, { type: 'resultat', server: 'srv-a', success: true },
+    { type: 'debut', server: 'srv-b' }, { type: 'resultat', server: 'srv-b', success: false, error: 'E: apt' }]
+    .map((l) => JSON.stringify(l) + '\n').join('');
+
+scenario('P3-16', 'fail2ban : le flux d\'un geste de parc est rendu machine par machine', async () => {
+    const j = await f2bInstalleParc(LIGNES_PARC
+        + JSON.stringify({ type: 'fin', success: false, message: 'installe sur 1/2', total: 2, reussis: 1 }) + '\n');
+    verifie('srv-a abouti', j.some((l) => l.texte === 'srv-a=OK' && ! l.erreur), JSON.stringify(j));
+    verifie('srv-b en echec, avec son motif', j.some((l) => l.texte === 'srv-b=KO E: apt' && l.erreur));
+    verifie('la phrase finale en erreur', j.some((l) => l.texte === 'installe sur 1/2' && l.erreur));
+    verifie('rien n\'est dit incomplet', ! j.some((l) => l.texte.startsWith('INCOMPLET')));
+});
+
+scenario('P3-16', 'fail2ban : un flux coupe avant sa fin est dit incomplet', async () => {
+    const j = await f2bInstalleParc(LIGNES_PARC);
+    verifie('compte rendu incomplet, 2 sur 2 recus', j.some((l) => l.erreur && l.texte === 'INCOMPLET 2/2'), JSON.stringify(j));
+});
+
+scenario('P3-16', 'fail2ban : un refus du parc en JSON dit sa raison, sans « incomplet »', async () => {
+    const j = await f2bInstalleParc({ success: false, message: 'machine_ids invalide' }, 400);
+    verifie('la raison', j.some((l) => l.erreur && l.texte === 'ECHEC machine_ids invalide'), JSON.stringify(j));
+    verifie('pas d\'« incomplet »', ! j.some((l) => l.texte.startsWith('INCOMPLET')));
+});
+
 scenario('JS-10', 'audit SSH : l\'historique et la politique de A n\'apparaissent pas sous B', async () => {
     const p = pageAuditSsh();
     p.choisit(p.rw('audit-ssh-serveur'), '1');
