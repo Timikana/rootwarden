@@ -519,7 +519,8 @@ class PasserelleTest extends TestCase
     #[Test]
     public function un_backend_injoignable_rend_502_et_non_une_erreur_de_serveur(): void
     {
-        $this->reponseBackend = fn () => throw new \RuntimeException('connexion refusee');
+        // L'exception que le client HTTP leve reellement quand rien n'ecoute.
+        $this->reponseBackend = Http::failedConnection();
 
         $reponse = $this->connecte(3)->appelle('/list_machines');
 

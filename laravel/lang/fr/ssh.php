@@ -69,6 +69,7 @@ return [
     // revoquer des acces.
     'err_aucune_machine' => "Aucune machine sélectionnée.",
     'err_backend_injoignable' => "Le service de déploiement est injoignable. Rien n'a été déployé.",
+    'err_issue_inconnue' => "Issue inconnue : la demande est partie, mais le service n'a pas répondu à temps. Le déploiement a peut-être commencé. Ouvrez le journal avant de le relancer.",
     'err_preflight_refuse' => "La vérification avant déploiement a été refusée. Rien n'a été déployé.",
     'err_preflight_sans_resultat' => "La vérification avant déploiement n'a rendu aucun résultat. Rien n'a été déployé.",
     // Une machine demandee dont le backend n'a rendu aucun resultat.

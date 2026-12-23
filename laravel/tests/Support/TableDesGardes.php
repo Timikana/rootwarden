@@ -46,7 +46,7 @@ namespace Tests\Support;
  *     PermissionsController:362  cle_ssh_poser
  *     PortailController:191      profil_cle_ssh          (audit n°2, L4-05)
  *     PortailController:314      profil_effacement      (E-449)
- *     PasserelleController:114   generique, action DERIVEE du chemin
+ *     PasserelleController:115   generique, action DERIVEE du chemin
  *
  * Dix-sept sites (six avant l'audit n°2), seize actions nommees du portage et
  * une garde generique de passerelle. Depuis l'audit n°2, ces gardes sont aussi

@@ -3477,6 +3477,7 @@ function pageClePlateforme() {
         panneau_cible_une: traduit('plateforme.panneau_cible_une'),
         geste_ligne_echec: traduit('plateforme.geste_ligne_echec'),
         geste_en_cours: traduit('plateforme.geste_en_cours'),
+        geste_echec_reseau: traduit('plateforme.geste_echec_reseau'),
         panneaux: {
             ressaisir: { titre: 'ressaisir', texte: '', effets: [], bouton: 'ressaisir' },
             deployer: { titre: 'deployer', texte: '', effets: [], bouton: 'deployer' },
@@ -3568,6 +3569,24 @@ scenario('L6-23', 'cle de plateforme : temoin — un 502 muet reste « sans verd
     p.dernier('/deploy_platform_key').repond(reponse(502, '<html>bad gateway</html>', { type: 'text/html' }));
     await laisse();
     verifie('l\'incertitude est dite', journalCle(p).includes('geste_sans_verdict'), journalCle(p));
+});
+
+scenario('P2-04', 'cle de plateforme : la passerelle a coupe — issue inconnue, ni refus ni « reessayez »', async () => {
+    const coupure = { success: false, incertain: true, message: 'Issue inconnue' };
+    const p = pageClePlateforme();
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/deploy_platform_key').repond(reponse(504, coupure));
+    await laisse();
+    verifie('parc : l\'action est dite peut-etre en cours', /peut être encore en cours/.test(journalCle(p)), journalCle(p));
+    verifie('parc : rien ne la dit echouee', ! /échoué/.test(journalCle(p)), journalCle(p));
+
+    const q = pageClePlateforme();
+    boutonLigne(q, 'effacer', 2).click();
+    q.rw('cle-panneau-confirmer').click();
+    q.dernier('/remove_ssh_password').repond(reponse(504, coupure));
+    await laisse();
+    verifie('une machine : meme verdict', /peut être encore en cours/.test(journalCle(q)) && ! /échoué/.test(journalCle(q)), journalCle(q));
 });
 
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */
