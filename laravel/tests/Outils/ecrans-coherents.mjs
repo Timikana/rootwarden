@@ -539,6 +539,51 @@ async function listeReglesWazuh(p) {
 }
 const regleWazuh = (nom) => reponse(200, { success: true, rule: { name: nom, rule_type: 'rules', content: '<x/>' } });
 
+scenario('P5-14', 'wazuh : un agent releve sans identifiant n\'est pas « aucun agent »', async () => {
+    const p = page(`${ilot('wazuh-libelles', libellesDe('wazuh.js', { status_active: 'status_active',
+        status_never_connected: 'status_never_connected', status_unknown: 'status_unknown' }))}
+        <div data-rw="wazuh-agents"></div>`, 'wazuh.js');
+    const ligne = (id, plus) => Object.assign({ id, name: 'srv-' + id, agent_id: null, version: null, status: null,
+        group_name: null, environment: 'DEV' }, plus);
+    // La forme de `list_servers` : LEFT JOIN, colonnes d'agent a null sans agent.
+    p.dernier('/wazuh/servers').repond(reponse(200, { success: true, servers: [
+        ligne(1, { version: 'v4.14.5', status: 'active', group_name: 'web' }),
+        ligne(2, { agent_id: '004', version: 'v4.14.5', status: 'never_connected' }),
+        ligne(3, { status: 'unknown' }),
+        ligne(4, { status: 'never_connected' }),
+        ligne(5, {}),
+    ] }));
+    await laisse();
+    const lignes = p.fenetre.document.querySelectorAll('[data-rw="wazuh-agent"]')
+        .map((l) => l.children.map((td) => td.textContent).join('|'));
+    verifie('actif sans identifiant', lignes[0] === 'srv-1|—|status_active|v4.14.5|web|DEV', lignes[0]);
+    verifie('identifiant affiche, statut traduit', lignes[1] === 'srv-2|004|status_never_connected|v4.14.5|—|DEV', lignes[1]);
+    verifie('un paquet reste apres une desinstallation : etat inconnu', lignes[2].includes('status_unknown'), lignes[2]);
+    verifie('temoin : desinstalle, ou jamais eu d\'agent', lignes[3].includes('sans_agent') && lignes[4].includes('sans_agent'),
+        lignes[3] + ' / ' + lignes[4]);
+});
+
+scenario('P5-14', 'wazuh : chaque statut de la base a son libelle, dans les deux langues', async () => {
+    const statuts = ['active', 'disconnected', 'never_connected', 'pending', 'unknown'];
+    for (const langue of ['fr', 'en']) {
+        const cat = readFileSync(join(JS, '../../lang/' + langue + '/wazuh.php'), 'utf8');
+        verifie(langue, statuts.every((x) => cat.includes("'status_" + x + "'")));
+    }
+});
+
+scenario('INCERTAIN', 'wazuh : un enregistrement sans reponse n\'affirme pas que rien n\'est enregistre', async () => {
+    for (const cas of ['504', 'coupure']) {
+        const p = pageWazuhRegles();
+        p.rw('wazuh-regle-nom').value = 'r1';
+        p.rw('wazuh-regle-enregistrer').click();
+        const e = p.appels.filter((a) => a.methode === 'POST').pop();
+        if (cas === '504') { e.repond(reponse(504, { success: false, incertain: true, message: 'delai' })); } else { e.rejette(); }
+        await laisse();
+        verifie(cas, p.rw('wazuh-regle-annonce').textContent === 'enr_reseau', p.rw('wazuh-regle-annonce').textContent);
+    }
+    verifie('le libelle le dit', /inconnue/.test(traduit('wazuh.enr_reseau')) && ! /Rien n'a été/.test(traduit('wazuh.enr_reseau')));
+});
+
 scenario('L6-09', 'wazuh : ouvrir une autre regle question posee ne supprime pas une regle non nommee', async () => {
     const p = pageWazuhRegles();
     const [ouvrirA, ouvrirB] = await listeReglesWazuh(p);
