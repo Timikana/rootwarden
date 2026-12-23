@@ -5,6 +5,125 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Audit n°3 du 2026-12-22, troisième partie : rotation de clé, politiques, exploitation, heures affichées
+
+Dernière partie des correctifs. Chaque correctif de comportement a un test qui échoue sans lui. La rotation de la clé
+de plateforme a été jouée pour la première fois de bout en bout sur une vraie pile : second administrateur, machine
+sans mot de passe, machine éteinte.
+
+**Au déploiement**
+1. Migrations 081 et 082, jouées au démarrage du backend.
+2. `./maj.sh` annonce trois variables. Si votre relais SMTP demande un identifiant sans chiffrement, poser
+   `MAIL_SMTP_LOGIN_EN_CLAIR=true`.
+3. Après la mise à jour, lancer un scan puis un déploiement de clés : il inscrit les préréglages sudo en place et éteint
+   les fausses dérives.
+4. Ressaisir les politiques d'audit SSH (« ignorer ») : elles n'étaient pas enregistrées jusqu'ici.
+5. Désigner un second approbateur, et copier hors du serveur les clés SSH de la plateforme et `srv-docker.env`
+   (OPERATIONS.md §8 et §16).
+
+### Clé de plateforme, politiques et sudo
+
+- **La rotation de la clé de plateforme était impossible** dès qu'un second administrateur existait : la demande
+  d'approbation était refusée par la base (erreur 500). Elle se demande, s'approuve et s'exécute.
+- **Faire tourner la clé de plateforme pouvait rendre des machines injoignables.** L'ancienne clé était retirée avant
+  que la nouvelle soit posée : une machine sans mot de passe enregistré était perdue. La nouvelle clé est maintenant
+  ajoutée à côté de l'ancienne et vérifiée, machine par machine. Si une machine sans mot de passe ne l'accepte pas, la
+  rotation est refusée, rien ne change, et l'écran nomme la machine, la cause et la suite à donner. Après une rotation
+  réussie, les machines qui ont reçu la clé n'ont plus à être redéployées ; les autres sont nommées.
+- **« Effacer les mots de passe » exige maintenant une connexion root réussie avec la clé actuelle.** Il se fiait à un
+  indicateur qui restait vrai après une rotation ou un changement d'adresse.
+- **L'archive de l'ancienne clé était détruite aussitôt si la clé avait plus de 30 jours**, alors que l'écran promettait
+  un délai.
+- **Déployer la clé pouvait abîmer un `authorized_keys` dont la dernière ligne n'était pas terminée** : la clé
+  précédente et celle de la plateforme devenaient illisibles.
+- **Annuler un retour arrière supprimait la politique sudo** au lieu de la rétablir. L'historique garde l'état d'avant
+  et celui d'après, et la fiche de la politique (sudo et SFTP) décrit ce qui est en place.
+- **Un déploiement de clés effaçait en silence une politique posée depuis « Droits sudo ».** Elle est maintenant
+  conservée, et la vérification avant déploiement l'annonce.
+- **La dérive sudo restait affichée pour toujours** après le déploiement d'un préréglage. Un préréglage modifié depuis
+  le dernier déploiement est désormais signalé.
+- **L'installation de sudo était coupée après 3 secondes de silence d'apt, puis annoncée réussie.** Elle va au bout, son
+  résultat est vérifié, et un échec dit sa cause.
+- **Un compte SSH limité à quelques commandes sudo, ou un sudo en français, bloquait toute action root** au lieu de
+  passer par `su`.
+- **« Comptes distants » et la liste des clés d'un compte annonçaient un échec quand la réponse tardait trop.** Ils
+  disent « résultat inconnu » et demandent de vérifier avant de recommencer.
+- **La vérification avant déploiement ne signalait pas un compte dont la seule clé ne serait pas posée** (RSA de moins
+  de 1024 bits, clé illisible) : ses clés étaient retirées sans avertissement.
+- **Changer l'adresse d'un serveur gardait « clé déployée ».** La clé est à redéployer, ou à tester si elle est le seul
+  accès à la machine ; l'écran le dit.
+- Les panneaux de la clé de plateforme n'annoncent plus une pose « pour root » qui n'a plus lieu.
+
+**À savoir**
+- **Deux écrans décrivent le même fichier sudoers. La règle :** une politique posée depuis « Droits sudo » l'emporte sur
+  le préréglage de « Permissions », jusqu'à ce qu'on la retire dans « Droits sudo ». Un compte désactivé ou qui perd
+  l'accès perd tout son sudo, politique comprise. L'écran « Droits sudo » dit lequel des deux s'applique.
+- **Lancer un déploiement de clés après la mise à jour** : il inscrit les préréglages déjà en place et éteint les fausses
+  dérives. Une politique marquée active mais absente de la machine est corrigée au passage : c'est le préréglage de
+  Permissions qui s'applique.
+- **Une rotation refusée** se relance après avoir rétabli la machine, enregistré ses mots de passe SSH et root, ou l'avoir
+  archivée. Relancer demande une nouvelle validation si l'approbation est active. Une machine archivée ne bloque pas,
+  mais sa clé sera à redéployer si elle revient en service.
+- **La rotation retire l'ancienne clé du compte d'administration, pas du compte SSH**, ni de `/root` si
+  `PLATFORM_KEY_SUR_ROOT=1`. Si la clé est compromise, la retirer aussi depuis « Comptes distants ».
+- Une annulation inscrite avant cette version ne garde pas l'état d'avant : l'annuler est refusé, sans rien modifier.
+- Migration 081 (colonne `origine`), appliquée au démarrage.
+- API : `POST /regenerate_platform_key` rend `machines_pretes`, `a_redeployer` et `ancienne_cle_restante`, ou un 409
+  `rotation_refusee` avec `machines`. `POST /remove_ssh_password` rend 409 si la clé n'est pas vérifiée. Les actions sur
+  la clé de plateforme ne se font plus en parallèle (409).
+
+### Exploitation, migrations et documentation
+
+**À savoir avant de mettre à jour**
+- **Migration 082**, jouée au démarrage du backend. Elle remet la table des politiques d'audit SSH à la forme que lit le code. Sur toute installation née après la v1.11.0, enregistrer ou afficher une politique (« ignorer » une directive) échouait, et l'audit n'en tenait pas compte. *Après la mise à jour* : les politiques fonctionnent ; celles que vous aviez voulu poser sont à saisir. Aucune donnée perdue : la table était restée vide. Une installation née en v1.11.0 ne change pas.
+- `srv-docker.env` reçoit trois variables, annoncées par la mise à jour : `MAIL_SMTP_LOGIN_EN_CLAIR`, `DOCKER_REGISTRY_PRIVATE_HOSTS`, `MIGRATIONS_STRICT`. **Si votre relais SMTP demande un identifiant sans chiffrement, ses courriels sont refusés depuis l'audit n°2** : le script vous dit si vous êtes concerné, et quoi régler.
+- L'image du portail est à reconstruire (`./maj.sh` le fait).
+
+**Base et migrations**
+- **Base renommée par `migrate-db-rename.sh`** : le compte applicatif recevait trop peu de droits, donc les migrations à clé étrangère et la restauration échouaient. Il reçoit maintenant tous les droits sur sa base, et aucun ailleurs. Sur une base déjà renommée, relancer le script affiche la ligne `GRANT` à exécuter. Le journal du backend nomme le droit qui manque (OPERATIONS.md §19).
+- Ce script échouait aussi, sans message, sur MySQL 9.7 : il laissait une base vide, l'ancienne étant intacte. Corrigé, et tout échec de copie s'explique.
+- Les dumps pris avant un changement de version se rechargent aussi sur le serveur qui les a produits.
+- **Une base créée en v1.11.0** se bloquait à la migration 041, et les suivantes n'étaient jamais jouées. Elle reprend seule à la mise à jour.
+- L'alerte « fichier de migration changé » n'apparaît plus à chaque démarrage pour un commentaire retouché. Une vraie modification du SQL reste signalée. *À savoir* : après un retour à une version antérieure, l'ancien code affiche cette alerte pour toutes les migrations ; elle est sans conséquence.
+
+**Clés et certificat**
+- **Rotation depuis une `SECRET_KEY` non conforme** : `rechiffrer_secrets.py` récupère maintenant les secrets que le portail avait écrits sous l'ancienne clé. Ce qui reste illisible est nommé, avec la page où le ressaisir (OPERATIONS.md §7).
+- **Certificat auto-signé** : il expirait au bout d'un an sans prévenir, et bloquait les navigateurs qui avaient retenu HSTS. Le portail prévient 60 jours avant, puis le remplace 15 jours avant, sans redémarrage. Il porte désormais le nom du serveur au format que les navigateurs exigent. Un certificat que vous avez fourni n'est jamais remplacé : seul l'avertissement est donné. *À savoir* : les postes qui ont l'ancien certificat dans leur magasin de confiance doivent recevoir le nouveau (OPERATIONS.md §20).
+- `maj.sh` et `bootstrap-legacy-api-key.sh` nomment la clé d'API comme le backend : une seconde `API_KEY` le même jour n'est plus ignorée.
+- **Bascule vers une VM** (`migrer-vers-vm.sh`) : les clés SSH de la plateforme sont emportées. La VM en générait d'autres et ne joignait plus les machines sans mot de passe enregistré.
+
+**Réglages**
+- `srv-docker.env.example` ne contient plus que des variables lues. Retirées, sans effet jusqu'ici : `APP_TAGLINE`, `APP_COMPANY`, `APP_TIMEZONE`, `HTTP_PORT`, `URL_HTTP`, `URL_PUBLIC_HTTPS`, `LARAVEL_URL`, `MYSQL_PORT`, `MAIL_DEBUG`, `INIT_SUPERADMIN_PASSWORD`, `ENCRYPTION_KEY`. Votre fichier n'est pas modifié ; vous pouvez les y supprimer. Ajoutées en commentaire : `MAIL_MAILER`, `NVD_API_URL`.
+
+**Kubernetes**
+- `helm upgrade` recrée le portail et le backend quand une valeur du Secret a changé. Après `preparer.sh` seul, il faut les relancer : la commande est affichée (docs/KUBERNETES.md).
+
+**Documentation**
+- OPERATIONS.md : §0, §1, §2 et §9 réécrits ; clé de plateforme volée par l'écran, avec le second approbateur (§8) ; sauvegardes (§16), retour arrière (§17), restauration (§18), droits MySQL (§19), certificat (§20). *À faire dès maintenant* : désigner un second approbateur, et copier hors du serveur les clés SSH de la plateforme et `srv-docker.env`, que la sauvegarde automatique ne couvre pas.
+- README, ARCHITECTURE et docs/API.md mis à jour ; plus aucun `docker compose up -d` seul. La CI vérifie que chaque commande écrite existe.
+- Une politique d'audit SSH valable pour tout le parc remplace la précédente au lieu de s'y ajouter, et une lecture
+  impossible des politiques apparaît au journal du backend.
+
+### Heures affichées, page CVE et textes
+
+**Heures (P5-16)**
+- Les heures venues du backend s'affichaient en UTC comme si elles étaient locales (une ou deux heures de retard à Paris, « 61m » pour une tâche d'une minute). Toutes les pages les affichent maintenant dans le fuseau `DISPLAY_TIMEZONE`, au même format partout : `AAAA-MM-JJ HH:MM:SS`. Le réglage du navigateur n'y change plus rien.
+- Même correction pour les dates écrites par le portail lui-même : page CVE, accueil, rapport de conformité (écran, PDF, CSV), politiques, accès SFTP, clés d'API, clé de plateforme, permissions temporaires, sessions du profil, Graylog, bashrc, fail2ban, notes et clés d'hôte des serveurs.
+- API : les dates portent leur décalage (`2026-07-01T10:00:00+00:00`), sauf `/drift/results` et les routes de comptes distants et de clés, encore sans décalage (l'écran les lit comme UTC). **À vérifier si un script lit l'API** : `GET /admin/temp_permissions` était documentée sans décalage ; `/ssh-audit/schedules` et `/supervision/config` rendaient `AAAA-MM-JJ HH:MM:SS` ; `/graylog/*` et `/cve_history` rendaient une date anglaise.
+- Recherche globale : la date d'une ligne du journal est rendue à part (`quand`), plus fondue dans `sub`.
+- Dernier redémarrage : lu en UTC sur la machine. Une valeur relevée avant la mise à jour reste décalée jusqu'au prochain relevé.
+- Mise à jour planifiée : l'heure reste celle de la machine (c'est elle que cron applique), et l'écran le dit.
+- Export CSV du journal d'audit : valeurs inchangées (UTC), l'en-tête devient « Date (UTC) ». Export CSV des CVE et rapport de conformité : dates dans le fuseau d'affichage.
+
+**Page CVE et accueil**
+- « Critiques : 0 » n'est vert que si tous les serveurs ont été scannés ; sinon « 1 sur 2 serveurs scannés ». Sans aucun scan, « — » remplace les nombres.
+- Scan incomplet : « NVD et OpenCVE n'ont pas répondu, 1 composant non vérifié. », accordé au singulier et au pluriel, en français et en anglais.
+
+**Textes**
+- Accents rétablis sur les pages CVE, planifications, Wazuh et conformité, et dans les messages du backend affichés à l'écran. **Un script externe qui compare un message mot à mot doit être adapté** (« Accès refusé à cette machine », « Non autorisé », « Règles valides. »…) ; le code HTTP et `success` n'ont pas changé.
+
+---
+
 ## Audit n°3 du 2026-12-22, deuxième partie : résultats faux, journal d'audit, droits, supervision
 
 Chaque correctif de comportement a un test qui échoue sans lui. L'ensemble a été rejoué sur une vraie pile, base

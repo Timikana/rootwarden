@@ -215,7 +215,6 @@ return [
     'rotation_remede' => "La rotation retire l'ancienne clé du compte d'administration, pas de l'utilisateur SSH. Si la clé est compromise, retirez-la aussi de ce compte, machine par machine.",
     'rotation_remede_ou' => "Le retrait se fait depuis la page Comptes distants, clé par clé. RootWarden refuse par défaut d'y retirer la clé de plateforme active.",
     'rotation_remede_parc' => "Il n'y a volontairement pas de retrait sur tout le parc : il couperait l'accès de RootWarden à toutes les machines.",
-    'rotation_jamais_exercee' => "Cette action n'a jamais été testée en conditions réelles.",
     'rotation_sans_retour' => "⚠ :n machine(s) n'ont plus que cette clé pour accès : :noms. Si la nouvelle clé ne fonctionne pas sur l'une d'elles, la rotation est refusée.",
     'rotation_sans_retour_aucune' => "Aucune machine ne dépend uniquement de cette clé.",
     'rotation_jours_inconnus' => "Durée de l'archive inconnue : considérez cette action comme sans retour.",

@@ -215,7 +215,6 @@ return [
     'rotation_remede' => "Rotation removes the old key from the administration account, not from the SSH user. If the key is compromised, also remove it from that account, machine by machine.",
     'rotation_remede_ou' => "Removal is done from the Remote accounts page, key by key. By default RootWarden refuses to remove the active platform key there.",
     'rotation_remede_parc' => "There is deliberately no fleet-wide removal: it would cut RootWarden off from every machine.",
-    'rotation_jamais_exercee' => "This action has never been tested in real conditions.",
     'rotation_sans_retour' => "⚠ :n machine(s) can only be reached with this key: :noms. If the new key does not work on one of them, the rotation is refused.",
     'rotation_sans_retour_aucune' => "No machine depends on this key alone.",
     'rotation_jours_inconnus' => "Archive retention unknown: treat this action as irreversible.",

@@ -447,7 +447,6 @@
                 </p>
             @endif
 
-            <p class="rw-aide rw-prose" data-rw="cle-rotation-jamais">{{ __('plateforme.rotation_jamais_exercee') }}</p>
 
             <div class="rw-actions">
                 <button type="button" class="rw-bouton rw-bouton--danger"
