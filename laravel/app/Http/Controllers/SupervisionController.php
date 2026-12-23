@@ -196,7 +196,13 @@ class SupervisionController extends Controller
 
     public function __invoke(Request $requete): View
     {
+        $profilModifie = $this->profilDemande($requete);
+
         return view('supervision', [
+            // La plateforme et l'onglet affiches d'abord : le profil a modifier
+            // vit dans le bloc de SA plateforme, il doit etre visible.
+            'plateformeInitiale' => $this->plateformeInitiale($requete, $profilModifie),
+            'ongletInitial' => $this->ongletInitial($requete, $profilModifie),
             'onglets' => $this->supervision->onglets(),
             'plateformes' => $this->supervision->plateformes(),
             'machines' => $this->supervision->machines(),
@@ -233,7 +239,7 @@ class SupervisionController extends Controller
              * serialise le profil entier dans un attribut `onclick` — 671 caracteres
              * mesures, `notes` comprise.
              */
-            'profilModifie' => $this->profilDemande($requete),
+            'profilModifie' => $profilModifie,
             'agents' => $this->supervision->agentsParMachine(),
             'deploiement' => $this->etapesDuDeploiement(),
             'boutonsBloques' => $this->boutonsBloques(),
@@ -432,12 +438,61 @@ class SupervisionController extends Controller
      */
     private function profilDemande(Request $requete): ?object
     {
-        $id = (int) $requete->query('profil', 0);
-        if ($id <= 0) {
+        $demande = $requete->query('profil');
+        if (! is_string($demande) || ! ctype_digit($demande) || (int) $demande <= 0) {
             return null;
         }
 
-        return $this->supervision->profil($id);
+        return $this->supervision->profil((int) $demande);
+    }
+
+    /**
+     * La plateforme montree a l'ouverture : celle du profil demande, sinon celle
+     * de l'adresse, sinon celle du dernier geste. Liste FERMEE : la valeur sert
+     * d'identifiant dans la page.
+     */
+    private function plateformeInitiale(Request $requete, ?object $profil): string
+    {
+        $connues = $this->supervision->plateformes();
+        foreach ([$profil->platform ?? null, $requete->query('plateforme'),
+                  $requete->session()->get('superv_plateforme')] as $candidate) {
+            if (is_string($candidate) && in_array($candidate, $connues, true)) {
+                return $candidate;
+            }
+        }
+
+        return $connues[0] ?? 'zabbix';
+    }
+
+    /**
+     * L'onglet montre a l'ouverture. Un message ou un formulaire demande par
+     * l'adresse ne doit jamais se trouver dans un panneau cache.
+     */
+    private function ongletInitial(Request $requete, ?object $profil): string
+    {
+        $session = $requete->session();
+        foreach (['superv_profil_' => 'profiles', 'superv_reglages_' => 'deploy', 'superv_' => 'config'] as $prefixe => $onglet) {
+            if ($session->has($prefixe . 'message') || $session->has($prefixe . 'erreur')) {
+                return $onglet;
+            }
+        }
+        if ($profil !== null) {
+            return 'profiles';
+        }
+        if ($this->machineReglee($requete) !== null) {
+            return 'deploy';
+        }
+        $demande = $requete->query('onglet');
+        $connus = $this->supervision->onglets();
+
+        return is_string($demande) && in_array($demande, $connus, true) ? $demande : ($connus[0] ?? 'config');
+    }
+
+    /** Le retour d'un geste sur les profils : la meme plateforme, et le profil en cours s'il reste a corriger. */
+    private function retourProfil(string $plateforme, int $id = 0): RedirectResponse
+    {
+        return redirect()->route('supervision', $id > 0 ? ['profil' => $id] : [])
+            ->with('superv_plateforme', $plateforme);
     }
 
     /**
@@ -460,9 +515,10 @@ class SupervisionController extends Controller
                 ->with('superv_profil_erreur', __('superv.enregistrement_plateforme_inconnue'));
         }
 
+        $id = (int) Saisie::texte($requete->input('id', ''));
         $nom = trim(Saisie::texte($requete->input('name', '')));
         if ($nom === '') {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur', __('superv.profil_nom_exige'));
         }
         // `name` VARCHAR(100), `description` VARCHAR(255) (migration 039) : au-dela,
@@ -470,7 +526,7 @@ class SupervisionController extends Controller
         $description = $requete->input('description');
         if (mb_strlen($nom) > 100
             || (is_string($description) && mb_strlen(trim($description)) > 255)) {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur', __('superv.profil_trop_long'));
         }
 
@@ -485,7 +541,7 @@ class SupervisionController extends Controller
         // SEC-PY-2 : meme garde que la configuration globale.
         $invalides = $this->colonnesInvalides($valeurs);
         if ($invalides !== []) {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur', __('superv.enregistrement_valeurs_invalides', [
                     'champs' => implode(', ', array_map(
                         // Audit n°2, L5-07 : les libelles sont `champ_profil_*` ;
@@ -499,24 +555,23 @@ class SupervisionController extends Controller
         $valeurs['listen_port'] = $valeurs['listen_port'] === null
             ? null : (int) $valeurs['listen_port'];
 
-        $id = (int) $requete->input('id', 0);
         $verdict = $this->supervision->enregistreProfil(
             $plateforme, $valeurs, $id > 0 ? $id : null);
 
         if ($verdict === 'doublon') {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme, $id)
                 ->with('superv_profil_erreur',
                     __('superv.profil_doublon', ['nom' => $nom, 'plateforme' => ucfirst($plateforme)]));
         }
         if ($verdict === 'inconnu') {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme)
                 ->with('superv_profil_erreur', __('superv.profil_introuvable'));
         }
 
         $this->journalise($requete, sprintf("Supervision: profil %s '%s' %s",
             $plateforme, $nom, $id > 0 ? "#{$id} modifie" : 'cree'));
 
-        return redirect()->route('supervision')
+        return $this->retourProfil($plateforme)
             ->with('superv_profil_message', $id > 0
                 ? __('superv.profil_modifie', ['nom' => $nom])
                 : __('superv.profil_cree', ['nom' => $nom]));
@@ -547,14 +602,14 @@ class SupervisionController extends Controller
         $supprimees = $this->supervision->supprimeProfil($id, $plateforme);
 
         if ($supprimees === 0) {
-            return redirect()->route('supervision')
+            return $this->retourProfil($plateforme)
                 ->with('superv_profil_erreur', __('superv.profil_introuvable'));
         }
 
         $this->journalise($requete, sprintf("Supervision: profil %s '%s' #%d supprime (%d machine(s) assignee(s))",
             $plateforme, $nom, $id, $machines));
 
-        return redirect()->route('supervision')
+        return $this->retourProfil($plateforme)
             ->with('superv_profil_message', __('superv.profil_supprime', [
                 'nom' => $nom,
                 'machines' => $machines,

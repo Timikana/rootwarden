@@ -14,9 +14,9 @@
                  `GET /supervision/profiles` a chaque changement. --}}
             <label class="rw-etiquette-champ rw-etiquette-champ--borne">
                 <span class="rw-etiquette">{{ __('superv.plateforme') }}</span>
-                <select class="rw-saisie rw-saisie--compacte" data-rw="superv-plateforme">
+                <select class="rw-saisie rw-saisie--compacte" data-rw="superv-plateforme" autocomplete="off">
                     @foreach ($plateformes as $plateforme)
-                        <option value="{{ $plateforme }}">{{ ucfirst($plateforme) }}</option>
+                        <option value="{{ $plateforme }}" @selected($plateforme === $plateformeInitiale)>{{ ucfirst($plateforme) }}</option>
                     @endforeach
                 </select>
             </label>
@@ -28,9 +28,9 @@
         <div class="rw-onglets" role="tablist">
             @foreach ($onglets as $onglet)
                 <button type="button" role="tab"
-                        class="rw-onglet @if ($loop->first) rw-onglet--actif @endif"
+                        class="rw-onglet @if ($onglet === $ongletInitial) rw-onglet--actif @endif"
                         data-rw="onglet-{{ $onglet }}"
-                        aria-selected="{{ $loop->first ? 'true' : 'false' }}"
+                        aria-selected="{{ $onglet === $ongletInitial ? 'true' : 'false' }}"
                         aria-controls="panneau-{{ $onglet }}">{{ __('superv.onglet_' . $onglet) }}</button>
             @endforeach
         </div>
@@ -48,7 +48,7 @@
 
              LE SECRET N'EST PAS LU EN BASE : le service rend un booleen de
              presence, et le champ part VIDE. Vide veut dire « ne change rien ». --}}
-        <div id="panneau-config" data-rw="panneau-config" role="tabpanel">
+        <div id="panneau-config" data-rw="panneau-config" role="tabpanel" @if ($ongletInitial !== 'config') hidden @endif>
 {{-- ⚠ DEUX ANCRES, PARCE QUE DEUX ETATS OPPOSES ────────────────────────
 
                  La confirmation et l'erreur partageaient `superv-config-message`.
@@ -74,7 +74,7 @@
             @foreach ($plateformes as $plateforme)
                 @php($config = $configuration[$plateforme] ?? null)
                 <article id="config-{{ $plateforme }}" class="rw-carte rw-carte--pleine"
-                         @if (! $loop->first) hidden @endif>
+                         @if ($plateforme !== $plateformeInitiale) hidden @endif>
                     <h3 class="rw-sous-titre">{{ __('superv.config_titre') }} — {{ ucfirst($plateforme) }}</h3>
                     <p class="rw-aide rw-prose">{{ __('superv.config_description') }}</p>
 
@@ -208,7 +208,7 @@
              n'emet donc AUCUN appel. Le legacy, lui, rejoue
              `GET /supervision/profiles` a l'ouverture de l'onglet ET a chaque
              bascule — et la bascule en emet QUATRE, dont deux identiques. --}}
-        <div id="panneau-profiles" data-rw="panneau-profiles" role="tabpanel" hidden>
+        <div id="panneau-profiles" data-rw="panneau-profiles" role="tabpanel" @if ($ongletInitial !== 'profiles') hidden @endif>
             @if (session('superv_profil_message'))
                 <p class="rw-confirmation" data-rw="superv-profil-succes"
                    role="status">{{ session('superv_profil_message') }}</p>
@@ -223,7 +223,7 @@
 
                 @foreach ($plateformes as $plateforme)
                     @php($catalogue = $profils[$plateforme] ?? [])
-                    <div id="profils-{{ $plateforme }}" @if (! $loop->first) hidden @endif>
+                    <div id="profils-{{ $plateforme }}" @if ($plateforme !== $plateformeInitiale) hidden @endif>
                         @if (count($catalogue) === 0)
                             <div class="rw-vide" data-rw="superv-profils-vide">
                                 <p class="rw-vide__titre">{{ __('superv.profils_aucun') }}</p>
@@ -276,7 +276,7 @@
                                                 <td>
                                                     <div class="rw-tableau__actions">
                                                         <a class="rw-bouton rw-bouton--discret"
-                                                           href="{{ route('supervision', ['profil' => $profil->id]) }}#config-{{ $plateforme }}"
+                                                           href="{{ route('supervision', ['profil' => $profil->id]) }}#profil-form-{{ $plateforme }}"
                                                            data-rw="superv-profil-modifier-{{ $profil->id }}">{{ __('superv.profil_modifier') }}</a>
                                                         <button type="button" class="rw-bouton rw-bouton--discret"
                                                                 data-rw="superv-profil-supprimer-{{ $profil->id }}"
@@ -328,65 +328,67 @@
                                  l'ancien libelle etait fausse. --}}
                             <p class="rw-aide rw-prose">{{ __('superv.profils_assignation_ailleurs') }}</p>
                         @endif
+
+                        {{-- UN FORMULAIRE PAR PLATEFORME, dans son bloc : place apres la
+                             boucle, il gardait la derniere valeur de la variable et
+                             n'ecrivait que des profils Telegraf. Son contenu vient du
+                             SERVEUR (`?profil=<id>`). --}}
+                        @php($enModification = ($profilModifie && $profilModifie->platform === $plateforme) ? $profilModifie : null)
+                        {{-- LE FORMULAIRE EST UNE AUTRE SECTION QUE LE CATALOGUE, et ca
+                             doit se voir : sans separateur, son titre se collait au dernier
+                             paragraphe du tableau et les deux se lisaient d'un bloc.
+                             Vu a l'image. --}}
+                        <form class="rw-note" id="profil-form-{{ $plateforme }}" method="POST" action="{{ route('supervision.profils.enregistrer') }}"
+                              data-rw="superv-profil-form">
+                            @csrf
+                            <input type="hidden" name="plateforme" value="{{ $plateforme }}">
+                            <input type="hidden" name="id" data-rw="superv-profil-champ-id"
+                                   value="{{ $enModification->id ?? '' }}">
+
+                            <h4 class="rw-sous-titre">{{ $enModification ? __('superv.profil_titre_modifier', ['nom' => $enModification->name]) : __('superv.profil_titre_nouveau') }}</h4>
+
+                            <div class="rw-tableau-cadre">
+                                <table class="rw-tableau">
+                                    <tbody>
+                                        @foreach ($champsProfil as $colonne => $cle)
+                                            <tr>
+                                                <th scope="row">
+                                                    <label for="prof-{{ $plateforme }}-{{ $colonne }}">{{ __('superv.champ_' . $cle) }}</label>
+                                                </th>
+                                                <td>
+                                                    @if ($colonne === 'notes')
+                                                        <textarea class="rw-saisie" rows="3"
+                                                                  id="prof-{{ $plateforme }}-{{ $colonne }}"
+                                                                  name="{{ $colonne }}"
+                                                                  data-rw="superv-profil-champ-{{ $colonne }}">{{ $enModification->$colonne ?? '' }}</textarea>
+                                                    @else
+                                                        <input class="rw-saisie" type="text"
+                                                               id="prof-{{ $plateforme }}-{{ $colonne }}"
+                                                               name="{{ $colonne }}"
+                                                               value="{{ $enModification->$colonne ?? '' }}"
+                                                               @if ($colonne === 'name') maxlength="100" @elseif ($colonne !== 'listen_port') maxlength="255" @endif
+                                                               data-rw="superv-profil-champ-{{ $colonne }}">
+                                                    @endif
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div class="rw-actions">
+                                {{-- « Nouveau profil » vide le formulaire : c'est un LIEN
+                                     vers la page sans `?profil`, donc le serveur rend un
+                                     formulaire vierge. Aucun etat a remettre a zero en JS. --}}
+                                <a class="rw-bouton rw-bouton--discret rw-actions__gauche"
+                                   href="{{ route('supervision', ['plateforme' => $plateforme, 'onglet' => 'profiles']) }}#profil-form-{{ $plateforme }}"
+                                   data-rw="superv-profil-nouveau">{{ __('superv.profil_nouveau') }}</a>
+                                <button type="submit" class="rw-bouton"
+                                        data-rw="superv-profil-enregistrer">{{ __('superv.enregistrer') }}</button>
+                            </div>
+                        </form>
                     </div>
                 @endforeach
-
-                {{-- CREER OU MODIFIER. UN SEUL formulaire, et son contenu vient
-                     du SERVEUR : `?profil=<id>` le pre-remplit. Pas de gabarit
-                     JavaScript, donc pas d'enregistrement recopie dans le DOM. --}}
-                {{-- LE FORMULAIRE EST UNE AUTRE SECTION QUE LE CATALOGUE, et ca
-                     doit se voir : sans separateur, son titre se collait au dernier
-                     paragraphe du tableau et les deux se lisaient d'un bloc.
-                     Vu a l'image. --}}
-                <form class="rw-note" method="POST" action="{{ route('supervision.profils.enregistrer') }}"
-                      data-rw="superv-profil-form">
-                    @csrf
-                    <input type="hidden" name="plateforme" value="{{ $plateforme }}">
-                    <input type="hidden" name="id" data-rw="superv-profil-champ-id"
-                           value="{{ ($profilModifie && $profilModifie->platform === $plateforme) ? $profilModifie->id : '' }}">
-
-                    <h4 class="rw-sous-titre">{{ ($profilModifie && $profilModifie->platform === $plateforme) ? __('superv.profil_titre_modifier', ['nom' => $profilModifie->name]) : __('superv.profil_titre_nouveau') }}</h4>
-
-                    <div class="rw-tableau-cadre">
-                        <table class="rw-tableau">
-                            <tbody>
-                                @foreach ($champsProfil as $colonne => $cle)
-                                    <tr>
-                                        <th scope="row">
-                                            <label for="prof-{{ $plateforme }}-{{ $colonne }}">{{ __('superv.champ_' . $cle) }}</label>
-                                        </th>
-                                        <td>
-                                            @if ($colonne === 'notes')
-                                                <textarea class="rw-saisie" rows="3"
-                                                          id="prof-{{ $plateforme }}-{{ $colonne }}"
-                                                          name="{{ $colonne }}"
-                                                          data-rw="superv-profil-champ-{{ $colonne }}">{{ ($profilModifie && $profilModifie->platform === $plateforme) ? $profilModifie->$colonne : '' }}</textarea>
-                                            @else
-                                                <input class="rw-saisie" type="text"
-                                                       id="prof-{{ $plateforme }}-{{ $colonne }}"
-                                                       name="{{ $colonne }}"
-                                                       value="{{ ($profilModifie && $profilModifie->platform === $plateforme) ? $profilModifie->$colonne : '' }}"
-                                                       @if ($colonne === 'name') maxlength="100" @elseif ($colonne !== 'listen_port') maxlength="255" @endif
-                                                       data-rw="superv-profil-champ-{{ $colonne }}">
-                                            @endif
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <div class="rw-actions">
-                        {{-- « Nouveau profil » vide le formulaire : c'est un LIEN
-                             vers la page sans `?profil`, donc le serveur rend un
-                             formulaire vierge. Aucun etat a remettre a zero en JS. --}}
-                        <a class="rw-bouton rw-bouton--discret rw-actions__gauche"
-                           href="{{ route('supervision') }}#config-{{ $plateforme }}"
-                           data-rw="superv-profil-nouveau">{{ __('superv.profil_nouveau') }}</a>
-                        <button type="submit" class="rw-bouton"
-                                data-rw="superv-profil-enregistrer">{{ __('superv.enregistrer') }}</button>
-                    </div>
-                </form>
             </article>
         </div>
 
@@ -406,14 +408,13 @@
              bouton. Une selection multiple appellerait le scan du parc par la
              porte de V6, et surtout « tout cocher » embarquerait srv-prod,
              qui est en PRODUCTION. --}}
-        @php($plateformeInitiale = $plateformes[0] ?? 'zabbix')
         {{-- Les profils par plateforme et les rattachements en vigueur. `@json`
              ne recoit qu'une VARIABLE : son analyseur d'argument ne franchit pas
              une expression composee, et un gabarit entier tombe en erreur de
              syntaxe pour une expression pourtant sur une ligne. --}}
         <script id="superv-profils-donnees" type="application/json">@json($profils)</script>
         <script id="superv-assignations-donnees" type="application/json">@json($assignations)</script>
-        <div id="panneau-deploy" data-rw="panneau-deploy" role="tabpanel" hidden>
+        <div id="panneau-deploy" data-rw="panneau-deploy" role="tabpanel" @if ($ongletInitial !== 'deploy') hidden @endif>
             <article class="rw-carte rw-carte--pleine">
                 <h3 class="rw-sous-titre">{{ __('superv.deploiement_titre') }}</h3>
                 <p class="rw-aide rw-prose">{{ __('superv.deploiement_description') }}</p>
@@ -523,8 +524,8 @@
                                                              Zabbix EN PERMANENCE, meme configuration posee. L'etat
                                                              bloque est la conjonction des deux : le backend refuserait,
                                                              ET la configuration manque. --}}
-                                                        @disabled($boutonsBloques['deploiement'][$plateformeInitiale] ?? false)
-                                                        @if ($boutonsBloques['deploiement'][$plateformeInitiale] ?? false) title="{{ __('superv.depl_sans_config') }}" @endif
+                                                        @disabled($blocageDepl)
+                                                        @if ($blocageDepl) title="{{ __('superv.depl_sans_config') }}" @endif
                                                         >{{ __('superv.depl_bouton') }}</button>
                                                 <button type="button" class="rw-bouton rw-bouton--discret rw-menu-ligne__bouton"
                                                         popovertarget="superv-menu-{{ $m->id }}" aria-expanded="false"
@@ -558,8 +559,8 @@
                                                             data-rw="superv-reconfigurer"
                                                             data-machine="{{ $m->id }}"
                                                             data-nom="{{ $m->name }}"
-                                                            @disabled(($configuration['zabbix'] ?? null) === null)
-                                                            @if (($configuration['zabbix'] ?? null) === null) title="{{ __('superv.reconf_sans_config') }}" @endif
+                                                            @disabled($blocageReconf)
+                                                            @if ($blocageReconf) title="{{ __('superv.reconf_sans_config') }}" @endif
                                                             >{{ __('superv.reconf_bouton') }}</button>
                                                     {{-- SOUS-LOT V11 : LE GESTE QUI DETRUIT.
                                                          Par ligne, comme les autres (aucune case a
@@ -769,7 +770,7 @@
                                 <p class="rw-avertissement" data-rw="superv-reconf-cout"></p>
                                 <ul class="rw-aide rw-prose rw-liste-effets" data-rw="superv-reconf-effets">
                                     <li>{{ __('superv.reconf_effet_sauvegarde') }}</li>
-                                    <li data-rw="superv-reconf-effet-fusion">{{ __('superv.reconf_effet_fusion', ['chemin' => $cheminsConfig['zabbix'] ?? '']) }}</li>
+                                    <li data-rw="superv-reconf-effet-fusion">{{ __('superv.reconf_effet_fusion', ['chemin' => $cheminsConfig[$plateformeInitiale] ?? '']) }}</li>
                                     <li data-rw="superv-reconf-effet-psk" @unless($configZabbix?->psk_pose) hidden @endunless>{{ __('superv.reconf_effet_psk') }}</li>
                                     <li>{{ __('superv.reconf_effet_redemarrage') }}</li>
                                 </ul>
@@ -1013,7 +1014,7 @@
              choisi ». C'est la seule des onze cles cassees du module qui soit
              atteignable sans joindre une machine — et cote legacy elle s'affiche
              en clair, `editor_select_server`, dans une boite native. --}}
-        <div id="panneau-editor" data-rw="panneau-editor" role="tabpanel" hidden>
+        <div id="panneau-editor" data-rw="panneau-editor" role="tabpanel" @if ($ongletInitial !== 'editor') hidden @endif>
             <article class="rw-carte rw-carte--pleine">
                 <h3 class="rw-sous-titre">{{ __('superv.editeur_titre') }}</h3>
                 <p class="rw-aide rw-prose">{{ __('superv.editeur_description') }}</p>
@@ -1058,9 +1059,9 @@
                              Telegraf — et l'editeur annoncait le chemin d'une
                              plateforme qu'on n'avait pas choisie. Blade laisse
                              fuiter la variable sans broncher. Le chemin part donc
-                             de Zabbix, plateforme par defaut, et le script le suit
-                             au changement. --}}
-                        <code data-rw="superv-editeur-chemin">{{ $cheminsConfig['zabbix'] ?? '' }}</code>
+                             de la plateforme montree a l'ouverture, et le script le
+                             suit au changement. --}}
+                        <code data-rw="superv-editeur-chemin">{{ $cheminsConfig[$plateformeInitiale] ?? '' }}</code>
                     </p>
 
                     {{-- MODIFIABLE DEPUIS V9. V7 laissait ce champ en lecture
@@ -1091,7 +1092,7 @@
                     <div class="rw-panneau-decision" data-rw="superv-panneau-sauver" hidden>
                         <div class="rw-panneau-decision__texte">
                             <p class="rw-encart" data-rw="superv-sauver-cout">
-                                {{ __('superv.editeur_sauver_cout', ['chemin' => $cheminsConfig['zabbix'] ?? '']) }}
+                                {{ __('superv.editeur_sauver_cout', ['chemin' => $cheminsConfig[$plateformeInitiale] ?? '']) }}
                             </p>
                             {{-- TROIS EFFETS, ENUMERES. Une phrase qui dit
                                  « enregistrer » cache qu'on redemarre un service. --}}
