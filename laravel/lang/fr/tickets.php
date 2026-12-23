@@ -48,6 +48,9 @@ return [
 
     'created'     => "Ticket créé.",
     'deduped'     => "Aucun ticket créé : celui de cette machine a été rouvert.",
+    'repli'       => "Ticket enregistré dans RootWarden seulement : le fournisseur n'a pas répondu et n'a rien reçu. Recréez-le quand le fournisseur répond, il sera alors transmis.",
+    'transmis'    => "Le ticket de cette machine existait déjà dans RootWarden : il vient d'être transmis au fournisseur.",
+    'issue_inconnue' => "Issue inconnue : le serveur n'a pas répondu à temps. Vérifiez la liste des tickets avant de recommencer.",
     'err_load'    => 'Impossible de charger la liste des tickets.',
     'err_create'  => "La création du ticket a échoué.",
     'err_summary' => "Le résumé est obligatoire.",

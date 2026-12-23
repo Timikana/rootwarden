@@ -1174,6 +1174,26 @@ scenario('JS-6', 'scan CVE : temoin — un ticket cree par le serveur s\'annonce
         p.q('#cve-annonce') && p.q('#cve-annonce').textContent);
 });
 
+/* Audit n°3, P4-18 : un ticket que le fournisseur n'a pas recu n'est pas « cree ». */
+for (const [cas, corps, attendu, ton] of [
+    ['repli local', { deduped: false, repli: true, transmis: false, provider: 'local' }, 'ticket_repli', 'echec'],
+    ['ticket local transmis', { deduped: true, repli: false, transmis: true, provider: 'jira' }, 'ticket_transmis', 'ok'],
+    ['temoin : deja transmis', { deduped: true, repli: false, transmis: false, provider: 'jira' }, 'ticket_existant', 'ok'],
+]) {
+    scenario('P4-18', `scan CVE : ticket — ${cas}`, async () => {
+        const p = pageScanCve(ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
+            peut_ticket: true, choisissables: [], statuts: {}, ticket_cree: 'ticket_cree', ticket_existant: 'ticket_existant',
+            ticket_repli: 'ticket_repli', ticket_transmis: 'ticket_transmis' }));
+        await deplieScanCve(p);
+        p.rw('cve-ticket-CVE-2024-0001').click();
+        p.dernier('/api/gateway/tickets').repond(reponse(200, Object.assign({ success: true, id: 3 }, corps)));
+        await laisse();
+        const a = p.q('#cve-annonce');
+        verifie('l\'annonce dit ce qui s\'est passe', a.textContent === attendu, a.textContent);
+        verifie('et son ton', a.className.includes('rw-annonce--' + ton), a.className);
+    });
+}
+
 scenario('JS-6', 'scan CVE : un JSON sans `success: true` n\'annonce pas de ticket', async () => {
     const p = pageScanCve();
     await deplieScanCve(p);

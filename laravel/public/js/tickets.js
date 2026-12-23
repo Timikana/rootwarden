@@ -230,13 +230,17 @@
             // `deduped` veut dire : rien n'a ete cree. Le dire clairement, et
             // dire sur quoi la cle a joue — sinon on repart en croyant avoir
             // ouvert un ticket qui n'existe pas.
-            dit(res.corps.deduped ? libelles.deduped : libelles.created,
-                res.corps.deduped ? 'attention' : 'ok');
+            // `repli` : le fournisseur n'a pas repondu, personne n'a recu ce ticket.
+            const c = res.corps;
+            if (c.repli) dit(libelles.repli, 'attention');
+            else if (c.transmis) dit(libelles.transmis, 'ok');
+            else dit(c.deduped ? libelles.deduped : libelles.created, c.deduped ? 'attention' : 'ok');
             champResume.value = '';
             champDesc.value = '';
             formulaire.hidden = true;
         } else {
-            dit((res.corps && res.corps.message) || libelles.err_create, 'echec');
+            dit(res.corps && res.corps.incertain === true ? libelles.issue_inconnue
+                : (res.corps && res.corps.message) || libelles.err_create, 'echec');
         }
 
         majBouton();

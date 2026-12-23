@@ -90,7 +90,7 @@
 
     <p class="rw-annonce" id="tickets-annonce" role="status" aria-live="polite" data-rw="annonce"></p>
 
-    @php($libelles = ['provider_on' => __('tickets.provider_on'), 'provider_off' => __('tickets.provider_off'), 'empty' => __('tickets.empty'), 'empty_aide' => __('tickets.empty_aide'), 'created' => __('tickets.created'), 'deduped' => __('tickets.deduped'), 'collision' => __('tickets.collision'), 'err_load' => __('tickets.err_load'), 'err_create' => __('tickets.err_create'), 'err_summary' => __('tickets.err_summary'), 'no_machine' => __('tickets.no_machine')])
+    @php($libelles = ['provider_on' => __('tickets.provider_on'), 'provider_off' => __('tickets.provider_off'), 'empty' => __('tickets.empty'), 'empty_aide' => __('tickets.empty_aide'), 'created' => __('tickets.created'), 'deduped' => __('tickets.deduped'), 'repli' => __('tickets.repli'), 'transmis' => __('tickets.transmis'), 'issue_inconnue' => __('tickets.issue_inconnue'), 'collision' => __('tickets.collision'), 'err_load' => __('tickets.err_load'), 'err_create' => __('tickets.err_create'), 'err_summary' => __('tickets.err_summary'), 'no_machine' => __('tickets.no_machine')])
     {{-- @json sur UNE SEULE ligne : multiligne, il casse le PHP compile. --}}
     <script id="tickets-libelles" type="application/json">@json($libelles)</script>
 

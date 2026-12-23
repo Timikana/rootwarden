@@ -390,7 +390,12 @@
             // JS-6 : `success === true` EXIGE, pas « pas false » — la page de
             // connexion servie en 200 apres une redirection n'a pas de `success`.
             if (rep.ok && d.success === true) {
-                annonce(d.deduped ? (S.ticket_existant || '') : (S.ticket_cree || ''), true);
+                // `repli` : un fournisseur est actif mais n'a rien recu. Pas un succes.
+                if (d.repli) annonce(S.ticket_repli || '', false);
+                else if (d.transmis) annonce(S.ticket_transmis || '', true);
+                else annonce(d.deduped ? (S.ticket_existant || '') : (S.ticket_cree || ''), true);
+            } else if (d.incertain === true) {
+                annonce(S.ticket_incertain || '', false);
             } else {
                 annonce(d.message || S.ticket_echec || '', false);
             }

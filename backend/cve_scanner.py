@@ -1344,15 +1344,20 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             if Config.TICKETING_AUTO_KEV:
                 try:
                     from routes.tickets import create_or_get_ticket
+                    # Un fournisseur muet coute 15 s par ticket : au premier echec,
+                    # les suivants restent locaux et seront retentes au prochain scan.
+                    distant = True
                     for f in actifs(findings):
                         if f.get('kev'):
                             summ = f"[CVE/KEV] {f['cve_id']} sur {machine_name} ({f['package']})"
                             desc = (f"CVE {f['cve_id']} activement exploitee (CISA KEV). "
                                     f"Paquet {f['package']} {f.get('version')}, CVSS {f.get('cvss')}, "
                                     f"EPSS {f.get('epss_score')}.")
-                            create_or_get_ticket('cve', f['cve_id'], machine_id, summ, desc, None)
+                            ticket = create_or_get_ticket('cve', f['cve_id'], machine_id, summ,
+                                                          desc, None, distant=distant)
+                            distant = distant and not ticket['repli']
                 except Exception as tk_err:
-                    _log.debug("auto-ticket KEV skipped: %s", tk_err)
+                    _log.warning("Tickets automatiques KEV non crees (%s) : %s", machine_name, tk_err)
 
         # Tri final : KEV d'abord, puis priorite decroissante, puis severite/CVSS
         findings.sort(key=lambda x: (
