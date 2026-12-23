@@ -224,7 +224,7 @@
                                  Aucun de ces boutons n'agit : ils OUVRENT le
                                  panneau de decision, qui nomme la machine et la
                                  consequence. `confirm()` est proscrit. --}}
-                            @if (! (int) $m->platform_key_deployed)
+                            @if ($estAdmin && ! (int) $m->platform_key_deployed)
                                 <button type="button" class="rw-bouton rw-bouton--minuscule"
                                         data-rw="cle-deployer-{{ $m->id }}"
                                         data-geste="deployer"
@@ -234,7 +234,7 @@
                                 </button>
                             @endif
 
-                            @if ((int) $m->platform_key_deployed && ! (int) $m->service_account_deployed)
+                            @if ($estAdmin && (int) $m->platform_key_deployed && ! (int) $m->service_account_deployed)
                                 {{-- REPRISE et non etape suivante : le deploiement
                                      de la cle a DEJA tente ce compte et a echoue. --}}
                                 <button type="button" class="rw-bouton rw-bouton--discret rw-bouton--minuscule"
@@ -246,7 +246,7 @@
                                 </button>
                             @endif
 
-                            @if ((int) $m->platform_key_deployed && (int) $m->service_account_deployed
+                            @if ($estAdmin && (int) $m->platform_key_deployed && (int) $m->service_account_deployed
                                  && ($l['mots_de_passe'] !== 'aucun'))
                                 <button type="button" class="rw-bouton rw-bouton--danger rw-bouton--minuscule"
                                         data-rw="cle-effacer-{{ $m->id }}"
@@ -272,7 +272,7 @@
                                 </button>
                             @endif
 
-                            @if ((int) $m->platform_key_deployed && $l['mots_de_passe'] !== 'les_deux')
+                            @if ($estAdmin && (int) $m->platform_key_deployed && $l['mots_de_passe'] !== 'les_deux')
                                 {{-- « RESSAISIR » EST OFFERT DES QU'UN MOT DE PASSE
                                      MANQUE, et non seulement quand le drapeau dit
                                      « supprime » : c'est le FAIT qui decide, comme
@@ -344,7 +344,7 @@
 
     @if (count($portees['deployer']['ids']) === 0 && count($portees['compte_service']['ids']) === 0
          && count($portees['effacer']['ids']) === 0 && count($portees['revoquer']['ids'] ?? []) === 0)
-        <p class="rw-aide" data-rw="cle-parc-rien">{{ __('plateforme.parc_rien') }}</p>
+        <p class="rw-aide" data-rw="cle-parc-rien">{{ __($estAdmin ? 'plateforme.parc_rien' : 'plateforme.parc_reserve') }}</p>
     @endif
 
     {{--
@@ -575,12 +575,12 @@
 
     {{-- ── L'ASYMETRIE DE ROLE, DITE A CEUX QU'ELLE CONCERNE ──────────────
 
-         Un compte role 1 ou 2 porteur de `can_manage_platform_key` peut
+         Un compte role 2 porteur de `can_manage_platform_key` peut
          ACCORDER `NOPASSWD: ALL` et ne peut pas le reprendre. Le lui cacher
          lui laisserait croire que l'octroi est reversible depuis cette page.
          L'encart n'apparait donc QUE pour ces comptes, et seulement s'il y a
          au moins une machine concernee — sinon il parlerait dans le vide. --}}
-    @if (! $estSuperadmin && $revocationPossible)
+    @if ($estAdmin && ! $estSuperadmin && $revocationPossible)
         <div class="rw-encart" data-rw="cle-revoquer-asymetrie">
             <p class="rw-prose">{{ __('plateforme.revoquer_asymetrie') }}</p>
         </div>

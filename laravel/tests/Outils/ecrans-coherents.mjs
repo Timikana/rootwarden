@@ -1196,17 +1196,18 @@ scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une
     verifie('le succes n\'est pas annonce', p.q('#cve-annonce').textContent !== 'reprio_ok', p.q('#cve-annonce').textContent);
 });
 
-function pageMisesAJour() {
+function pageMisesAJour(parc, estAdmin) {
     // Chaque identifiant que le script lit existe : la fixture se DERIVE du
     // script, elle ne se recopie pas a la main.
     const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
     const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
-        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-admin', 'maj-planif-libelles'].includes(i));
     const html = ids.map((i) => (/-btn$|^(sched|reboot|secu|action)-(save|confirmer|annuler|cancel)$/.test(i)
         ? `<button id="${i}">${i}</button>` : `<input id="${i}">`)).join('\n');
     const p = page(`
         ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
-        ${ilot('maj-parc', [])}
+        ${ilot('maj-parc', parc || [])}
+        ${ilot('maj-admin', estAdmin !== false)}
         ${ilot('maj-planif-libelles', {})}
         <p id="maj-annonce"></p>
         <table><tbody id="server-table-body"></tbody></table>
@@ -1215,6 +1216,15 @@ function pageMisesAJour() {
     p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
     return p;
 }
+
+scenario('P1-11', 'mises a jour : le releve du statut n\'est offert qu\'a qui peut l\'obtenir', async () => {
+    const parc = [{ id: 5, name: 'srv-cinq', online_status: 'online' }];
+    const offerts = (p) => p.q('#server-table-body').querySelectorAll('button').map((b) => b.dataset.rw || '').join(' ');
+    const admin = offerts(pageMisesAJour(parc, true));
+    const lecteur = offerts(pageMisesAJour(parc, false));
+    verifie('temoin : l\'administrateur a le statut', admin.includes('statut-5'), admin);
+    verifie('le role 1 garde la version, pas le statut', lecteur.includes('version-5') && ! lecteur.includes('statut-5'), lecteur);
+});
 
 scenario('JS-6', 'mises a jour : une page HTML n\'est pas un flux, et ne finit pas « ok »', async () => {
     const p = pageMisesAJour();

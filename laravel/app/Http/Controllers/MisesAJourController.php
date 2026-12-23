@@ -28,6 +28,8 @@ class MisesAJourController extends Controller
         $session = $requete->session();
 
         return view('mises-a-jour', [
+            // Redemarrer et relever le statut sont refuses sous le role 2.
+            'estAdmin' => (int) $session->get('role_id', 0) >= 2,
             // ⚠ `utilisateur_id`, et le nom compte. `SecondFacteurController:289`
             // est le SEUL poseur de cle d'identite en session ; ce controleur
             // lisait `user_id`, que rien ne pose. `$userId` valait donc 0, et

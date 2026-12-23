@@ -458,6 +458,7 @@ export function creePage(html, options) {
         _ecouteurs: {},
     };
     doc.createElement = (t) => new Noeud(doc, String(t).toLowerCase());
+    doc.createElementNS = (_ns, t) => doc.createElement(t);
     doc.createTextNode = (s) => new Noeud(doc, '#text', String(s));
     doc.createDocumentFragment = () => new Noeud(doc, 'fragment');
     doc.documentElement = new Noeud(doc, 'html');
