@@ -85,6 +85,12 @@ class SupervisionController extends Controller
     ];
 
     /**
+     * Les plateformes dont le deploiement LIT le profil d'une machine
+     * (`_get_machine_profile`, appele par les seuls gestes Zabbix du backend).
+     */
+    private const PLATEFORMES_A_PROFIL = ['zabbix'];
+
+    /**
      * LES HUIT REGLAGES PAR MACHINE — sous-lot V10a. LISTE FERMEE.
      *
      * Ce sont EXACTEMENT les huit noms que `_build_config_lines` traite par leur
@@ -259,6 +265,7 @@ class SupervisionController extends Controller
             // Migration 073 : le reglage n'est propose que si la colonne existe.
             'tlsCentreon' => $this->supervision->tlsCentreonConfigurable(),
             'champsProfil' => self::CHAMPS_PROFIL,
+            'plateformesAProfil' => self::PLATEFORMES_A_PROFIL,
             /*
              * LE PROFIL EN COURS DE MODIFICATION VIENT DE L'ADRESSE, pas du DOM.
              * `?profil=<id>` : le serveur pre-remplit le formulaire. Le legacy, lui,
@@ -1034,6 +1041,11 @@ class SupervisionController extends Controller
              */
             'url_profil' => url('/api/gateway/supervision/machines/{mid}/profile'),
             'profil_colonne' => __('superv.profil_colonne'),
+            'profils_lus_par' => json_encode(self::PLATEFORMES_A_PROFIL),
+            'profil_non_lu' => __('superv.profil_non_lu'),
+            'profil_inconnu' => __('superv.profil_inconnu', ['nom' => '{nom}']),
+            'issue_inconnue' => __('superv.issue_inconnue', ['nom' => '{nom}']),
+            'releve_inconnu' => __('superv.releve_inconnu'),
             'profil_aucun' => __('superv.profil_aucun'),
             'profil_aucun_catalogue' => __('superv.profil_aucun_catalogue'),
             'profil_rattache' => __('superv.profil_rattache', [

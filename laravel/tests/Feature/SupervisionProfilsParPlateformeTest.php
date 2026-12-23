@@ -112,6 +112,17 @@ class SupervisionProfilsParPlateformeTest extends TestCase
     }
 
     #[Test]
+    public function l_ecran_dit_ou_les_profils_n_ont_aucun_effet(): void
+    {
+        $this->assertCount(0, $this->page('?onglet=profiles&plateforme=zabbix')->visibles('superv-profils-sans-effet'));
+        foreach (['centreon', 'prometheus', 'telegraf'] as $plateforme) {
+            $avis = $this->page('?onglet=profiles&plateforme=' . $plateforme)->visibles('superv-profils-sans-effet');
+            $this->assertCount(1, $avis, $plateforme);
+            $this->assertStringContainsString(ucfirst($plateforme), $avis[0]->textContent);
+        }
+    }
+
+    #[Test]
     public function une_adresse_forgee_ouvre_un_formulaire_vide_sans_erreur(): void
     {
         foreach (['?profil=999', '?profil[]=7', '?profil=abc', '?plateforme=autre&onglet=autre', '?plateforme[]=x&onglet[]=y'] as $adresse) {

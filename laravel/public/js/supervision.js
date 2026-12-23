@@ -58,6 +58,33 @@
         return;
     }
 
+    /**
+     * UNE REPONSE QUI N'EST PAS ARRIVEE N'EST PAS UN ECHEC. La demande est
+     * partie : le serveur y travaille peut-etre encore. La passerelle le dit par
+     * `incertain` (504) ; un reseau coupe laisse le meme doute. On demande de
+     * verifier, jamais de relancer.
+     */
+    function ditInconnue(zone, texte, nom) {
+        if (! zone) { return; }
+        zone.className = 'rw-annonce rw-annonce--attention';
+        zone.textContent = String(texte || '').replace('{nom}', function () { return nom || ''; });
+    }
+
+    /** Rend `null` apres avoir annonce un refus, ou une issue inconnue. */
+    function ditRefus(reponse, zone, nom, texteRefus, texteInconnue) {
+        return reponse.json().catch(function () { return null; }).then(function (corps) {
+            if (corps && corps.incertain === true) {
+                ditInconnue(zone, texteInconnue || libelles.issue_inconnue, nom);
+
+                return null;
+            }
+            zone.className = 'rw-annonce rw-annonce--echec';
+            zone.textContent = texteRefus.replace('{statut}', function () { return String(reponse.status); });
+
+            return null;
+        });
+    }
+
     /* ── Les onglets ────────────────────────────────────────────────────────
      * On derive la liste des DEUX cotes du meme attribut : jamais un index, ni
      * « le premier bouton ». Deplacer un bouton ne doit rien casser.
@@ -150,33 +177,37 @@
      * pas encore de profil.
      */
     function remplitProfils(plateforme) {
+        selectsProfil.forEach(function (sel) { poseProfils(sel, plateforme); });
+    }
+
+    var plateformesAProfil = [];
+    try { plateformesAProfil = JSON.parse(libelles.profils_lus_par || '[]'); } catch (e) { plateformesAProfil = []; }
+
+    function option(valeur, texte) {
+        var o = document.createElement('option');
+        o.value = valeur;
+        o.textContent = texte;
+
+        return o;
+    }
+
+    /** Un selecteur, rendu a ce qui est ENREGISTRE pour cette plateforme. */
+    function poseProfils(sel, plateforme) {
         var catalogue = profilsParPlateforme[plateforme] || [];
-        var poses = assignations[plateforme] || {};
-        selectsProfil.forEach(function (sel) {
-            var mid = sel.getAttribute('data-machine');
-            sel.innerHTML = '';
-            if (! catalogue.length) {
-                var vide = document.createElement('option');
-                vide.value = '';
-                vide.textContent = libelles.profil_aucun_catalogue;
-                sel.appendChild(vide);
-                sel.disabled = true;
-                return;
-            }
-            sel.disabled = false;
-            var aucun = document.createElement('option');
-            aucun.value = '';
-            aucun.textContent = libelles.profil_aucun;
-            sel.appendChild(aucun);
-            catalogue.forEach(function (pr) {
-                var o = document.createElement('option');
-                o.value = String(pr.id);
-                o.textContent = String(pr.name);
-                sel.appendChild(o);
-            });
-            var courant = poses[mid];
-            sel.value = (courant === undefined || courant === null) ? '' : String(courant);
-        });
+        var lu = plateformesAProfil.indexOf(plateforme) !== -1;
+        sel.innerHTML = '';
+        // Un rattachement que le deploiement ne lit pas n'est pas offert : il se
+        // confirmait a l'ecran sans jamais rien changer sur le serveur.
+        sel.disabled = ! lu || ! catalogue.length;
+        if (sel.disabled) {
+            sel.appendChild(option('', lu ? libelles.profil_aucun_catalogue : libelles.profil_non_lu));
+
+            return;
+        }
+        sel.appendChild(option('', libelles.profil_aucun));
+        catalogue.forEach(function (pr) { sel.appendChild(option(String(pr.id), String(pr.name))); });
+        var courant = (assignations[plateforme] || {})[sel.getAttribute('data-machine')];
+        sel.value = (courant === undefined || courant === null) ? '' : String(courant);
     }
 
     function ecritProfil(sel) {
@@ -189,6 +220,7 @@
         var ligne = document.querySelector('[data-rw="superv-machine-' + mid + '"]');
         var nom = ligne ? (ligne.querySelector('td strong') || {}).textContent || mid : mid;
         var opt = sel.options[sel.selectedIndex];
+        var nomProfil = opt ? opt.textContent : '';
 
         sel.disabled = true;
         fetch(url, {
@@ -202,10 +234,19 @@
         }).then(function (r) {
             return r.json().then(function (j) { return { ok: r.ok, corps: j }; },
                 function () { return { ok: false, corps: null }; });
-        }).catch(function () { return { ok: false, corps: null }; })
+        }).catch(function () { return { ok: false, corps: null, coupe: true }; })
         .then(function (r) {
-            sel.disabled = false;
+            // Le selecteur revient a ce qui est enregistre, pour la plateforme
+            // AFFICHEE maintenant : un refus y laissait la valeur refusee.
+            function rend() { poseProfils(sel, choixPlateforme ? choixPlateforme.value : plateforme); }
+            if (r.coupe || (r.corps && r.corps.incertain === true)) {
+                rend();
+                ditInconnue(messageDepl, libelles.profil_inconnu, nom);
+
+                return;
+            }
             if (! r.ok || ! r.corps || r.corps.success !== true) {
+                rend();
                 annonceProfil((libelles.profil_echec || '')
                     .replace('{message}', function () { return (r.corps && r.corps.message) || ''; }), true);
                 return;
@@ -221,9 +262,10 @@
                 assignations[plateforme][mid] = Number(valeur);
                 annonceProfil((libelles.profil_rattache || '')
                     .replace('{nom}', function () { return nom; })
-                    .replace('{profil}', function () { return opt ? opt.textContent : ''; })
+                    .replace('{profil}', function () { return nomProfil; })
                     .replace('{plateforme}', function () { return plateforme; }), false);
             }
+            rend();
         });
     }
 
@@ -696,7 +738,7 @@
             var mien = generationCible;
             // La cible de la LISTE : une ligne restaure sur la machine et par la
             // route qui l'ont montree, pas sur celles du moment du clic.
-            var cibleListe = { machine: serveur.value, route: routeCourante('restauration') };
+            var cibleListe = { machine: serveur.value, nom: nomServeurChoisi(), route: routeCourante('restauration') };
             appelleLaMachine(routeCourante('sauvegardes'), serveur.value, function (donnees) {
                 if (mien !== generationCible) { return; }
                 if (donnees.absent || donnees.refus) {
@@ -750,7 +792,8 @@
                      */
                     bouton.addEventListener('click', function () {
                         if (! panneauRestaurer || ! coutRestaurer) { return; }
-                        gesteRestaurer = { nom: b.filename, machine: cibleListe.machine, route: cibleListe.route };
+                        gesteRestaurer = { nom: b.filename, machine: cibleListe.machine, nomServeur: cibleListe.nom,
+                            route: cibleListe.route };
                         panneauRestaurer.setAttribute('data-cible', b.filename);
                         coutRestaurer.textContent = nomme(libelles.restaurer_cout
                             .replace('{nom}', function () { return b.filename; })
@@ -978,11 +1021,7 @@
                 body: JSON.stringify({ machine_id: Number(machine) }),
             }).then(function (reponse) {
                 if (! reponse.ok) {
-                    messageDesinst.className = 'rw-annonce rw-annonce--echec';
-                    messageDesinst.textContent = libelles.desinst_refus
-                        .replace('{statut}', function () { return String(reponse.status); });
-
-                    return null;
+                    return ditRefus(reponse, messageDesinst, nom, libelles.desinst_refus);
                 }
 
                 return litEnDirect(reponse, journalDesinst);
@@ -1017,8 +1056,7 @@
                 // machine compte davantage encore quand la commande a rate.
                 return verifieApresCoup(machine, nom, geste.routeVersion);
             }).catch(function () {
-                messageDesinst.className = 'rw-annonce rw-annonce--echec';
-                messageDesinst.textContent = libelles.desinst_echec;
+                ditInconnue(messageDesinst, libelles.issue_inconnue, nom);
             }).finally(function () {
                 fermeDesinst();
                 confirmerDesinst.disabled = false;
@@ -1165,11 +1203,7 @@
                 // LE STATUT D'ABORD. Un 400 « Aucune configuration globale » n'est
                 // pas un flux : c'est un refus, et il ne se lit pas comme un log.
                 if (! reponse.ok) {
-                    messageReconf.className = 'rw-annonce rw-annonce--echec';
-                    messageReconf.textContent = libelles.reconf_refus
-                        .replace('{statut}', function () { return String(reponse.status); });
-
-                    return null;
+                    return ditRefus(reponse, messageReconf, nom, libelles.reconf_refus);
                 }
 
                 return litEnDirect(reponse, journalReconf);
@@ -1204,8 +1238,7 @@
                         .replace('{nombre}', function () { return String(verdict.avertissements.length); });
                 }
             }).catch(function () {
-                messageReconf.className = 'rw-annonce rw-annonce--echec';
-                messageReconf.textContent = libelles.reconf_echec;
+                ditInconnue(messageReconf, libelles.issue_inconnue, nom);
             }).finally(function () {
                 fermeReconf();
                 confirmerReconf.disabled = false;
@@ -1311,6 +1344,7 @@
             gesteSauver = {
                 route: routeCourante('ecriture'),
                 machine: serveur.value,
+                nom: nomServeurChoisi(),
                 config: contenu.value,
             };
             contenu.readOnly = true;
@@ -1354,11 +1388,7 @@
             }).then(function (reponse) {
                 // LE STATUT D'ABORD : un refus n'est pas un echec d'ecriture.
                 if (! reponse.ok) {
-                    messageSauver.className = 'rw-annonce rw-annonce--echec';
-                    messageSauver.textContent = libelles.editeur_sauver_refus
-                        .replace('{statut}', function () { return String(reponse.status); });
-
-                    return null;
+                    return ditRefus(reponse, messageSauver, geste.nom, libelles.editeur_sauver_refus);
                 }
 
                 return reponse.json();
@@ -1381,8 +1411,7 @@
                 messageSauver.className = 'rw-annonce rw-annonce--ok';
                 messageSauver.textContent = libelles.editeur_sauve_et_redemarre;
             }).catch(function () {
-                messageSauver.className = 'rw-annonce rw-annonce--echec';
-                messageSauver.textContent = libelles.editeur_sauver_echec;
+                ditInconnue(messageSauver, libelles.issue_inconnue, geste.nom);
             }).finally(function () {
                 fermeSauver();
                 confirmerSauver.disabled = false;
@@ -1443,11 +1472,7 @@
                 }),
             }).then(function (reponse) {
                 if (! reponse.ok) {
-                    messageRestaurer.className = 'rw-annonce rw-annonce--echec';
-                    messageRestaurer.textContent = libelles.restaurer_refus
-                        .replace('{statut}', function () { return String(reponse.status); });
-
-                    return null;
+                    return ditRefus(reponse, messageRestaurer, geste.nomServeur, libelles.restaurer_refus);
                 }
 
                 return reponse.json();
@@ -1470,8 +1495,7 @@
                 messageRestaurer.textContent = libelles.restaure_et_redemarre
                     .replace('{nom}', function () { return nom; });
             }).catch(function () {
-                messageRestaurer.className = 'rw-annonce rw-annonce--echec';
-                messageRestaurer.textContent = libelles.restaurer_echec;
+                ditInconnue(messageRestaurer, libelles.issue_inconnue, geste.nomServeur);
             }).finally(function () {
                 fermeRestauration();
                 confirmerRestaurer.disabled = false;
@@ -1541,16 +1565,18 @@
                 // LE STATUT D'ABORD. Un refus ne se confond ni avec un parc
                 // vide ni avec une panne : ce sont trois cas.
                 if (! reponse.ok) {
-                    messageReleve.className = 'rw-annonce rw-annonce--echec';
-                    messageReleve.textContent = libelles.releve_refus
-                        .replace('{statut}', function () { return String(reponse.status); });
-
-                    return null;
+                    return ditRefus(reponse, messageReleve, '', libelles.releve_refus, libelles.releve_inconnu);
                 }
 
                 return reponse.json();
             }).then(function (donnees) {
                 if (! donnees) { return; }
+                if (donnees.success !== true) {
+                    messageReleve.className = 'rw-annonce rw-annonce--echec';
+                    messageReleve.textContent = libelles.releve_echec;
+
+                    return;
+                }
                 if (! donnees.queued) {
                     messageReleve.className = 'rw-annonce rw-annonce--attention';
                     messageReleve.textContent = libelles.releve_aucune;
@@ -1568,8 +1594,7 @@
                 lien.textContent = ' ' + libelles.releve_voir_taches;
                 messageReleve.appendChild(lien);
             }).catch(function () {
-                messageReleve.className = 'rw-annonce rw-annonce--echec';
-                messageReleve.textContent = libelles.releve_echec;
+                ditInconnue(messageReleve, libelles.releve_inconnu, '');
             }).finally(function () {
                 panneauReleve.hidden = true;
                 boutonReleve.hidden = false;
@@ -1600,11 +1625,9 @@
      * `machine 2, zabbix, 7.0, config_deployed = 1` alors que `dpkg-query` ne
      * trouvait aucun paquet et qu'aucun binaire d'agent n'existait.
      *
-     * ON NE TENTE PAS D'ATTRIBUER UN CODE A UNE ETAPE. Le flux n'emet aucun
-     * marqueur par etape : dire « installe mais non demarre » demanderait de
-     * compter les `(code N)` dans l'ordre et de parier sur le nombre d'etapes
-     * reellement jouees, qui varie avec la PSK et l'extra. Trois issues tirees
-     * du flux, et la VERIFICATION comble le reste : elle dit ce qui est la.
+     * C'ETAIT AVANT E-90 : le backend compose desormais son marqueur final de
+     * toutes les etapes decisives, et n'ecrit l'inventaire que s'il reussit. Le
+     * verdict se lit donc sur ce marqueur, et la VERIFICATION dit ce qui est la.
      */
     var panneauDepl = document.querySelector('[data-rw="superv-panneau-depl"]');
     var messageDepl = document.querySelector('[data-rw="superv-depl-message"]');
@@ -1615,29 +1638,28 @@
     var journalDepl = document.querySelector('[data-rw="superv-depl-journal"]');
 
     /**
-     * Les TROIS issues d'un flux de deploiement, tirees de son CONTENU.
+     * Les TROIS issues d'un flux de deploiement, lues sur son MARQUEUR FINAL.
      *
-     * `(code N)` est la partie protocole ; « Execution terminee » est une phrase
-     * francaise, susceptible de changer et deja accentuee differemment selon la
-     * couche qui l'ecrit.
+     * Le backend le compose de toutes les etapes decisives : c'est lui, et lui
+     * seul, qui dit si l'inventaire a ete ecrit. Juger sur n'importe quel
+     * `(code N)` du flux annoncait un echec pour un depot en echec que le
+     * backend tolere (le paquet s'est installe). Les codes ne servent plus qu'a
+     * DETAILLER un echec, et une etape toleree se dit par un avertissement.
      */
     function verdictDeploiement(texte) {
         var lignes = texte.split('\n');
-        var echec = lignes.some(function (l) { return l.indexOf('ERROR_MACHINE::') === 0; });
-        var succes = lignes.some(function (l) { return l.indexOf('SUCCESS_MACHINE::') === 0; });
-        var codes = [];
-        lignes.forEach(function (l) {
-            var m = l.match(/\(code (\d+)\)/);
-            if (m) { codes.push(Number(m[1])); }
-        });
-        var enEchec = codes.filter(function (c) { return c !== 0; });
+        var marqueurs = lignes.filter(function (l) { return /^(ERROR|SUCCESS)_MACHINE::/.test(l); });
+        var avertissements = lignes.filter(function (l) { return l.indexOf('WARN:') === 0; }).length;
+        if (marqueurs.length === 0) { return { issue: 'inacheve', codes: [], avertissements: avertissements }; }
 
-        if (echec || enEchec.length > 0) {
-            return { issue: 'echec', codes: enEchec };
-        }
-        if (! succes) { return { issue: 'inacheve', codes: enEchec }; }
+        var dernier = marqueurs[marqueurs.length - 1];
+        var codes = (dernier.match(/\(code [^)]+\)/g) || [])
+            .map(function (c) { return c.replace(/^\(code |\)$/g, ''); });
 
-        return { issue: 'reussi', codes: enEchec };
+        return {
+            issue: dernier.indexOf('SUCCESS_MACHINE::') === 0 ? 'reussi' : 'echec',
+            codes: codes, avertissements: avertissements,
+        };
     }
 
     /** JS-1 : retenu a l'ouverture, comme la desinstallation. */
@@ -1810,11 +1832,7 @@
                 body: JSON.stringify({ machine_id: Number(machine) }),
             }).then(function (reponse) {
                 if (! reponse.ok) {
-                    messageDepl.className = 'rw-annonce rw-annonce--echec';
-                    messageDepl.textContent = libelles.depl_refus
-                        .replace('{statut}', function () { return String(reponse.status); });
-
-                    return null;
+                    return ditRefus(reponse, messageDepl, nom, libelles.depl_refus);
                 }
 
                 return litEnDirect(reponse, journalDepl);
@@ -1827,8 +1845,10 @@
                 var verdict = verdictDeploiement(texte);
 
                 if (verdict.issue === 'reussi') {
-                    messageDepl.className = 'rw-annonce rw-annonce--ok';
-                    messageDepl.textContent = libelles.depl_reussi.replace('{nom}', function () { return nom; });
+                    messageDepl.className = 'rw-annonce rw-annonce--' + (verdict.avertissements ? 'attention' : 'ok');
+                    messageDepl.textContent = libelles.depl_reussi.replace('{nom}', function () { return nom; })
+                        + (verdict.avertissements ? ' ' + libelles.reconf_avertissements
+                            .replace('{nombre}', function () { return String(verdict.avertissements); }) : '');
                 } else if (verdict.issue === 'echec') {
                     messageDepl.className = 'rw-annonce rw-annonce--echec';
                     messageDepl.textContent = libelles.depl_echouee
@@ -1843,8 +1863,7 @@
                 // savoir ce qui a ete laisse sur la machine compte davantage.
                 return verifieDeploiement(machine, nom, geste.routeVersion, geste.version);
             }).catch(function () {
-                messageDepl.className = 'rw-annonce rw-annonce--echec';
-                messageDepl.textContent = libelles.depl_echec;
+                ditInconnue(messageDepl, libelles.issue_inconnue, nom);
             }).finally(function () {
                 fermeDepl();
                 confirmerDepl.disabled = false;

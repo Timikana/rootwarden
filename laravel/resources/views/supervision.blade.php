@@ -224,6 +224,9 @@
                 @foreach ($plateformes as $plateforme)
                     @php($catalogue = $profils[$plateforme] ?? [])
                     <div id="profils-{{ $plateforme }}" @if ($plateforme !== $plateformeInitiale) hidden @endif>
+                        @unless (in_array($plateforme, $plateformesAProfil, true))
+                            <p class="rw-avertissement" data-rw="superv-profils-sans-effet">{{ __('superv.profils_sans_effet', ['plateforme' => ucfirst($plateforme)]) }}</p>
+                        @endunless
                         @if (count($catalogue) === 0)
                             <div class="rw-vide" data-rw="superv-profils-vide">
                                 <p class="rw-vide__titre">{{ __('superv.profils_aucun') }}</p>
@@ -326,7 +329,9 @@
                             {{-- Le tableau de deploiement EST porte : la
                                  subordonnee « qui n'est pas encore porte » de
                                  l'ancien libelle etait fausse. --}}
-                            <p class="rw-aide rw-prose">{{ __('superv.profils_assignation_ailleurs') }}</p>
+                            @if (in_array($plateforme, $plateformesAProfil, true))
+                                <p class="rw-aide rw-prose">{{ __('superv.profils_assignation_ailleurs') }}</p>
+                            @endif
                         @endif
 
                         {{-- UN FORMULAIRE PAR PLATEFORME, dans son bloc : place apres la
@@ -486,7 +491,8 @@
                                             <select class="rw-saisie rw-saisie--compacte"
                                                     data-rw="superv-affectation-{{ $m->id }}"
                                                     data-machine="{{ $m->id }}"
-                                                    aria-label="{{ __('superv.profil_colonne') }}"></select>
+                                                    autocomplete="off"
+                                                    aria-label="{{ __('superv.profil_colonne') }} — {{ $m->name }}"></select>
                                         </td>
                                         <td>
                                             {{-- UN GESTE PRINCIPAL VISIBLE, LES AUTRES DANS UN MENU.

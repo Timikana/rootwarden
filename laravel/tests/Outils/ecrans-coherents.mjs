@@ -107,7 +107,8 @@ const LIBELLES = {
         url_scan: 'route', url_comparaison: 'route', langue: 'locale' } },
     'services.js': { cat: ['services'] },
     'supervision.js': { cat: ['superv'], hors: { url_profil: 'route', chemins_config: 'calcule', url_version: 'route',
-        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule' } },
+        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule',
+        profils_lus_par: 'SupervisionController::PLATEFORMES_A_PROFIL' } },
     'taches.js': { cat: ['tasks'] },
     'tickets.js': { cat: ['tickets'] },
     'wazuh.js': { cat: ['wazuh'], hors: { status_: 'prefixe : t(\'status_\' + x)' } },
@@ -177,7 +178,8 @@ function pageSupervision() {
     const lib = libellesDe('supervision.js', {
         routes_machine: JSON.stringify(routesSupervision()),
         chemins_config: JSON.stringify({ zabbix: '/etc/zabbix/z.conf', centreon: '/etc/centreon/c.conf' }),
-        depl_bloque: '{}', reconf_bloque: '{}',
+        depl_bloque: '{}', reconf_bloque: '{}', profils_lus_par: '["zabbix"]',
+        url_profil: '/api/gateway/supervision/machines/{mid}/profile', url_releve_parc: '/releve',
         depl_versions: JSON.stringify({ zabbix: '7.0', centreon: '24.04' }),
         url_version: '/api/gateway/supervision/zabbix/version',
     });
@@ -226,6 +228,14 @@ function pageSupervision() {
             <button data-rw="superv-restaurer-confirmer">oui</button>
         </div>
         <p data-rw="superv-restaurer-message"></p>
+        ${ilot('superv-profils-donnees', { zabbix: [{ id: 7, name: 'Interne' }, { id: 8, name: 'Externe' }],
+            centreon: [{ id: 9, name: 'Interne' }] })}
+        ${ilot('superv-assignations-donnees', { zabbix: { 2: 7 }, centreon: { 2: 9 } })}
+        <select data-rw="superv-affectation-2" data-machine="2"></select>
+        <button data-rw="superv-relever-parc">parc</button>
+        <div data-rw="superv-panneau-releve" hidden><button data-rw="superv-releve-annuler">non</button>
+            <button data-rw="superv-releve-confirmer">oui</button></div>
+        <p data-rw="superv-releve-message"></p>
         <button data-rw="superv-detecter-version" data-machine="2" data-nom="srv-a">version</button>
         <p data-rw="superv-version-message"></p>`, 'supervision.js');
 }
@@ -321,6 +331,115 @@ scenario('P5-11', 'supervision : le panneau de reconfiguration dit fusion pour Z
     p.rw('superv-reconfigurer').click();
     verifie('Centreon remplace le fichier entier', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_remplace'
         && p.rw('superv-reconf-cout').textContent === 'reconf_cout_remplace', p.rw('superv-reconf-effet-fusion').textContent);
+});
+
+/** Le flux d'un deploiement Zabbix, sous la forme que `zabbix_deploy` rend. */
+const FLUX_DEPOT_EN_ECHEC = `START_MACHINE::2::Deploiement agent zabbix-agent2 v7.0 sur srv-a.
+E: depot injoignable
+Exécution terminée (code 5).
+WARN: Depot Zabbix : code 5. L'installation du paquet dira si cela porte a consequence.
+Exécution terminée (code 0).
+INFO: Fichier /etc/zabbix/zabbix_agent2.conf mis a jour avec succes.
+`;
+
+async function deploieAvec(flux) {
+    const p = pageSupervision();
+    p.rw('superv-deployer').click();
+    p.rw('superv-depl-confirmer').click();
+    p.dernier('/z/deploiement').repond(reponse(200, flux));
+    await laisse();
+    await laisse();
+    return p;
+}
+
+scenario('P5-18', 'supervision : un depot en echec tolere par le backend n\'est pas un deploiement en echec', async () => {
+    const p = await deploieAvec(FLUX_DEPOT_EN_ECHEC + 'SUCCESS_MACHINE::2::Deploiement reussie pour srv-a.\n');
+    const m = p.rw('superv-depl-message');
+    verifie('le verdict suit le marqueur final', m.textContent.startsWith('depl_reussi'), m.textContent);
+    verifie('l\'etape toleree se dit par un avertissement, pas en vert',
+        m.textContent.includes('reconf_avertissements') && m.className.includes('--attention'), m.className);
+});
+
+scenario('P5-18', 'supervision : un marqueur final en erreur reste un echec, et nomme ses seuls codes', async () => {
+    const lib = traduit('superv.depl_echouee');
+    verifie('temoin : le libelle porte les codes', lib.includes(':codes'));
+    const p = await deploieAvec(FLUX_DEPOT_EN_ECHEC
+        + 'ERROR_MACHINE::2::Deploiement echouee sur srv-a — installation du paquet (code 100), dechiffrement de la cle PSK (code illisible). L\'inventaire n\'a pas ete modifie.\n');
+    const m = p.rw('superv-depl-message');
+    verifie('echec annonce', m.textContent.startsWith('depl_echouee') && m.className.includes('--echec'), m.textContent);
+    const coupe = await deploieAvec(FLUX_DEPOT_EN_ECHEC);
+    verifie('sans marqueur, le deploiement est inacheve', coupe.rw('superv-depl-message').textContent === 'depl_inachevee',
+        coupe.rw('superv-depl-message').textContent);
+});
+
+scenario('P5-21', 'supervision : un rattachement refuse rend au selecteur la valeur enregistree', async () => {
+    const p = pageSupervision();
+    const sel = p.rw('superv-affectation-2');
+    verifie('temoin : le profil enregistre est affiche', sel.value === '7', sel.value);
+    p.choisit(sel, '8');
+    p.dernier('/profile?platform=zabbix').repond(reponse(500, { success: false, message: 'Erreur interne' }));
+    await laisse();
+    verifie('la valeur refusee ne reste pas affichee', sel.value === '7' && ! sel.disabled, sel.value);
+    verifie('le refus se dit', p.rw('superv-depl-message').className.includes('--echec'));
+    p.choisit(sel, '8');
+    p.dernier('/profile?platform=zabbix').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('temoin : accepte, le nouveau profil reste', sel.value === '8', sel.value);
+});
+
+scenario('P5-21', 'supervision : une plateforme qui ne lit pas les profils n\'offre pas de rattachement', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    const sel = p.rw('superv-affectation-2');
+    verifie('le selecteur est desactive et dit pourquoi', sel.disabled && sel.textContent === 'profil_non_lu', sel.textContent);
+    p.choisit(p.rw('superv-plateforme'), 'zabbix');
+    verifie('temoin : Zabbix le rend', ! sel.disabled && sel.value === '7', sel.value);
+});
+
+scenario('INCERTAIN', 'supervision : un geste sans reponse (504 ou reseau coupe) se dit inconnu, sans verification', async () => {
+    const gestes = [
+        ['depl', 'superv-deployer', '/z/deploiement', 'depl_refus'],
+        ['reconf', 'superv-reconfigurer', '/z/reconfiguration', 'reconf_refus'],
+        ['desinst', 'superv-desinstaller', '/z/desinstallation', 'desinst_refus'],
+        ['releve', 'superv-relever-parc', '/releve', 'releve_refus'],
+        ['sauver', 'superv-sauver', '/z/ecriture', 'editeur_sauver_refus'],
+    ];
+    for (const [g, ouvrir, route, refus] of gestes) {
+        for (const cas of ['504', 'coupure', 'refus']) {
+            const p = pageSupervision();
+            p.choisit(p.rw('superv-serveur'), '2');
+            p.rw('superv-editeur-contenu').value = 'Server=x';
+            p.rw(ouvrir).click();
+            p.rw('superv-' + g + '-confirmer').click();
+            const appel = p.dernier(route);
+            if (cas === 'coupure') { appel.rejette(); }
+            else if (cas === '504') { appel.repond(reponse(504, { success: false, incertain: true, message: 'delai' })); }
+            else { appel.repond(reponse(400, { success: false, message: 'non' })); }
+            await laisse();
+            const m = p.rw('superv-' + g + '-message');
+            const attendu = cas === 'refus' ? refus : (g === 'releve' ? 'releve_inconnu' : 'issue_inconnue');
+            verifie(g + ', ' + cas, m.textContent === attendu
+                && m.className.includes(cas === 'refus' ? '--echec' : '--attention'), m.className + ' ' + m.textContent);
+            verifie(g + ', ' + cas + ' : aucune verification lancee', ! p.appels.some((a) => a.url.endsWith('/version')));
+        }
+    }
+});
+
+scenario('INCERTAIN', 'supervision : une restauration et un rattachement sans reponse se disent inconnus', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-sauvegardes').click();
+    p.dernier('/z/sauvegardes').repond(reponse(200, { success: true, backups: [{ filename: 'a.bak' }] }));
+    await laisse();
+    p.rw('superv-restaurer').click();
+    p.rw('superv-restaurer-confirmer').click();
+    p.dernier('/z/restauration').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('restauration', p.rw('superv-restaurer-message').textContent === 'issue_inconnue', p.rw('superv-restaurer-message').textContent);
+    p.choisit(p.rw('superv-affectation-2'), '8');
+    p.dernier('/profile?platform=zabbix').rejette();
+    await laisse();
+    verifie('rattachement', p.rw('superv-depl-message').textContent === 'profil_inconnu', p.rw('superv-depl-message').textContent);
 });
 
 scenario('L6-20', 'supervision : le panneau d\'ecriture nomme le serveur, pas « le serveur choisi »', async () => {

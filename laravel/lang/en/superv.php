@@ -60,6 +60,9 @@ return [
     'profil_colonne' => 'Profile',
     'profil_aucun'   => 'No profile',
     'profil_aucun_catalogue' => 'No profile for this platform',
+    'profil_non_lu' => 'Zabbix only',
+    'profils_sans_effet' => "Only the Zabbix deployment reads profiles: a :plateforme profile can be saved, but it changes nothing on the servers.",
+    'profil_inconnu' => "Outcome unknown: no reply was received. Reload the page to see the profile saved for :nom.",
     'profil_rattache' => 'Server :nom now carries profile ":profil" on :plateforme.',
     'profil_detache'  => 'Server :nom no longer carries a profile on :plateforme.',
     'profil_echec'    => 'The attachment could not be saved. :message',
@@ -227,6 +230,8 @@ return [
     'override_psk_identite_aide' => 'Name of the shared key. The key itself comes from the global configuration.',
 
     // ── Reconfiguration ──────────────────────────────────────────────────
+    'issue_inconnue' => "Outcome unknown: no reply was received, the operation may still be running on :nom. Check the server before starting it again.",
+    'releve_inconnu' => "Outcome unknown: no reply was received. Check in the task centre whether the scan is running before starting it again.",
     'reconf_bouton' => 'Reconfigure',
     'reconf_titre' => "Reconfigure a server's agent",
     'reconf_description' => 'Pushes the computed configuration again (global, profile, server settings) without reinstalling the agent.',
