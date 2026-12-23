@@ -45,7 +45,7 @@ return [
 
     // The TWELVE types the backend can emit.
     'type_cve_scan' => 'CVE scan',
-    'type_cve_scan_desc' => 'When a scan, scheduled or not, finds vulnerabilities',
+    'type_cve_scan_desc' => 'When a scan finds vulnerabilities; for a scheduled scan, only new ones',
     'type_security_alert' => 'Security alert',
     'type_security_alert_desc' => 'Critical vulnerability detected, or SSH audit graded D or F',
     'type_ssh_audit' => 'SSH audit',

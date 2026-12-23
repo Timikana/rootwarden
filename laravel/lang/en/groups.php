@@ -14,6 +14,8 @@ return [
     'vide_texte'  => "Create one with « New group ».",
     'err_charge'  => 'The list of groups could not be read.',
 
+    'issue_inconnue' => 'Unknown outcome: the server did not answer in time. Check the list or the task centre before trying again.',
+
     'membres'       => 'Members',
     'type_dynamique' => 'Dynamic',
     'type_statique'  => 'Static',

@@ -96,6 +96,7 @@ return [
     'reprio_annuler' => 'Cancel',
     'reprio_encours' => 'Refreshing EPSS / KEV...',
     'reprio_ok' => 'Enrichment refreshed — :kev known exploited, :epss EPSS scores updated',
+    'reprio_incertain' => 'Unknown outcome: the server did not answer in time. Reload the page to see the priorities before trying again.',
     'reprio_echec' => 'Refreshing the enrichment failed',
     // ── The scan (sub-batch S7a) ────────────────────────────────────────────
     'scan' => 'Scan',

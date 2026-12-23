@@ -96,6 +96,7 @@ return [
     'reprio_annuler' => 'Annuler',
     'reprio_encours' => 'Rafraichissement EPSS / KEV en cours...',
     'reprio_ok' => 'Enrichissement rafraichi — :kev exploitees connues, :epss scores EPSS mis a jour',
+    'reprio_incertain' => "Issue inconnue : le serveur n'a pas répondu à temps. Rechargez la page pour voir les priorités avant de relancer.",
     'reprio_echec' => "Le rafraichissement de l'enrichissement a echoue",
     // ── Le scan (sous-lot S7a) ──────────────────────────────────────────────
     'scan' => 'Scanner',

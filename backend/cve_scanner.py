@@ -1115,7 +1115,8 @@ _ERREURS_SOURCE_CONSECUTIVES_MAX = 5
 
 
 def scan_server(ssh_client, machine_id: int, machine_name: str,
-                min_cvss: float = 0.0, scan_source: str = 'hybrid', ip: str = ''):
+                min_cvss: float = 0.0, scan_source: str = 'hybrid', ip: str = '',
+                nouvelles_seulement: bool = False):
     """
     Générateur qui scanne un serveur et yield des dicts d'événements.
 
@@ -1124,6 +1125,10 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
       - 'hybrid'  : composants systeme via NVD direct, paquets dpkg via OpenCVE,
                     filtre version NVD applique partout. Defaut. Bon compromis.
       - 'precise' : NVD direct partout (tres lent sans cle, max precision).
+
+    nouvelles_seulement : ne prevenir (courriel, notifications) que des CVE jamais
+    vues sur cette machine. Pour le scan PLANIFIE, qui repeterait chaque nuit, pour
+    chaque machine, un rapport identique.
     """
     if scan_source not in SCAN_SOURCES:
         scan_source = 'hybrid'
@@ -1367,7 +1372,8 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             -x['cvss'],
         ))
 
-        # Persistance en base
+        # Persistance en base (les CVE deja vues se lisent AVANT : ce scan en serait une)
+        deja_vues = _cves_deja_vues(machine_id) if nouvelles_seulement and not incomplet else set()
         scan_id = _save_scan(machine_id, findings, total, min_cvss,
                              status='failed' if incomplet else 'completed')
 
@@ -1386,7 +1392,9 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                 _log.debug("Webhook notification skipped: %s", wh_err)
             try:
                 from notify import previent_scan_cve
-                previent_scan_cve(machine_id, machine_name, ip, findings, min_cvss)
+                previent_scan_cve(machine_id, machine_name, ip,
+                                  [f for f in findings if f['cve_id'] not in deja_vues], min_cvss,
+                                  nouvelles=nouvelles_seulement)
             except Exception as nt_err:
                 _log.warning("Notification du scan CVE de %s non emise : %s", machine_name, nt_err)
 
@@ -1413,6 +1421,24 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         _log.error("scan_server (%s) : %s", machine_name, e, exc_info=True)
         enregistre_tentative_echouee(machine_id, min_cvss)
         yield {'type': 'error', 'machine_id': machine_id, 'message': _message_public(e)}
+
+
+def _cves_deja_vues(machine_id: int) -> set:
+    """Les CVE des scans COMPLETS gardes de cette machine. Vide si la lecture echoue :
+    mieux vaut prevenir une fois de trop que se taire. Un scan incomplet n'a prevenu
+    personne : ce qu'il a vu reste a annoncer."""
+    try:
+        conn = mysql.connector.connect(**Config.DB_CONFIG)
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT DISTINCT f.cve_id FROM cve_scans s JOIN cve_findings f ON f.scan_id = s.id "
+                        "WHERE s.machine_id = %s AND s.status = 'completed'", (machine_id,))
+            return {r['cve_id'] for r in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception as e:
+        _log.warning("CVE deja vues illisibles (machine %s) : %s", machine_id, e)
+        return set()
 
 
 def _suit_remediations(machine_id: int, machine_name: str, detectees: set,

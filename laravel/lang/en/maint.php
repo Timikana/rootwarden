@@ -65,5 +65,6 @@ return [
     'err_save'   => 'Saving failed.',
     'err_name'   => 'A name is required.',
     'err_days'   => 'Select at least one day.',
+    'issue_inconnue' => 'Unknown outcome: the server did not answer in time. Check the list before trying again.',
     'err_reseau' => 'The server did not respond. Try again in a moment.',
 ];

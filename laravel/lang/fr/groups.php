@@ -17,6 +17,8 @@ return [
     'vide_texte'  => "Créez-en un avec « Nouveau groupe ».",
     'err_charge'  => "La liste des groupes n'a pas pu être lue.",
 
+    'issue_inconnue' => "Issue inconnue : le serveur n'a pas répondu à temps. Vérifiez la liste ou le centre de tâches avant de recommencer.",
+
     'membres'       => 'Membres',
     'type_dynamique' => 'Dynamique',
     'type_statique'  => 'Statique',

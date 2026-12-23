@@ -355,7 +355,8 @@ def _run_scheduled_scan(schedule: dict):
                                  logger=_log, service_account=svc) as client:
                     termine = False
                     for event in scan_server(client, m['id'], m['name'], min_cvss,
-                                             scan_source=scan_source, ip=m['ip']):
+                                             scan_source=scan_source, ip=m['ip'],
+                                             nouvelles_seulement=True):
                         if event.get('type') == 'done':
                             termine = True
                             total_findings += event.get('total_findings', 0)

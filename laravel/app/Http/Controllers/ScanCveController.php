@@ -147,6 +147,7 @@ class ScanCveController extends Controller
             'reprio_encours' => __('cve.reprio_encours'),
             'reprio_ok' => __('cve.reprio_ok', ['kev' => '{kev}', 'epss' => '{epss}']),
             'reprio_echec' => __('cve.reprio_echec'),
+            'reprio_incertain' => __('cve.reprio_incertain'),
             // LA RE-PRIORISATION PASSE PAR LA PASSERELLE, et pour la meme raison
             // que le ticket de S5 : elle interroge deux services EXTERNES
             // (FIRST.org pour l'EPSS, le catalogue CISA pour le KEV). La

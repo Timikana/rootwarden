@@ -46,7 +46,7 @@ class _Base:
     """Rend la machine, et note les requetes."""
 
     def __init__(self):
-        self.requetes = []
+        self.requetes, self.deja_vues = [], []
 
     def __call__(self, *a, **k):
         return self
@@ -60,7 +60,8 @@ class _Base:
             def execute(self, sql, params=None):
                 sql = ' '.join(sql.split())
                 base.requetes.append((sql, params))
-                self.lignes = [dict(MACHINE)] if 'FROM machines' in sql else (
+                self.lignes = [{'cve_id': c} for c in base.deja_vues] if 'SELECT DISTINCT f.cve_id' in sql else [
+                    dict(MACHINE)] if 'FROM machines' in sql else (
                     [{'verrou': 1}] if 'GET_LOCK' in sql else [])
 
             def fetchall(self):
@@ -161,6 +162,32 @@ def test_P4_05_un_scan_incomplet_n_envoie_rien(banc, chemin):
     assert any("'failed'" in str(p) or 'failed' in (p or ()) for q, p in banc.base.requetes
                if q.startswith('INSERT INTO cve_scans')), 'temoin : le scan a bien eu lieu'
     assert banc.courriels == [] and banc.notes == []
+
+
+def test_P4_06_un_scan_planifie_n_annonce_que_les_nouvelles(banc):
+    """Sans cela, chaque nuit renverrait a chacun le rapport de la veille."""
+    banc.base.deja_vues = ['CVE-2024-1111']
+    _planifie()
+    assert [f['cve_id'] for f in banc.courriels[0]['findings']] == ['CVE-2024-2222']
+    assert [n['event_type'] for n in banc.notes] == ['cve_scan'] and '1 nouvelle(s)' in banc.notes[0]['title']
+
+    banc.courriels.clear()
+    banc.notes.clear()
+    banc.base.deja_vues = ['CVE-2024-1111', 'CVE-2024-2222']
+    _planifie()
+    assert banc.courriels == [] and banc.notes == []
+    _a_la_demande()
+    assert len(banc.courriels[0]['findings']) == 2, 'a la demande : le rapport entier'
+
+
+def test_P4_06_ce_qu_un_scan_incomplet_a_vu_reste_a_annoncer(monkeypatch):
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite("""CREATE TABLE cve_scans (id INTEGER, machine_id INT, status TEXT);
+        CREATE TABLE cve_findings (scan_id INT, cve_id TEXT);
+        INSERT INTO cve_scans VALUES (1, 5, 'completed'), (2, 5, 'failed'), (3, 6, 'completed');
+        INSERT INTO cve_findings VALUES (1, 'CVE-A'), (2, 'CVE-B'), (3, 'CVE-C');""")
+    monkeypatch.setattr(cs.mysql.connector, 'connect', base.connexion)
+    assert cs._cves_deja_vues(5) == {'CVE-A'}
 
 
 def test_P4_06_une_panne_de_courriel_n_empeche_ni_notification_ni_fin(banc, monkeypatch):

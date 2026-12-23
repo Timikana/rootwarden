@@ -124,12 +124,13 @@ def notify_subscribed(event_type: str, title: str, message: str,
 
 
 def previent_scan_cve(machine_id: int, machine_name: str, ip: str,
-                      findings: list, min_cvss: float) -> None:
+                      findings: list, min_cvss: float, nouvelles: bool = False) -> None:
     """Rapport par courriel et notifications d'un scan CVE COMPLET.
 
     Appele par `scan_server`, donc par les trois chemins (a la demande, groupe,
     planifie) : le scan de la nuit ne prevenait personne. Les CVE en liste blanche
-    ne comptent pas. Ne leve pas : le scan est deja enregistre.
+    ne comptent pas. `nouvelles` : `findings` ne porte que des CVE jamais vues, et le
+    titre le dit. Ne leve pas : le scan est deja enregistre.
     """
     comptees = [f for f in findings if not f.get('blanchie')]
     if not comptees:
@@ -143,8 +144,9 @@ def previent_scan_cve(machine_id: int, machine_name: str, ip: str,
     ou = f"{machine_name} ({ip})" if ip else machine_name
     notify_subscribed(
         event_type='cve_scan',
-        title=f"Scan CVE : {len(comptees)} vulnerabilite(s) sur {machine_name}",
-        message=f"{ou} - {len(comptees)} CVE detectee(s)",
+        title=f"Scan CVE : {len(comptees)} {'nouvelle(s) ' if nouvelles else ''}vulnerabilite(s) "
+              f"sur {machine_name}",
+        message=f"{ou} - {len(comptees)} CVE {'nouvelle(s)' if nouvelles else 'detectee(s)'}",
         link='/security/', machine_id=machine_id)
 
     critiques = [f for f in comptees if f.get('severity') == 'CRITICAL']

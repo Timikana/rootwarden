@@ -453,7 +453,7 @@
                 // l'ordre de tri vient du SQL, il ne se recalcule pas ici.
                 window.location.reload();
             } else {
-                annonce(d.message || L.reprio_echec || '', false);
+                annonce((d.incertain === true ? L.reprio_incertain : d.message) || L.reprio_echec || '', false);
             }
         } catch {
             annonce(L.reprio_echec || '', false);

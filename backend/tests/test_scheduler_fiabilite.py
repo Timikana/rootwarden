@@ -129,7 +129,7 @@ class _Parc:
                 raise OSError('connexion refusee')
             yield object()
 
-        def scan_server(client, mid, name, min_cvss, scan_source='hybrid', ip=''):
+        def scan_server(client, mid, name, min_cvss, scan_source='hybrid', ip='', nouvelles_seulement=False):
             parc.seuils.append(min_cvss)
             yield from evenements.get(name, [{'type': 'done', 'total_findings': 0}])
 

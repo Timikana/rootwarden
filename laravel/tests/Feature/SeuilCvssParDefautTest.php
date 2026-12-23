@@ -38,6 +38,7 @@ class SeuilCvssParDefautTest extends TestCase
         $this->mock(ScansCve::class, function ($m) {
             $m->shouldReceive('machinesVisibles')->andReturn([(object) ['id' => 4, 'name' => 'demo-4', 'ip' => '', 'environment' => 'DEV', 'criticality' => 'BASSE']]);
             $m->shouldReceive('derniersScansParMachine')->andReturn([]);
+            $m->shouldReceive('tentativesEchouees')->andReturn([]);
             // Facettes calculees en SQL (#16, page scan CVE) : aucun scan ici.
             $m->shouldReceive('facettesParScan')->andReturn([]);
             $m->shouldReceive('resumeParc')->andReturn(

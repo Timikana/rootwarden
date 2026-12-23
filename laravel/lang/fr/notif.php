@@ -45,7 +45,7 @@ return [
 
     // Les DOUZE types que le backend peut émettre.
     'type_cve_scan' => 'Scan CVE',
-    'type_cve_scan_desc' => "À la fin d'un scan, planifié ou non, qui trouve des vulnérabilités",
+    'type_cve_scan_desc' => "À la fin d'un scan qui trouve des vulnérabilités ; pour un scan planifié, seulement les nouvelles",
     'type_security_alert' => 'Alerte de sécurité',
     'type_security_alert_desc' => 'Vulnérabilité critique détectée, ou audit SSH noté D ou F',
     'type_ssh_audit' => 'Audit SSH',
