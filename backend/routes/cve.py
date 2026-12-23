@@ -699,6 +699,12 @@ def _refus_cron(expr):
     return None
 
 
+def prochaine_echeance(expr):
+    """La prochaine occurrence, apres maintenant, d'une expression deja validee."""
+    from croniter import croniter
+    return croniter(expr.strip(), datetime.now()).get_next(datetime)
+
+
 def _refus_cvss(valeur):
     """min_cvss est un DECIMAL(3,1) : nombre de 0 a 10, sinon refus (et non 500)."""
     try:
@@ -814,8 +820,7 @@ def create_cve_schedule():
     refus = _refus_cron(cron_expr)
     if refus:
         return jsonify({'success': False, 'message': refus}), 400
-    from croniter import croniter
-    next_run = croniter(cron_expr).get_next(datetime)
+    next_run = prochaine_echeance(cron_expr)
 
     conn = get_db_connection()
     try:
@@ -893,11 +898,16 @@ def update_cve_schedule(schedule_id):
                 updates.append(f"{field} = %s")
                 params.append(val)
 
-        if 'cron_expression' in data:
-            # Deja validee ci-dessus : le calcul ne peut plus echouer en silence.
-            from croniter import croniter
+        # L'echeance suit l'expression, et se recalcule a la REACTIVATION : celle
+        # d'avant la suspension est passee, le scan partait dans la minute.
+        reactivee = 'enabled' in data and data['enabled'] and not ligne.get('enabled')
+        if 'cron_expression' in data or reactivee:
+            expr = data.get('cron_expression', ligne.get('cron_expression'))
+            refus = _refus_cron(expr)
+            if refus:
+                return jsonify({'success': False, 'message': refus}), 400
             updates.append("next_run = %s")
-            params.append(croniter(data['cron_expression'].strip()).get_next(datetime))
+            params.append(prochaine_echeance(expr))
 
         if updates:
             params.append(schedule_id)

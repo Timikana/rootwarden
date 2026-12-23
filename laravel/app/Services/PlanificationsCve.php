@@ -288,10 +288,14 @@ class PlanificationsCve
         if (array_key_exists('min_cvss', $champs)) {
             $champs['min_cvss'] = (float) $champs['min_cvss'];
         }
-        // L'echeance suit l'expression, et seulement elle. Recalculer `next_run`
-        // en dehors de ce cas entrerait en concurrence avec `_advance_schedule`.
-        if (array_key_exists('cron_expression', $champs)) {
-            $champs['next_run'] = $this->prochaine((string) $champs['cron_expression']);
+        // L'echeance suit l'expression, et se recalcule a la REACTIVATION : celle
+        // d'avant la suspension est passee, et le planificateur lancait le scan
+        // dans la minute. Jamais ailleurs : recalculer `next_run` d'une ligne deja
+        // active entrerait en concurrence avec `_advance_schedule`.
+        $enBase = ($champs['enabled'] ?? 0) === 1 ? $this->parId($id) : null;
+        $reactivee = $enBase !== null && (int) $enBase->enabled === 0;
+        if (array_key_exists('cron_expression', $champs) || $reactivee) {
+            $champs['next_run'] = $this->prochaine((string) ($champs['cron_expression'] ?? $enBase->cron_expression));
         }
 
         if ($champs !== []) {

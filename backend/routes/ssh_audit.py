@@ -916,20 +916,14 @@ def create_ssh_schedule():
     if not cron_expr:
         return jsonify({'success': False, 'message': 'Expression cron requise'}), 400
 
-    try:
-        from croniter import croniter
-        from datetime import datetime
-        it = croniter(cron_expr)
-        next_run = it.get_next(datetime)
-        # Patch A04-INSEC-N1 : intervalle minimum 10 minutes
-        following = it.get_next(datetime)
-        if (following - next_run).total_seconds() < 600:
-            return jsonify({
-                'success': False,
-                'message': 'Frequence cron trop elevee (intervalle minimum 10 minutes)'
-            }), 400
-    except Exception:
-        return jsonify({'success': False, 'message': 'Expression cron invalide'}), 400
+    # Patch A04-INSEC-N1 : intervalle minimum 10 minutes. La MEME fonction que les
+    # scans CVE : comparer les deux prochaines occurrences acceptait
+    # `18,19 21 * * *` a 21:18 (audit n°3, P4-15).
+    from routes.cve import _refus_cron, prochaine_echeance
+    refus = _refus_cron(cron_expr)
+    if refus:
+        return jsonify({'success': False, 'message': refus}), 400
+    next_run = prochaine_echeance(cron_expr)
 
     user_id, _ = get_current_user()
     # ══ E-280 : UNE PORTEE RESTREINTE SANS SA VALEUR N'EST PAS « TOUT » ═════
@@ -1094,15 +1088,30 @@ def delete_ssh_schedule(schedule_id):
 def toggle_ssh_schedule(schedule_id):
     """Active/desactive une planification."""
     try:
+        from routes.cve import _refus_cron, prochaine_echeance
         conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("UPDATE ssh_audit_schedules SET enabled = NOT enabled WHERE id = %s", (schedule_id,))
-        # Audit n°2, L1-28 : « mise a jour » pour un identifiant inexistant.
-        modifiees = cur.rowcount
-        conn.commit()
-        conn.close()
-        if not modifiees:
-            return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT enabled, cron_expression FROM ssh_audit_schedules WHERE id = %s",
+                        (schedule_id,))
+            ligne = cur.fetchone()
+            # Audit n°2, L1-28 : « mise a jour » pour un identifiant inexistant.
+            if not ligne:
+                return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
+            if ligne['enabled']:
+                cur.execute("UPDATE ssh_audit_schedules SET enabled = 0 WHERE id = %s", (schedule_id,))
+            else:
+                # L'echeance est RECALCULEE : celle d'avant la suspension est
+                # passee, et le planificateur lancait l'audit dans la minute
+                # (audit n°3, P4-11).
+                refus = _refus_cron(ligne['cron_expression'])
+                if refus:
+                    return jsonify({'success': False, 'message': refus}), 400
+                cur.execute("UPDATE ssh_audit_schedules SET enabled = 1, next_run = %s WHERE id = %s",
+                            (prochaine_echeance(ligne['cron_expression']), schedule_id))
+            conn.commit()
+        finally:
+            conn.close()
         return jsonify({'success': True, 'message': 'Planification mise a jour'})
     except Exception as e:
         logger.error("[ssh-audit/schedules toggle] %s", e)
