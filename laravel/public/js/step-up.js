@@ -173,7 +173,46 @@ window.rwStepUp = (function () {
             return true;
         }
 
-        return { intercepte: intercepte, ferme: ferme };
+        /**
+         * Un FORMULAIRE dont la reponse est une page (secret montre une fois).
+         *
+         * Il est d'abord envoye par `fetch` avec `verifier_code`, fichier compris :
+         * le serveur dit si un code manque et n'ecrit rien. Puis il part pour de
+         * vrai, depuis la page : le fichier choisi est toujours dans son champ.
+         */
+        function garde(formulaire) {
+            if (! formulaire) { return; }
+            var bouton = formulaire.querySelector('[type="submit"]');
+
+            function envoie() {
+                var corps = new FormData(formulaire);
+                corps.append('verifier_code', '1');
+                if (bouton) { bouton.disabled = true; }
+                fetch(formulaire.getAttribute('action'), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json' },
+                    body: corps,
+                }).then(function (r) {
+                    return r.json().then(function (j) { return j; }, function () { return {}; });
+                }, function () { return null; }).then(function (j) {
+                    if (bouton) { bouton.disabled = false; }
+                    if (j === null) { o.dis(o.textes.sans_reponse, 'echec'); return; }
+                    if (intercepte({ corps: j }, envoie)) { o.dis(j.message, 'attention'); return; }
+                    // Pret, ou refus d'une autre nature (saisie invalide, session
+                    // expiree) : l'envoi ordinaire l'affichera.
+                    formulaire.submit();
+                });
+            }
+
+            formulaire.addEventListener('submit', function (ev) {
+                ev.preventDefault();
+                if (bouton && bouton.disabled) { return; }
+                envoie();
+            });
+        }
+
+        return { intercepte: intercepte, ferme: ferme, garde: garde };
     }
 
     /**

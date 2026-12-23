@@ -154,7 +154,8 @@
     <section class="rw-carte rw-carte--pleine">
         <details data-rw="comptes-creation-bloc">
             <summary class="rw-sous-titre-fort">{{ __('comptes.creer_titre') }}</summary>
-            <form method="POST" action="{{ route('comptes.creer') }}" class="rw-barre-filtres">
+            <form method="POST" action="{{ route('comptes.creer') }}" class="rw-barre-filtres"
+                  data-rw="comptes-creation-formulaire">
                 @csrf
                 <label class="rw-filtre">
                     <span class="rw-filtre__etiquette">{{ __('comptes.col_nom') }}</span>

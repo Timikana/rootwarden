@@ -25,5 +25,8 @@ return [
     'panneau_code'    => 'Code à six chiffres',
     'panneau_valider' => "Valider le code",
     'panneau_annuler' => 'Annuler',
+    'requis' => "Cette action demande une confirmation par votre second facteur.",
+    'requis_formulaire' => "Rien n'a été enregistré : cette action demande un code de votre second facteur. Recommencez, et saisissez le code quand il est demandé.",
+    'sans_reponse' => "Le serveur n'a pas répondu. Rien n'a été envoyé : réessayez.",
     'panneau_echec'   => "La re-authentification n'a pas abouti.",
 ];

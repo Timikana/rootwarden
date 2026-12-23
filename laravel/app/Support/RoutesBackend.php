@@ -333,6 +333,9 @@ class RoutesBackend
      * @var array<string, array{methode: string, chemin: string}>
      */
     public const STEP_UP_PAR_METHODE = [
+        // Accorder un droit pour quelques heures : le droit permanent exige un
+        // code, celui-ci aussi.
+        'permission_temporaire' => ['methode' => 'POST', 'chemin' => '/admin/temp_permissions'],
         // Lier un identifiant de messagerie a son compte : il approuvera des
         // demandes en son nom, hors du portail et sans second facteur.
         'chatops_associer' => ['methode' => 'POST', 'chemin' => '/chatops/users'],

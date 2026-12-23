@@ -94,14 +94,15 @@
      * Requete perdue, delai depasse apres execution, page de connexion, 502 :
      * `perms.err_reseau` disait « Rien n'a ete modifie », un etat certain que
      * personne n'a verifie. Le changement a pu avoir lieu. Seul un corps qui
-     * porte `success` booleen est un verdict.
+     * porte `success` booleen est un verdict ; et la passerelle marque
+     * `incertain` une requete partie dont elle n'a pas attendu la fin.
      * DEPENDANCE lot B (cle `perms.err_incertain`, parametre `:statut`) : tant
      * qu'elle manque, le repli est l'ancienne phrase.
      *
      * Rend `true` (et le dit) si la reponse n'a pas de verdict.
      */
     function sansVerdict(r) {
-        if (r.corps && typeof r.corps.success === 'boolean') return false;
+        if (r.corps && r.corps.incertain !== true && typeof r.corps.success === 'boolean') return false;
         dis(garnis(L.err_incertain || L.err_reseau, { statut: r.statut }), 'attention');
 
         return true;
@@ -331,39 +332,27 @@
             const permission = lisTemp('[data-rw="temp-permission"]');
             if (! compte || ! permission) return;
 
+            await accordeTemp({
+                user_id: compte,
+                permission,
+                hours: parseInt(lisTemp('[data-rw="temp-duree"]'), 10),
+                reason: lisTemp('[data-rw="temp-raison"]'),
+            });
+        });
+
+        /** L'envoi seul, avec les valeurs FIGEES : il repart tel quel apres le code. */
+        async function accordeTemp(corps) {
             boutonTemp.disabled = true;
             ditTemp(L.temp_en_cours);
-
-            try {
-                const r = await fetch('/api/gateway/admin/temp_permissions', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        user_id: compte,
-                        permission,
-                        hours: parseInt(lisTemp('[data-rw="temp-duree"]'), 10),
-                        reason: lisTemp('[data-rw="temp-raison"]'),
-                    }),
-                });
-                const d = await r.json().catch(() => null);
-                /* FAIL-CLOSED : sans `success === true`, on annonce un echec.
-                 * Un `undefined` affiche comme « accorde » ferait croire a un
-                 * droit qui n'existe pas. */
-                if (d && d.success === true) {
-                    ditTemp(L.temp_accorde);
-                    /* LA LISTE SE RELIT DU SERVEUR. La reconstruire ici
-                     * dupliquerait la regle « non expire », qui vit dans le
-                     * service — et deux versions d'une regle finissent par
-                     * diverger. */
-                    window.location.reload();
-
-                    return;
-                }
-                ditTemp(L.temp_echec);
-            } catch (e) {
-                ditTemp(L.temp_echec);
-            }
+            const r = await appelle('/api/gateway/admin/temp_permissions', corps);
             boutonTemp.disabled = false;
-        });
+
+            if (siStepUp(r, () => accordeTemp(corps))) { ditTemp(''); return; }
+            if (sansVerdict(r)) { ditTemp(annonce.textContent); return; }
+            if (! r.ok || r.corps.success !== true) { ditTemp(r.corps.message || L.temp_echec); return; }
+            ditTemp(L.temp_accorde);
+            // La liste se relit du serveur : « non expire » se decide la-bas.
+            window.location.reload();
+        }
     }
 })();

@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Services\ClesApi;
+use App\Services\StepUp;
 use App\Services\Supervision;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\ParcDeTest;
+use Tests\Doubles\StepUpFictif;
 use Tests\TestCase;
 
 /**
@@ -280,6 +282,7 @@ class JournalGestesSensiblesTest extends TestCase
         $cles->method('revoque')->willReturn(true);
         $cles->method('liste')->willReturn([]);
         $this->instance(ClesApi::class, $cles);
+        $this->instance(StepUp::class, new StepUpFictif(['cle_api_creer']));
 
         $creation = $this->connecte(3, ['can_manage_api_keys'])
             ->post('/cles-api', ['nom' => 'cle-ci', 'modules' => ['cve']]);

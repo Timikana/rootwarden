@@ -2,13 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\DefiDeFormulaire;
 use App\Services\ClesApi;
 use App\Services\JournalAudit;
+use App\Services\StepUp;
 use App\Support\Saisie;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 /**
  * Les cles d'API — module `adm/`, sous-lot D7.
@@ -24,9 +26,12 @@ use Illuminate\View\View;
  */
 class ClesApiController extends Controller
 {
+    use DefiDeFormulaire;
+
     public function __construct(
         private readonly ClesApi $cles,
         private readonly JournalAudit $journal,
+        private readonly StepUp $stepUp,
     ) {}
 
     public function __invoke(): View
@@ -34,11 +39,16 @@ class ClesApiController extends Controller
         return $this->rendu();
     }
 
-    public function creer(Request $requete): View|Response
+    public function creer(Request $requete): View|SymfonyResponse
     {
+        $nom = Saisie::texte($requete->input('nom', ''));
+        if (($refus = $this->defi($requete, $this->stepUp, 'cle_api_creer', true)) !== null) {
+            return $refus;
+        }
+
         $modules = $requete->input('modules', []);
         $resultat = $this->cles->cree(
-            Saisie::texte($requete->input('nom', '')),
+            $nom,
             is_array($modules) ? array_map('strval', $modules) : [],
             $requete->input('indice') === null ? null : Saisie::texte($requete->input('indice')),
             (int) $requete->session()->get('utilisateur_id', 0),
@@ -52,7 +62,7 @@ class ClesApiController extends Controller
         // second facteur. Sa creation se signe — le NOM et les modules, jamais
         // la valeur.
         $this->journal->ajoute((int) $requete->session()->get('utilisateur_id', 0),
-            sprintf("Cle d'API creee: '%s' (modules: %s)", Saisie::texte($requete->input('nom', '')),
+            sprintf("Cle d'API creee: '%s' (modules: %s)", $nom,
                 is_array($modules) && $modules !== [] ? implode(', ', array_map('strval', $modules)) : 'aucun'));
 
         // LA VALEUR EN CLAIR NE VA PAS PLUS LOIN QUE CETTE REPONSE — et elle

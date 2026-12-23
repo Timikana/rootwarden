@@ -421,6 +421,7 @@ class PasserelleTest extends TestCase
     /** @return iterable<string, array{string, string, list<string>}> chemin, action, chemins de RETRAIT */
     public static function gestesQuiOuvrentUnAcces(): iterable
     {
+        yield 'accorder une permission temporaire' => ['/admin/temp_permissions', 'permission_temporaire', '/admin/temp_permissions/4'];
         yield 'associer un identifiant de chat' => ['/chatops/users', 'chatops_associer', '/chatops/users/slack/U1'];
     }
 

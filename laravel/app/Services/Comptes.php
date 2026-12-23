@@ -1057,7 +1057,7 @@ class Comptes
 
                 return ['bilan' => $bilan, 'secrets' => $secrets];
             }
-            $entete = array_map(static fn ($c) => mb_strtolower(trim((string) $c)), $entete);
+            $entete = self::enteteCsv($entete);
 
             $manquantes = array_values(array_diff(self::IMPORT_COLONNES, $entete));
             if ($manquantes !== []) {
@@ -1087,6 +1087,59 @@ class Comptes
     }
 
     /**
+     * Le fichier cree-t-il un compte privilegie : role 2 ou 3, ou sudo global,
+     * une fois les droits de l'auteur appliques ? Meme lecture qu'`importeCsv`,
+     * sans rien ecrire. Un fichier illisible rend `false` : l'import dira pourquoi.
+     */
+    public function csvPrivilegie(string $chemin, int $roleAuteur): bool
+    {
+        $flux = @fopen($chemin, 'r');
+        if ($flux === false) {
+            return false;
+        }
+        try {
+            $entete = fgetcsv($flux);
+            if ($entete === false || $entete === [null]) {
+                return false;
+            }
+            $entete = self::enteteCsv($entete);
+            while (($brut = fgetcsv($flux)) !== false) {
+                $data = self::ligneCsv($entete, $brut);
+                if ($this->rolePose(self::roleDuLibelle($data['role'] ?? ''), $roleAuteur)->role >= 2
+                    || ($roleAuteur >= 3 && self::sudoDemande($data))) {
+                    return true;
+                }
+            }
+        } finally {
+            fclose($flux);
+        }
+
+        return false;
+    }
+
+    /** @return list<string> */
+    private static function enteteCsv(array $brut): array
+    {
+        return array_map(static fn ($c) => mb_strtolower(trim((string) $c)), $brut);
+    }
+
+    /** @return array<string, string> */
+    private static function ligneCsv(array $entete, array $brut): array
+    {
+        $data = [];
+        foreach ($entete as $i => $col) {
+            $data[$col] = trim((string) ($brut[$i] ?? ''));
+        }
+
+        return $data;
+    }
+
+    private static function sudoDemande(array $data): bool
+    {
+        return ($data['sudo'] ?? '') !== '' && (int) $data['sudo'] === 1;
+    }
+
+    /**
      * Une ligne. Tout refus s'inscrit dans `erreurs` AVEC son numero de ligne :
      * un import qui cree 8 comptes sur 10 sans dire lesquels ont echoue se lit
      * comme une reussite.
@@ -1098,10 +1151,7 @@ class Comptes
         array $entete, array $brut, int $ligne, int $roleAuteur,
         array &$bilan, array &$secrets,
     ): void {
-        $data = [];
-        foreach ($entete as $i => $col) {
-            $data[$col] = trim((string) ($brut[$i] ?? ''));
-        }
+        $data = self::ligneCsv($entete, $brut);
 
         $nom = $data['name'] ?? '';
         if ($nom === '' || mb_strlen($nom) > 255) {
@@ -1144,7 +1194,7 @@ class Comptes
          * accorde sudo et ne l'a pas accorde prendra la decision suivante sur une
          * croyance fausse.
          */
-        $sudoDemande = ($data['sudo'] ?? '') !== '' && (int) $data['sudo'] === 1;
+        $sudoDemande = self::sudoDemande($data);
         $sudo = ($sudoDemande && $roleAuteur >= 3) ? 1 : 0;
 
         $mdp = $this->genereMotDePasse();

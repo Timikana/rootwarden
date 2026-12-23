@@ -508,6 +508,16 @@ export function creePage(html, options) {
         Object, Array, Boolean, Error, TypeError, RegExp, Map, Set, Symbol, parseInt, parseFloat, isNaN,
         encodeURIComponent, decodeURIComponent,
         fetch: fetchPilote,
+        // Les champs nommes d'un formulaire ; un champ `file` rend le fichier que
+        // le test y a pose (`champ.fichier`).
+        FormData: class {
+            constructor(formulaire) {
+                this.entrees = {};
+                formulaire._descendants().filter((n) => n.name && ['input', 'select', 'textarea'].includes(n.localName))
+                    .forEach((n) => { this.entrees[n.name] = n.type === 'file' ? n.fichier : n.value; });
+            }
+            append(k, v) { this.entrees[k] = v; }
+        },
         confirm: (q) => { page.confirmations.push(q); return page.reponseConfirm; },
         alert: () => {},
         // Compte les impressions demandees : la delegation `[data-imprime]`

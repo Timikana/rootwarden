@@ -346,7 +346,7 @@ class InventaireDesGardesTest extends TestCase
                     continue;
                 }
 
-                if (preg_match('/!\s*\$this->stepUp->valide|\(\$refus = \$this->exigeStepUp/', $ligne) === 1) {
+                if (preg_match('/!\s*\$this->stepUp->valide|\(\$refus = \$this->exigeStepUp|\$refus = \$this->defi\(/', $ligne) === 1) {
                     $sites[] = basename($chemin) . ':' . ($numero + 1);
                 }
             }
@@ -392,13 +392,18 @@ class InventaireDesGardesTest extends TestCase
             //    creation (BUG-PHP-4), plus haut. RELUS.
             // ⚠ AUDIT N°2 (L4-04) : cinq sites AJOUTES dans ce controleur, et
             //    692 -> 720, 717 -> 745 par leur insertion plus haut. RELUS.
-            'ComptesController.php:359',      // compte_mot_de_passe   (audit n°2)
-            'ComptesController.php:414',      // compte_lien_acces     (audit n°2)
-            'ComptesController.php:532',      // compte_role           (audit n°2)
-            'ComptesController.php:568',      // compte_sudo_global    (audit n°2, a l'octroi)
-            'ComptesController.php:720',      // compte_supprimer
-            'ComptesController.php:745',      // compte_anonymiser
-            'ComptesController.php:774',      // compte_second_facteur (audit n°2)
+            // AUDIT N°3 (P1-03) : trois sites AJOUTES, les gestes portes par un
+            //    formulaire (`DefiDeFormulaire`). Les autres se decalent, RELUS.
+            'ClesApiController.php:45',        // cle_api_creer
+            'ComptesController.php:164',        // compte_importer (role >= 2 ou sudo=1)
+            'ComptesController.php:191',        // compte_creer    (role >= 2)
+            'ComptesController.php:372',      // compte_mot_de_passe   (audit n°2)
+            'ComptesController.php:427',      // compte_lien_acces     (audit n°2)
+            'ComptesController.php:545',      // compte_role           (audit n°2)
+            'ComptesController.php:581',      // compte_sudo_global    (audit n°2, a l'octroi)
+            'ComptesController.php:733',      // compte_supprimer
+            'ComptesController.php:758',      // compte_anonymiser
+            'ComptesController.php:787',      // compte_second_facteur (audit n°2)
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un

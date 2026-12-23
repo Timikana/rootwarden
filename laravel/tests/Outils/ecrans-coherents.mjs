@@ -2056,6 +2056,110 @@ scenario('P1-01', 'chatops : seul le titulaire confirme, et on ne retire que ce 
     verifie('confirmer renvoie l\'identifiant de la ligne', envoi.methode === 'POST' && envoi.corps.chat_user_id === 'U-MOI');
 });
 
+/* ── Audit n°3, P1-03 : creer un administrateur, importer, creer une cle, accorder pour un temps ── */
+
+const FORMULAIRE_IMPORT = `<form action="/comptes/importer" data-rw="comptes-import-formulaire">
+    <input type="file" name="fichier"><button type="submit">Importer</button></form>`;
+
+/** Compte les envois ORDINAIRES du formulaire : ce sont eux qui font le geste. */
+function espionneEnvoi(formulaire) {
+    const envois = [];
+    formulaire.submit = () => envois.push(formulaire.querySelector('[type="file"]')?.fichier ?? true);
+    return envois;
+}
+
+async function soumet(p, formulaire) {
+    const ev = p.evenement('submit');
+    formulaire.dispatchEvent(ev);
+    await laisse();
+    return ev;
+}
+
+scenario('P1-03', 'comptes : un import privilegie demande le code, puis part avec le MEME fichier', async () => {
+    const p = page(`${ilot('comptes-libelles', libellesDe('comptes.js'))}<p data-rw="comptes-annonce"></p>
+        ${FORMULAIRE_IMPORT}${panneauStepUp('comptes')}`, ['step-up.js', 'comptes.js']);
+    const f = p.rw('comptes-import-formulaire');
+    f.querySelector('[type="file"]').fichier = 'comptes.csv';
+    const envois = espionneEnvoi(f);
+    const ev = await soumet(p, f);
+    verifie('l\'envoi natif est retenu', ev.defaultPrevented === true);
+    const essai = p.dernier('/comptes/importer');
+    verifie('la verification porte le fichier et ne demande rien d\'autre qu\'un avis',
+        essai && essai.corps.entrees.fichier === 'comptes.csv' && essai.corps.entrees.verifier_code === '1');
+    const defi = await codeEnVol(p, 'comptes', '/comptes/importer', 'compte_importer');
+    verifie('la saisie du code est ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+    verifie('rien n\'est encore parti', envois.length === 0);
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    p.dernier('/comptes/importer').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le formulaire part une fois, avec son fichier', envois.length === 1 && envois[0] === 'comptes.csv', JSON.stringify(envois));
+});
+
+scenario('P1-03', 'comptes : temoin — un import ordinaire part sans saisie', async () => {
+    const p = page(`${ilot('comptes-libelles', libellesDe('comptes.js'))}<p data-rw="comptes-annonce"></p>
+        ${FORMULAIRE_IMPORT}${panneauStepUp('comptes')}`, ['step-up.js', 'comptes.js']);
+    const f = p.rw('comptes-import-formulaire');
+    const envois = espionneEnvoi(f);
+    await soumet(p, f);
+    p.dernier('/comptes/importer').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le formulaire est parti', envois.length === 1);
+    verifie('aucun code n\'est demande', p.rw('comptes-panneau-stepup').hidden);
+});
+
+scenario('P1-03', 'cles d\'API : reseau coupe pendant la verification — rien ne part, et l\'ecran le dit', async () => {
+    const p = page(`<p data-rw="cles-annonce"></p><form action="/cles-api" data-rw="cle-api-form"><input name="nom">
+        <button type="submit">Creer</button></form>${ilot('cles-stepup-libelles', { sans_reponse: traduit('step_up.sans_reponse') })}
+        ${panneauStepUp('cles')}`, ['step-up.js', 'cles-api.js']);
+    const f = p.rw('cle-api-form');
+    const envois = espionneEnvoi(f);
+    await soumet(p, f);
+    p.dernier('/cles-api').rejette();
+    await laisse();
+    verifie('rien ne part', envois.length === 0);
+    verifie('l\'ecran le dit', /Rien n'a été envoyé/.test(p.rw('cles-annonce').textContent), p.rw('cles-annonce').textContent);
+    verifie('le bouton revient', f.querySelector('[type="submit"]').disabled === false);
+});
+
+function pagePermissionTemporaire() {
+    return page(`${ilot('perms-libelles', libellesDe('permissions.js'))}<p data-rw="perms-annonce"></p>
+        <select data-rw="temp-compte"><option value="4" selected>alice</option></select>
+        <select data-rw="temp-permission"><option value="can_deploy_keys" selected>x</option></select>
+        <select data-rw="temp-duree"><option value="24" selected>24</option></select><input data-rw="temp-raison">
+        <button data-rw="temp-accorder">Accorder</button><p data-rw="temp-etat"></p>${panneauStepUp('perms')}`,
+    ['step-up.js', 'permissions.js']);
+}
+
+scenario('P1-03', 'permissions : un octroi temporaire demande le code puis repart avec les memes valeurs', async () => {
+    const p = pagePermissionTemporaire();
+    p.rw('temp-accorder').click();
+    await laisse();
+    const premier = p.dernier('/admin/temp_permissions');
+    const defi = await codeEnVol(p, 'perms', '/admin/temp_permissions', 'permission_temporaire');
+    verifie('le code part avec l\'action nommee', defi && defi.corps.action === 'permission_temporaire');
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.url.includes('/admin/temp_permissions'));
+    verifie('l\'octroi repart, meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+    if (envois.length !== 2) { return; }
+    envois[1].repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('la page se recharge', p.rechargements === 1);
+});
+
+scenario('P1-03', 'permissions : l\'issue inconnue d\'un octroi n\'est pas un echec', async () => {
+    const p = pagePermissionTemporaire();
+    p.rw('temp-accorder').click();
+    await laisse();
+    p.dernier('/admin/temp_permissions').repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('l\'ecran dit que le changement a pu avoir lieu', p.rw('temp-etat').textContent === 'err_incertain',
+        p.rw('temp-etat').textContent);
+});
+
 /* ── L6-22 et L6-23 : comptes distants — le verdict nomme son compte, un refus garde son motif ── */
 
 function pageDistants() {

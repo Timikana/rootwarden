@@ -24,5 +24,8 @@ return [
     'panneau_code'    => 'Six-digit code',
     'panneau_valider' => "Verify code",
     'panneau_annuler' => 'Cancel',
+    'requis' => "This action requires confirmation with your second factor.",
+    'requis_formulaire' => "Nothing was saved: this action needs a code from your second factor. Start again, and enter the code when asked.",
+    'sans_reponse' => "The server did not respond. Nothing was sent: try again.",
     'panneau_echec'   => 'The re-authentication did not succeed.',
 ];

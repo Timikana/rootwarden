@@ -318,6 +318,9 @@
 
     const panneauSuppr = document.querySelector('[data-rw="comptes-panneau-suppression"]');
     const stepUp = window.rwStepUp.installePour('comptes', dis);
+    // Creer un administrateur ou importer un fichier qui en porte demande un code.
+    stepUp.garde(document.querySelector('[data-rw="comptes-import-formulaire"]'));
+    stepUp.garde(document.querySelector('[data-rw="comptes-creation-formulaire"]'));
 
     function fermeLesPanneaux() {
         if (panneauSuppr) panneauSuppr.hidden = true;
