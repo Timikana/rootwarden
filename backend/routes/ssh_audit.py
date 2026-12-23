@@ -156,7 +156,7 @@ def _save_audit_result(machine_id, result, config_raw, ssh_version, audited_by):
                      machine_id, e, traceback.format_exc())
         # Audit n°2, L1-30 : le texte de l'exception (requete, schema) partait
         # dans la reponse. Il reste dans le journal.
-        return False, "ecriture en base impossible (detail dans le journal du backend)"
+        return False, "écriture en base impossible (détail dans le journal du backend)"
 
 
 class ConfigSshIllisible(RuntimeError):
@@ -281,7 +281,7 @@ def _run_scan_all_background(machines, audited_by, task_id):
             errors.append({'machine_id': mid, 'error': str(e)})
         except Exception as e:
             logger.error("[ssh-audit/scan-all] machine #%s: %s", mid, e)
-            errors.append({'machine_id': mid, 'error': f'echec de l audit ({type(e).__name__})'})
+            errors.append({'machine_id': mid, 'error': f"échec de l'audit ({type(e).__name__})"})
         finally:
             update_task(task_id, progress=int(idx * 100 / max(1, total)),
                         detail=f"{idx}/{total} - {machine.get('name') or mid} "
@@ -334,7 +334,7 @@ def ssh_audit_scan_all():
 
     if not machines:
         return jsonify({'success': True, 'queued': 0, 'background': True,
-                        'task_id': None, 'message': 'Aucune machine a auditer'})
+                        'task_id': None, 'message': 'Aucune machine à auditer'})
 
     audited_by = _auteur()
     from task_tracker import create_task
@@ -400,7 +400,7 @@ def ssh_audit_results():
     try:
         limit = int(request.args.get('limit', 20))
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'limit doit etre un entier'}), 400
+        return jsonify({'success': False, 'message': 'limit doit être un entier'}), 400
     limit = max(1, min(limit, 100))
 
     try:
@@ -502,11 +502,11 @@ def ssh_audit_fix():
 
     # Validation whitelist directive
     if directive not in ALLOWED_DIRECTIVES:
-        return jsonify({'success': False, 'message': f"Directive '{directive}' non autorisee."}), 400
+        return jsonify({'success': False, 'message': f"Directive '{directive}' non autorisée."}), 400
 
     # Validation valeur
     if not VALUE_RE.fullmatch(value):
-        return jsonify({'success': False, 'message': f"Valeur '{value}' contient des caracteres non autorises."}), 400
+        return jsonify({'success': False, 'message': f"Valeur '{value}' contient des caractères non autorisés."}), 400
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -686,7 +686,7 @@ def ssh_audit_policies_set():
 
         _log_audit_action(machine_id or 0, 'policy', f'{directive}={policy}', updated_by)
 
-        return jsonify({'success': True, 'message': f"Policy '{directive}' definie a '{policy}'."})
+        return jsonify({'success': True, 'message': f"Policy '{directive}' définie à '{policy}'."})
     except Exception as e:
         logger.error("[ssh-audit/policies] %s", e)
         logger.error("[ssh_audit] %s", e)
@@ -743,7 +743,7 @@ def ssh_audit_toggle():
     # et reactivait la directive qu'on demandait de desactiver. Seul un
     # booleen JSON est accepte.
     if not directive or not isinstance(enable, bool):
-        return jsonify({'success': False, 'message': 'directive et enable (booleen) requis'}), 400
+        return jsonify({'success': False, 'message': 'directive et enable (booléen) requis'}), 400
 
     ip, port, user, ssh_pass, root_pass, svc, mid, err = _resolve_ssh_creds(data)
     if err:
@@ -969,8 +969,8 @@ def create_ssh_schedule():
     if not target_type:
         return jsonify({
             'success': False,
-            'message': ("target_type requis : une planification n'a plus de portee "
-                        f"par defaut. Valeurs acceptees : {', '.join(PORTEES)}.")
+            'message': ("target_type requis : une planification n'a plus de portée "
+                        f"par défaut. Valeurs acceptées : {', '.join(PORTEES)}.")
         }), 400
     if target_type == 'all':
         # Message DISTINCT du type inconnu : `'all'` reste une valeur legale de
@@ -978,10 +978,10 @@ def create_ssh_schedule():
         # qu'elle est refusee par DECISION, pas par faute de frappe.
         return jsonify({
             'success': False,
-            'message': ("La portee 'all' n'est plus acceptee : une planification "
-                        "de relevé SSH ne peut plus viser tout le parc par defaut. "
-                        f"Designez la portee ({', '.join(PORTEES)}) — un tag peut "
-                        "couvrir le parc, mais il faut l'ecrire.")
+            'message': ("La portée 'all' n'est plus acceptée : une planification "
+                        "de relevé SSH ne peut plus viser tout le parc par défaut. "
+                        f"Désignez la portée ({', '.join(PORTEES)}) — un tag peut "
+                        "couvrir le parc, mais il faut l'écrire.")
         }), 400
     if target_type not in PORTEES:
         return jsonify({
@@ -992,7 +992,7 @@ def create_ssh_schedule():
         # Les trois portees restantes l'exigent toutes : plus d'exception.
         return jsonify({
             'success': False,
-            'message': (f"Une portee '{target_type}' exige target_value. "
+            'message': (f"Une portée '{target_type}' exige target_value. "
                         "Sans valeur, la planification viserait tout le parc.")
         }), 400
     if target_type == 'machines':
@@ -1002,7 +1002,7 @@ def create_ssh_schedule():
         except ValueError as e:
             return jsonify({'success': False, 'message': str(e)}), 400
     elif not isinstance(target_value, str):
-        return jsonify({'success': False, 'message': 'target_value doit etre un texte'}), 400
+        return jsonify({'success': False, 'message': 'target_value doit être un texte'}), 400
 
     try:
         conn = get_db_connection()
@@ -1013,7 +1013,7 @@ def create_ssh_schedule():
             (name, cron_expr, target_type, target_value, next_run, user_id))
         conn.commit()
         conn.close()
-        return jsonify({'success': True, 'message': 'Planification creee', 'next_run': next_run})
+        return jsonify({'success': True, 'message': 'Planification créée', 'next_run': next_run})
     except Exception as e:
         logger.error("[ssh-audit/schedules POST] %s", e)
         return erreur_interne(e)
@@ -1057,10 +1057,10 @@ def delete_ssh_schedule(schedule_id):
             # donc corrects avec un 404, un seul l'etait avec un 200.
             return jsonify({
                 'success': False, 'deleted': 0,
-                'message': "Aucune planification supprimee : l'identifiant "
-                           "n'existe plus (deja supprimee ?)"}), 404
+                'message': "Aucune planification supprimée : l'identifiant "
+                           "n'existe plus (déjà supprimée ?)"}), 404
         return jsonify({'success': True, 'deleted': deleted,
-                        'message': 'Planification supprimee'})
+                        'message': 'Planification supprimée'})
     except Exception as e:
         logger.error("[ssh-audit/schedules DELETE] %s", e)
         return erreur_interne(e)
@@ -1098,7 +1098,7 @@ def toggle_ssh_schedule(schedule_id):
             conn.commit()
         finally:
             conn.close()
-        return jsonify({'success': True, 'message': 'Planification mise a jour'})
+        return jsonify({'success': True, 'message': 'Planification mise à jour'})
     except Exception as e:
         logger.error("[ssh-audit/schedules toggle] %s", e)
         return erreur_interne(e)
