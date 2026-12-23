@@ -144,12 +144,12 @@ def _maintenance_block(machine_id, instants=None):
                 return None
             if not allowed:
                 logger.info("Action mutante bloquee (hors fenetre de maintenance) machine_id=%s", machine_id)
-                message = "Action bloquee : hors fenetre de maintenance autorisee."
+                message = "Action bloquée : hors fenêtre de maintenance autorisée."
                 if instant is not None:
-                    message = ("Planification refusee : une execution le "
+                    message = ("Planification refusée : une exécution le "
                                f"{_JOURS[instant.weekday()]} a {instant:%H:%M} (heure du serveur) "
-                               "tomberait hors de la fenetre de maintenance. Choisissez une heure "
-                               "et une recurrence qui restent dans la fenetre.")
+                               "tomberait hors de la fenêtre de maintenance. Choisissez une heure "
+                               "et une récurrence qui restent dans la fenêtre.")
                 return jsonify({
                     'success': False,
                     'message': message,
@@ -526,8 +526,8 @@ def dpkg_repair():
                 _attend_verrou_apt(client, root_pass, _ATTENTE_VERROU_REPARATION_S))
             if etat == 'inconnu':
                 return jsonify({'success': False,
-                                'message': "Etat du verrou apt/dpkg illisible (elevation root en "
-                                           "echec ?) : rien n'a ete arrete ni repare."}), 500
+                                'message': "État du verrou apt/dpkg illisible (élévation root en "
+                                           "échec ?) : rien n'a été arrêté ni réparé."}), 500
             if etat == 'tenu':
                 # 2. Arret force, ANNONCE : ce qui tenait le verrou est nomme.
                 journal.append(f"Verrou toujours tenu apres {_ATTENTE_VERROU_REPARATION_S} s : "
@@ -541,7 +541,7 @@ def dpkg_repair():
             sortie = ''.join(journal) + (out or '') + (err or '')
             if code != 0:
                 return jsonify({'success': False,
-                                'message': f"dpkg --configure -a a echoue (code {code}) : "
+                                'message': f"dpkg --configure -a a échoué (code {code}) : "
                                            f"{(err or out or '').strip()[-500:]}",
                                 'output': sortie[-3000:]}), 500
             return jsonify({'success': True, 'message': 'Réparation dpkg terminée', 'output': sortie[-3000:]})
@@ -854,7 +854,7 @@ def _bloque_exclusions(client, root_password, exclusions):
     commande_liste = _LISTE_HOLDS
     out, err, code = execute_as_root(client, commande_liste, root_password, logger=logger)
     if code != 0:
-        raise _EchecApt(f"apt-mark showhold a echoue (code {code}) : {(err or '').strip()[:300]}")
+        raise _EchecApt(f"apt-mark showhold a échoué (code {code}) : {(err or '').strip()[:300]}")
     deja = {ligne.strip() for ligne in (out or '').splitlines()}
     a_bloquer = [p for p in exclusions if p not in deja]
     if not a_bloquer:
@@ -866,7 +866,7 @@ def _bloque_exclusions(client, root_password, exclusions):
     if code != 0:
         # Un blocage partiel est possible : on rend ce qu'on a tente.
         _debloque_exclusions(client, root_password, a_bloquer)
-        raise _EchecApt(f"apt-mark hold a echoue (code {code}) : {(err or '').strip()[:300]}")
+        raise _EchecApt(f"apt-mark hold a échoué (code {code}) : {(err or '').strip()[:300]}")
     return a_bloquer
 
 
@@ -879,9 +879,9 @@ def _debloque_exclusions(client, root_password, bloques):
         _, err, code = execute_as_root(client, commande_unhold, root_password, logger=logger)
     except Exception as e:
         logger.error("apt-mark unhold %s : %s", bloques, e)
-        return f"apt-mark unhold n'a pas pu etre lance : {', '.join(bloques)} restent bloques"
+        return f"apt-mark unhold n'a pas pu être lancé : {', '.join(bloques)} restent bloqués"
     if code != 0:
-        return (f"apt-mark unhold a echoue (code {code}) : {', '.join(bloques)} restent "
+        return (f"apt-mark unhold a échoué (code {code}) : {', '.join(bloques)} restent "
                 f"bloques. {(err or '').strip()[:200]}")
     return None
 
@@ -890,13 +890,13 @@ def _verdict_apt(sortie, erreur, code, deblocage):
     """Reponse JSON d'une commande apt : 200 seulement si TOUT a reussi."""
     texte = ((sortie or '') + (erreur or '')).strip()
     if code != 0:
-        message = f"La commande apt a echoue (code {code}) : {texte[-1500:]}"
+        message = f"La commande apt a échoué (code {code}) : {texte[-1500:]}"
         if deblocage:
             message += f" -- {deblocage}"
         return jsonify({'success': False, 'message': message}), 500
     if deblocage:
         return jsonify({'success': False,
-                        'message': f"Mise a jour faite, mais {deblocage}",
+                        'message': f"Mise à jour faite, mais {deblocage}",
                         'output': texte[-2000:]}), 500
     return jsonify({'success': True, 'message': (sortie or '')[:2000]}), 200
 
@@ -1105,7 +1105,7 @@ def _installe_selection(client, root_password, env_prefix, selected_packages):
 _SCRIPT_SECU = _DOSSIER_JETON + '/maj-secu.sh'
 _JOURNAL_SECU = '/var/log/auto_security_update.log'
 _ETAT_SECU = '/var/log/auto_security_update.etat'
-_DATE_PASSEE = "Date ou heure deja passee : une execution unique ne partirait jamais."
+_DATE_PASSEE = "Date ou heure déjà passée : une exécution unique ne partirait jamais."
 
 
 def _script_maj_secu(machine_id, backend_url):
@@ -1287,8 +1287,8 @@ def schedule_advanced_security_update():
             horloge = _horloge_machine(client)
             if horloge is None:
                 return jsonify({'success': False,
-                                'message': "L'heure de la machine n'a pas pu etre lue : rien n'a "
-                                           "ete planifie."}), 500
+                                'message': "L'heure de la machine n'a pas pu être lue : rien n'a "
+                                           "été planifié."}), 500
             if _unique and _dt.datetime(_annee, _mois, _jour, _heure, _minute,
                                         tzinfo=horloge.tzinfo) <= horloge:
                 return jsonify({'success': False,
@@ -1307,7 +1307,7 @@ def schedule_advanced_security_update():
             _, err, code = execute_as_root(client, f"umask 077 && mkdir -p {_DOSSIER_JETON} && chmod 0700 {_DOSSIER_JETON} && printf '%s' '{exec_token}' > {_FICHIER_JETON} && chmod 0600 {_FICHIER_JETON} && printf '%s' '{script_b64}' | base64 -d > {_SCRIPT_SECU} && chmod 0700 {_SCRIPT_SECU}", root_password)
             if code != 0:
                 return jsonify({'success': False,
-                                'message': f"Ecriture du script de mise a jour en echec (code {code}) : "
+                                'message': f"Écriture du script de mise à jour en échec (code {code}) : "
                                            f"{(err or '').strip()[:300]}"}), 500
             # BUG-PY-11 : les codes etaient jetes, et la base annoncait une
             # planification qu'aucun fichier ne portait. Un echec arrete tout
@@ -1315,7 +1315,7 @@ def schedule_advanced_security_update():
             _, err, code = execute_as_root(client, f"printf '%s' '{encoded}' | base64 -d > {cron_file}", root_password)
             if code != 0:
                 return jsonify({'success': False,
-                                'message': f"Ecriture de {cron_file} en echec (code {code}) : "
+                                'message': f"Écriture de {cron_file} en échec (code {code}) : "
                                            f"{(err or '').strip()[:300]}"}), 500
             #   `cron_file` est un litteral de `_FICHIERS_PLANIFICATION` : aucune donnee
             #   de requete dans le chemin.
@@ -1323,7 +1323,7 @@ def schedule_advanced_security_update():
             _, err, code = execute_as_root(client, f"chmod 0644 {cron_file}", root_password)
             if code != 0:
                 return jsonify({'success': False,
-                                'message': f"chmod 0644 {cron_file} en echec (code {code}) : "
+                                'message': f"chmod 0644 {cron_file} en échec (code {code}) : "
                                            f"{(err or '').strip()[:300]}"}), 500
             execute_as_root(client, "systemctl restart cron 2>/dev/null || service cron restart 2>/dev/null || true", root_password)
 
@@ -1550,7 +1550,7 @@ def scheduled_updates_remove():
             restant = _lit_planifications(client)[cle]
             if restant is not None:
                 return jsonify({'success': False,
-                                'message': 'Le fichier est toujours present apres le retrait'}), 500
+                                'message': 'Le fichier est toujours présent après le retrait'}), 500
             if cle == 'auto_security_update_advanced':
                 commande_menage = _MENAGE_SECU
                 execute_as_root(client, commande_menage, root_password)
@@ -1562,7 +1562,7 @@ def scheduled_updates_remove():
                 # L3-10 : plus de planification, plus de jeton valide.
                 _enregistre_jeton(cursor, machine_id, _JETON_REVOQUE, None)
                 conn.commit()
-        return jsonify({'success': True, 'message': 'Planification retiree'}), 200
+        return jsonify({'success': True, 'message': 'Planification retirée'}), 200
     except Exception as e:
         logger.error("[scheduled_updates_remove] Erreur: %s", e)
         return erreur_interne(e)
@@ -1627,7 +1627,7 @@ def update_security_exec():
     if not accepte:
         logger.warning("update_security_exec : token invalide pour machine_id=%s depuis %s",
                        machine_id, request.remote_addr)
-        return jsonify({'success': False, 'message': 'Non autorise'}), 401
+        return jsonify({'success': False, 'message': 'Non autorisé'}), 401
     try:
         with get_db_connection() as conn:
             cursor = conn.cursor()
@@ -1827,7 +1827,7 @@ def pending_packages():
                       'marqueur absent' if rc_liste is None else f"apt list code {rc_liste}")
             logger.warning("[pending_packages] liste illisible machine_id=%s (%s)", machine_id, raison)
             return jsonify({'success': False,
-                            'message': f"La liste des paquets en attente n'a pas pu etre lue ({raison}).",
+                            'message': f"La liste des paquets en attente n'a pas pu être lue ({raison}).",
                             'machine_id': machine_id}), 500
 
         packages = []
@@ -1848,8 +1848,8 @@ def pending_packages():
         }
         if rc_maj != 0:
             reponse['avertissement'] = (
-                "Un depot au moins ne repond pas : la liste peut etre perimee. "
-                "Verifiez les depots de ce serveur (apt-get update).")
+                "Un dépôt au moins ne répond pas : la liste peut être périmée. "
+                "Vérifiez les dépôts de ce serveur (apt-get update).")
         return jsonify(reponse)
 
     except Exception as e:
