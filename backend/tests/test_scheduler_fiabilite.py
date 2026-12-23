@@ -13,6 +13,9 @@ from datetime import date
 
 import pytest
 
+import routes.cve
+import routes.ssh_audit  # noqa: F401 (charge avant que _Parc ne simule ssh_utils)
+
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -116,7 +119,7 @@ class _Parc:
 
     def __init__(self, monkeypatch, machines, evenements):
         import contextlib
-        self.sessions, self.seuils, self.notifs = [], [], []
+        self.sessions, self.seuils, self.notifs, self.tentatives = [], [], [], []
         parc = self
 
         @contextlib.contextmanager
@@ -126,7 +129,7 @@ class _Parc:
                 raise OSError('connexion refusee')
             yield object()
 
-        def scan_server(client, mid, name, min_cvss, scan_source='hybrid'):
+        def scan_server(client, mid, name, min_cvss, scan_source='hybrid', ip='', nouvelles_seulement=False):
             parc.seuils.append(min_cvss)
             yield from evenements.get(name, [{'type': 'done', 'total_findings': 0}])
 
@@ -136,7 +139,8 @@ class _Parc:
 
         for nom, attrs in {
             'ssh_utils': {'ssh_session': ssh_session, 'db_config': {}, 'connect_ssh': None},
-            'cve_scanner': {'scan_server': scan_server, 'get_opencve_client': None},
+            'cve_scanner': {'scan_server': scan_server,
+                            'enregistre_tentative_echouee': lambda mid, s: parc.tentatives.append(mid)},
             'encryption': {'Encryption': Encryption},
             'webhooks': {'notify_cve_scan': lambda *a, **k: parc.notifs.append(a),
                          'send_webhook': lambda *a, **k: parc.notifs.append(a)},
@@ -151,6 +155,16 @@ class _Parc:
                 return machines
             return []
         self.base = _Base(repond)
+        # Le verrou de scan : pris, puis rendu (`self.verrou` finit a 0).
+        self.verrou = 0
+
+        def attend_verrou_scan():
+            parc.verrou += 1
+
+            def libere():
+                parc.verrou -= 1
+            return libere
+        monkeypatch.setattr(routes.cve, 'attend_verrou_scan', attend_verrou_scan)
 
 
 def _planif(**k):
@@ -193,11 +207,37 @@ def test_machine_a_cle_de_plateforme_seule_est_scannee(sched, monkeypatch):
     assert 'platform_key_deployed' in sql
 
 
-def test_machine_sans_aucun_moyen_reste_ignoree(sched, monkeypatch):
-    parc = _Parc(monkeypatch, [_machine('rien', password=None)], {})
+def test_machine_sans_aucun_moyen_reste_ignoree_et_la_tache_le_dit(sched, monkeypatch):
+    """Audit n°3, P4-16 : ignoree avec un simple avertissement au journal, tache verte."""
+    parc = _Parc(monkeypatch, [_machine('ok'), _machine('rien', password=None)], {})
     monkeypatch.setattr(sched, '_get_db', parc.base)
-    sched._run_scheduled_scan(_planif())
-    assert parc.sessions == []
+    with pytest.raises(RuntimeError, match=r"1/2 .*ignoree.*rien"):
+        sched._run_scheduled_scan(_planif())
+    assert parc.sessions == ['ok'], 'les autres machines sont scannees quand meme'
+    assert parc.verrou == 0, 'le verrou est rendu meme en echec'
+
+
+@pytest.mark.parametrize('portee,dit', [
+    ({'target_type': 'tag', 'target_value': 'inconnu'}, 'inconnu'),
+    ({'target_type': 'machines', 'target_value': 'pas du json'}, 'serveurs designes'),
+    ({'target_type': '', 'target_value': None}, 'illisible'),
+])
+def test_P4_16_une_planification_qui_ne_vise_rien_echoue(sched, monkeypatch, portee, dit):
+    parc = _Parc(monkeypatch, [], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    for joue in (sched._run_scheduled_scan, sched._run_scheduled_ssh_audit):
+        with pytest.raises(RuntimeError, match='aucune machine') as exc:
+            joue(_planif(**portee))
+        assert dit in str(exc.value)
+
+
+def test_P5_04_une_portee_enregistree_en_nombre_seul_est_lue(sched):
+    """L'ecran d'audit SSH enregistrait `3` : TypeError attrapee, `WHERE 1=0`."""
+    assert sched._ids_de_portee('3') == [3]
+    assert sched._ids_de_portee('"3"') == [3]
+    assert sched._ids_de_portee('[3, "7"]') == [3, 7]
+    for illisible in ('', 'pas du json', '{}', 'null', 'true', '[]', '[true]', '["²"]', None):
+        assert sched._ids_de_portee(illisible) == [], illisible
 
 
 def test_echec_par_machine_fait_echouer_la_tache(sched, monkeypatch):
@@ -206,6 +246,7 @@ def test_echec_par_machine_fait_echouer_la_tache(sched, monkeypatch):
     monkeypatch.setattr(sched, '_get_db', parc.base)
     with pytest.raises(RuntimeError, match=r'1/2 .*ko'):
         sched._run_scheduled_scan(_planif())
+    assert len(parc.tentatives) == 1, 'audit n°3, P4-03 : la tentative echouee est gardee'
 
 
 def test_scan_incomplet_ou_en_erreur_fait_echouer_la_tache(sched, monkeypatch):
@@ -355,3 +396,162 @@ def test_webhook_hebdomadaire_appele_avec_la_bonne_signature(sched, monkeypatch)
     titre, message = args[0], args[1]
     assert titre != 'server_offline'
     assert '12' in message and 'orphelin' not in (titre + message).lower()
+
+
+# ── Audit n°3, P4-09 : la derniere mise a jour de securite est relue par SSH ─
+
+def _releve(sched, monkeypatch, etats, deja=False, heure=7):
+    import contextlib
+
+    import routes.updates
+    lues, taches = [], []
+
+    def lit(mid):
+        lues.append(mid)
+        r = etats[mid]
+        if isinstance(r, Exception):
+            raise r
+        return r
+    monkeypatch.setattr(routes.updates, 'releve_maj_secu', lit)
+
+    @contextlib.contextmanager
+    def track(type_, libelle, **k):
+        taches.append(type_)
+        yield
+    monkeypatch.setitem(sys.modules, 'task_tracker', types.SimpleNamespace(track=track))
+    monkeypatch.setattr(sched, '_get_db', _Base(
+        lambda sql, p: [(1,)] if 'FROM tasks' in sql and deja else
+        [(m, f'srv-{m}') for m in etats] if 'FROM machines' in sql else []))
+    try:
+        return sched._releve_maj_secu_si_du(_dt(2026, 12, 23, heure, 30)), lues, taches, None
+    except RuntimeError as e:
+        return None, lues, taches, str(e)
+
+
+def test_le_releve_des_mises_a_jour_lit_chaque_serveur_planifie(sched, monkeypatch):
+    fait, lues, taches, erreur = _releve(sched, monkeypatch, {1: {'epoque': 1, 'code': 0}, 2: None})
+    assert (fait, lues, taches, erreur) == (True, [1, 2], ['releve_maj_secu'], None)
+
+
+def test_P4_19_un_echec_de_mise_a_jour_s_annonce_une_seule_fois(sched, monkeypatch):
+    import notify
+    notes = []
+    monkeypatch.setattr(notify, 'notify_subscribed', lambda **k: notes.append((k['event_type'], k['machine_id'])))
+    ce_matin = int(_dt(2026, 12, 23, 3, 0).timestamp())
+    _releve(sched, monkeypatch, {1: {'epoque': ce_matin, 'code': 100},
+                                 2: {'epoque': ce_matin - 7 * 86400, 'code': 100},
+                                 3: {'epoque': ce_matin, 'code': 0}})
+    assert notes == [('update_status', 1)]
+
+
+@pytest.mark.parametrize('reussit', [True, False])
+def test_P4_19_une_sauvegarde_ratee_fait_echouer_la_tache_et_previent(sched, monkeypatch, reussit):
+    """`run_backup` inscrit son echec sans lever : la tache finissait en succes, et la
+    preference « Sauvegarde » ne declenchait rien. Le vrai `run_backup` tourne."""
+    import contextlib
+
+    import db_backup
+    import notify
+    notes, issues = [], []
+
+    @contextlib.contextmanager
+    def track(*a, **k):
+        try:
+            yield
+            issues.append('success')
+        except Exception as e:
+            issues.append(str(e))
+            raise
+    monkeypatch.setitem(sys.modules, 'task_tracker', types.SimpleNamespace(track=track))
+    monkeypatch.setattr(notify, 'notify_subscribed', lambda **k: notes.append(k))
+    monkeypatch.setenv('BACKUP_ENABLED', 'true')
+
+    def cree():
+        if not reussit:
+            raise OSError('No space left on device')
+        f = db_backup.BACKUP_DIR / 'rootwarden_backup_20261223_030000.sql.gz'
+        f.write_bytes(b'x')
+        return str(f)
+    db_backup.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(db_backup, 'create_backup', cree)
+    sched._tache('sauvegarde', sched._sauvegarde_si_due)
+    if reussit:
+        assert issues == ['success'] and notes == []
+    else:
+        assert 'No space left' in issues[0]
+        assert [n['event_type'] for n in notes] == ['backup_status'] and 'No space left' in notes[0]['message']
+
+
+def test_le_releve_dit_les_echecs_et_lit_les_autres(sched, monkeypatch):
+    _, lues, _, erreur = _releve(sched, monkeypatch, {
+        1: OSError('injoignable'), 2: {'epoque': 1, 'code': 100}, 3: {'epoque': 1, 'code': 0}})
+    assert lues == [1, 2, 3]
+    assert '1/3' in erreur and 'srv-1 (non lue' in erreur and 'srv-2 (mise a jour en echec, code 100)' in erreur
+
+
+@pytest.mark.parametrize('cas', [{'deja': True}, {'heure': 5}])
+def test_le_releve_n_a_lieu_qu_une_fois_par_jour_apres_6_h(sched, monkeypatch, cas):
+    fait, lues, taches, _ = _releve(sched, monkeypatch, {1: None}, **cas)
+    assert (fait, lues, taches) == (False, [], [])
+
+
+def test_sans_serveur_planifie_aucune_tache_n_est_creee(sched, monkeypatch):
+    assert _releve(sched, monkeypatch, {})[:3] == (False, [], [])
+
+
+def test_la_boucle_horaire_appelle_le_releve(sched, monkeypatch):
+    appels = []
+    for nom in ('_expire_stale_tasks', '_purge_old_logs', '_purge_taches_terminees', '_sauvegarde_si_due',
+                '_purge_cve_bornee', '_check_password_expiry_in_app', '_purge_expired_temp_permissions',
+                '_drift_scan_all', '_purge_audits_ssh'):
+        monkeypatch.setattr(sched, nom, lambda *a, **k: None)
+    monkeypatch.setattr(sched, '_releve_maj_secu_si_du', lambda: appels.append(1))
+    monkeypatch.setattr(sched, '_get_db', _Base(lambda s, p: []))
+    sched._taches_horaires()
+    assert appels == [1]
+
+
+# ── Audit n°3, P4-17 : ce qui n'etait jamais purge ──────────────────────────
+
+def test_les_vieilles_diffusions_sont_purgees_pas_les_individuelles_non_lues(monkeypatch):
+    import notify
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite('CREATE TABLE notifications (id INTEGER, user_id INT, read_at TEXT, created_at TEXT);')
+    vieux, neuf = '2020-01-01 00:00:00', _dt.now()
+    for i, u, lue, cree in [(1, 0, None, vieux), (2, 0, None, neuf), (3, 7, vieux, vieux),
+                            (4, 7, None, vieux), (5, 7, neuf, neuf)]:
+        base.ecrit('INSERT INTO notifications VALUES (?,?,?,?)', (i, u, lue, cree))
+    monkeypatch.setattr(notify, 'get_db_connection', base.connexion)
+    notify.cleanup_old_notifications(days=90)
+    assert [r['id'] for r in base.lit('SELECT id FROM notifications')] == [2, 4, 5]
+
+
+@pytest.mark.parametrize('jours,restants', [('365', 21), ('0', 41), ('abc', 21), (None, 21)])
+def test_les_audits_ssh_sont_bornes_et_les_derniers_gardes(sched, monkeypatch, jours, restants):
+    """Serveur 1 : 30 vieux audits. Serveur 2 : un seul, vieux. Serveur 3 : 10 vieux."""
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite('CREATE TABLE ssh_audit_results (id INTEGER PRIMARY KEY, machine_id INT, audited_at TEXT);')
+    for machine, nombre in ((1, 30), (2, 1), (3, 10)):
+        for _ in range(nombre):
+            base.ecrit("INSERT INTO ssh_audit_results (machine_id, audited_at) VALUES (?, '2020-01-01 00:00:00')", (machine,))
+    if jours is None:
+        monkeypatch.delenv('SSH_AUDIT_RETENTION_DAYS', raising=False)
+    else:
+        monkeypatch.setenv('SSH_AUDIT_RETENTION_DAYS', jours)
+    monkeypatch.setattr(sched, '_get_db', base.connexion)
+    monkeypatch.setattr(sched, '_LOT_AUDITS_SSH', 7)          # plusieurs lots
+    sched._purge_audits_ssh()
+    par_machine = {r['machine_id']: r['n'] for r in base.lit(
+        'SELECT machine_id, COUNT(*) AS n, MAX(id) AS dernier FROM ssh_audit_results GROUP BY machine_id')}
+    assert sum(par_machine.values()) == restants
+    assert par_machine[2] == 1, 'le seul audit d un serveur reste'
+    assert base.lit('SELECT MAX(id) AS m FROM ssh_audit_results WHERE machine_id = 1')[0]['m'] == 30
+
+
+def test_un_audit_recent_n_est_jamais_purge(sched, monkeypatch):
+    from tests.base_sqlite import BaseSqlite
+    base = BaseSqlite('CREATE TABLE ssh_audit_results (id INTEGER PRIMARY KEY, machine_id INT, audited_at TEXT);')
+    for _ in range(30):
+        base.ecrit('INSERT INTO ssh_audit_results (machine_id, audited_at) VALUES (1, ?)', (_dt.now(),))
+    monkeypatch.setattr(sched, '_get_db', base.connexion)
+    assert sched._purge_audits_ssh() == 0

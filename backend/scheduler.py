@@ -189,10 +189,47 @@ def _expire_stale_tasks():
         return 0
 
 
+def _ids_de_portee(valeur) -> list:
+    """Les identifiants d'une portee « machines » enregistree ; [] si illisible.
+
+    `3` seul est lu comme `[3]` : l'ecran d'audit SSH a enregistre cette forme, et
+    ces lignes existent en base.
+    """
+    try:
+        lu = json.loads(valeur)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(lu, list):
+        lu = [lu]
+    return [int(x) for x in lu
+            if not isinstance(x, bool) and (isinstance(x, int) or str(x).isdecimal())]
+
+
+def _refuse_portee_vide(schedule: dict, machines: list, quoi: str) -> None:
+    """Leve si la portee ne designe aucune machine : rien fait n'est pas reussi.
+
+    Sans cela, une etiquette retiree, une portee illisible ou un parc archive
+    laissaient une tache verte a chaque echeance (audit n°3, P4-16).
+    """
+    if machines:
+        return
+    genre, valeur = schedule.get('target_type'), schedule.get('target_value')
+    portee = 'portee illisible'
+    if genre == 'all':
+        portee = 'tout le parc'
+    elif valeur:
+        portee = {'tag': f"etiquette « {valeur} »", 'environment': f"environnement « {valeur} »",
+                  'machines': 'serveurs designes'}.get(genre, portee)
+    raise RuntimeError(f"{quoi} '{schedule.get('name')}' : aucune machine active ne correspond "
+                       f"a la portee ({portee}). Rien n'a ete fait : corrigez ou supprimez la "
+                       "planification.")
+
+
 def _run_scheduled_scan(schedule: dict):
     """Execute un scan CVE pour une planification donnee."""
     from ssh_utils import db_config, connect_ssh, ssh_session
-    from cve_scanner import scan_server, get_opencve_client
+    from cve_scanner import scan_server, enregistre_tentative_echouee
+    from routes.cve import attend_verrou_scan
     from encryption import Encryption
 
     encryption = Encryption()
@@ -241,11 +278,7 @@ def _run_scheduled_scan(schedule: dict):
                 (schedule['target_value'],)
             )
         elif schedule['target_type'] == 'machines' and schedule.get('target_value'):
-            try:
-                ids = json.loads(schedule['target_value'])
-                ids = [int(x) for x in ids if isinstance(x, int) or str(x).isdigit()]
-            except Exception:
-                ids = []
+            ids = _ids_de_portee(schedule['target_value'])
             if ids:
                 fmt = ','.join(['%s'] * len(ids))
                 cur.execute(
@@ -281,6 +314,7 @@ def _run_scheduled_scan(schedule: dict):
         machines = cur.fetchall()
     finally:
         conn.close()
+    _refuse_portee_vide(schedule, machines, 'Scan planifie')
 
     # BUG-PY-13 : `float(... or 7.0)` changeait un seuil 0 (accepte par
     # routes/cve.py) en 7.0. Seule une valeur ABSENTE prend le defaut.
@@ -301,32 +335,45 @@ def _run_scheduled_scan(schedule: dict):
     echecs = []
     incomplets = []
 
-    for m in machines:
-        try:
-            svc = bool(m.get('service_account_deployed'))
-            has_keypair = svc or bool(m.get('platform_key_deployed'))
-            ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
-            if not ssh_pass and not has_keypair:
-                skipped.append(m['name'])
-                continue
-            with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
-                             logger=_log, service_account=svc) as client:
-                termine = False
-                for event in scan_server(client, m['id'], m['name'], min_cvss, scan_source=scan_source):
-                    if event.get('type') == 'done':
-                        termine = True
-                        total_findings += event.get('total_findings', 0)
-                        if event.get('incomplete'):
-                            incomplets.append(m['name'])
-                        else:
-                            scanned += 1
-                    elif event.get('type') == 'error':
-                        echecs.append(f"{m['name']} ({str(event.get('message', ''))[:120]})")
-                if not termine and not any(e.startswith(f"{m['name']} (") for e in echecs):
-                    echecs.append(f"{m['name']} (scan interrompu)")
-        except Exception as e:
-            _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
-            echecs.append(f"{m['name']} ({str(e)[:120]})")
+    # Meme verrou que le scan a la demande et celui de groupe : deux scans
+    # simultanes doublent la charge sur le parc et sur la source CVE.
+    libere = attend_verrou_scan()
+    if libere is None:
+        raise RuntimeError(f"Scan planifie '{schedule['name']}' : non lance, un autre scan CVE "
+                           "tournait toujours. Il repartira a la prochaine echeance.")
+    try:
+        for m in machines:
+            try:
+                svc = bool(m.get('service_account_deployed'))
+                has_keypair = svc or bool(m.get('platform_key_deployed'))
+                ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
+                if not ssh_pass and not has_keypair:
+                    skipped.append(m['name'])
+                    enregistre_tentative_echouee(m['id'], min_cvss)
+                    continue
+                with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
+                                 logger=_log, service_account=svc) as client:
+                    termine = False
+                    for event in scan_server(client, m['id'], m['name'], min_cvss,
+                                             scan_source=scan_source, ip=m['ip'],
+                                             nouvelles_seulement=True):
+                        if event.get('type') == 'done':
+                            termine = True
+                            total_findings += event.get('total_findings', 0)
+                            if event.get('incomplete'):
+                                incomplets.append(m['name'])
+                            else:
+                                scanned += 1
+                        elif event.get('type') == 'error':
+                            echecs.append(f"{m['name']} ({str(event.get('message', ''))[:120]})")
+                    if not termine and not any(e.startswith(f"{m['name']} (") for e in echecs):
+                        echecs.append(f"{m['name']} (scan interrompu)")
+            except Exception as e:
+                _log.warning("Scheduler: erreur scan %s : %s", m['name'], e)
+                enregistre_tentative_echouee(m['id'], min_cvss)
+                echecs.append(f"{m['name']} ({str(e)[:120]})")
+    finally:
+        libere()
 
     if skipped:
         _log.warning(
@@ -337,13 +384,14 @@ def _run_scheduled_scan(schedule: dict):
     _log.info("Scheduler: scan '%s' termine - %d/%d serveur(s) complet(s), %d CVE",
               schedule['name'], scanned, len(machines), total_findings)
 
-    # PAS de notification agregee ici (BUG-PY-15). Elle partait toujours en
-    # `cve_medium` (critical/high/medium passes a 0), comptait les CVE de la
-    # liste blanche, et doublait celles que scan_server emet deja, machine par
-    # machine, avec les bons compteurs.
+    # PAS de notification agregee ici (BUG-PY-15) : `scan_server` previent deja,
+    # machine par machine (webhook, courriel, notifications), avec les bons
+    # compteurs et sans les CVE en liste blanche.
 
-    if echecs or incomplets:
+    if echecs or incomplets or skipped:
         morceaux = []
+        if skipped:
+            morceaux.append(f"ignoree(s) faute d'acces SSH ({len(skipped)}) : " + ', '.join(skipped))
         if echecs:
             morceaux.append(f"echec sur {len(echecs)} : " + ', '.join(echecs))
         if incomplets:
@@ -356,7 +404,7 @@ def _run_scheduled_scan(schedule: dict):
 def _run_scheduled_ssh_audit(schedule: dict):
     """Execute un scan SSH Audit planifie."""
     from encryption import Encryption
-    from ssh_audit import get_sshd_config, get_ssh_version, audit_sshd_config
+    from routes.ssh_audit import audite_machine
 
     encryption = Encryption()
     _log.info("Scheduler SSH Audit: demarrage '%s' (id=%s)", schedule['name'], schedule['id'])
@@ -378,11 +426,7 @@ def _run_scheduled_ssh_audit(schedule: dict):
                 "FROM machines WHERE environment = %s AND (lifecycle_status IS NULL OR lifecycle_status != 'archived')",
                 (schedule['target_value'],))
         elif schedule['target_type'] == 'machines' and schedule.get('target_value'):
-            try:
-                ids = json.loads(schedule['target_value'])
-                ids = [int(x) for x in ids if str(x).isdigit() or isinstance(x, int)]
-            except Exception:
-                ids = []
+            ids = _ids_de_portee(schedule['target_value'])
             if ids:
                 fmt = ','.join(['%s'] * len(ids))
                 cur.execute(
@@ -432,6 +476,7 @@ def _run_scheduled_ssh_audit(schedule: dict):
                         "service_account_deployed FROM machines WHERE 1=0")
 
         machines = cur.fetchall()
+        _refuse_portee_vide(schedule, machines, 'Audit SSH planifie')
         scanned = 0
         # Audit n°2, L3-17 : les echecs par machine etaient avales — la tache
         # finissait `success` meme a 0/N. Meme regle que le scan CVE (BUG-PY-15).
@@ -443,20 +488,11 @@ def _run_scheduled_ssh_audit(schedule: dict):
                 svc = m.get('service_account_deployed', False)
                 with ssh_session(m['ip'], m['port'], m['user'], ssh_pass,
                                  logger=_log, service_account=svc) as client:
-                    config = get_sshd_config(client, root_pass)
-                    ssh_ver = get_ssh_version(client, root_pass)
-                    result = audit_sshd_config(config)
-                    # Save result
-                    cur.execute(
-                        "INSERT INTO ssh_audit_results (machine_id, score, grade, critical_count, high_count, "
-                        "medium_count, low_count, findings_json, config_raw, ssh_version, audited_by, "
-                        "audited_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())",
-                        (m['id'], result['score'], result['grade'],
-                         result['counts']['critical'], result['counts']['high'],
-                         result['counts']['medium'], result['counts']['low'],
-                         json.dumps(result['findings'], ensure_ascii=False),
-                         config, ssh_ver, 'scheduler'))
-                    conn.commit()
+                    # Meme chemin que l'audit a la demande : une configuration
+                    # illisible leve, elle n'est jamais notee.
+                    rendu = audite_machine(client, root_pass, m['id'], 'scheduler')
+                    if not rendu['persisted']:
+                        raise RuntimeError(rendu['persistence_error'])
                     scanned += 1
             except Exception as e:
                 _log.warning("Scheduler SSH Audit: %s echoue: %s", m['name'], e)
@@ -582,6 +618,45 @@ _purge_counter = 0
 _PURGE_INTERVAL = 60  # toutes les 60 iterations = 1h
 
 
+# ── Retention des audits SSH ────────────────────────────────────────────────
+#
+# `ssh_audit_results` garde la configuration ENTIERE de chaque audit et n'avait
+# aucune purge (audit n°3, P4-17). Les plus recents de chaque serveur restent
+# toujours : la conformite et l'accueil lisent le dernier.
+_AUDITS_SSH_GARDES = 10
+_LOT_AUDITS_SSH = 500
+_LOTS_AUDITS_SSH_MAX = 20
+
+
+def _purge_audits_ssh():
+    jours = _entier_env('SSH_AUDIT_RETENTION_DAYS', 365)
+    if jours <= 0:
+        return 0
+    conn = _get_db()
+    total = 0
+    try:
+        cur = conn.cursor()
+        for _ in range(_LOTS_AUDITS_SSH_MAX):
+            cur.execute(
+                "SELECT id FROM (SELECT id, audited_at, ROW_NUMBER() OVER "
+                "(PARTITION BY machine_id ORDER BY id DESC) AS rang FROM ssh_audit_results) r "
+                "WHERE r.rang > %s AND r.audited_at < DATE_SUB(NOW(), INTERVAL %s DAY) "
+                "ORDER BY id LIMIT %s", (_AUDITS_SSH_GARDES, jours, _LOT_AUDITS_SSH))
+            ids = [r[0] for r in cur.fetchall()]
+            if not ids:
+                break
+            marques = ','.join(['%s'] * len(ids))
+            # `marques` ne porte que des `%s` : les valeurs passent en parametres.
+            cur.execute(f"DELETE FROM ssh_audit_results WHERE id IN ({marques})", ids)
+            conn.commit()
+            total += len(ids)
+    finally:
+        conn.close()
+    if total:
+        _log.info("Retention des audits SSH : %d audit(s) de plus de %d jours supprime(s)", total, jours)
+    return total
+
+
 # Duree maximale de la retention CVE par passage horaire.
 _BUDGET_RETENTION_CVE_S = 120
 
@@ -703,6 +778,62 @@ def _lance_scan_hebdo_si_du(maintenant: datetime = None) -> bool:
     from task_tracker import track
     with track(_TACHE_HEBDO, 'Scan hebdomadaire des cles SSH du parc'):
         _weekly_user_scan()
+    return True
+
+
+# ── Derniere mise a jour de securite : relue sur les machines, une fois par jour ──
+#
+# La machine rappelait le backend a la fin de sa mise a jour, sur un port que le
+# deploiement documente ne publie pas : la date restait vide (audit n°3, P4-09).
+# Elle laisse desormais son resultat dans un fichier, relu ici par SSH, apres 6 h
+# pour prendre les executions de la nuit. Meme garde que le scan hebdomadaire : le
+# passage du jour est memorise en base, un redemarrage ne le rejoue pas.
+_TACHE_RELEVE_MAJ = 'releve_maj_secu'
+_HEURE_RELEVE_MAJ = 6
+
+
+def _releve_maj_secu_si_du(maintenant: datetime = None) -> bool:
+    maintenant = maintenant or datetime.now()
+    if maintenant.hour < _HEURE_RELEVE_MAJ:
+        return False
+    conn = _get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT 1 FROM tasks WHERE task_type = %s AND started_at >= %s LIMIT 1",
+                    (_TACHE_RELEVE_MAJ, maintenant.replace(hour=0, minute=0, second=0, microsecond=0)))
+        if cur.fetchone() is not None:
+            return False
+        cur.execute("SELECT id, name FROM machines WHERE maj_secu_date IS NOT NULL "
+                    "AND (lifecycle_status IS NULL OR lifecycle_status != 'archived') ORDER BY id")
+        machines = cur.fetchall()
+    finally:
+        conn.close()
+    if not machines:
+        return False
+    from routes.updates import releve_maj_secu
+    from task_tracker import track
+    with track(_TACHE_RELEVE_MAJ, 'Derniere mise a jour de securite des serveurs planifies'):
+        echecs = []
+        for mid, nom in machines:
+            try:
+                etat = releve_maj_secu(mid)
+                if etat and etat['code'] != 0:
+                    echecs.append(f"{nom} (mise a jour en echec, code {etat['code']})")
+                    # Un echec s'annonce UNE fois : celui de la derniere journee.
+                    if maintenant.timestamp() - etat['epoque'] < 86400:
+                        from notify import notify_subscribed
+                        notify_subscribed(
+                            event_type='update_status',
+                            title=f"Mise a jour de securite en echec sur {nom}",
+                            message=(f"Code {etat['code']}. Le detail est sur le serveur, dans "
+                                     "/var/log/auto_security_update.log."),
+                            link='/update/', machine_id=mid)
+            except Exception as e:
+                _log.warning("Releve des mises a jour de securite, %s : %s", nom, e)
+                echecs.append(f"{nom} (non lue : {str(e)[:100]})")
+        if echecs:
+            raise RuntimeError(f"{len(machines) - len(echecs)}/{len(machines)} serveur(s) lu(s) sans echec ; "
+                               + ', '.join(echecs))
     return True
 
 
@@ -897,18 +1028,34 @@ def _sauvegarde_si_due():
     # Backup quotidien : suivi comme tache seulement quand il est DU
     # (BACKUP_ENABLED et aucune sauvegarde du jour) — sinon run_backup()
     # ne fait rien et creerait une tache vide chaque heure.
-    from db_backup import run_backup, sauvegarde_due
+    from db_backup import etat_sauvegarde, run_backup, sauvegarde_due
     if sauvegarde_due():
         from task_tracker import track
         with track('db_backup', 'Backup BDD'):
             run_backup()
+            # `run_backup` ne leve pas : il INSCRIT son echec. Sans cette lecture, la
+            # tache d'une sauvegarde ratee finissait en succes.
+            etat = etat_sauvegarde()
+            if etat.get('niveau') == 'echec':
+                cause = str((etat.get('derniere_tentative') or {}).get('cause') or 'cause inconnue')
+                _previent_sauvegarde_en_echec(cause)
+                raise RuntimeError(f"Sauvegarde en echec : {cause}")
+
+
+def _previent_sauvegarde_en_echec(cause):
+    from notify import notify_subscribed
+    notify_subscribed(event_type='backup_status', title='Sauvegarde de la base en echec',
+                      message=f"{cause} Verifiez l'espace disque et le journal du backend.",
+                      link='/backups/')
 
 
 def _controle_sauvegardes_au_demarrage():
     # Une sauvegarde tuee (memoire) n'a rien pu journaliser : c'est ICI
     # qu'elle est declaree en echec, et que ses .tmp sont retires.
     from db_backup import signale_sauvegarde_interrompue, nettoie_tmp_orphelins
-    signale_sauvegarde_interrompue()
+    if signale_sauvegarde_interrompue():
+        _previent_sauvegarde_en_echec('La sauvegarde automatique a ete interrompue '
+                                      '(memoire insuffisante ou redemarrage).')
     nettoie_tmp_orphelins()
 
 
@@ -931,6 +1078,7 @@ def _taches_horaires():
     # Retention des scans CVE : APRES la sauvegarde (ce qui est supprime
     # a d'abord ete sauvegarde), et independante de LOG_RETENTION_DAYS.
     _tache('retention CVE', _purge_cve_bornee)
+    _tache('retention des audits SSH', _purge_audits_ssh)
     # Mots de passe expirant bientot : notification in-app ET courriel,
     # une fois par jour et par utilisateur (voir _check_password_expiry_in_app).
     _tache('expiration des mots de passe', _check_password_expiry_in_app)
@@ -940,6 +1088,7 @@ def _taches_horaires():
         cleanup_old_notifications(days=90)
     _tache('purge des notifications', _notifications)
     _tache('permissions temporaires', _purge_expired_temp_permissions)
+    _tache('releve des mises a jour de securite', _releve_maj_secu_si_du)
     # Detection de derive de configuration (toutes les machines)
     _tache('derive de configuration', _drift_scan_all)
 

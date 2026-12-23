@@ -1586,6 +1586,26 @@ scenario('JS-6', 'scan CVE : temoin — un ticket cree par le serveur s\'annonce
         p.q('#cve-annonce') && p.q('#cve-annonce').textContent);
 });
 
+/* Audit n°3, P4-18 : un ticket que le fournisseur n'a pas recu n'est pas « cree ». */
+for (const [cas, corps, attendu, ton] of [
+    ['repli local', { deduped: false, repli: true, transmis: false, provider: 'local' }, 'ticket_repli', 'echec'],
+    ['ticket local transmis', { deduped: true, repli: false, transmis: true, provider: 'jira' }, 'ticket_transmis', 'ok'],
+    ['temoin : deja transmis', { deduped: true, repli: false, transmis: false, provider: 'jira' }, 'ticket_existant', 'ok'],
+]) {
+    scenario('P4-18', `scan CVE : ticket — ${cas}`, async () => {
+        const p = pageScanCve(ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
+            peut_ticket: true, choisissables: [], statuts: {}, ticket_cree: 'ticket_cree', ticket_existant: 'ticket_existant',
+            ticket_repli: 'ticket_repli', ticket_transmis: 'ticket_transmis' }));
+        await deplieScanCve(p);
+        p.rw('cve-ticket-CVE-2024-0001').click();
+        p.dernier('/api/gateway/tickets').repond(reponse(200, Object.assign({ success: true, id: 3 }, corps)));
+        await laisse();
+        const a = p.q('#cve-annonce');
+        verifie('l\'annonce dit ce qui s\'est passe', a.textContent === attendu, a.textContent);
+        verifie('et son ton', a.className.includes('rw-annonce--' + ton), a.className);
+    });
+}
+
 scenario('JS-6', 'scan CVE : un JSON sans `success: true` n\'annonce pas de ticket', async () => {
     const p = pageScanCve();
     await deplieScanCve(p);
@@ -1605,6 +1625,54 @@ scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une
     await laisse();
     verifie('aucun rechargement (il effacerait l\'annonce d\'echec)', p.rechargements === 0, p.rechargements);
     verifie('le succes n\'est pas annonce', p.q('#cve-annonce').textContent !== 'reprio_ok', p.q('#cve-annonce').textContent);
+});
+
+/*
+ * ══ AUDIT N°3, P4-03 : UN SCAN INCOMPLET N'EST JAMAIS VERT ══
+ *
+ * L'evenement `done` ci-dessous a la forme que rend `scan_server`
+ * (backend/cve_scanner.py) : TOUS ses champs, pas seulement ceux que l'ecran lit.
+ */
+function finDeScan(surcharges) {
+    return JSON.stringify(Object.assign({ type: 'done', machine_id: 7, scan_id: 99, total_findings: 0,
+        packages_scanned: 1500, packages_queried: 1500, packages_skipped: 0, vendor: 'debian', status: 'completed',
+        incomplete: false, source_errors: 0, sources_failed: [], timed_out: false }, surcharges)) + '\n';
+}
+
+async function joueScan(flux) {
+    const p = pageScanCve(`<button data-rw="cve-scanner-7" data-machine="7" id="btn-7">scanner</button>
+        <div id="scan-panneau-7" hidden><button data-scan-confirme="7">oui</button></div>
+        ${ilot('cve-libelles', Object.assign(libellesDe('scan-cve.js'), { url_scan: '/api/gateway/cve_scan',
+        scan_incomplet: 'scan_incomplet {cause}', scan_incomplet_source: 'source {sources} {nombre}' }))}`);
+    p.q('[data-scan-confirme="7"]').click();
+    p.dernier('/api/gateway/cve_scan').repond(typeof flux === 'string' ? reponse(200, flux) : flux);
+    await laisse();
+    return { p, a: p.q('#cve-annonce') };
+}
+
+scenario('P4-03', 'scan CVE : une source muette rend un echec NOMME, sans recharger', async () => {
+    const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: 12,
+        sources_failed: ['OpenCVE'] }));
+    verifie('l\'annonce est un echec', a.className.includes('rw-annonce--echec'), a.className);
+    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet source OpenCVE 12', a.textContent);
+    verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : la duree maximale atteinte le dit', async () => {
+    const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }));
+    verifie('la cause est le delai', a.textContent === 'scan_incomplet scan_incomplet_delai', a.textContent);
+    verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : temoin — un scan complet reste vert et recharge', async () => {
+    const { p, a } = await joueScan(finDeScan({}));
+    verifie('l\'annonce est une reussite', a.className.includes('rw-annonce--ok') && a.textContent === 'scan_termine', a.textContent);
+    verifie('la page recharge', p.rechargements === 1, p.rechargements);
+});
+
+scenario('P4-03', 'scan CVE : une passerelle coupee sur delai dit « issue inconnue »', async () => {
+    const { a } = await joueScan(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    verifie('l\'issue est inconnue', a.textContent === 'scan_interrompu', a.textContent);
 });
 
 function pageMisesAJour() {
@@ -1662,6 +1730,123 @@ for (const [cas, flux, attendu] of [
             p.q('#maj-annonce').className.includes(attendu ? 'ok' : 'echec'), p.q('#maj-annonce').className);
     });
 }
+
+/* ══ AUDIT N°3 : CE QUE LA ROUTE REND SE VOIT (P5-19, P4-09, P4-14) ══ */
+
+/** Une page dont les libelles de planification sont ceux du catalogue. */
+function pageMajPlanif(machine) {
+    const planif = {};
+    const vue = readFileSync(join(ICI, '..', '..', 'resources', 'views', 'mises-a-jour.blade.php'), 'utf8');
+    const ligne = vue.slice(vue.indexOf('@php($planif = ['));
+    for (const m of ligne.slice(0, ligne.indexOf('\n')).matchAll(/'([a-z_]+)' => __\('maj\.([a-z_]+)'\)/g)) {
+        planif[m[1]] = traduit('maj.' + m[2]);
+    }
+    planif.fichiers = {}; planif.jours = ['l', 'm', 'me', 'j', 'v', 's', 'd'];
+    const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
+    const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+    const p = page(`
+        ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
+        ${ilot('maj-parc', [machine])}
+        ${ilot('maj-planif-libelles', planif)}
+        <p id="maj-annonce"></p>
+        <table><tbody id="server-table-body"></tbody></table>
+        ${ids.map((i) => (/-btn$|-(save|confirmer|annuler|cancel)$/.test(i) ? `<button id="${i}">${i}</button>`
+        : /-(etat|existantes|apercu|titre|machine)$/.test(i) ? `<div id="${i}"></div>` : `<input id="${i}">`)).join('\n')}`,
+        'mises-a-jour.js');
+    p.journal = [];
+    p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
+    return p;
+}
+const MACHINE_PLANIFIEE = { id: 5, name: 'srv-cinq', ip: '192.0.2.5', port: 22, online_status: 'ONLINE',
+    maj_secu_date: '2026-12-22T02:30:00', maj_secu_last_exec_date: null };
+
+/** Une reponse de `/scheduled_updates`, tous champs compris (backend/routes/updates.py). */
+function planifsRendues(execution, options) {
+    const o = Object.assign({ suivi: true, present: true }, options);
+    return reponse(200, { success: true, suivi: o.suivi, derniere_execution: execution, planifications: [
+        { fichier: 'auto_update', present: false, expressions: [] },
+        { fichier: 'auto_update_advanced', present: false, expressions: [] },
+        { fichier: 'auto_security_update_advanced', present: o.present, expressions: o.present ? ['30 2 * * *'] : [] }] });
+}
+
+for (const [cas, execution, options, attendu, colonne] of [
+    ['reussie', { le: '2026-12-22T02:31:00+00:00', code: 0 }, {}, /réussie/, '2026-12-22 02:31:00'],
+    ['en echec', { le: '2026-12-22T02:31:00+00:00', code: 100 }, {}, /échec \(code 100\)/, 'execution_non_relevee'],
+    ['pas encore faite', null, {}, /Pas encore exécutée/, 'execution_non_relevee'],
+    ['posee avant le suivi', null, { suivi: false }, /non suivies/, 'execution_non_relevee'],
+    ['unique, deja faite et retiree', { le: '2026-12-22T02:31:00+00:00', code: 0 }, { present: false }, /réussie/, '2026-12-22 02:31:00'],
+]) {
+    scenario('P4-09', `mises a jour : la derniere execution lue sur la machine — ${cas}`, async () => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        const cellule = p.q('.maj-secu-lastexec-date');
+        verifie('la colonne ne dit pas « aucune » a tort', cellule.textContent === 'execution_non_relevee', cellule.textContent);
+        p.rw('planifier-secu-5').click();
+        p.dernier('/scheduled_updates').repond(planifsRendues(execution, options));
+        await laisse();
+        const li = p.rw('planif-derniere-execution');
+        verifie('le panneau dit ce qui a eu lieu', !! li && attendu.test(li.textContent), li && li.textContent);
+        verifie('la colonne suit', p.q('.maj-secu-lastexec-date').textContent === colonne, p.q('.maj-secu-lastexec-date').textContent);
+    });
+}
+
+scenario('P4-14', 'mises a jour : l\'apercu d\'une execution unique ne promet pas de repetition', async () => {
+    const p = pageMajPlanif(MACHINE_PLANIFIEE);
+    p.rw('planifier-secu-5').click();
+    p.q('#sched-date').value = '2027-01-05';
+    p.q('#sched-time').value = '02:30';
+    p.q('#sched-repeat').value = 'none';
+    p.saisit(p.q('#sched-time'), '02:30');
+    p.q('#sched-time').dispatchEvent(new p.fenetre.Event('change'));
+    const apercu = p.q('#sched-apercu').textContent;
+    verifie('l\'apercu porte la date et l\'expression', apercu.includes('5/1') && apercu.includes('30 2 5 1 *'), apercu);
+    verifie('« chaque annee » n\'est plus dit', ! /année|undefined/.test(apercu), apercu);
+});
+
+for (const [cas, avertissement, count, ton] of [
+    ['liste perimee, aucun paquet', 'Un depot au moins ne repond pas', 0, 'attention'],
+    ['liste perimee, un paquet', 'Un depot au moins ne repond pas', 1, 'attention'],
+    ['temoin : liste a jour, aucun paquet', undefined, 0, 'ok'],
+]) {
+    scenario('P5-19', `mises a jour : paquets en attente — ${cas}`, async () => {
+        const p = pageMisesAJour();
+        p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+        p.q('#pending-packages-btn').click();
+        p.dernier('/pending_packages').repond(reponse(200, Object.assign({ success: true, count, machine_id: 5,
+            packages: count ? [{ name: 'openssl', current: '3.0.11', available: '3.0.15' }] : [] },
+        avertissement ? { avertissement } : {})));
+        await laisse();
+        const a = p.q('#maj-annonce');
+        verifie('le ton de l\'annonce', a.className.includes('rw-annonce--' + ton), a.className + ' ' + a.textContent);
+        verifie('l\'avertissement est au journal', p.journal.some((l) => l.t === avertissement) === !! avertissement);
+        verifie('« aucun paquet » en vert seulement si l\'index est a jour',
+            p.journal.some((l) => l.t === 'paquets_aucun' && l.g === 'ok') === (! avertissement && count === 0));
+    });
+}
+
+for (const [cas, requis] of [['requis', true], ['non requis', false], ['inconnu', null]]) {
+    scenario('P5-19', `mises a jour : le redemarrage ${cas} apres le releve`, async () => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        p.rw('reboot-5').click();
+        p.dernier('/last_reboot').repond(reponse(200, { success: true, last_reboot: '2026-12-01 08:00:00', reboot_required: requis }));
+        await laisse();
+        const texte = p.q('.last-reboot').textContent;
+        verifie('la date est la', texte.includes('2026-12-01 08:00:00'), texte);
+        verifie('la marque suit le releve', texte.includes('redemarrage_requis') === (requis === true), texte);
+        verifie('l\'annonce aussi', p.q('#maj-annonce').className.includes(requis ? 'attention' : 'ok'), p.q('#maj-annonce').className);
+    });
+}
+
+scenario('P5-19', 'mises a jour : une planification coupee sur delai dit « issue inconnue »', async () => {
+    const p = pageMisesAJour();
+    p.q('#server-table-body').append(...creeLigneMachine(p, 5, 'srv-cinq'));
+    p.q('#dry-run-btn').click();
+    await laisse();
+    p.dernier('/dry_run_update').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse(20);
+    verifie('le journal dit l\'issue inconnue', p.journal.some((l) => l.t === 'issue_inconnue'),
+        JSON.stringify(p.journal.map((l) => l.t)));
+});
 
 scenario('L6-19', 'mises a jour : frapper dans le champ pendant l\'envoi ne rearme pas le redemarrage', async () => {
     const p = pageMisesAJour();
@@ -1946,15 +2131,31 @@ scenario('L6-22', 'groupes : un depliage de membres ancien ne remplace pas la li
         && ! boite.textContent.includes('m-perime'), boite.textContent);
 });
 
+/*
+ * Audit n°3, P5-09 : la PLACE du message vient du gabarit, pas de la fixture. La
+ * fixture le posait hors du formulaire alors que la vue l'y enfermait.
+ */
+function messagePlanifDansLaVue() {
+    const vue = readFileSync(join(ICI, '..', '..', 'resources', 'views', 'audit-ssh.blade.php'), 'utf8');
+    const debut = vue.indexOf('data-rw="audit-ssh-planif-bloc"');
+    const message = vue.indexOf('data-rw="audit-ssh-planif-message"');
+    // Le nombre de <div> encore ouverts entre le debut du formulaire et le message.
+    const entre = vue.slice(debut, message);
+    const profondeur = 1 + (entre.match(/<div\b/g) || []).length - (entre.match(/<\/div>/g) || []).length;
+    const p = '<p data-rw="audit-ssh-planif-message"></p>';
+    return profondeur > 0 ? `<div hidden>${p}</div>` : p;
+}
+
 function pageAuditSsh(planifParMachine) {
-    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
-        'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
+    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
     return page(`
         ${ilot('audit-ssh-libelles', libellesDe('audit-ssh.js', { np_sur_serveur: 'sur :nom' }))}
         <select data-rw="audit-ssh-serveur"><option value="">--</option>
             <option value="1">srv-a</option><option value="2">srv-b</option></select>
         <button data-rw="audit-ssh-relever">relever</button><button data-rw="audit-ssh-config">config</button>
         <button data-rw="audit-ssh-parc">parc</button>
+        <button data-rw="audit-ssh-planif-creer">c</button>
+        <div data-rw="audit-ssh-planif-bloc" hidden>
         <input data-rw="audit-ssh-planif-nom"><select data-rw="audit-ssh-planif-portee"><option value="all">all</option>
             ${planifParMachine ? '<option value="machines">machines</option>' : ''}</select>
         <select data-rw="audit-ssh-planif-freq"><option value="0 3 * * *">q</option></select>
@@ -1962,8 +2163,10 @@ function pageAuditSsh(planifParMachine) {
         ? `${ilot('audit-ssh-planif-listes', { environment: [], tag: [], machines: [{ id: 1, nom: 'srv-a' }, { id: 2, nom: 'srv-b' }] })}
            <select data-rw="audit-ssh-planif-valeur"></select>`
         : '<input data-rw="audit-ssh-planif-valeur">'}
-        <button data-rw="audit-ssh-planif-creer">c</button><button data-rw="audit-ssh-planif-annuler">a</button>
+        <button data-rw="audit-ssh-planif-annuler">a</button>
         <button data-rw="audit-ssh-planif-valider">v</button>
+        </div>
+        ${messagePlanifDansLaVue()}
         ${ancres.map((a) => `<div data-rw="audit-ssh-${a}"></div>`).join('')}
         <div data-rw="audit-ssh-panneau" hidden>
             <h2 data-rw="audit-ssh-panneau-titre"></h2><p data-rw="audit-ssh-panneau-texte"></p>
@@ -1973,6 +2176,115 @@ function pageAuditSsh(planifParMachine) {
             <button data-rw="audit-ssh-panneau-confirmer" hidden>confirmer</button>
         </div>`, 'audit-ssh.js');
 }
+
+/*
+ * ══ AUDIT N°3, P5-03 : L'ECRAN LIT CE QUE LA ROUTE REND ══
+ *
+ * Les lignes ci-dessous ont la forme EXACTE de `ssh_audit_fleet`,
+ * `ssh_audit_policies_get` et `ssh_audit_results` (backend/routes/ssh_audit.py) ;
+ * `tests/test_audit3_contrat_ecran_audit_ssh.py` tient le meme contrat de l'autre cote.
+ */
+const PARC_RENDU = { machine_id: 1, server: 'srv-a', name: 'srv-a', ip: '192.0.2.1', score: 65, grade: 'C',
+    critical_count: 1, high_count: 0, ssh_version: 'OpenSSH_9.2p1', last_scan: '2026-12-22T03:00:00' };
+const POLITIQUE_RENDUE = { id: 1, machine_id: null, directive: 'PermitRootLogin', policy: 'audit', reason: null,
+    updated_by: '1', updated_at: '2026-12-01T10:00:00' };
+const RELEVE_RENDU = { id: 5, machine_id: 1, score: 65, grade: 'C', critical_count: 1, high_count: 0, medium_count: 1,
+    low_count: 0, ssh_version: 'OpenSSH_9.2p1', audited_at: '2026-12-22T03:00:00', audited_by: '1', findings: [] };
+
+scenario('P5-03', 'audit SSH : le parc releve s\'affiche', async () => {
+    const p = pageAuditSsh();
+    p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [PARC_RENDU], total: 1 }));
+    await laisse();
+    const texte = p.rw('audit-ssh-flotte').textContent;
+    verifie('le serveur et sa note sont la', texte.includes('srv-a') && texte.includes('65') && texte.includes('2026-12-22'), texte);
+    verifie('« aucun serveur releve » n\'est pas dit', ! texte.includes('flotte_vide'), texte);
+});
+
+scenario('P5-03', 'audit SSH : temoin — un parc jamais releve le dit', async () => {
+    const p = pageAuditSsh();
+    p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [], total: 0 }));
+    await laisse();
+    verifie('le vide est dit', p.rw('audit-ssh-flotte').textContent === 'flotte_vide', p.rw('audit-ssh-flotte').textContent);
+});
+
+scenario('P5-03', 'audit SSH : une directive auditee n\'est pas dite ignoree, l\'historique porte sa date', async () => {
+    const p = pageAuditSsh();
+    p.choisit(p.rw('audit-ssh-serveur'), '1');
+    p.dernier('/ssh-audit/policies').repond(reponse(200, { success: true, total: 2, policies: [POLITIQUE_RENDUE,
+        Object.assign({}, POLITIQUE_RENDUE, { id: 2, directive: 'X11Forwarding', policy: 'ignore', reason: 'poste graphique' })] }));
+    p.dernier('/ssh-audit/results').repond(reponse(200, { success: true, results: [RELEVE_RENDU], total: 1 }));
+    await laisse();
+    const pol = p.rw('audit-ssh-politique').textContent;
+    verifie('PermitRootLogin est auditee', pol.includes('PermitRootLoginpolitique_auditee'), pol);
+    verifie('X11Forwarding est ignoree', pol.includes('X11Forwardingpolitique_ignoree'), pol);
+    const h = p.rw('audit-ssh-historique').textContent;
+    verifie('la date du releve est affichee', h.includes('2026-12-22T03:00'), h);
+});
+
+/* ══ P5-04 : UNE PLANIFICATION « SUR UNE MACHINE » PART EN LISTE ══ */
+scenario('P5-04', 'audit SSH : la portee « machines » part en liste JSON', async () => {
+    const p = pageAuditSsh(true);
+    p.rw('audit-ssh-planif-creer').click();
+    p.saisit(p.rw('audit-ssh-planif-nom'), 'nuit');
+    p.choisit(p.rw('audit-ssh-planif-portee'), 'machines');
+    p.choisit(p.rw('audit-ssh-planif-valeur'), '2');
+    p.rw('audit-ssh-planif-valider').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    const post = p.enAttente('/ssh-audit/schedules').find((a) => a.methode === 'POST');
+    verifie('la requete part', !! post);
+    if (! post) { return; }
+    verifie('target_value est une liste', post.corps.target_value === '[2]', JSON.stringify(post.corps));
+    post.repond(reponse(200, { success: true, message: 'Planification creee', next_run: '2026-12-23 03:00:00' }));
+    await laisse();
+    verifie('la creation se voit', visible(p.rw('audit-ssh-planif-message'))
+        && p.rw('audit-ssh-planif-message').textContent.startsWith('planif_creee'), p.rw('audit-ssh-planif-message').textContent);
+});
+
+scenario('P5-04', 'audit SSH : une ancienne ligne « 3 » compte pour une machine, une illisible se dit', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [
+        Object.assign({}, PLANIF_RENDUE, { target_value: '3' }),
+        Object.assign({}, PLANIF_RENDUE, { id: 5, name: 'casse', target_value: 'pas du json' })] }));
+    await laisse();
+    const texte = p.rw('audit-ssh-planifs').textContent;
+    verifie('l\'ancienne ligne vise une machine', /planif_cible_machines/.test(texte), texte);
+    verifie('l\'illisible se dit', texte.includes('planif_cible_inconnue'), texte);
+});
+
+/* ══ P5-09 : UN MESSAGE DE PLANIFICATION SE VOIT ══ */
+const PLANIF_RENDUE = { id: 4, name: 'nuit', enabled: 1, target_type: 'machines', target_value: '[1]',
+    cron_expression: '0 3 * * *', last_run: null, next_run: '2026-12-23 03:00:00', created_by: 1, created_at: '2026-12-01 10:00:00' };
+
+function visible(noeud) {
+    for (let n = noeud; n; n = n.parentNode) { if (n.hidden) { return false; } }
+    return true;
+}
+
+scenario('P5-09', 'audit SSH : un echec de suppression se voit, formulaire ferme', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [PLANIF_RENDUE] }));
+    await laisse();
+    p.rw('audit-ssh-planif-supprimer').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    p.dernier('/ssh-audit/schedules/4').repond(reponse(500, { success: false, message: 'Erreur interne' }));
+    await laisse();
+    const m = p.rw('audit-ssh-planif-message');
+    verifie('temoin : le message est ecrit', m.textContent.startsWith('planif_suppr_echec'), m.textContent);
+    verifie('il est visible', visible(m));
+});
+
+scenario('P5-09', 'audit SSH : une suppression coupee sur delai dit « issue inconnue » et relit la liste', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [PLANIF_RENDUE] }));
+    await laisse();
+    p.rw('audit-ssh-planif-supprimer').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    p.dernier('/ssh-audit/schedules/4').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('l\'issue est inconnue', p.rw('audit-ssh-planif-message').textContent === 'issue_inconnue',
+        p.rw('audit-ssh-planif-message').textContent);
+    verifie('la liste est relue', p.enAttente('/ssh-audit/schedules').length === 1);
+});
 
 scenario('L6-20', 'audit SSH : la planification sur une machine nomme la machine dans le panneau', async () => {
     const p = pageAuditSsh(true);

@@ -55,7 +55,7 @@ class _Ssh:
 
     def exec_command(self, cmd, timeout=None):
         if cmd.startswith('dpkg-query'):
-            sortie = ''.join(f"{n}\t{v}\n" for n, v in self.paquets)
+            sortie = ''.join(f"{n}\t{v}\tinstalled\n" for n, v in self.paquets)
             return None, _Flux(sortie, self.code_dpkg), _Flux('dpkg: erreur')
         if '/etc/os-release' in cmd and 'grep' in cmd:
             return None, _Flux('debian\n'), _Flux('')
@@ -71,8 +71,8 @@ class _Cur:
     def execute(self, sql, params=None):
         sql = ' '.join(sql.split())
         self.base.requetes.append((sql, params))
-        if sql.startswith('SELECT id, cve_id FROM cve_remediation'):
-            self._rendu = list(self.base.remediations)
+        if sql.startswith('SELECT id, cve_id, status FROM cve_remediation'):
+            self._rendu = [{'status': 'open', **r} for r in self.base.remediations]
         elif sql.startswith('SELECT cve_id, MAX(cvss_score)'):
             demandees = set(params[1:])
             self._rendu = [{'cve_id': c, 'cvss': s} for c, s in self.base.scores.items()
@@ -99,7 +99,8 @@ class _Base:
         pass
 
     def resolues(self):
-        return [p[0] for s, p in self.requetes if s.startswith('UPDATE cve_remediation')]
+        return [p[0] for s, p in self.requetes
+                if s.startswith("UPDATE cve_remediation SET status = 'resolved'")]
 
 
 class _OpenCVE:
@@ -191,11 +192,22 @@ def test_dpkg_en_echec_fait_echouer_la_lecture_des_paquets(cs):
 
 # ── Le scan ─────────────────────────────────────────────────────────────────
 
-def test_dpkg_en_echec_aucun_scan_enregistre_aucune_resolution(cs):
+def test_dpkg_en_echec_la_tentative_est_gardee_en_echec_aucune_resolution(cs):
     base = _Base(remediations=[{'id': 1, 'cve_id': 'CVE-1'}], scores={'CVE-1': 9.0})
     ev, enr = _scan(cs, _Ssh([('bash', '5.2')], code_dpkg=2), _OpenCVE({}), base)
     assert ev[-1]['type'] == 'error'
-    assert enr == [] and base.resolues() == []
+    # Audit n°3, P4-03 : la tentative laisse une ligne `failed`, sans constat.
+    assert [(e['status'], e['findings']) for e in enr] == [('failed', [])]
+    assert base.resolues() == []
+
+
+def test_l_evenement_final_nomme_la_source_muette(cs):
+    """Audit n°3, P4-03 : l'ecran doit dire QUELLE source a manque."""
+    ev, _ = _scan(cs, _Ssh([('a', '1'), ('b', '1')]),
+                  _OpenCVE({'b': cs.SourceCveIndisponible('muet')}), _Base())
+    assert ev[-1]['sources_failed'] == ['OpenCVE'] and ev[-1]['timed_out'] is False
+    ev, _ = _scan(cs, _Ssh([('a', '1')]), _OpenCVE({}), _Base())
+    assert ev[-1]['sources_failed'] == [] and ev[-1]['status'] == 'completed', 'temoin'
 
 
 def test_panne_opencve_scan_incomplet_et_aucune_remediation_resolue(cs):
@@ -252,6 +264,7 @@ def test_plafond_de_duree_rend_le_scan_incomplet(cs):
          patch.object(cs.time, 'monotonic', side_effect=lambda: next(horloge)):
         ev, enr = _scan(cs, _Ssh(paquets), opencve, base)
     assert len(opencve.appels) < len(paquets)
+    assert ev[-1]['timed_out'] is True
     assert enr[0]['status'] == 'failed'
     assert base.resolues() == []
 

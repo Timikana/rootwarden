@@ -8,8 +8,8 @@ from flask import Blueprint, jsonify, request, Response
 from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, threaded_route, get_db_connection, server_decrypt_password, logger, get_current_user, message_public, corps_json
 from ssh_utils import ssh_session, validate_machine_id
 from config import Config
-from cve_scanner import scan_server, get_last_scan_results, get_scan_history, get_opencve_client
-from mail_utils import send_cve_report
+from cve_scanner import (scan_server, get_last_scan_results, get_scan_history, get_opencve_client,
+                         enregistre_tentative_echouee)
 from audit_chain import journalise
 
 bp = Blueprint('cve', __name__)
@@ -72,6 +72,26 @@ def _prend_verrou_scan():
     if not _scan_lock.acquire(blocking=False):
         return None
     return _scan_lock.release
+
+
+# Un scan de groupe ou planifie n'a personne devant l'ecran : il ATTEND le scan
+# en cours au lieu d'etre abandonne (audit n°3, P4-10).
+_ATTENTE_VERROU_SCAN_S = 1800
+_PAS_VERROU_SCAN_S = 10
+_dors = time.sleep
+
+
+def attend_verrou_scan():
+    """La fonction qui libere le verrou de scan, ou None apres l'attente maximale."""
+    attendu = 0
+    while True:
+        libere = _prend_verrou_scan()
+        if libere is not None or attendu >= _ATTENTE_VERROU_SCAN_S:
+            return libere
+        if attendu == 0:
+            logger.info("Scan CVE : un autre scan tourne, attente de la fin")
+        _dors(_PAS_VERROU_SCAN_S)
+        attendu += _PAS_VERROU_SCAN_S
 
 
 def _attente_avant_scan(user_id, maintenant=None):
@@ -169,6 +189,7 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
         root_pass = server_decrypt_password(m.get('root_password', '')) or ''
         has_keypair = m.get('service_account_deployed') or m.get('platform_key_deployed', False)
         if not ssh_pass and not has_keypair:
+            enregistre_tentative_echouee(m['id'], min_cvss)
             yield json.dumps({'type': 'error', 'machine_id': m['id'],
                               'message': 'Ni mot de passe ni keypair disponible'}) + '\n'
             continue
@@ -180,47 +201,12 @@ def _stream_cve_scan(machine_ids: list[int], min_cvss: float,
             machine_cvss = max(0.0, min(10.0, machine_cvss))
 
             with ssh_session(m['ip'], m['port'], ssh_user, ssh_pass, logger=logger, service_account=m.get('service_account_deployed', False)) as client:
-                all_findings = []
-                for event in scan_server(client, m['id'], m['name'], machine_cvss, scan_source=scan_source):
+                for event in scan_server(client, m['id'], m['name'], machine_cvss,
+                                         scan_source=scan_source, ip=m['ip']):
                     yield json.dumps(event, default=str) + '\n'
-                    if event['type'] == 'finding':
-                        all_findings.append(event)
-                    elif event['type'] == 'done' and all_findings:
-                        # Envoyer rapport email via MAIL_TO global (legacy)
-                        send_cve_report(
-                            machine_name=m['name'],
-                            ip=m['ip'],
-                            findings=all_findings,
-                            min_cvss=min_cvss,
-                        )
-                        # Notifications ciblees via preferences utilisateur
-                        try:
-                            from notify import notify_subscribed
-                            notify_subscribed(
-                                event_type='cve_scan',
-                                title=f"Scan CVE : {len(all_findings)} finding(s) sur {m['name']}",
-                                message=f"{m['name']} ({m['ip']}) - {len(all_findings)} CVE detectee(s)",
-                                link='/security/',
-                                machine_id=m['id'],
-                            )
-                        except Exception:
-                            pass
-                        # Alerte securite si CVE critiques
-                        criticals = [f for f in all_findings if f.get('severity') == 'CRITICAL']
-                        if criticals:
-                            try:
-                                from notify import notify_subscribed as _ns
-                                _ns(
-                                    event_type='security_alert',
-                                    title=f"{len(criticals)} CVE critique(s) sur {m['name']}",
-                                    message=f"{criticals[0].get('cve_id', '?')} (CVSS {criticals[0].get('cvss_score', '?')}) + {len(criticals)-1} autre(s)" if len(criticals) > 1 else f"{criticals[0].get('cve_id', '?')} - CVSS {criticals[0].get('cvss_score', '?')}",
-                                    link='/security/',
-                                    machine_id=m['id'],
-                                )
-                            except Exception:
-                                pass
         except Exception as e:
             logger.error("CVE scan (%s) : %s", m['name'], e)
+            enregistre_tentative_echouee(m['id'], min_cvss)
             # L3-05 : l'exception brute (base, chemins) n'est plus relayee ; une
             # cause de CONNEXION SSH reste dite, comme `erreur_interne`.
             yield json.dumps({'type': 'error', 'machine_id': m['id'],
@@ -713,6 +699,12 @@ def _refus_cron(expr):
     return None
 
 
+def prochaine_echeance(expr):
+    """La prochaine occurrence, apres maintenant, d'une expression deja validee."""
+    from croniter import croniter
+    return croniter(expr.strip(), datetime.now()).get_next(datetime)
+
+
 def _refus_cvss(valeur):
     """min_cvss est un DECIMAL(3,1) : nombre de 0 a 10, sinon refus (et non 500)."""
     try:
@@ -751,6 +743,23 @@ def _refus_date(valeur, champ):
 # portage : PlanificationsCve::CIBLES. 'all' en est absent DES DEUX
 # cotes — il reste lisible, il n'est plus proposable.
 PORTEES = ('tag', 'machines')
+
+
+def portee_machines(valeur):
+    """La portee « machines » sous sa forme enregistree : `[3, 7]` en JSON.
+
+    Leve ValueError si ce n'est pas une liste NON VIDE d'identifiants. L'ecran
+    d'audit SSH envoyait `3` : la planification s'affichait active et ne relevait
+    jamais rien. Acceptee ici, une portee illisible n'echoue qu'a l'echeance.
+    """
+    try:
+        ids = json.loads(valeur) if isinstance(valeur, str) else valeur
+        if not isinstance(ids, list) or not ids or any(isinstance(i, bool) for i in ids):
+            raise ValueError
+        return json.dumps([validate_machine_id(i) for i in ids])
+    except (TypeError, ValueError):
+        raise ValueError("Une portee 'machines' exige une liste d'identifiants, "
+                         "par exemple [3, 7]") from None
 
 
 @bp.route('/cve_schedules', methods=['POST'])
@@ -798,6 +807,11 @@ def create_cve_schedule():
     if not target_value:
         return jsonify({'success': False, 'message':
             f"target_value requis pour la portee '{target_type}'"}), 400
+    if target_type == 'machines':
+        try:
+            target_value = portee_machines(target_value)
+        except ValueError as e:
+            return jsonify({'success': False, 'message': str(e)}), 400
 
     if not name:
         return jsonify({'success': False, 'message': 'Nom requis'}), 400
@@ -806,8 +820,7 @@ def create_cve_schedule():
     refus = _refus_cron(cron_expr)
     if refus:
         return jsonify({'success': False, 'message': refus}), 400
-    from croniter import croniter
-    next_run = croniter(cron_expr).get_next(datetime)
+    next_run = prochaine_echeance(cron_expr)
 
     conn = get_db_connection()
     try:
@@ -835,7 +848,8 @@ def update_cve_schedule(schedule_id):
     try:
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT * FROM cve_scan_schedules WHERE id = %s", (schedule_id,))
-        if not cur.fetchone():
+        ligne = cur.fetchone()
+        if not ligne:
             return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
 
         # VALIDER AVANT D'ECRIRE. La modification acceptait n'importe quelle
@@ -851,6 +865,13 @@ def update_cve_schedule(schedule_id):
                 return jsonify({'success': False, 'message': refus}), 400
         if 'name' in data and not str(data['name'] or '').strip():
             return jsonify({'success': False, 'message': 'Nom requis'}), 400
+        if ('target_type' in data or 'target_value' in data) \
+                and data.get('target_type', ligne.get('target_type')) == 'machines':
+            try:
+                data['target_value'] = portee_machines(
+                    data.get('target_value', ligne.get('target_value')))
+            except ValueError as e:
+                return jsonify({'success': False, 'message': str(e)}), 400
 
         updates = []
         params = []
@@ -877,11 +898,16 @@ def update_cve_schedule(schedule_id):
                 updates.append(f"{field} = %s")
                 params.append(val)
 
-        if 'cron_expression' in data:
-            # Deja validee ci-dessus : le calcul ne peut plus echouer en silence.
-            from croniter import croniter
+        # L'echeance suit l'expression, et se recalcule a la REACTIVATION : celle
+        # d'avant la suspension est passee, le scan partait dans la minute.
+        reactivee = 'enabled' in data and data['enabled'] and not ligne.get('enabled')
+        if 'cron_expression' in data or reactivee:
+            expr = data.get('cron_expression', ligne.get('cron_expression'))
+            refus = _refus_cron(expr)
+            if refus:
+                return jsonify({'success': False, 'message': refus}), 400
             updates.append("next_run = %s")
-            params.append(croniter(data['cron_expression'].strip()).get_next(datetime))
+            params.append(prochaine_echeance(expr))
 
         if updates:
             params.append(schedule_id)

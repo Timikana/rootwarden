@@ -102,7 +102,7 @@ class TestEchecs:
         assert resp.status_code == 200
         corps = resp.get_json()
         assert corps['count'] == 3
-        assert 'code 100' in corps['avertissement']
+        assert 'peut etre perimee' in corps['avertissement']
 
 
 @pytest.mark.parametrize('marque', ['__RW_MAJ_RC=', '__RW_LISTE_RC='])

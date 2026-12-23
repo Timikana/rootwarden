@@ -48,6 +48,9 @@ return [
 
     'created'     => "Ticket created.",
     'deduped'     => "No ticket created: this machine's ticket was reopened.",
+    'repli'       => 'Ticket saved in RootWarden only: the provider did not answer and received nothing. Create it again once the provider answers, it will then be sent.',
+    'transmis'    => 'The ticket for this machine already existed in RootWarden: it has just been sent to the provider.',
+    'issue_inconnue' => 'Unknown outcome: the server did not answer in time. Check the ticket list before trying again.',
     'err_load'    => 'Could not load the ticket list.',
     'err_create'  => "Ticket creation failed.",
     'err_summary' => "The summary is required.",

@@ -199,6 +199,11 @@
         }).catch(function () { return { ok: false, corps: null }; });
     }
 
+    /** Delai depasse : le geste a peut-etre eu lieu, « a echoue » serait faux. */
+    function incertain(r) {
+        return r.corps && r.corps.incertain === true ? t('issue_inconnue') : '';
+    }
+
     // ── LE RESUME DES FILTRES ────────────────────────────────────────────
     var COLONNES = ['environment', 'criticality', 'network_type', 'lifecycle_status', 'tags'];
 
@@ -375,7 +380,7 @@
             enregistrementEnVol = false;
             fermePanneau();
             if (! r.ok || ! r.corps || r.corps.success !== true) {
-                if (msgForm) { msgForm.textContent = (r.corps && r.corps.message) || t('err_creation'); }
+                if (msgForm) { msgForm.textContent = incertain(r) || (r.corps && r.corps.message) || t('err_creation'); }
                 return;
             }
             fermeFormulaire();
@@ -474,7 +479,7 @@
             suppressionEnVol = false;
             fermePanneau();
             if (! r.ok || ! r.corps || r.corps.success !== true) {
-                annonceGeste(t('supprimer_echec', {
+                annonceGeste(incertain(r) || t('supprimer_echec', {
                     message: (r.corps && r.corps.message) || '',
                 }), 'echec');
 
@@ -569,7 +574,7 @@
                 var ok = r.ok && r.corps && r.corps.success === true;
                 fermePanneau();
                 if (! ok) {
-                    annonceGeste(t('der_echoue', {
+                    annonceGeste(incertain(r) || t('der_echoue', {
                         message: (r.corps && r.corps.message) || '',
                     }), 'echec');
                     return;

@@ -398,6 +398,14 @@
                         <div class="rw-jauge"><span class="rw-jauge__part" id="scan-jauge-{{ $id }}"></span></div>
                     </div>
 
+                    {{-- Une tentative echouee plus recente que le resultat affiche : sans
+                         elle, une vieille date passe pour l'etat du jour. --}}
+                    @if ($echec = $echecs[$id] ?? null)
+                        <p class="rw-annonce rw-annonce--attention" data-rw="cve-tentative-{{ $id }}">
+                            {{ __($scan ? 'cve.tentative_echouee' : 'cve.tentative_echouee_seule', ['date' => $echec->scan_date]) }}
+                        </p>
+                    @endif
+
                     @if (! $scan)
                         <div class="rw-vide rw-vide--compact">
                             <p class="rw-vide__titre">{{ __('cve.jamais_scanne') }}</p>

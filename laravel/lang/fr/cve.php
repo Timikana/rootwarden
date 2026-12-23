@@ -96,6 +96,7 @@ return [
     'reprio_annuler' => 'Annuler',
     'reprio_encours' => 'Rafraichissement EPSS / KEV en cours...',
     'reprio_ok' => 'Enrichissement rafraichi — :kev exploitees connues, :epss scores EPSS mis a jour',
+    'reprio_incertain' => "Issue inconnue : le serveur n'a pas répondu à temps. Rechargez la page pour voir les priorités avant de relancer.",
     'reprio_echec' => "Le rafraichissement de l'enrichissement a echoue",
     // ── Le scan (sous-lot S7a) ──────────────────────────────────────────────
     'scan' => 'Scanner',
@@ -113,7 +114,13 @@ return [
     'scan_demarre' => 'Initialisation...',
     'scan_paquet' => ':paquet (:courant/:total)',
     'scan_termine' => 'Scan termine : :paquets paquets, :cve CVE',
+    'scan_incomplet' => 'Scan incomplet : :cause Ce résultat ne remplace pas le précédent et aucune vulnérabilité n’est considérée comme corrigée. Relancez le scan plus tard.',
+    'scan_incomplet_source' => ':sources n’a pas répondu, :nombre composant(s) non vérifié(s).',
+    'scan_incomplet_delai' => 'la durée maximale a été atteinte avant la fin.',
+    'scan_incomplet_autre' => 'tous les composants n’ont pas pu être vérifiés.',
+    'tentative_echouee' => 'Dernière tentative le :date : échouée ou incomplète. Le résultat affiché est plus ancien. Relancez un scan pour en voir la cause.',
+    'tentative_echouee_seule' => 'Dernière tentative le :date : échouée ou incomplète. Aucun scan complet n’existe pour ce serveur. Relancez un scan pour en voir la cause.',
     'scan_erreur' => 'Le scan a echoue : :message',
     'scan_refuse' => 'Le scan a ete refuse par le serveur (code :statut)',
-    'scan_interrompu' => "Le flux du scan s'est interrompu sans conclusion : le resultat est incertain",
+    'scan_interrompu' => "Le flux du scan s'est interrompu sans conclusion : le resultat est incertain. Verifiez la date du dernier scan avant de relancer.",
 ];

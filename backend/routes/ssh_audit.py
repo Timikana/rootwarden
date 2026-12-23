@@ -159,6 +159,66 @@ def _save_audit_result(machine_id, result, config_raw, ssh_version, audited_by):
         return False, "ecriture en base impossible (detail dans le journal du backend)"
 
 
+class ConfigSshIllisible(RuntimeError):
+    """`sshd_config` n'a pas pu etre lu : il n'y a rien a noter."""
+
+
+def audite_machine(client, root_pass, machine_id, audited_by, previent=True):
+    """Lit, note, enregistre et annonce l'audit d'UNE machine deja connectee.
+
+    Point commun des trois chemins (a la demande, tout le parc, planifie) : ils
+    donnaient des resultats differents. Une configuration illisible LEVE
+    `ConfigSshIllisible` : le planificateur notait la chaine vide 90/100, grade A,
+    et ce faux A remplacait la vraie note. Les politiques « ignorer » valent
+    partout : la meme machine ne peut pas avoir deux scores.
+
+    `previent=False` : le nouvel audit qui suit une correction n'annonce rien.
+    Rend le resultat d'`audit_sshd_config` avec `ssh_version`, `persisted` et
+    `persistence_error`.
+    """
+    config_text = get_sshd_config(client, root_pass)
+    if not (config_text or '').strip():
+        raise ConfigSshIllisible('Impossible de lire sshd_config')
+    ssh_version = get_ssh_version(client, root_pass)
+    result = audit_sshd_config(config_text, _load_policies(machine_id))
+    persisted, erreur = _save_audit_result(machine_id, result, config_text, ssh_version, audited_by)
+    if previent:
+        _previent_audit(machine_id, result)
+    return {**result, 'ssh_version': ssh_version, 'persisted': persisted,
+            'persistence_error': erreur}
+
+
+def _previent_audit(machine_id, result):
+    """Notifie les abonnes. Ne leve pas : l'audit est deja enregistre."""
+    try:
+        from notify import notify_subscribed
+        grade = result.get('grade', '?')
+        score = result.get('score', 0)
+        # Audit n°2, L1-28 : le nom venait du CLIENT (`machine_name` du corps) et
+        # le compte des echecs d'une cle `fail` qui n'existe pas (toujours 0). Le
+        # nom est lu en base, et les echecs sont la somme des constats par severite.
+        machine_name = _nom_machine(machine_id)
+        echecs = sum(result.get('counts', {}).get(k, 0)
+                     for k in ('critical', 'high', 'medium', 'low'))
+        notify_subscribed(
+            event_type='ssh_audit',
+            title=f"Audit SSH : {machine_name} - {grade} ({score}/100)",
+            message=f"Grade {grade}, score {score}/100, {echecs} echec(s)",
+            link='/ssh-audit/',
+            machine_id=machine_id,
+        )
+        if grade in ('D', 'E', 'F'):
+            notify_subscribed(
+                event_type='security_alert',
+                title=f"Audit SSH critique : {machine_name} - Grade {grade}",
+                message=f"Score {score}/100 - Action requise",
+                link='/ssh-audit/',
+                machine_id=machine_id,
+            )
+    except Exception as e:
+        logger.warning("Audit SSH : notification non emise (machine #%s) : %s", machine_id, e)
+
+
 # ── Routes ──────────────────────────────────────────────────────────────────
 
 @bp.route('/ssh-audit/scan', methods=['POST'])
@@ -175,47 +235,9 @@ def ssh_audit_scan():
 
     try:
         with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-            config_text = get_sshd_config(client, root_pass)
-            if not config_text:
-                return jsonify({'success': False, 'message': 'Impossible de lire sshd_config'}), 500
-
-            ssh_version = get_ssh_version(client, root_pass)
-            policies = _load_policies(mid)
-            result = audit_sshd_config(config_text, policies)
-
             audited_by = _auteur()
-            persisted, persist_err = _save_audit_result(mid, result, config_text, ssh_version, audited_by)
+            result = audite_machine(client, root_pass, mid, audited_by)
             _log_audit_action(mid, 'scan', 'Audit SSH', audited_by)
-
-            # Notifications ciblees via preferences utilisateur
-            try:
-                from notify import notify_subscribed
-                grade = result.get('grade', '?')
-                score = result.get('score', 0)
-                # Audit n°2, L1-28 : le nom venait du CLIENT (`machine_name`
-                # du corps) et le compte des echecs d'une cle `fail` qui
-                # n'existe pas (toujours 0). Le nom est lu en base, et les
-                # echecs sont la somme des constats par severite.
-                machine_name = _nom_machine(mid)
-                echecs = sum(result.get('counts', {}).get(k, 0)
-                             for k in ('critical', 'high', 'medium', 'low'))
-                notify_subscribed(
-                    event_type='ssh_audit',
-                    title=f"Audit SSH : {machine_name} - {grade} ({score}/100)",
-                    message=f"Grade {grade}, score {score}/100, {echecs} echec(s)",
-                    link='/ssh-audit/',
-                    machine_id=mid,
-                )
-                if grade in ('D', 'E', 'F'):
-                    notify_subscribed(
-                        event_type='security_alert',
-                        title=f"Audit SSH critique : {machine_name} - Grade {grade}",
-                        message=f"Score {score}/100 - Action requise",
-                        link='/ssh-audit/',
-                        machine_id=mid,
-                    )
-            except Exception:
-                pass
 
             return jsonify({
                 'success': True,
@@ -223,11 +245,13 @@ def ssh_audit_scan():
                 'grade': result['grade'],
                 'findings': result['findings'],
                 'counts': result['counts'],
-                'ssh_version': ssh_version,
+                'ssh_version': result['ssh_version'],
                 'machine_id': mid,
-                'persisted': persisted,
-                'persistence_error': persist_err,
+                'persisted': result['persisted'],
+                'persistence_error': result['persistence_error'],
             })
+    except ConfigSshIllisible as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
     except Exception as e:
         logger.error("[ssh-audit/scan] %s", e)
         logger.error("[ssh_audit] %s", e)
@@ -248,15 +272,13 @@ def _run_scan_all_background(machines, audited_by, task_id):
                 errors.append({'machine_id': mid, 'error': err})
                 continue
             with ssh_session(ip, port, user, ssh_pass, logger=logger, service_account=svc) as client:
-                config_text = get_sshd_config(client, root_pass)
-                if not config_text:
-                    errors.append({'machine_id': mid, 'error': 'Impossible de lire sshd_config'})
+                rendu = audite_machine(client, root_pass, mid, audited_by)
+                if not rendu['persisted']:
+                    errors.append({'machine_id': mid, 'error': rendu['persistence_error']})
                     continue
-                ssh_version = get_ssh_version(client, root_pass)
-                policies = _load_policies(mid)
-                result = audit_sshd_config(config_text, policies)
-                _save_audit_result(mid, result, config_text, ssh_version, audited_by)
                 results += 1
+        except ConfigSshIllisible as e:
+            errors.append({'machine_id': mid, 'error': str(e)})
         except Exception as e:
             logger.error("[ssh-audit/scan-all] machine #%s: %s", mid, e)
             errors.append({'machine_id': mid, 'error': f'echec de l audit ({type(e).__name__})'})
@@ -267,7 +289,7 @@ def _run_scan_all_background(machines, audited_by, task_id):
 
     final_detail = f"{results} OK, {len(errors)} erreur(s) sur {total}"
     update_task(task_id,
-                status='success' if results or not total else 'error',
+                status='error' if errors else 'success',
                 progress=100, detail=final_detail, finished=True)
     _log_audit_action(0, 'scan_all', f'Audit SSH global ({results} OK, {len(errors)} erreurs)', audited_by)
     logger.info("[ssh-audit/scan-all] termine : %s", final_detail)
@@ -506,12 +528,13 @@ def ssh_audit_fix():
             if not success:
                 return jsonify({'success': False, 'message': message}), 500
 
-            # Re-scan automatique apres correction
-            config_text = get_sshd_config(client, root_pass)
-            ssh_version = get_ssh_version(client, root_pass)
-            policies = _load_policies(mid)
-            result = audit_sshd_config(config_text, policies)
-            _save_audit_result(mid, result, config_text, ssh_version, audited_by)  # best-effort apres fix
+            # Re-scan automatique apres correction. Illisible : la correction est
+            # faite, mais on ne note pas ce qu'on n'a pas lu.
+            try:
+                result = audite_machine(client, root_pass, mid, audited_by, previent=False)
+            except ConfigSshIllisible:
+                return jsonify({'success': True, 'message': message + ' Nouvel audit impossible : '
+                                'sshd_config illisible.', 'findings': [], 'counts': {}})
 
             return jsonify({
                 'success': True,
@@ -893,20 +916,14 @@ def create_ssh_schedule():
     if not cron_expr:
         return jsonify({'success': False, 'message': 'Expression cron requise'}), 400
 
-    try:
-        from croniter import croniter
-        from datetime import datetime
-        it = croniter(cron_expr)
-        next_run = it.get_next(datetime)
-        # Patch A04-INSEC-N1 : intervalle minimum 10 minutes
-        following = it.get_next(datetime)
-        if (following - next_run).total_seconds() < 600:
-            return jsonify({
-                'success': False,
-                'message': 'Frequence cron trop elevee (intervalle minimum 10 minutes)'
-            }), 400
-    except Exception:
-        return jsonify({'success': False, 'message': 'Expression cron invalide'}), 400
+    # Patch A04-INSEC-N1 : intervalle minimum 10 minutes. La MEME fonction que les
+    # scans CVE : comparer les deux prochaines occurrences acceptait
+    # `18,19 21 * * *` a 21:18 (audit n°3, P4-15).
+    from routes.cve import _refus_cron, prochaine_echeance
+    refus = _refus_cron(cron_expr)
+    if refus:
+        return jsonify({'success': False, 'message': refus}), 400
+    next_run = prochaine_echeance(cron_expr)
 
     user_id, _ = get_current_user()
     # ══ E-280 : UNE PORTEE RESTREINTE SANS SA VALEUR N'EST PAS « TOUT » ═════
@@ -960,7 +977,8 @@ def create_ssh_schedule():
     # `'all'` qu'il n'a jamais envoye. **Une portee ne se devine plus.**
     PORTEES = ('tag', 'environment', 'machines')
     target_type = _texte(data.get('target_type')).strip()
-    target_value = _texte(data.get('target_value')).strip() or None
+    brut = data.get('target_value')
+    target_value = brut if isinstance(brut, list) else (_texte(brut).strip() or None)
 
     if not target_type:
         return jsonify({
@@ -991,6 +1009,14 @@ def create_ssh_schedule():
             'message': (f"Une portee '{target_type}' exige target_value. "
                         "Sans valeur, la planification viserait tout le parc.")
         }), 400
+    if target_type == 'machines':
+        from routes.cve import portee_machines
+        try:
+            target_value = portee_machines(target_value)
+        except ValueError as e:
+            return jsonify({'success': False, 'message': str(e)}), 400
+    elif not isinstance(target_value, str):
+        return jsonify({'success': False, 'message': 'target_value doit etre un texte'}), 400
 
     try:
         conn = get_db_connection()
@@ -1062,15 +1088,30 @@ def delete_ssh_schedule(schedule_id):
 def toggle_ssh_schedule(schedule_id):
     """Active/desactive une planification."""
     try:
+        from routes.cve import _refus_cron, prochaine_echeance
         conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute("UPDATE ssh_audit_schedules SET enabled = NOT enabled WHERE id = %s", (schedule_id,))
-        # Audit n°2, L1-28 : « mise a jour » pour un identifiant inexistant.
-        modifiees = cur.rowcount
-        conn.commit()
-        conn.close()
-        if not modifiees:
-            return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
+        try:
+            cur = conn.cursor(dictionary=True)
+            cur.execute("SELECT enabled, cron_expression FROM ssh_audit_schedules WHERE id = %s",
+                        (schedule_id,))
+            ligne = cur.fetchone()
+            # Audit n°2, L1-28 : « mise a jour » pour un identifiant inexistant.
+            if not ligne:
+                return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
+            if ligne['enabled']:
+                cur.execute("UPDATE ssh_audit_schedules SET enabled = 0 WHERE id = %s", (schedule_id,))
+            else:
+                # L'echeance est RECALCULEE : celle d'avant la suspension est
+                # passee, et le planificateur lancait l'audit dans la minute
+                # (audit n°3, P4-11).
+                refus = _refus_cron(ligne['cron_expression'])
+                if refus:
+                    return jsonify({'success': False, 'message': refus}), 400
+                cur.execute("UPDATE ssh_audit_schedules SET enabled = 1, next_run = %s WHERE id = %s",
+                            (prochaine_echeance(ligne['cron_expression']), schedule_id))
+            conn.commit()
+        finally:
+            conn.close()
         return jsonify({'success': True, 'message': 'Planification mise a jour'})
     except Exception as e:
         logger.error("[ssh-audit/schedules toggle] %s", e)

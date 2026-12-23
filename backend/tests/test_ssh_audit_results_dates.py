@@ -51,7 +51,8 @@ def _chaines_sql():
 
 def test_chaque_insert_renseigne_audited_at():
     inserts = list(_chaines_sql())
-    assert len(inserts) >= 2, f'temoin : route et scheduler attendus, vu {inserts}'
+    # Audit n°3 : une seule ecriture, commune a la route et au planificateur.
+    assert len(inserts) >= 1, f'temoin : une ecriture attendue, vu {inserts}'
     sans = [ou for ou, sql in inserts if 'audited_at' not in sql]
     assert sans == [], f"INSERT sans audited_at : {sans}"
 

@@ -118,33 +118,83 @@ def _cron_annee_mois_jour(brut):
     return d.year, d.month, d.day
 
 
-def _maintenance_block(machine_id):
+def _maintenance_block(machine_id, instants=None):
     """Retourne une reponse (json, 423) si une fenetre de maintenance interdit
-    l'action mutante maintenant, sinon None. Best-effort (fail-open en cas
-    d'erreur via maintenance.is_allowed).
+    l'action mutante, sinon None. Best-effort (fail-open en cas d'erreur via
+    maintenance.is_allowed).
+
+    Sans `instants`, l'action est jugee MAINTENANT. Une planification donne les
+    `instants` (heure du serveur) ou elle s'executera : juger l'heure du clic
+    interdisait de planifier dans la fenetre, et autorisait de planifier hors
+    d'elle (audit n°3, P4-07).
 
     Audit n°2, L3-04 : appelee par TOUTE route qui modifie les paquets ou leur
     planification (`/update`, `/security_updates`, `/custom_update`,
-    `/apt_update`, `/dpkg_repair`, `/schedule_advanced_security_update`,
-    `/scheduled_updates/remove`). `/apt_update` (methode `full`) lancait le meme
-    `full-upgrade` que `/update` sans la consulter."""
+    `/apt_update`, `/dpkg_repair`, `/schedule_advanced_security_update`).
+    `/scheduled_updates/remove` n'en est pas : retirer une execution a venir
+    reduit le risque, a toute heure."""
     try:
         from maintenance import is_allowed
         uid, role = get_current_user()
-        allowed, reason = is_allowed(machine_id, role=role)
-        if allowed and reason == 'superadmin-bypass':
-            logger.warning("Fenetre de maintenance CONTOURNEE (superadmin) user_id=%s "
-                           "machine_id=%s sur %s", uid, machine_id, request.path)
-        if not allowed:
-            logger.info("Action mutante bloquee (hors fenetre de maintenance) machine_id=%s", machine_id)
-            return jsonify({
-                'success': False,
-                'message': "Action bloquee : hors fenetre de maintenance autorisee.",
-                'reason': reason,
-            }), 423
+        for instant in (instants or [None]):
+            allowed, reason = is_allowed(machine_id, role=role, now=instant)
+            if allowed and reason == 'superadmin-bypass':
+                logger.warning("Fenetre de maintenance CONTOURNEE (superadmin) user_id=%s "
+                               "machine_id=%s sur %s", uid, machine_id, request.path)
+                return None
+            if not allowed:
+                logger.info("Action mutante bloquee (hors fenetre de maintenance) machine_id=%s", machine_id)
+                message = "Action bloquee : hors fenetre de maintenance autorisee."
+                if instant is not None:
+                    message = ("Planification refusee : une execution le "
+                               f"{_JOURS[instant.weekday()]} a {instant:%H:%M} (heure du serveur) "
+                               "tomberait hors de la fenetre de maintenance. Choisissez une heure "
+                               "et une recurrence qui restent dans la fenetre.")
+                return jsonify({
+                    'success': False,
+                    'message': message,
+                    'reason': reason,
+                }), 423
     except Exception as e:
         logger.warning("Fenetre de maintenance non verifiee (fail-open) : %s", e)
     return None
+
+
+_JOURS = ('lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche')
+
+
+def _horloge_machine(client):
+    """L'heure de la MACHINE, avec son decalage, ou None si elle est illisible.
+
+    Le cron s'execute a l'heure de la machine ; le backend et les fenetres de
+    maintenance sont a l'heure du serveur, souvent UTC.
+    """
+    import datetime as _dt
+    _stdin, stdout, _stderr = client.exec_command("date '+%Y-%m-%dT%H:%M:%S%z'", timeout=15)
+    try:
+        return _dt.datetime.strptime(
+            stdout.read().decode('utf-8', errors='replace').strip(), '%Y-%m-%dT%H:%M:%S%z')
+    except (ValueError, AttributeError):
+        return None
+
+
+def _instants_planifies(horloge, annee, mois, jour, heure, minute, repeat):
+    """Les executions a juger, en heure du SERVEUR (sans fuseau, comme `is_allowed`).
+
+    Unique : l'instant demande. Hebdomadaire : la prochaine execution. Quotidienne
+    et mensuelle : les sept jours de la semaine, car toutes finissent par y tomber.
+    """
+    import datetime as _dt
+    if repeat in ('daily', 'monthly'):
+        base = horloge.replace(hour=heure, minute=minute, second=0)
+        locaux = [base + _dt.timedelta(days=n) for n in range(7)]
+    elif repeat == 'weekly':
+        base = horloge.replace(hour=heure, minute=minute, second=0)
+        ecart = (_dt.date(annee, mois, jour).weekday() - base.weekday()) % 7
+        locaux = [base + _dt.timedelta(days=ecart)]
+    else:
+        locaux = [_dt.datetime(annee, mois, jour, heure, minute, tzinfo=horloge.tzinfo)]
+    return [d.astimezone().replace(tzinfo=None) for d in locaux]
 
 
 def _log_cmd(machine_id, command, context):
@@ -179,11 +229,11 @@ def _corps() -> dict:
 # machine « mise a jour de securite executee » a volonte.
 #
 # Desormais chaque planification tire un jeton ALEATOIRE (256 bits) :
-#   - sur la machine, il vit dans `_FICHIER_JETON` (0600 root, dossier 0700) ; la
-#     ligne cron le LIT a l'execution (`$(cat ...)`), elle ne le porte plus ;
+#   - sur la machine, il vit dans `_FICHIER_JETON` (0600 root, dossier 0700) ; le
+#     script du cron le LIT a l'execution (`$(cat ...)`), il ne le porte plus ;
 #   - en base, seule son EMPREINTE SHA-256 est gardee (`update_exec_tokens`),
 #     avec une EXPIRATION pour une execution unique (date prevue + 2 jours) ;
-#   - replanifier le REMPLACE (rotation), retirer la planification le SUPPRIME.
+#   - replanifier le REMPLACE (rotation), retirer la planification le REVOQUE.
 # Il n'utilise plus SECRET_KEY : une cle, un usage (L3-15).
 #
 # RETROCOMPATIBILITE : une machine planifiee AVANT ce correctif porte encore
@@ -199,19 +249,19 @@ def _empreinte_jeton(jeton: str) -> str:
     return hashlib.sha256(jeton.encode('utf-8')).hexdigest()
 
 
-def _enregistre_jeton(machine_id, expire_le):
-    """Tire un jeton neuf, en enregistre l'empreinte (remplace l'ancien) ; rend le jeton."""
-    import secrets
-    jeton = secrets.token_hex(32)
-    with get_db_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO update_exec_tokens (machine_id, token_hash, expires_at) "
-            "VALUES (%s, %s, %s) ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash), "
-            "expires_at = VALUES(expires_at), created_at = CURRENT_TIMESTAMP",
-            (int(machine_id), _empreinte_jeton(jeton), expire_le))
-        conn.commit()
-    return jeton
+# L'empreinte d'une machine dont la planification est retiree : aucun jeton n'a cette
+# empreinte. La ligne RESTE, sinon l'ancien jeton HMAC, lisible en 0644 avant L3-10,
+# redevenait valable au retrait (audit n°3, P4-13).
+_JETON_REVOQUE = '0' * 64
+
+
+def _enregistre_jeton(cur, machine_id, empreinte, expire_le):
+    """Pose l'empreinte du jeton de la machine (remplace l'ancienne). Sans commit."""
+    cur.execute(
+        "INSERT INTO update_exec_tokens (machine_id, token_hash, expires_at) "
+        "VALUES (%s, %s, %s) ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash), "
+        "expires_at = VALUES(expires_at), created_at = CURRENT_TIMESTAMP",
+        (int(machine_id), empreinte, expire_le))
 
 
 def _jeton_enregistre(machine_id):
@@ -280,20 +330,28 @@ _VERROUS_APT = (
 )
 _MARQUE_VERROU_TENU = '__RW_VERROU_TENU__'
 _MARQUE_VERROU_LIBRE = '__RW_VERROU_LIBRE__'
-# `fuser` (psmisc) n'est pas installe partout : repli sur les NOMS de processus
-# par `pgrep -x` (procps). Les marqueurs sont coupes en deux chaines shell : la
-# ligne d'echo porte `"__RW_VERROU""_TENU__"`, jamais `__RW_VERROU_TENU__`.
+# `fuser` (psmisc) n'est pas installe partout : repli sur les processus, par `pgrep`
+# (procps). `unattended-upgrade` se reconnait a sa LIGNE DE COMMANDE : son nom,
+# tronque a 15 caracteres par le noyau, est aussi celui du demon permanent
+# `unattended-upgrade-shutdown --wait-for-signal`, qui faisait voir le verrou tenu
+# sans fin. Le `[u]` empeche le motif de se trouver lui-meme dans notre shell.
+# Les marqueurs sont coupes en deux chaines shell : la ligne d'echo porte
+# `"__RW_VERROU""_TENU__"`, jamais `__RW_VERROU_TENU__`.
+_MOTIF_UNATTENDED = "[u]nattended-upgrade( |$)"
 _SONDE_VERROU = (
     "if command -v fuser >/dev/null 2>&1; then "
     "if fuser " + _VERROUS_APT + " >/dev/null 2>&1; "
     "then echo \"__RW_VERROU\"\"_TENU__\"; else echo \"__RW_VERROU\"\"_LIBRE__\"; fi; "
     "elif command -v pgrep >/dev/null 2>&1; then "
-    "if pgrep -x 'apt|apt-get|aptitude|dpkg|unattended-upgr' >/dev/null 2>&1; "
+    "if pgrep -x 'apt|apt-get|aptitude|dpkg' >/dev/null 2>&1 || "
+    "pgrep -f '" + _MOTIF_UNATTENDED + "' >/dev/null 2>&1; "
     "then echo \"__RW_VERROU\"\"_TENU__\"; else echo \"__RW_VERROU\"\"_LIBRE__\"; fi; "
     "fi"
 )
-_DETAIL_VERROU = "ps -eo pid,etime,args | grep -E '[a]pt|[d]pkg|[u]nattended' || true"
-_ARRET_FORCE_APT = "killall -9 apt apt-get aptitude dpkg unattended-upgr 2>/dev/null || true"
+_DETAIL_VERROU = ("ps -eo pid,etime,args | grep -E '[a]pt|[d]pkg|[u]nattended' "
+                  "| grep -v '[u]nattended-upgrade-shutdown' || true")
+_ARRET_FORCE_APT = ("killall -9 apt apt-get aptitude dpkg 2>/dev/null; "
+                    "pkill -9 -f '" + _MOTIF_UNATTENDED + "' 2>/dev/null; true")
 _RETRAIT_VERROUS_APT = "rm -f " + _VERROUS_APT
 _DPKG_CONFIGURE = (
     "export DEBIAN_FRONTEND=noninteractive && "
@@ -548,16 +606,60 @@ _FILTRE_SECURITE_AWK = (
 )
 
 
+# ══ Audit n°3, P7-02 : `apt-get update` REND 0 QUAND UN DEPOT NE REPOND PAS ══
+#
+# Un depot deja lu une fois puis injoignable n'est qu'un avertissement (« W: Some
+# index files failed to download », code 0) : la liste perimee passait pour a jour
+# et la mise a jour pour reussie. Mesure sur apt 2.6.1 et 3.0.3 :
+# `APT::Update::Error-Mode=any` rend alors 100, meme pour UN depot sur plusieurs.
+# Un apt trop ancien ignore l'option sans rien dire : le message est donc lu aussi
+# (`LC_ALL` est pose par `_ENV_APT`). Aucun `%`, aucun saut de ligne.
+_INDEX_AWK = (
+    '/^__RW_INDEX_KO__$/ { ko = 1; next } '
+    '/Some index files failed to download/ { ko = 1 } '
+    '{ print; fflush() } END { exit ko }'
+)
+_INDEX_PERIME = ("ERREUR: un depot au moins ne repond pas, la liste des paquets peut etre perimee. "
+                 "Verifiez les depots de ce serveur, puis relancez.")
+
+
+def _maj_index(apt_get='apt-get', options=''):
+    """`apt-get update` dont le code est 1 si UN SEUL depot n'a pas repondu."""
+    return ("{ " + apt_get + " update " + options + "-o APT::Update::Error-Mode=any 2>&1 "
+            "|| echo __RW_INDEX_KO__; } | awk '" + _INDEX_AWK + "'")
+
+
+def _index_puis(action, apt_get='apt-get'):
+    """Rafraichit l'index, puis `action` seulement si TOUS les depots ont repondu.
+
+    Pour les gestes qui peuvent retirer un paquet (`full-upgrade`, `install`).
+    """
+    return ("{ " + _maj_index(apt_get) + " || { echo '" + _INDEX_PERIME
+            + " Rien n a ete installe.'; false; }; } && " + action)
+
+
+def _index_puis_quand_meme(action, apt_get='apt-get'):
+    """Rafraichit l'index, joue `action` DANS TOUS LES CAS, et finit en erreur si un
+    depot n'a pas repondu.
+
+    Pour la securite : un depot tiers en panne ne doit pas priver la machine de ses
+    correctifs, mais le resultat ne peut pas etre annonce reussi.
+    """
+    return ("rw_index=0; " + _maj_index(apt_get) + " || rw_index=1; "
+            "{ " + action + "; }; rw_code=$?; "
+            "if [ $rw_code -eq 0 ] && [ $rw_index -ne 0 ]; then echo '" + _INDEX_PERIME
+            + "'; rw_code=100; fi; (exit $rw_code)")
+
+
 def _chaine_securite(apt_get):
     """La chaine shell qui n'applique QUE les mises a jour de securite."""
-    return (
-        apt_get + " update && "
+    return _index_puis_quand_meme(
         "paquets=$({ " + apt_get + " -s dist-upgrade || echo __RW_SIM_KO__; } "
         "| awk '" + _FILTRE_SECURITE_AWK + "') && "
         "if [ -n \"$paquets\" ]; then "
         + apt_get + " install --only-upgrade -y " + _DPKG_OPTS + " $paquets; "
-        "else echo 'Aucune mise a jour de securite en attente'; fi"
-    )
+        "else echo 'Aucune mise a jour de securite en attente'; fi",
+        apt_get)
 
 
 _COMMANDE_SECURITE = _ENV_APT + " && " + _chaine_securite('apt-get')
@@ -604,11 +706,7 @@ def update_server():
         ssh_user     = row['user']
         ssh_password = server_decrypt_password(row['password'], logger=logger)
         root_password= server_decrypt_password(row['root_password'], logger=logger)
-        command = (
-            "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive && "
-            "apt update && apt full-upgrade -y "
-            "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
-        )
+        command = _ENV_APT + " && " + _index_puis("apt full-upgrade -y " + _DPKG_OPTS)
         _log_cmd(machine_id, command, 'full_update')
 
         def generate():
@@ -856,12 +954,12 @@ def apt_update():
         env_prefix = "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive"
         dpkg_opts = "-o Dpkg::Options::='--force-confold' -o Dpkg::Options::='--force-confdef'"
         if method == 'full':
-            command = f"{env_prefix} && apt-get update && apt-get full-upgrade -y {dpkg_opts}"
+            command = f"{env_prefix} && " + _index_puis(f"apt-get full-upgrade -y {dpkg_opts}")
         elif method == 'security':
             command = _COMMANDE_SECURITE
         else:  # specific
             pkg_str = ' '.join(packages)
-            command = f"{env_prefix} && apt-get update && apt-get install -y {dpkg_opts} {pkg_str}"
+            command = f"{env_prefix} && " + _index_puis(f"apt-get install -y {dpkg_opts} {pkg_str}")
         _log_cmd(machine_id, command, 'custom_update')
 
         # Bloquer les paquets exclus le temps de la mise à jour, puis débloquer
@@ -963,10 +1061,10 @@ def _installe_selection(client, root_password, env_prefix, selected_packages):
 
     Un `apt-get update` en echec arrete tout, comme le `&&` des autres methodes.
     """
-    #   `env_prefix` est un litteral pose dans `custom_update`. Rien d'autre
-    #   n'est interpole dans cette commande.
+    #   `env_prefix` est un litteral pose dans `custom_update`, `_maj_index()` un
+    #   litteral de ce module. Rien d'autre n'est interpole dans cette commande.
     # nosemgrep: rw-shell-fstring-execute-as-root
-    out, err, code = execute_as_root(client, f"{env_prefix} && apt-get update",
+    out, err, code = execute_as_root(client, f"{env_prefix} && {_maj_index()} || {{ echo '{_INDEX_PERIME}'; false; }}",
                                      root_password, logger=logger, timeout=120)
     if code != 0:
         return out, err, code
@@ -993,6 +1091,78 @@ def _installe_selection(client, root_password, env_prefix, selected_packages):
 # Advanced scheduled security update
 # ─────────────────────────────────────────────────────────────────────────────
 
+# ══ LE CRON LANCE UN SCRIPT, ET LE SCRIPT LAISSE SON RESULTAT SUR LA MACHINE ══
+#
+# La derniere execution etait connue par un RAPPEL de la machine vers le backend
+# (`API_URL`, port 5000), que le deploiement documente ne publie pas : la colonne
+# restait vide alors que les mises a jour passaient (audit n°3, P4-09 et P6-08).
+# Le script ecrit donc `date code` dans `_ETAT_SECU`, que le backend relit par SSH,
+# le seul canal qui existe toujours. Le rappel reste, borne a 15 s, pour les
+# installations qui publient `API_URL`.
+#
+# Un script et non une ligne cron : cron coupe une commande de plus de 998
+# caracteres, et la chaine de securite approche cette taille a elle seule.
+_SCRIPT_SECU = _DOSSIER_JETON + '/maj-secu.sh'
+_JOURNAL_SECU = '/var/log/auto_security_update.log'
+_ETAT_SECU = '/var/log/auto_security_update.etat'
+_DATE_PASSEE = "Date ou heure deja passee : une execution unique ne partirait jamais."
+
+
+def _script_maj_secu(machine_id, backend_url):
+    return (
+        "#!/bin/sh\n"
+        "# Pose par RootWarden : reecrit a chaque planification, supprime au retrait.\n"
+        f"( {_COMMANDE_SECURITE_CRON} ) >> {_JOURNAL_SECU} 2>&1\n"
+        "code=$?\n"
+        "umask 022\n"
+        f"echo \"$(date +%s) $code\" > {_ETAT_SECU}\n"
+        "[ \"$code\" -eq 0 ] && curl -s --max-time 15 -X POST "
+        "-H 'Content-Type: application/json' "
+        f"-H \"X-Update-Token: $(cat {_FICHIER_JETON} 2>/dev/null)\" "
+        f"-d '{{\"machine_id\": {int(machine_id)}}}' {backend_url}/update_security_exec\n"
+        "exit \"$code\"\n"
+    )
+
+
+def _lit_etat_secu(client):
+    """{'epoque': int, 'code': int} de la derniere execution, ou None s'il n'y en a pas."""
+    commande = "cat " + _ETAT_SECU + " 2>/dev/null"
+    _stdin, stdout, _stderr = client.exec_command(commande, timeout=15)
+    m = re.fullmatch(r'(\d{9,11}) (\d{1,3})',
+                     stdout.read().decode('utf-8', errors='replace').strip())
+    return {'epoque': int(m.group(1)), 'code': int(m.group(2))} if m else None
+
+
+def _enregistre_execution(machine_id, etat):
+    """Reporte en base une execution REUSSIE lue sur la machine. Un echec ne date rien.
+
+    `GREATEST` : le rappel a pu l'inscrire avant ; `LEAST` : une horloge de machine en
+    avance ne date pas une mise a jour dans le futur.
+    """
+    if not etat or etat['code'] != 0:
+        return
+    with get_db_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE machines SET maj_secu_last_exec_date = "
+            "GREATEST(COALESCE(maj_secu_last_exec_date, FROM_UNIXTIME(0)), "
+            "LEAST(FROM_UNIXTIME(%s), NOW())) WHERE id = %s", (etat['epoque'], machine_id))
+        conn.commit()
+
+
+def releve_maj_secu(machine_id):
+    """Relit par SSH la derniere execution d'UNE machine. Leve si elle est injoignable."""
+    row = _machine_ssh(machine_id)
+    if not row:
+        raise ValueError('Machine introuvable')
+    ssh_password = server_decrypt_password(row['password'], logger=logger)
+    with ssh_session(row['ip'], row['port'], row['user'], ssh_password, logger=logger,
+                     service_account=row.get('service_account_deployed', False)) as client:
+        etat = _lit_etat_secu(client)
+    _enregistre_execution(machine_id, etat)
+    return etat
+
+
 @bp.route('/schedule_advanced_security_update', methods=['POST'])
 @require_api_key
 @require_permission('can_update_linux')
@@ -1002,7 +1172,7 @@ def schedule_advanced_security_update():
     """
     Planifie une mise à jour de sécurité avancée pour une machine donnée.
     Les paramètres requis sont : machine_id, date (YYYY-MM-DD), time (HH:MM) et repeat ('none', 'daily', 'weekly', 'monthly').
-    Le cron job exécutera la commande de mise à jour de sécurité et enchaînera un appel curl pour notifier le serveur.
+    Le cron lance un script (`_script_maj_secu`) qui met à jour, note son résultat sur la machine et rappelle le serveur.
     """
     data = _corps()
     machine_id = data.get('machine_id')
@@ -1016,12 +1186,6 @@ def schedule_advanced_security_update():
         return jsonify({'success': False, 'message': str(e)}), 400
     if not all([date, time_]):
         return jsonify({'success': False, 'message': 'Paramètres manquants (date ou time)'}), 400
-
-    # L3-04 : poser une planification qui mettra a jour les paquets est un geste
-    # mutant, soumis a la fenetre comme la mise a jour elle-meme.
-    blocked = _maintenance_block(machine_id)
-    if blocked:
-        return blocked
 
     # E-463 : la FORME est validee ICI, avant toute connexion (voir les
     # deriveurs en tete de module).
@@ -1039,14 +1203,13 @@ def schedule_advanced_security_update():
         return jsonify({'success': False,
                         'message': f"Champ « date » invalide : {e}"}), 400
     # BUG-PY-18 : une execution UNIQUE a une date passee ne partirait jamais.
-    # Les repetitions, elles, ne se servent de la date que comme ancre.
+    # Les repetitions, elles, ne se servent de la date que comme ancre. L'heure
+    # exacte est jugee plus bas, sur l'horloge de la machine ; ce premier refus
+    # evite une connexion pour une date qui est passee dans tous les fuseaux.
     _unique = repeat not in ('daily', 'weekly', 'monthly')
-    if _unique:
-        import datetime as _dt
-        if _dt.date(_annee, _mois, _jour) < _dt.date.today():
-            return jsonify({'success': False,
-                            'message': "Champ « date » invalide : date passee pour une "
-                                       "execution unique"}), 400
+    import datetime as _dt
+    if _unique and _dt.date(_annee, _mois, _jour) < _dt.date.today() - _dt.timedelta(days=1):
+        return jsonify({'success': False, 'message': _DATE_PASSEE}), 400
 
     try:
         # Récupération des infos SSH depuis la BDD
@@ -1081,43 +1244,16 @@ def schedule_advanced_security_update():
         else:  # 'none' : execution UNIQUE, voir la ligne cron plus bas
             cron_time = f"{_minute} {_heure} {_jour} {_mois} *"
 
-        # Commande de mise à jour de sécurité (BUG-PY-10). Le sous-shell porte
-        # la redirection sur TOUTE la chaine : avant, seul le dernier maillon
-        # ecrivait dans le journal.
-        security_command = (
-            "( " + _COMMANDE_SECURITE_CRON + " ) "
-            ">> /var/log/auto_security_update.log 2>&1"
-        )
-        # Appel curl pour notifier le backend après exécution
-        # ⚠ E-463 ter : LA SEULE VALEUR DE CETTE LIGNE CRON QUI NE SOIT NI UN ENTIER
-        # NI UN CONDENSE HEX. Les deux autres interpolees dans `callback_command` sont
-        # sures par CONSTRUCTION — `exec_token` est un `hexdigest()` (`[0-9a-f]{64}`)
-        # et `machine_id` sort de `validate_machine_id`, donc un `int`.
-        #
-        # `backend_url` vient de l'ENVIRONNEMENT, non cite, dans une ligne executee en
-        # root. **Ce n'est pas un defaut aujourd'hui** : l'environnement est pose au
-        # deploiement, pas par un appelant. *Mais si `API_URL` devenait un jour reglable
-        # depuis l'application ou la base, elle atterrirait ici SANS AUCUNE GARDE* — et
-        # le puits est le meme fichier `cron.d` que celui d'E-463.
-        # Signale plutot que corrige : borner une variable d'environnement au hasard
-        # casserait les deploiements qui emploient un nom d'hote legitime.
+        # ⚠ E-463 ter : LA SEULE VALEUR DU SCRIPT QUI NE SOIT NI UN LITTERAL NI UN
+        # ENTIER (`machine_id` sort de `validate_machine_id`). `backend_url` vient de
+        # l'ENVIRONNEMENT, pose au deploiement et non par un appelant. *Si `API_URL`
+        # devenait reglable depuis l'application ou la base, elle atterrirait ici SANS
+        # AUCUNE GARDE, dans un script execute en root.*
         backend_url = os.environ.get("API_URL", "https://srv-docker:5000")
-        # L3-10 : jeton ALEATOIRE par machine, lu par le cron dans un fichier
-        # 0600 root ; la ligne cron (0644) ne le porte plus. Une execution unique
-        # a un jeton qui expire ; une repetition garde le sien jusqu'a la
-        # prochaine planification (rotation) ou au retrait.
-        import datetime as _dtj
-        expire_le = (_dtj.datetime(_annee, _mois, _jour, _heure, _minute)
-                     + _dtj.timedelta(days=_SURSIS_JETON_UNIQUE_J)) if _unique else None
-        exec_token = _enregistre_jeton(machine_id, expire_le)
-        callback_command = (
-            "curl -s -X POST -H 'Content-Type: application/json' "
-            f"-H \"X-Update-Token: $(cat {_FICHIER_JETON} 2>/dev/null)\" "
-            f"-d '{{\"machine_id\": {machine_id}}}' {backend_url}/update_security_exec"
-        )
-        cron_file = "/etc/cron.d/auto_security_update_advanced"
+        script = _script_maj_secu(machine_id, backend_url)
+        cron_file = _FICHIERS_PLANIFICATION['auto_security_update_advanced']
         if not _unique:
-            cron_job = f"{cron_time} root {security_command} && {callback_command}\n"
+            cron_job = f"{cron_time} root /bin/sh {_SCRIPT_SECU}\n"
         else:
             # ══ Audit 2026-11-24, BUG-PY-18 ══════════════════════════════════
             # `M H J Mo *` ne veut pas dire « une fois » mais « chaque annee » :
@@ -1132,21 +1268,46 @@ def schedule_advanced_security_update():
             # la barre oblique avant de passer la commande au shell.
             cron_job = (
                 f"{cron_time} root [ \"$(date +\\%Y)\" = \"{_annee:04d}\" ] && "
-                f"{{ {security_command} && {callback_command}; rm -f {cron_file}; }}\n"
+                f"{{ /bin/sh {_SCRIPT_SECU}; rm -f {cron_file}; }}\n"
             )
+        # L3-10 : jeton ALEATOIRE par machine, lu par le script dans un fichier 0600
+        # root. Une execution unique a un jeton qui expire ; une repetition garde le
+        # sien jusqu'a la prochaine planification (rotation) ou au retrait.
+        import secrets
+        exec_token = secrets.token_hex(32)
+        expire_le = (_dt.datetime(_annee, _mois, _jour, _heure, _minute)
+                     + _dt.timedelta(days=_SURSIS_JETON_UNIQUE_J)) if _unique else None
 
         import base64
         encoded = base64.b64encode(cron_job.encode('utf-8')).decode('ascii')
+        script_b64 = base64.b64encode(script.encode('utf-8')).decode('ascii')
         with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            # L3-10 : le jeton d'abord, cree 0600 dans un dossier 0700 (umask 077
-            # avant toute ecriture : jamais lisible, meme un instant).
-            #   `exec_token` est un `secrets.token_hex` ([0-9a-f]{64}) ; les deux
-            #   chemins sont des litteraux de ce module.
+            # Tout se juge AVANT la premiere ecriture, sur l'horloge qui declenchera
+            # le cron : celle de la machine (audit n°3, P4-07 et P4-14).
+            horloge = _horloge_machine(client)
+            if horloge is None:
+                return jsonify({'success': False,
+                                'message': "L'heure de la machine n'a pas pu etre lue : rien n'a "
+                                           "ete planifie."}), 500
+            if _unique and _dt.datetime(_annee, _mois, _jour, _heure, _minute,
+                                        tzinfo=horloge.tzinfo) <= horloge:
+                return jsonify({'success': False,
+                                'message': f"{_DATE_PASSEE} Il est {horloge:%H:%M} le "
+                                           f"{horloge:%d/%m/%Y} sur cette machine."}), 400
+            blocked = _maintenance_block(machine_id, _instants_planifies(
+                horloge, _annee, _mois, _jour, _heure, _minute, repeat))
+            if blocked:
+                return blocked
+
+            # L3-10 : le jeton et le script d'abord, crees dans un dossier 0700 (umask
+            # 077 avant toute ecriture : jamais lisibles, meme un instant).
+            #   `exec_token` est un `secrets.token_hex` ([0-9a-f]{64}), `script_b64` du
+            #   base64 ([A-Za-z0-9+/=]) ; les chemins sont des litteraux de ce module.
             # nosemgrep: rw-shell-fstring-execute-as-root
-            _, err, code = execute_as_root(client, f"umask 077 && mkdir -p {_DOSSIER_JETON} && chmod 0700 {_DOSSIER_JETON} && printf '%s' '{exec_token}' > {_FICHIER_JETON} && chmod 0600 {_FICHIER_JETON}", root_password)
+            _, err, code = execute_as_root(client, f"umask 077 && mkdir -p {_DOSSIER_JETON} && chmod 0700 {_DOSSIER_JETON} && printf '%s' '{exec_token}' > {_FICHIER_JETON} && chmod 0600 {_FICHIER_JETON} && printf '%s' '{script_b64}' | base64 -d > {_SCRIPT_SECU} && chmod 0700 {_SCRIPT_SECU}", root_password)
             if code != 0:
                 return jsonify({'success': False,
-                                'message': f"Ecriture du jeton de rappel en echec (code {code}) : "
+                                'message': f"Ecriture du script de mise a jour en echec (code {code}) : "
                                            f"{(err or '').strip()[:300]}"}), 500
             # BUG-PY-11 : les codes etaient jetes, et la base annoncait une
             # planification qu'aucun fichier ne portait. Un echec arrete tout
@@ -1156,10 +1317,8 @@ def schedule_advanced_security_update():
                 return jsonify({'success': False,
                                 'message': f"Ecriture de {cron_file} en echec (code {code}) : "
                                            f"{(err or '').strip()[:300]}"}), 500
-            #   `cron_file` est un litteral pose 6 lignes plus haut :
-            #   '/etc/cron.d/auto_security_update_advanced'. La route soeur a le meme
-            #   dessin avec '/etc/cron.d/auto_update_advanced' — deux fichiers DISTINCTS,
-            #   deux litteraux distincts, aucune donnee de requete dans le chemin.
+            #   `cron_file` est un litteral de `_FICHIERS_PLANIFICATION` : aucune donnee
+            #   de requete dans le chemin.
             # nosemgrep: rw-shell-fstring-execute-as-root
             _, err, code = execute_as_root(client, f"chmod 0644 {cron_file}", root_password)
             if code != 0:
@@ -1204,6 +1363,9 @@ def schedule_advanced_security_update():
             # cas d'echec SQL, donc un chemin de rattrapage qui joint la machine une
             # seconde fois — un geste que ce lot n'a pas mandat d'ecrire.
             cursor.execute("UPDATE machines SET maj_secu_date = %s WHERE id = %s", (scheduled_datetime, machine_id))
+            # L'empreinte APRES l'ecriture distante : une machine injoignable gardait
+            # son ancien jeton, que la base refusait deja (audit n°3, P4-13).
+            _enregistre_jeton(cursor, machine_id, _empreinte_jeton(exec_token), expire_le)
             conn.commit()
 
         return jsonify({'success': True, 'message': 'Mise à jour de sécurité planifiée avec succès'}), 200
@@ -1246,6 +1408,11 @@ _RETRAIT_PLANIFICATION = {
 }
 
 
+# Le script et le jeton partent avec la planification ; l'etat de la derniere
+# execution reste, il dit ce qui a eu lieu.
+_MENAGE_SECU = "rm -f -- " + _SCRIPT_SECU + " " + _FICHIER_JETON
+
+
 def _expressions_cron(contenu):
     """
     Les expressions de planification d'un fichier `cron.d`, SANS leur commande.
@@ -1280,7 +1447,11 @@ def _lit_planifications(client):
         if not lignes or lignes[0].strip() != _MARQUE_PRESENT:
             lues[cle] = None
         else:
-            lues[cle] = _expressions_cron('\n'.join(lignes[1:]))
+            contenu = '\n'.join(lignes[1:])
+            lues[cle] = _expressions_cron(contenu)
+            if cle == 'auto_security_update_advanced':
+                # Une planification posee avant le script ne laisse pas de resultat.
+                lues['suivi'] = _SCRIPT_SECU in contenu
     return lues
 
 
@@ -1304,7 +1475,8 @@ def scheduled_updates():
     Les planifications de mise a jour presentes sur une machine.
 
     Rend `planifications` : une entree par fichier connu, `present` et ses
-    `expressions` cron. Lecture seule : les fichiers sont en 0644, aucun root.
+    `expressions` cron ; et `derniere_execution` (date et code) de la mise a jour de
+    securite. Sur la machine, lecture seule : les fichiers sont en 0644, aucun root.
     """
     data = _corps()
     try:
@@ -1319,11 +1491,22 @@ def scheduled_updates():
         with ssh_session(row['ip'], row['port'], row['user'], ssh_password, logger=logger,
                          service_account=row.get('service_account_deployed', False)) as client:
             lues = _lit_planifications(client)
+            etat = _lit_etat_secu(client)
+        _enregistre_execution(machine_id, etat)
         planifications = [
             {'fichier': cle, 'present': lues[cle] is not None, 'expressions': lues[cle] or []}
             for cle in _FICHIERS_PLANIFICATION
         ]
-        return jsonify({'success': True, 'planifications': planifications}), 200
+        import datetime as _dt
+        return jsonify({
+            'success': True, 'planifications': planifications,
+            # `suivi` : la planification en place enregistre-t-elle ses resultats ?
+            'suivi': bool(lues.get('suivi')),
+            'derniere_execution': None if etat is None else {
+                'le': _dt.datetime.fromtimestamp(etat['epoque'], _dt.timezone.utc).isoformat(),
+                'code': etat['code'],
+            },
+        }), 200
     except Exception as e:
         logger.error("[scheduled_updates] Erreur: %s", e)
         return erreur_interne(e)
@@ -1351,9 +1534,7 @@ def scheduled_updates_remove():
     cle = data.get('fichier')
     if not isinstance(cle, str) or cle not in _FICHIERS_PLANIFICATION:
         return jsonify({'success': False, 'message': 'Fichier de planification inconnu'}), 400
-    blocked = _maintenance_block(machine_id)   # L3-04
-    if blocked:
-        return blocked
+    # PAS de fenetre de maintenance ici (audit n°3, P4-07) : voir `_maintenance_block`.
     try:
         row = _machine_ssh(machine_id)
         if not row:
@@ -1370,13 +1551,16 @@ def scheduled_updates_remove():
             if restant is not None:
                 return jsonify({'success': False,
                                 'message': 'Le fichier est toujours present apres le retrait'}), 500
+            if cle == 'auto_security_update_advanced':
+                commande_menage = _MENAGE_SECU
+                execute_as_root(client, commande_menage, root_password)
             execute_as_root(client, "systemctl restart cron 2>/dev/null || service cron restart 2>/dev/null || true", root_password)
         if cle == 'auto_security_update_advanced':
             with get_db_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute("UPDATE machines SET maj_secu_date = NULL WHERE id = %s", (machine_id,))
                 # L3-10 : plus de planification, plus de jeton valide.
-                cursor.execute("DELETE FROM update_exec_tokens WHERE machine_id = %s", (machine_id,))
+                _enregistre_jeton(cursor, machine_id, _JETON_REVOQUE, None)
                 conn.commit()
         return jsonify({'success': True, 'message': 'Planification retiree'}), 200
     except Exception as e:
@@ -1511,8 +1695,8 @@ def stream_update_logs():
 @threaded_route
 def dry_run_update():
     """
-    Simule un apt upgrade (--dry-run) et retourne la liste des paquets
-    qui seraient mis a jour, sans rien installer.
+    Simule la mise a jour COMPLETE (`dist-upgrade`) et diffuse la liste des paquets
+    qui seraient mis a jour, ajoutes ou retires, sans rien installer.
     """
     data = _corps()
     try:
@@ -1536,8 +1720,9 @@ def dry_run_update():
         ssh_user = row['user']
         ssh_password = server_decrypt_password(row['password'], logger=logger)
         root_password = server_decrypt_password(row['root_password'], logger=logger)
-        command = "export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive && apt-get update -qq && apt-get upgrade --dry-run"
-
+        # `dist-upgrade`, comme la mise a jour complete (`full-upgrade`) : `upgrade`
+        # taisait les paquets ajoutes ou retires, le noyau par exemple.
+        command = _ENV_APT + " && " + _index_puis_quand_meme("apt-get -s dist-upgrade")
 
         def generate():
             with ssh_session(ip, port, ssh_user, ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
@@ -1557,7 +1742,7 @@ def dry_run_update():
 # Marqueurs coupes en deux chaines shell : l'echo PTY du mode legacy porte
 # `"__RW_MAJ""_RC=$?"`, jamais `__RW_MAJ_RC=0`.
 _LISTE_UPGRADABLES = (
-    'apt-get update -qq >/dev/null 2>&1; echo "__RW_MAJ""_RC=$?"; '
+    'export LC_ALL=C; ' + _maj_index(options='-qq ') + ' >/dev/null; echo "__RW_MAJ""_RC=$?"; '
     'LC_ALL=C apt list --upgradable 2>/dev/null; echo "__RW_LISTE""_RC=$?"'
 )
 _MARQUE_CODE = re.compile(r'__RW_(MAJ|LISTE)_RC=(\d+)')
@@ -1663,7 +1848,8 @@ def pending_packages():
         }
         if rc_maj != 0:
             reponse['avertissement'] = (
-                f"apt-get update a echoue (code {rc_maj}) : la liste peut etre perimee.")
+                "Un depot au moins ne repond pas : la liste peut etre perimee. "
+                "Verifiez les depots de ce serveur (apt-get update).")
         return jsonify(reponse)
 
     except Exception as e:

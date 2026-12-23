@@ -13,7 +13,7 @@ Spec attendue :
   - 0 machine => queued 0, aucun thread lance ;
   - GET /ssh-audit/fleet sert la vue parc depuis la BDD (aucun SSH) ;
   - la tache de fond trace sa progression et son statut final dans le centre
-    de taches (success si au moins 1 audit OK, error si tout a echoue) ;
+    de taches (success si toutes les machines sont auditees, error sinon) ;
   - le pool partage @threaded_route n'est plus fige a 10 threads.
 """
 from unittest.mock import MagicMock
@@ -142,6 +142,19 @@ class TestBackgroundRunner:
         assert final.get('status') == 'success'
         assert final.get('finished') is True
         assert '2 OK, 0 erreur(s) sur 2' in final.get('detail', '')
+
+    def test_une_config_illisible_n_est_pas_notee_et_la_tache_echoue(self, monkeypatch, tracked):
+        """Audit n°3, P4-01 : 1 lue + 1 illisible n'est pas une reussite."""
+        self._patch_success_path(monkeypatch)
+        enregistres = []
+        monkeypatch.setattr(sa, '_save_audit_result',
+                            lambda mid, *a, **k: (enregistres.append(mid), (True, None))[1])
+        rendus = iter(['PermitRootLogin no', ''])
+        monkeypatch.setattr(sa, 'get_sshd_config', lambda c, rp: next(rendus))
+        sa._run_scan_all_background(MACHINES, '1', task_id=9)
+        assert enregistres == [1]
+        assert tracked[-1][1]['status'] == 'error'
+        assert '1 OK, 1 erreur(s) sur 2' in tracked[-1][1]['detail']
 
     def test_tout_en_echec_marque_la_tache_en_error(self, monkeypatch, tracked):
         monkeypatch.setattr(sa, '_resolve_ssh_creds',
