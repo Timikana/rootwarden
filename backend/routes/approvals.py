@@ -66,7 +66,7 @@ def _decide(request_id, decision):
         if not req:
             return jsonify({'success': False, 'message': 'Demande introuvable'}), 404
         if req['status'] != 'pending':
-            return jsonify({'success': False, 'message': 'Demande deja traitee'}), 409
+            return jsonify({'success': False, 'message': 'Demande déjà traitée'}), 409
         # SEC-PY-13 : une demande dont l'echeance est passee ne se decide plus.
         # Elle est marquee comme telle ici, sans attendre le prochain `gate()`.
         if est_expiree(req):
@@ -74,12 +74,12 @@ def _decide(request_id, decision):
                         "WHERE id=%s AND status='pending'", (request_id,))
             conn.commit()
             return jsonify({'success': False,
-                            'message': "Demande expiree : le demandeur doit relancer l'action."}), 409
+                            'message': "Demande expirée : le demandeur doit relancer l'action."}), 409
         # Regle 4-eyes : interdit d'approuver SA PROPRE demande
         if decision == 'approved' and req.get('requested_by') == uid:
             logger.warning("4-eyes viole : user %s tente d'approuver sa propre demande #%s", uid, request_id)
             return jsonify({'success': False,
-                            'message': "Vous ne pouvez pas approuver votre propre demande (regle 4-eyes)."}), 403
+                            'message': "Vous ne pouvez pas approuver votre propre demande (règle 4-eyes)."}), 403
         cur2 = conn.cursor()
         cur2.execute(
             "UPDATE approval_requests SET status=%s, approved_by=%s, decision_reason=%s, decided_at=NOW() "
