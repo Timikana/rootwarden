@@ -65,7 +65,8 @@ class PareFeuController extends Controller
             'choisir', 'chargement', 'echec', 'echec_reseau',
             'releve_le', 'sensible_avert',
             'bloc_actives_v4', 'bloc_actives_v6', 'bloc_fichier_v4', 'bloc_fichier_v6',
-            'bloc_vide_titre', 'bloc_vide', 'fichier_absent_titre', 'fichier_absent',
+            'bloc_illisible_titre', 'bloc_illisible', 'fichier_absent_titre', 'fichier_absent',
+            'ipv6_absent_titre', 'ipv6_absent', 'copie_sans_regles_titre', 'copie_sans_regles',
             'releve_ok', 'aucune_machine_choisie',
             'port_ssh_annonce',
             // I2
@@ -90,7 +91,11 @@ class PareFeuController extends Controller
             'ipt_retour_succes', 'ipt_retour_regles_invalides', 'ipt_retour_refus',
             'ipt_retour_erreur_serveur', 'ipt_retour_corps_illisible',
             'ipt_retour_inabouti', 'ipt_retour_doute_marqueur',
-            'ipt_retour_contrat_inconnu',
+            'ipt_retour_contrat_inconnu', 'ipt_retour_refus_ferme', 'ipt_retour_refus_doute',
+            'ipt_avert_archive_vide', 'ipt_avert_archive_echec', 'ipt_avert_retour_refuse',
+            // La reponse a « pourra-t-on revenir ? », dite avant les deux gestes.
+            'conf_lecture', 'conf_retour_possible', 'conf_retour_vide', 'conf_retour_ferme',
+            'conf_retour_doute', 'conf_retour_inconnu',
             'appl_titre', 'appl_intro', 'appl_gabarit', 'appl_gabarit_aide',
             'appl_apercu', 'appl_ssh_ouvert', 'appl_ssh_ferme', 'appl_ssh_doute',
             'appl_bouton', 'appl_en_cours', 'appl_conf_titre', 'appl_conf_texte',
@@ -103,6 +108,7 @@ class PareFeuController extends Controller
              */
             'rb_titre', 'rb_bouton', 'rb_lecture', 'rb_lecture_echec', 'rb_apercu',
             'rb_archive_le', 'rb_ssh_ouvert', 'rb_ssh_ferme', 'rb_ssh_doute',
+            'rb_ssh_verifie',
             'rb_conf_titre', 'rb_conf_texte', 'rb_conf_ok', 'rb_conf_non',
             'rb_en_cours', 'rb_annule',
             'rb_valid_en_cours', 'rb_valid_invalide', 'rb_valid_indecidable',

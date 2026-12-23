@@ -51,7 +51,8 @@ def test_le_jeu_partage_est_lu():
 
 @pytest.mark.parametrize('cas', _CAS, ids=lambda c: '%s - %s' % (c['groupe'], c['nom']))
 def test_jeu_partage_avec_l_ecran(cas):
-    assert laisse_le_ssh_ouvert(_texte(cas), cas['port']) is cas['attendu']
+    verdict = laisse_le_ssh_ouvert(_texte(cas), cas['port'], cas.get('famille', 4), cas.get('chemin'))
+    assert verdict is cas['attendu']
 
 
 def _jeu(*regles, politique='DROP', chaines=()):
@@ -87,12 +88,14 @@ class TestPredicat:
         jeu = _jeu('-A INPUT -p tcp --dport 22 -j ACCEPT', '-I INPUT -j DROP')
         assert laisse_le_ssh_ouvert(jeu, 22) is None
 
-    def test_fail2ban_ordinaire_est_suivi(self):
+    @pytest.mark.parametrize('source,attendu', [
+        ('192.0.2.20', True), ('203.0.113.9', False), (None, None)])
+    def test_fail2ban_se_juge_sur_notre_adresse(self, source, attendu):
         jeu = _jeu('-A INPUT -p tcp -m multiport --dports 22 -j f2b-sshd',
                    '-A INPUT -p tcp --dport 22 -j ACCEPT',
                    '-A f2b-sshd -s 203.0.113.9/32 -j REJECT --reject-with icmp-port-unreachable',
                    '-A f2b-sshd -j RETURN', chaines=('f2b-sshd',))
-        assert laisse_le_ssh_ouvert(jeu, 22) is True
+        assert laisse_le_ssh_ouvert(jeu, 22, 4, {'source': source}) is attendu
 
     def test_un_accept_qualifie_puis_un_drop_est_indecidable(self):
         jeu = _jeu('-A INPUT -i eth0 -p tcp --dport 22 -j ACCEPT', '-A INPUT -j DROP')
@@ -193,6 +196,7 @@ def _harnais(monkeypatch, port=22, ligne_historique=None):
         appliques_v6.append(rules_v6)
 
     monkeypatch.setattr(ipt, 'apply_iptables_rules', _applique)
+    monkeypatch.setattr(ipt, 'dossier_persistant_present', lambda *a, **k: True)
     monkeypatch.setattr(ipt, 'get_current_user', lambda: (14, 3))
     monkeypatch.setattr(ipt, 'get_db_connection', lambda *a, **k: _Conn())
     monkeypatch.setattr(ipt, '_resolve_ssh_creds',

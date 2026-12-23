@@ -63,6 +63,23 @@ const CAS = [
     { nom: '500 interne',             arg: [{ success: false }, 500, null] },
     { nom: '204 sans corps',          arg: [null, 204, null] },
     { nom: '302 redirection',         arg: [{}, 302, null] },
+    // ── un refus dit pourquoi, une coupure ne promet rien (audit n°3) ──────
+    { nom: '409 SSH ferme',           arg: [{ success: false, ssh_ouvert: false, famille: 'IPv6', message: 'parce que' }, 409, null],
+      titre: 'ipt_retour_refus_ferme', message: 'parce que', famille: 'IPv6' },
+    { nom: '409 SSH non prouve',      arg: [{ success: false, ssh_ouvert: null, famille: 'IPv4', message: 'm' }, 409, null],
+      titre: 'ipt_retour_refus_doute', message: 'm', famille: 'IPv4' },
+    { nom: '409 paquet absent',       arg: [{ success: false, applique: false, message: 'iptables-persistent' }, 409, null],
+      titre: 'ipt_retour_refus', message: 'iptables-persistent' },
+    { nom: '502 ecrit sans effet',    arg: [{ success: false, applique: false, message: 'm' }, 502, null], titre: 'ipt_retour_refus', message: 'm' },
+    { nom: '502 passerelle',          arg: [{ success: false, message: 'delai' }, 502, null], titre: 'ipt_retour_erreur_serveur', message: 'delai' },
+    { nom: '408 delai depasse',       arg: [{}, 408, null], titre: 'ipt_retour_erreur_serveur' },
+    { nom: '500 texte passe-partout', arg: [{ success: false, message: 'Erreur interne' }, 500, null], message: '' },
+    { nom: 'coupure en route',        arg: [{}, 0, true], titre: 'ipt_retour_inabouti' },
+    // ── une reussite sans retour possible avertit ─────────────────────────
+    { nom: 'archive faite',           arg: [{ success: true, archive: true, retour: { possible: true } }, 200, null], avertit: '' },
+    { nom: 'archive en echec',        arg: [{ success: true, archive: false, archive_motif: 'echec_archivage' }, 200, null], avertit: 'ipt_avert_archive_echec' },
+    { nom: 'rien a archiver',         arg: [{ success: true, archive: false, archive_motif: 'etat_precedent_vide' }, 200, null], avertit: 'ipt_avert_archive_vide' },
+    { nom: 'archive non restaurable', arg: [{ success: true, archive: true, retour: { possible: false } }, 200, null], avertit: 'ipt_avert_retour_refuse' },
     // ── 200, corps inexploitable ──────────────────────────────────────────
     { nom: '200 corps null',          arg: [null, 200, null] },
     { nom: '200 corps chaine',        arg: ['<html>', 200, null] },
@@ -187,6 +204,10 @@ for (const c of CAS) {
      */
     else if (c.ton && r.ton !== c.ton) { rouges.push(c.nom + ' [ton=' + r.ton + ' attendu ' + c.ton + ']'); }
     else if (c.detail !== undefined && r.detail !== c.detail) { rouges.push(c.nom + ' [detail=' + JSON.stringify(r.detail) + ']'); }
+    else if (c.titre && r.titre !== c.titre) { rouges.push(c.nom + ' [titre=' + r.titre + ']'); }
+    else if (c.message !== undefined && r.message !== c.message) { rouges.push(c.nom + ' [message=' + r.message + ']'); }
+    else if (c.famille && r.valeurs.famille !== c.famille) { rouges.push(c.nom + ' [famille=' + r.valeurs.famille + ']'); }
+    else if (c.avertit !== undefined && r.avertissements.join() !== c.avertit) { rouges.push(c.nom + ' [avertit=' + r.avertissements.join() + ']'); }
     ok++;
     if (!mutation) {
         console.log(`  ${muet ? 'FAIL' : 'ok  '} ${c.nom.padEnd(24)} ${muet ? 'SILENCE' : r.ton.padEnd(9) + ' sur=' + r.sur}`);
