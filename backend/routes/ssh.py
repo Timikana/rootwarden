@@ -227,22 +227,29 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
     fonction en rend trois — audit n°2, L1-30.)
     Idempotent : si sa_name deja dans AllowUsers, retourne (False, True, msg).
     """
+    # `-i` et `=` : sshd lit ses mots-cles sans casse, et accepte `mot=valeur`.
+    # `allowusers a b` etait dit absent, et le geste annonce reussi.
     grep_cmd = (
-        "grep -rEH '^[[:space:]]*AllowUsers[[:space:]]' "
+        "grep -rEHi '^[[:space:]]*AllowUsers[[:space:]=]' "
         "/etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true"
     )
-    out, _, _ = execute_as_root(client, grep_cmd, root_pass, logger=logger)
+    out, err_g, code_g = execute_as_root(client, grep_cmd, root_pass, logger=logger)
+    if code_g != 0:
+        # `|| true` rend 0 meme sans correspondance : un autre code dit que la
+        # lecture n'a pas eu lieu (elevation refusee), pas que la ligne manque.
+        return False, False, (f"lecture de sshd_config impossible (code {code_g}) : "
+                              f"{(err_g or '').strip()[:200]} - rien n'a ete modifie")
     if not out or not out.strip():
         return False, True, "AllowUsers absent - pas de patch necessaire"
 
     # Format : /path/to/file:AllowUsers user1 user2 ...
     first_line = out.strip().split('\n')[0]
     if ':' not in first_line:
-        return False, True, "Parse grep AllowUsers ambigu, skip"
+        return False, False, "ligne AllowUsers illisible - rien n'a ete modifie"
     file_path, raw = first_line.split(':', 1)
-    tokens = raw.strip().split()
+    tokens = raw.strip().replace('=', ' ', 1).split()
     if not tokens or tokens[0].lower() != 'allowusers' or len(tokens) < 2:
-        return False, True, "Format AllowUsers inattendu, skip"
+        return False, False, "ligne AllowUsers illisible - rien n'a ete modifie"
     users_listed = tokens[1:]
     if sa_name in users_listed:
         return False, True, f"{sa_name} deja dans AllowUsers"
@@ -269,7 +276,7 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
     patch_cmd = (
         f"t=$(mktemp) && "
         f"awk -v u={sa_q} 'BEGIN{{f=0}} "
-        f"/^[[:space:]]*AllowUsers[[:space:]]/ && !f {{print $0\" \"u; f=1; next}} "
+        f"tolower($0) ~ /^[[:space:]]*allowusers[[:space:]=]/ && !f {{print $0\" \"u; f=1; next}} "
         f"{{print}}' {fp_q} > \"$t\" && "
         f"cat \"$t\" > {fp_q}; rc=$?; rm -f \"$t\"; [ \"$rc\" -eq 0 ]"
     )
