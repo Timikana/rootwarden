@@ -35,7 +35,7 @@ _log = logging.getLogger(__name__)
 # `Debian-exim`). Audit n°2, L1-29 : la regle est desormais celle de
 # `identite_distante`, dans le meme domaine que `sudo_manager` (ni point, ni
 # chiffre en tete, ni `ALL`, ni nom d'alias en majuscules — L1-02).
-from identite_distante import nom_utilisable_dans_sudoers  # noqa: E402
+from identite_distante import nom_sur_pour_retrait, nom_utilisable_dans_sudoers  # noqa: E402
 _PATH_RE = re.compile(r'^/[A-Za-z0-9._/-]{1,510}$')
 
 SSHD_CONFIG_D_DIR = '/etc/ssh/sshd_config.d'
@@ -46,6 +46,14 @@ FILE_SUFFIX = '.conf'
 def _validate_username(username: str) -> str:
     username = (username or '').strip()
     if not nom_utilisable_dans_sudoers(username):
+        raise ValueError(f"Nom d'utilisateur invalide : {username!r}")
+    return username
+
+
+def _valide_nom_pour_retrait(username: str) -> str:
+    """Lire ou RETIRER une politique : la forme sure suffit, meme pour un nom reserve (`DEV`)."""
+    username = (username or '').strip()
+    if not nom_sur_pour_retrait(username):
         raise ValueError(f"Nom d'utilisateur invalide : {username!r}")
     return username
 
@@ -61,7 +69,7 @@ def _validate_path(path: str, field: str = 'path') -> str:
 
 
 def _target_path(username: str) -> str:
-    safe = _validate_username(username)
+    safe = _valide_nom_pour_retrait(username)
     return f"{SSHD_CONFIG_D_DIR}/{FILE_PREFIX}{safe}{FILE_SUFFIX}"
 
 
@@ -387,7 +395,7 @@ def remove_policy(client, root_password: str, username: str) -> dict:
     rechargement de sshd etait ignore lui aussi. Meme contrat que
     `deploy_policy`.
     """
-    username = _validate_username(username)
+    username = _valide_nom_pour_retrait(username)
     target = _target_path(username)
     existed, previous_content = audit_policy(client, root_password, username)
 
@@ -440,10 +448,11 @@ def rollback_policy(client, root_password: str, username: str,
     """Restaure le contenu precedent. Si previous_content est vide -> remove.
 
     Meme contrat que `deploy_policy` (audit n°2, L1-06)."""
-    username = _validate_username(username)
-
     if not previous_content or not previous_content.strip():
         return remove_policy(client, root_password, username)
+
+    # Remettre un bloc ECRIT une politique : regle de nom complete.
+    username = _validate_username(username)
 
     # Construire un dict policy depuis le contenu serait fragile. On ecrit
     # directement le contenu brut, en s'assurant que sshd -t passe.

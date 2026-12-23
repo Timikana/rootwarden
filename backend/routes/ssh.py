@@ -36,7 +36,7 @@ from configure_servers import (
     _valid_username as _valid_username_decouvert,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
-from identite_distante import en_tant_que, nom_utilisable_dans_sudoers
+from identite_distante import en_tant_que, nom_sur_pour_retrait, nom_utilisable_dans_sudoers
 from config import Config
 
 bp = Blueprint('ssh', __name__)
@@ -856,8 +856,8 @@ def _blocage_avant_deploiement(m):
 def _audit_impact(machine_id):
     """Ce qu'un deploiement changerait sur la machine, lu dans l'inventaire.
 
-    Rend ``comptes_sans_cle``, ``user_impact``, ``users_to_create`` et
-    ``users_revoked``. Leve si la base ne repond pas : l'appelant (le preflight)
+    Rend ``comptes_sans_cle``, ``user_impact``, ``users_to_create``,
+    ``noms_refuses`` et ``users_revoked``. Leve si la base ne repond pas : l'appelant (le preflight)
     le DIT a l'ecran (E-194) au lieu de rendre des listes vides.
     """
     impact = {}
@@ -907,7 +907,10 @@ def _audit_impact(machine_id):
 
     # Users RootWarden absents du serveur (seront crees)
     inv_names = {r['username'] for r in inventory}
-    impact['users_to_create'] = sorted(authorized - inv_names)
+    # Un nom refuse ne recoit rien au deploiement : l'annoncer « cree » mentirait.
+    refuses = {n for n in authorized if not _validate_username(n)}
+    impact['noms_refuses'] = sorted(refuses)
+    impact['users_to_create'] = sorted(authorized - inv_names - refuses)
 
     # Users managed qui perdent l'acces (cle retiree, compte conserve)
     managed_names = {r['username'] for r in inventory if r['status'] == 'managed' and r['managed_by'] == 'rootwarden'}
@@ -2113,6 +2116,8 @@ def server_users_inventory():
             motif = _motif_nom_invalide(c.get('username'))
             c['nom_valide'] = motif is None
             c['motif_invalide'] = motif
+            # Un nom reserve (`DEV`) n'interdit que de poser un droit.
+            c['retrait_possible'] = nom_sur_pour_retrait(c.get('username'))
 
         # E-199, condition 3 : `en_attente` appelle un TRAVAIL, donc une ligne
         # qui ne peut recevoir aucun geste n'y entre pas. `invalides_count` est
@@ -2124,9 +2129,9 @@ def server_users_inventory():
             'total': total,
             'comptes': comptes,
             'en_attente': sum(1 for c in comptes
-                              if c['status'] == 'pending_review' and c['nom_valide']),
+                              if c['status'] == 'pending_review' and c['retrait_possible']),
             # Toujours present, meme a zero.
-            'invalides_count': sum(1 for c in comptes if not c['nom_valide']),
+            'invalides_count': sum(1 for c in comptes if not c['retrait_possible']),
         })
     except Exception as e:
         logger.error("server_users_inventory(%s): %s", machine_id, e)
@@ -2609,6 +2614,8 @@ def scan_server_users():
                 motif = _motif_nom_invalide(row.get('username'))
                 row['nom_valide'] = motif is None
                 row['motif_invalide'] = motif
+                # Un nom reserve (`DEV`) n'interdit que de poser un droit.
+                row['retrait_possible'] = nom_sur_pour_retrait(row.get('username'))
 
             # ══ UNE LIGNE QUI NE PEUT RECEVOIR AUCUN GESTE NE GONFLE PAS ═════
             #    UN NOMBRE SUR LEQUEL ON DECIDE
@@ -2622,8 +2629,8 @@ def scan_server_users():
             # corrige : « 3 a examiner » et « 3 a examiner dont 1 illisible »
             # ne demandent pas le meme geste.
             pending_count = sum(1 for r in inventory
-                                if r['status'] == 'pending_review' and r['nom_valide'])
-            invalides_count = sum(1 for r in inventory if not r['nom_valide'])
+                                if r['status'] == 'pending_review' and r['retrait_possible'])
+            invalides_count = sum(1 for r in inventory if not r['retrait_possible'])
 
         finally:
             conn_inv.close()
@@ -2776,9 +2783,8 @@ def server_user_keys():
     username = (request.args.get('username') or '').strip()
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    # Audit n°2, L1-29 : une cinquieme regle de nom vivait ici ; la regle
-    # unique des noms decouverts (`_validate_username`) la remplace.
-    if not _validate_username(username):
+    # Une lecture : la forme sure du nom suffit, comme pour les retraits.
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'username invalide'}), 400
 
     conn = get_db_connection()
@@ -3041,7 +3047,7 @@ def server_user_remove_key():
 
     if not machine_id or not username or not fingerprint:
         return jsonify({'success': False, 'message': 'machine_id, username et fingerprint_sha256 requis'}), 400
-    if not _validate_username(username):
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'username invalide'}), 400
     if not re.fullmatch(r'^[A-Za-z0-9+/]{40,64}$', fingerprint):
         return jsonify({'success': False, 'message': 'fingerprint invalide'}), 400
@@ -3187,7 +3193,7 @@ def remove_user_keys():
 
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    if not _validate_username(username):
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'Nom utilisateur invalide (caracteres interdits)'}), 400
     if mode not in ('all', 'rootwarden_only'):
         return jsonify({'success': False, 'message': "mode doit valoir 'all' ou 'rootwarden_only'"}), 400
@@ -3295,7 +3301,7 @@ def delete_remote_user():
 
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    if not _validate_username(username):
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'Nom utilisateur invalide (caracteres interdits)'}), 400
 
     # Protection : ne jamais supprimer root ou l'utilisateur SSH de connexion

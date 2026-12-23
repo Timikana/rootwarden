@@ -41,7 +41,7 @@ _log = logging.getLogger(__name__)
 # acceptait `ALL`, et `render_policy` produisait `ALL ALL=(root) NOPASSWD:ALL` —
 # TOUS les comptes locaux root sans mot de passe. `ALL` et les noms d'alias
 # (MAJUSCULES) sont desormais refuses par la regle commune.
-from identite_distante import nom_utilisable_dans_sudoers  # noqa: E402
+from identite_distante import nom_sur_pour_retrait, nom_utilisable_dans_sudoers  # noqa: E402
 
 # Chemin cible figé pour eviter path traversal via username
 SUDOERS_D_DIR = '/etc/sudoers.d'
@@ -56,9 +56,17 @@ def _validate_username(username: str) -> str:
     return username
 
 
+def _valide_nom_pour_retrait(username: str) -> str:
+    """Lire ou RETIRER une politique : la forme sure suffit, meme pour un nom reserve (`DEV`)."""
+    username = (username or '').strip()
+    if not nom_sur_pour_retrait(username):
+        raise ValueError(f"Nom d'utilisateur invalide : {username!r}")
+    return username
+
+
 def _target_path(username: str) -> str:
     """Retourne le chemin absolu du fichier sudoers.d pour cet utilisateur."""
-    safe = _validate_username(username)
+    safe = _valide_nom_pour_retrait(username)
     return f"{SUDOERS_D_DIR}/{FILE_PREFIX}{safe}"
 
 
@@ -477,7 +485,7 @@ def remove_policy(client, root_password: str, username: str) -> dict:
     code du `rm` etait ignore, et la revocation etait annoncee faite).
     Meme contrat que `deploy_policy` : dict, `success` booleen, `error` sur echec.
     """
-    username = _validate_username(username)
+    username = _valide_nom_pour_retrait(username)
     target = _target_path(username)
     existed, previous_content = audit_policy(client, root_password, username)
     #   `target` vient de `_target_path(username)`, soit
@@ -507,11 +515,12 @@ def rollback_policy(client, root_password: str, username: str,
     Si previous_content est vide ou None, equivalent a remove_policy().
 
     Meme contrat que `deploy_policy` (audit n°2, L1-06)."""
-    username = _validate_username(username)
-    target = _target_path(username)
-
     if not previous_content or not previous_content.strip():
         return remove_policy(client, root_password, username)
+
+    # Remettre une regle POSE un droit : le nom doit etre utilisable dans sudoers.
+    username = _validate_username(username)
+    target = _target_path(username)
 
     # Meme sequence que deploy_policy mais avec previous_content
     try:

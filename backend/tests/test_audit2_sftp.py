@@ -156,5 +156,13 @@ def test_rollback_temoin(machine):
 
 @pytest.mark.parametrize('nom', ['ALL', 'ADMINS', '-x', 'a.b'])
 def test_nom_refuse(nom):
+    """Pour POSER un bloc. Le retrait n'exige que la forme sure (audit n°3, P2-03)."""
+    with pytest.raises(ValueError):
+        sf.render_policy({'username': nom, 'sftp_only': True, 'allow_password_auth': False,
+                          'allow_tcp_forwarding': False, 'allow_agent_forwarding': False})
+
+
+@pytest.mark.parametrize('nom', ['-x', '..', 'a/b', 'a\nb', ''])
+def test_un_chemin_n_est_jamais_compose_avec_un_nom_dangereux(nom):
     with pytest.raises(ValueError):
         sf._target_path(nom)

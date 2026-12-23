@@ -74,7 +74,8 @@ from identite_distante import en_tant_que
 from identite_distante import (
     MOTIF_NOM_VIDE, MOTIF_NOM_TROP_LONG, MOTIF_NOM_COMPOSANT_DE_CHEMIN,
     MOTIF_NOM_CARACTERES_INTERDITS, MOTIF_NOM_RESERVE,
-    motif_nom_invalide as _motif_regle_unique, nom_utilisable_dans_sudoers,
+    motif_nom_invalide as _motif_regle_unique, nom_sur_pour_retrait,
+    nom_utilisable_dans_sudoers,
 )
 
 
@@ -369,7 +370,8 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
     Rend True si la regle demandee est posee ET verifiee, False sinon ; None pour
     un preset 'none' (un retrait : c'est `_retire_sudo` qui le constate).
     """
-    if not _valid_username(username):
+    retrait = bool(policy and policy.get('preset') == 'none')
+    if not (nom_sur_pour_retrait(username) if retrait else _valid_username(username)):
         if logger:
             logger.error(f"add_to_sudoers : username invalide refuse : {username!r}")
         return False
@@ -377,13 +379,13 @@ def add_to_sudoers(channel, username: str, logger=None, policy: dict = None):
     # un point dans le nom et sudo IGNORE le fichier en silence (sudoers(5)) —
     # une regle ecrite et jamais appliquee. `ALL` et les alias sont deja
     # refuses par `_valid_username` (audit n°2, L1-02).
-    if not (policy and policy.get('preset') == 'none') and not nom_utilisable_dans_sudoers(username):
+    if not retrait and not nom_utilisable_dans_sudoers(username):
         if logger:
             logger.error(f"add_to_sudoers : {username!r} n'est pas utilisable dans sudoers "
                          "(point ou chiffre en tete) : AUCUN sudoers ecrit")
         return False
     # Cas preset='none' : ne rien deployer, et supprimer si existait
-    if policy and policy.get('preset') == 'none':
+    if retrait:
         remove_from_sudoers(channel, username, logger=logger)
         return None
 
@@ -530,7 +532,7 @@ def remove_from_sudoers(channel, username: str, logger=None):
         username : Nom de l'utilisateur Linux à retirer des sudoers.
         logger   : Logger optionnel pour tracer l'opération.
     """
-    if not _valid_username(username):
+    if not nom_sur_pour_retrait(username):
         if logger:
             logger.error(f"remove_from_sudoers : username invalide refuse : {username!r}")
         return
@@ -576,7 +578,7 @@ def user_exists(channel, username: str, logger=None) -> bool:
     Returns:
         True si l'utilisateur existe, False sinon (ou en cas d'erreur).
     """
-    if not _valid_username(username):
+    if not nom_sur_pour_retrait(username):
         if logger:
             logger.error(f"user_exists : username invalide refuse : {username!r}")
         return False
@@ -742,7 +744,7 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
         if logger:
             logger.error("Nom d'utilisateur manquant dans la définition de l'utilisateur.")
         return False
-    if not _valid_username(username):
+    if not nom_sur_pour_retrait(username):
         if logger:
             logger.error(f"deploy_user_config : username invalide refuse : {username!r}")
         return False
@@ -775,6 +777,12 @@ def deploy_user_config(channel, user: dict, logger=None, machine_id=None):
     # le `chown` n'a plus d'objet.
     ssh_dir = f"/home/{username}/.ssh"
     if user.get('active') and contenu:
+        # Ecrire une cle POSE un acces : regle de nom complete. Le retrait, plus
+        # bas, n'exige que la forme sure.
+        if not _valid_username(username):
+            if logger:
+                logger.error(f"[{username}] Cles SSH NON deployees : nom reserve.")
+            return False
         if logger:
             logger.info(f"[{username}] Deploiement de {len(lignes)} cle(s) SSH.")
         # Ecriture via base64 - aucune interpolation shell possible. Fichier
@@ -1156,7 +1164,7 @@ class ServerConfigurator:
             # un tel nom, et la commande s'execute sur cette meme machine —
             # mais un nom porteur d'un espace ou d'un `;` fait echouer le
             # retrait EN SILENCE, ce qui est exactement le defaut ci-dessus.
-            if not _valid_username(uname):
+            if not nom_sur_pour_retrait(uname):
                 self._echec(repr(uname), "REVOCATION REFUSEE : nom de compte invalide en "
                                          "inventaire. Aucun geste emis, l'acces reste en l'etat.")
                 continue
@@ -1204,16 +1212,24 @@ class ServerConfigurator:
         if not username:
             self._echec('?', "Nom d'utilisateur manquant dans la définition de l'utilisateur.")
             return
-        if not _valid_username(username):
+        if not nom_sur_pour_retrait(username):
             self._echec(repr(username), "configure_user : username invalide refuse")
             return
 
         active = user.get('active', False)
         sudo = user.get('sudo', False)
+        # Nom reserve (`DEV`) : rien ne lui est pose, mais ce que le portail lui
+        # RETIRE (compte desactive, cle ou sudo enleves) part quand meme.
+        pose_permise = _valid_username(username)
+        if active and not pose_permise:
+            self._echec(username, "Nom reserve (tout en majuscules) : ni compte, ni cle, ni sudo "
+                                  "poses. Renommez ce compte ; les retraits restent appliques.")
 
         try:
             if active:
                 if not user_exists(channel, username, logger=self.logger):
+                    if not pose_permise:
+                        return
                     self.logger.info(f"[{username}] Création de l'utilisateur.")
                     execute_command_as_root(channel, f"useradd -m -s /bin/bash -- {username}", logger=self.logger)
                 else:
@@ -1222,7 +1238,8 @@ class ServerConfigurator:
                 self.logger.info(f"[{username}] Utilisateur inactif, configuration limitée.")
 
             # Deploiement de la cle SSH uniquement (le .bashrc est gere par /bashrc/)
-            if not deploy_user_config(channel, user, logger=self.logger, machine_id=self.machine['id']):
+            if not deploy_user_config(channel, user, logger=self.logger, machine_id=self.machine['id']) \
+                    and pose_permise:
                 self._echec(username, "Cles SSH : resultat non confirme.")
 
             # Gestion des droits sudo (v1.22.2 : desired state user_machine_access)
@@ -1237,18 +1254,14 @@ class ServerConfigurator:
                 sudo_policies = user.get('sudo_policies') or {}
                 policy_for_machine = sudo_policies.get(machine_id)
                 # preset != 'none' -> deploy avec policy ; preset=='none' -> remove ;
-                # policy=None -> fallback bool users.sudo
-                if policy_for_machine and policy_for_machine.get('preset') and policy_for_machine.get('preset') != 'none':
-                    if not add_to_sudoers(channel, username, logger=self.logger, policy=policy_for_machine):
-                        self._echec(username, "Droits sudo NON poses.")
-                elif policy_for_machine and policy_for_machine.get('preset') == 'none':
+                # policy=None -> fallback bool users.sudo (NOPASSWD ALL, v1.21.x)
+                preset = (policy_for_machine or {}).get('preset')
+                if not (preset != 'none' if preset else sudo):
                     self._retire_sudo(channel, username)
-                elif sudo:
-                    # Legacy : bool users.sudo=1 -> NOPASSWD ALL (comportement v1.21.x)
-                    if not add_to_sudoers(channel, username, logger=self.logger):
-                        self._echec(username, "Droits sudo NON poses.")
-                else:
-                    self._retire_sudo(channel, username)
+                elif pose_permise and not add_to_sudoers(
+                        channel, username, logger=self.logger,
+                        policy=policy_for_machine if preset else None):
+                    self._echec(username, "Droits sudo NON poses.")
             else:
                 # Pour les utilisateurs inactifs, on réinitialise le mot de passe et on retire le sudo
                 import base64 as _b64
