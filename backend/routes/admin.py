@@ -56,8 +56,8 @@ def _date_ou_none(valeur):
     return str(valeur)
 
 
-def _refus(message):
-    return jsonify({'success': False, 'message': message}), 400
+def _refus(message, code=400):
+    return jsonify({'success': False, 'message': message}), code
 
 
 @bp.route('/admin/backups', methods=['GET'])
@@ -277,10 +277,14 @@ def grant_temp_permission():
     conn = get_db_connection()
     try:
         # L3-16 : une elevation de droits entre dans la chaine d'audit, dans la
-        # transaction de l'octroi.
-        journalise(int(granted_by),
-                   f"[temp_permission] octroi '{permission}' a user #{user_id} pour {hours}h"
-                   f" machine={machine_id or 'toutes'}", conn=conn)
+        # transaction de l'octroi : pas de trace, pas d'octroi.
+        try:
+            journalise(int(granted_by),
+                       f"[temp_permission] octroi '{permission}' a user #{user_id} pour {hours}h"
+                       f" machine={machine_id or 'toutes'}", conn=conn)
+        except Exception:
+            return _refus("Permission NON accordee : le geste n'a pas pu etre inscrit au "
+                          "journal d'audit. Reessayez.", 503)
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO temporary_permissions (user_id, permission, machine_id, granted_by, reason, expires_at) "
@@ -316,9 +320,13 @@ def revoke_temp_permission(perm_id):
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT user_id, permission FROM temporary_permissions WHERE id = %s", (perm_id,))
         ligne = cur.fetchone() or {}
-        journalise(int(revoque_par or 0),
-                   f"[temp_permission] retrait #{perm_id} '{ligne.get('permission', '?')}' "
-                   f"de user #{ligne.get('user_id', '?')}", conn=conn)
+        try:
+            journalise(int(revoque_par or 0),
+                       f"[temp_permission] retrait #{perm_id} '{ligne.get('permission', '?')}' "
+                       f"de user #{ligne.get('user_id', '?')}", conn=conn)
+        except Exception:
+            return _refus("Permission NON retiree : le geste n'a pas pu etre inscrit au "
+                          "journal d'audit. Reessayez.", 503)
         cur.execute("DELETE FROM temporary_permissions WHERE id = %s", (perm_id,))
         conn.commit()
         return jsonify({'success': True, 'deleted': cur.rowcount > 0})

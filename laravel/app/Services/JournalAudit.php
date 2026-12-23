@@ -77,13 +77,22 @@ class JournalAudit
     public const LOT = 1000;
 
     /**
-     * Tentatives d'`ajoute()`. Le backend ecrit la meme table sous le meme
-     * verrou (`backend/audit_chain.py`) : un interblocage entre les deux est
-     * possible, et MySQL en designe une victime. Sans nouvelle tentative, la
-     * ligne d'audit du portail etait PERDUE (le `catch` ne fait que journaliser).
-     * Le cadre ne rejoue que les erreurs de concurrence (interblocage, verrou).
+     * Tentatives d'`ajoute()` en transaction propre. Le cadre ne rejoue que les
+     * erreurs de concurrence (interblocage, attente de verrou depassee).
      */
-    public const TENTATIVES = 3;
+    public const TENTATIVES = 5;
+
+    /**
+     * La ligne d'`audit_chain_settings` (migration 071) verrouillee AVANT de lire
+     * la tete, par le portail comme par le backend (`audit_chain.VERROU`).
+     *
+     * Verrouiller la tete seule ne suffisait pas : deux ecrivains prennent
+     * ensemble le verrou d'intervalle de fin de table, puis chacun attend
+     * l'autre pour inserer. Un verrou de LIGNE plutot qu'un `GET_LOCK` : il vit
+     * exactement aussi longtemps que la transaction, et InnoDB voit les
+     * interblocages qui passent par lui.
+     */
+    public const VERROU = 'sha256_legacy_max_id';
 
     private ?string $cleHmac = null;
 
@@ -524,10 +533,19 @@ class JournalAudit
      * seule propriete que la chaine apporte. **Une methode qui rend « impossible »
      * peut declarer une impossibilite JUSTE ; sa valeur de retour ne dit pas si
      * la capacite est portee.**
+     *
+     * ══ UN ECHEC N'A PAS LE MEME SENS SELON LA TRANSACTION ───────────────────
+     *
+     * Appelee DANS une transaction, elle LEVE : le geste ne doit pas etre valide
+     * sans sa trace, et un interblocage a de toute facon deja tout annule. Hors
+     * transaction, le geste est deja fait : l'echec est journalise et rendu.
+     *
+     * @return bool la ligne est-elle ecrite ?
      */
-    public function ajoute(int $auteur, string $action): void
+    public function ajoute(int $auteur, string $action): bool
     {
         $action = mb_substr($action, 0, 255);
+        $partagee = DB::transactionLevel() > 0;
 
         /*
          * ══ SANS CLE, ON TRACE SANS SCELLER (audit n°2, L3-15) ═════════════
@@ -543,28 +561,12 @@ class JournalAudit
             \Illuminate\Support\Facades\Log::critical(
                 'journal d\'audit : aucune cle HMAC (AUDIT_HMAC_KEY, SECRET_KEY) — ligne ecrite SANS scellement'
             );
-            try {
-                DB::table('user_logs')->insert([
-                    'user_id' => $auteur,
-                    'action' => $action,
-                    'created_at' => DB::raw('FROM_UNIXTIME(' . (int) time() . ')'),
-                ]);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::error('journal d\'audit : ecriture impossible', [
-                    'auteur' => $auteur,
-                    'erreur' => $e->getMessage(),
-                ]);
-            }
-
-            return;
         }
 
         try {
             DB::transaction(function () use ($auteur, $action): void {
-                $tete = DB::table('user_logs')->whereNotNull('self_hash')
-                    ->orderByDesc('id')->lockForUpdate()->value('self_hash') ?: self::GENESE;
                 $ts = time();
-                DB::table('user_logs')->insert([
+                $ligne = [
                     'user_id' => $auteur,
                     'action' => $action,
                     // `created_at` est pose PAR LA BASE depuis `$ts`, comme le fait
@@ -575,20 +577,69 @@ class JournalAudit
                     // `FROM_UNIXTIME` rend l'aller-retour exact quel que soit le
                     // fuseau de l'un ou de l'autre. `$ts` est un entier.
                     'created_at' => DB::raw('FROM_UNIXTIME(' . (int) $ts . ')'),
-                    'prev_hash' => $tete,
-                    'self_hash' => $this->empreinte($tete, $auteur, $action, $ts),
-                ]);
+                ];
+                if ($this->cle() !== null) {
+                    // Le compte D'ABORD : la cle etrangere le verrouillera de
+                    // toute facon a l'insertion. Pris apres le verrou du journal,
+                    // il croiserait une transaction qui modifie ce compte puis
+                    // trace son geste : interblocage a chaque fois.
+                    $this->litSiTable(static fn () => DB::table('users')
+                        ->where('id', $auteur)->sharedLock()->value('id'));
+                    $tete = $this->teteSousVerrou();
+                    $ligne['prev_hash'] = $tete;
+                    $ligne['self_hash'] = $this->empreinte($tete, $auteur, $action, $ts);
+                }
+                DB::table('user_logs')->insert($ligne);
             }, self::TENTATIVES);
         } catch (\Throwable $e) {
-            /*
-             * Best-effort, comme le legacy : un echec de journalisation ne doit
-             * pas annuler le geste qu'il trace. Mais il se JOURNALISE, sans quoi
-             * une trace manquante serait indiscernable d'un geste non accompli.
-             */
             \Illuminate\Support\Facades\Log::error('journal d\'audit : ecriture impossible', [
                 'auteur' => $auteur,
                 'erreur' => $e->getMessage(),
             ]);
+            if ($partagee) {
+                throw $e;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * `prev_hash` de la prochaine ligne. Prend d'abord le verrou commun, tenu
+     * jusqu'a la fin de la transaction.
+     *
+     * Aucune ligne scellee : la derniere purge a tout emporte, et la chaine
+     * reprend a la tete que son ancre a gardee. Lectures `FOR UPDATE` : dans une
+     * transaction deja commencee, une lecture simple rendrait une tete perimee.
+     */
+    private function teteSousVerrou(): string
+    {
+        $this->litSiTable(static fn () => DB::table('audit_chain_settings')
+            ->where('name', self::VERROU)->lockForUpdate()->value('value'));
+
+        return (string) (DB::table('user_logs')->whereNotNull('self_hash')
+            ->orderByDesc('id')->lockForUpdate()->value('self_hash')
+            ?: $this->litSiTable(static fn () => DB::table('user_logs_anchors')
+                ->orderByDesc('purged_through_id')->orderByDesc('id')
+                ->lockForUpdate()->value('head_hash'))
+            ?: self::GENESE);
+    }
+
+    /**
+     * Une table ABSENTE (migration pas encore jouee) vaut `null` ; toute autre
+     * erreur remonte. Avaler un interblocage ferait ecrire sur une mauvaise tete.
+     */
+    private function litSiTable(\Closure $lecture): mixed
+    {
+        try {
+            return $lecture();
+        } catch (\Illuminate\Database\QueryException $e) {
+            if ((string) $e->getCode() === '42S02' || str_contains($e->getMessage(), 'no such table')) {
+                return null;
+            }
+            throw $e;
         }
     }
 
