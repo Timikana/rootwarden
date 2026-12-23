@@ -40,6 +40,7 @@
     var boutonAnnuler = document.querySelector('[data-rw="sftp-annuler"]');
     var zoneResultat = document.querySelector('[data-rw="sftp-resultat"]');
     var zoneSortie = document.querySelector('[data-rw="sftp-sortie"]');
+    var zoneAnnonce = document.querySelector('[data-rw="sftp-annonce"]');
 
     /* ═══ LE CORPS ENVOYE ═════════════════════════════════════════════════ */
 
@@ -95,6 +96,10 @@
      * ici un mensonge sur l'acces SSH d'un compte.
      */
     function appelle(chemin, envoi) {
+        // Le resultat du geste PRECEDENT ne reste pas affiche pendant celui-ci.
+        annonce('');
+        zoneResultat.hidden = true;
+
         return fetch(PASSERELLE + chemin, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -130,9 +135,16 @@
                     texte: typeof d.message === 'string' ? d.message : '' };
             }
 
-            return { corps: d, ok: !!(d && d.success === true), etat: '', texte: (d && (d.content || d.output || d.message || d.error)) || '' };
+            // `incertain` : la passerelle a coupe sur DELAI, la machine travaille
+            // peut-etre encore. Teste AVANT `success` : ce n'est pas un echec.
+            if (d && d.incertain === true) { return { corps: d, ok: false, etat: '', inconnue: true, texte: '' }; }
+
+            var ok = !!(d && d.success === true);
+
+            return { corps: d, ok: ok, etat: '', texte: (d && (ok ? d.content : (d.message || d.error))) || '' };
         }).catch(function () {
-            return { ok: false, texte: '' };
+            // La demande est partie et la reponse n'est pas revenue.
+            return { corps: null, ok: false, etat: '', inconnue: true, texte: '' };
         });
     }
 
@@ -165,12 +177,55 @@
         valider: document.querySelector('[data-rw="sftp-stepup-valider"]'),
         annuler: document.querySelector('[data-rw="sftp-stepup-annuler"]'),
         textes: libellesStepUp,
-        dis: function (texte) { affiche({ ok: false, texte: texte }); },
+        dis: function (texte) { zoneResultat.hidden = true; annonce(texte, 'echec'); },
     }) : null;
 
-    function affiche(verdict) {
-        zoneResultat.hidden = false;
-        zoneSortie.textContent = verdict.texte || '';
+    function annonce(texte, ton) {
+        if (! zoneAnnonce) { return; }
+        zoneAnnonce.className = 'rw-annonce' + (ton ? ' rw-annonce--' + ton : '');
+        zoneAnnonce.textContent = texte || '';
+    }
+
+    /** Les champs d'une phrase, substitues dans l'ordre du geste : machine, compte, fichier. */
+    function phrase(cle, corps) {
+        return String(libelles[cle] || '')
+            .replace(':machine', function () { return form.dataset.nomMachine || '?'; })
+            .replace(':compte', function () { return form.dataset.nomCompte || '?'; })
+            .replace(':chemin', function () { return (corps && corps.target_path) || '?'; });
+    }
+
+    /**
+     * CHAQUE ISSUE A SA PHRASE, annoncee ; le cadre « Resultat » ne parait que
+     * s'il a un contenu a montrer. Un cadre vide pour une reussite, un echec et
+     * un reseau coupe ne se distinguaient que par une bordure — sur un geste qui
+     * donne ou retire un acces.
+     *
+     * `geste` : deploy, remove, rollback ou audit.
+     */
+    function affiche(verdict, geste) {
+        var texte = verdict.texte || '';
+        var cle;
+        if (verdict.inconnue) {
+            cle = geste === 'audit' ? 'issue_audit_inconnue' : 'issue_inconnue';
+        } else if (verdict.etat) {
+            cle = '';       // l'alerte d'etat porte deja le message, et s'annonce
+        } else if (! verdict.ok) {
+            cle = 'issue_' + geste + '_echec';
+        } else if (geste === 'audit') {
+            var c = verdict.corps || {};
+            // Le fichier ABSENT est une reponse, pas un contenu vide.
+            cle = c.exists === false ? 'issue_audit_absent'
+                : (texte.trim() === '' ? 'issue_audit_vide' : 'issue_audit_ok');
+            if (cle !== 'issue_audit_ok') { texte = ''; }
+        } else {
+            cle = 'issue_' + geste + '_ok';
+            texte = '';
+        }
+        annonce(cle ? phrase(cle, verdict.corps) : '',
+            verdict.inconnue ? 'attention' : (verdict.ok ? 'ok' : (cle ? 'echec' : '')));
+
+        zoneResultat.hidden = texte === '';
+        zoneSortie.textContent = texte;
         zoneResultat.classList.toggle('rw-resultat--externe', ! verdict.ok);
         // Une ALERTE distincte, pas un echec de plus : la forme change (cadre,
         // role) et pas seulement la couleur, et un lecteur d'ecran l'annonce.
@@ -251,7 +306,7 @@
             if (stepUp && stepUp.intercepte(verdict, function () {
                 envoieGeste(geste, envoi);
             })) { return verdict; }
-            affiche(verdict);
+            affiche(verdict, geste);
 
             return verdict;
         });
@@ -292,7 +347,7 @@
             if (stepUp && stepUp.intercepte(verdict, function () {
                 annule(idDeploiement, bouton);
             })) { return verdict; }
-            affiche(verdict);
+            affiche(verdict, 'rollback');
 
             return verdict;
         });
@@ -324,7 +379,7 @@
             server_user_id: parseInt(form.dataset.compte, 10),
         }).then(function (verdict) {
             bouton.disabled = false;
-            affiche(verdict);
+            affiche(verdict, 'audit');
         });
     });
 }());

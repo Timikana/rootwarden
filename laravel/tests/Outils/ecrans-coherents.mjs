@@ -1828,11 +1828,16 @@ scenario('L6-19', 'audit SSH : un double clic sur « Suspendre » n\'envoie qu\'
 
 /* ═══ JS-8 — la confirmation envoie ce que le panneau a annonce ════════════ */
 
+/** Les phrases d'issue : composees par le script (`'issue_' + geste`), le banc les pose donc nommement. */
+const PHRASES_POLITIQUES = Object.fromEntries(['issue_deploy_ok', 'issue_deploy_echec', 'issue_remove_ok', 'issue_remove_echec',
+    'issue_rollback_ok', 'issue_rollback_echec', 'issue_audit_ok', 'issue_audit_absent', 'issue_audit_vide',
+    'issue_audit_echec', 'issue_audit_inconnue', 'issue_inconnue'].map((c) => [c, c + ' :compte@:machine :chemin']));
+
 function pagePolitiques(extra) {
     return page(`
         ${extra || ''}
         ${ilot('politiques-libelles', libellesDe('politiques.js', { portee: { borne: 'borne', root_all: 'root' }, aide: {},
-            portee_borne: 'portee_borne', portee_root: 'portee_root' }))}
+            portee_borne: 'portee_borne', portee_root: 'portee_root', ...PHRASES_POLITIQUES }))}
         <form data-rw="politique-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <select data-rw="politique-prereglage"><option value="borne">b</option><option value="root_all">r</option></select>
             <div data-rw="politique-portee"></div><div data-rw="politique-aide"></div>
@@ -1843,6 +1848,7 @@ function pagePolitiques(extra) {
         <div data-rw="politique-panneau" hidden><h2 data-rw="politique-panneau-titre"></h2>
             <p data-rw="politique-panneau-texte"></p><p data-rw="politique-panneau-detail"></p>
             <button data-rw="politique-confirmer">ok</button><button data-rw="politique-annuler">non</button></div>
+        <p data-rw="politique-annonce"></p>
         <div data-rw="politique-resultat" hidden><pre data-rw="politique-sortie"></pre></div>
         <div data-rw="politiques-panneau-stepup" hidden><input data-rw="politiques-stepup-code">
             <button data-rw="politiques-stepup-valider">valider</button>
@@ -1864,7 +1870,7 @@ scenario('JS-8', 'politiques : un prereglage change panneau ouvert ne part pas',
 function pageSftp(extra) {
     return page(`
         ${extra || ''}
-        ${ilot('sftp-libelles', libellesDe('acces-sftp.js'))}
+        ${ilot('sftp-libelles', libellesDe('acces-sftp.js', PHRASES_POLITIQUES))}
         <form data-rw="sftp-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <input data-rw="sftp-chroot" value="/srv/sftp"><input data-rw="sftp-working" value="">
             <label><input type="checkbox" name="allow_shell" data-effet="ouvre"><span data-rw="sftp-titre-shell">shell</span></label>
@@ -1873,6 +1879,7 @@ function pageSftp(extra) {
         <div data-rw="sftp-panneau" hidden><h2 data-rw="sftp-panneau-titre"></h2>
             <p data-rw="sftp-panneau-texte"></p><p data-rw="sftp-panneau-detail"></p>
             <button data-rw="sftp-confirmer">ok</button><button data-rw="sftp-annuler">non</button></div>
+        <p data-rw="sftp-annonce"></p>
         <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
 }
 
@@ -3009,6 +3016,71 @@ scenario('LOT-D', 'wazuh : aucun ecran n\'emet `set_group` (501 au lot D) — la
     const sources = readdirSync(JS).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(JS, f), 'utf8'));
     verifie('temoin : la liste fermee de wazuh porte ses chemins', sources.some((s) => s.includes("'/wazuh/rules/'")));
     verifie('aucun script ne vise /wazuh/group', ! sources.some((s) => /['"`]\/wazuh\/group/.test(s)));
+});
+
+/* ── P5-08 : politiques sudo / SFTP — chaque issue a sa phrase, et le contenu se montre ── */
+
+const ECRANS_POLITIQUES = [
+    ['politiques sudo', pagePolitiques, 'politique', 'sudo', '/etc/sudoers.d/rootwarden-alice', 'alice ALL=(root) /usr/bin/journalctl\n'],
+    ['acces SFTP', pageSftp, 'sftp', 'sftp', '/etc/ssh/sshd_config.d/rootwarden-alice.conf', 'Match User alice\n'],
+];
+
+scenario('P5-08', 'politiques : « Auditer » montre le contenu du fichier, et distingue absent, vide, illisible et inconnu', async () => {
+    for (const [nom, fabrique, pre, type, chemin, contenu] of ECRANS_POLITIQUES) {
+        const cas = [
+            // La forme de `sudo_audit` / `sftp_audit`.
+            [200, { success: true, exists: true, content: contenu, target_path: chemin }, 'issue_audit_ok', contenu],
+            [200, { success: true, exists: false, content: '', target_path: chemin }, 'issue_audit_absent', null],
+            [200, { success: true, exists: true, content: '', target_path: chemin }, 'issue_audit_vide', null],
+            [500, { success: false, message: 'Erreur SSH' }, 'issue_audit_echec', 'Erreur SSH'],
+            [504, { success: false, incertain: true, message: 'delai' }, 'issue_audit_inconnue', null],
+        ];
+        const p = fabrique();
+        for (const [statut, corps, cle, detail] of cas) {
+            p.rw(pre + '-auditer').click();
+            p.dernier('/policy/' + type + '/audit').repond(reponse(statut, corps));
+            await laisse();
+            const attendue = cle + ' alice@srv-b ' + (corps.target_path || '?');
+            verifie(nom + ' ' + cle, p.rw(pre + '-annonce').textContent === attendue, p.rw(pre + '-annonce').textContent);
+            verifie(nom + ' ' + cle + ' : cadre', p.rw(pre + '-resultat').hidden === (detail === null)
+                && (detail === null || p.rw(pre + '-sortie').textContent === detail),
+                p.rw(pre + '-resultat').hidden + ' ' + p.rw(pre + '-sortie').textContent);
+        }
+    }
+});
+
+scenario('P5-08', 'politiques : reussite, echec et issue inconnue ont chacun leur phrase, jamais un cadre vide', async () => {
+    for (const [nom, fabrique, pre, type, chemin] of ECRANS_POLITIQUES) {
+        for (const geste of ['deploy', 'remove', 'rollback']) {
+            const p = fabrique(`<table><tr><td>2026-12-01</td><td><button data-rw="${pre}-rollback" data-deploiement="7">annuler</button></td></tr></table>`);
+            const joue = async (repond) => {
+                if (geste === 'rollback') { p.rw(pre + '-rollback').click(); } else {
+                    p.rw(pre + (geste === 'deploy' ? '-deployer' : '-retirer')).click();
+                    p.rw(pre + '-confirmer').click();
+                }
+                repond(p.dernier(geste === 'rollback' ? '/policy/rollback' : '/policy/' + type + '/' + geste));
+                await laisse();
+                return [p.rw(pre + '-annonce').textContent, p.rw(pre + '-annonce').className, p.rw(pre + '-resultat').hidden];
+            };
+            const [ok, classeOk, videOk] = await joue((a) => a.repond(reponse(200, { success: true, target_path: chemin,
+                previous_content: null, new_content: 'x', validation_output: 'parsed OK', deployment_id: 4 })));
+            verifie(nom + ' ' + geste + ' reussi', ok === 'issue_' + geste + '_ok alice@srv-b ' + chemin
+                && classeOk.includes('--ok') && videOk, ok + ' ' + classeOk);
+            const [ko, classeKo, videKo] = await joue((a) => a.repond(reponse(400, { success: false, message: 'visudo refuse' })));
+            verifie(nom + ' ' + geste + ' en echec', ko.startsWith('issue_' + geste + '_echec') && classeKo.includes('--echec')
+                && ! videKo && p.rw(pre + '-sortie').textContent === 'visudo refuse', ko + ' ' + classeKo);
+            for (const [cas, repond] of [['coupure', (a) => a.rejette()],
+                ['504', (a) => a.repond(reponse(504, { success: false, incertain: true, message: 'delai' }))]]) {
+                const [inc, classeInc, videInc] = await joue(repond);
+                verifie(nom + ' ' + geste + ' ' + cas, inc.startsWith('issue_inconnue alice@srv-b')
+                    && classeInc.includes('--attention') && videInc, inc + ' ' + classeInc);
+            }
+        }
+        for (const cle of Object.keys(PHRASES_POLITIQUES)) {
+            const vraie = traduit((pre === 'sftp' ? 'sftp.' : 'politiques.') + cle);
+            verifie(nom + ' : ' + cle + ' existe et nomme la machine', !! vraie && vraie.includes(':machine'), vraie);
+        }
+    }
 });
 
 /*
