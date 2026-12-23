@@ -3108,26 +3108,37 @@ def server_user_remove_key():
                     'message': _motif_retrait_cles(code, out, err_out),
                 }), 500
 
-        # Cleanup BDD
-        conn = get_db_connection()
+        # Cleanup BDD. La cle n'est DEJA plus sur la machine : un echec ici n'est
+        # pas un echec SSH, et le dire ferait recommencer un geste deja fait.
         try:
-            cur = conn.cursor()
-            cur.execute(
-                "DELETE FROM server_user_ssh_keys WHERE machine_id = %s "
-                "AND username = %s AND fingerprint_sha256 = %s",
-                (int(machine_id), username, fingerprint))
-            # Audit log RGPD-friendly (action utilisateur tracee), CHAINE.
-            # La connexion est PASSEE : la ligne d'audit et le DELETE ci-dessus
-            # valident ensemble. Sans ca, une panne entre les deux laisserait une
-            # cle retiree sans trace, ou une trace sans retrait.
-            from audit_chain import journalise
-            journalise(user_id,
-                       f"[ssh-keys] retire fingerprint {fingerprint[:16]}... "
-                       f"de {username}@{m['name']} (type={key_row['key_type']})",
-                       conn=conn)
-            conn.commit()
-        finally:
-            conn.close()
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "DELETE FROM server_user_ssh_keys WHERE machine_id = %s "
+                    "AND username = %s AND fingerprint_sha256 = %s",
+                    (int(machine_id), username, fingerprint))
+                # Audit log RGPD-friendly (action utilisateur tracee), CHAINE.
+                # La connexion est PASSEE : la ligne d'audit et le DELETE ci-dessus
+                # valident ensemble. Sans ca, une panne entre les deux laisserait une
+                # cle retiree sans trace, ou une trace sans retrait.
+                from audit_chain import journalise
+                journalise(user_id,
+                           f"[ssh-keys] retire fingerprint {fingerprint[:16]}... "
+                           f"de {username}@{m['name']} (type={key_row['key_type']})",
+                           conn=conn)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.error("server_user_remove_key(%s, %s, %s): cle retiree, trace impossible : %s",
+                         machine_id, username, fingerprint, e)
+            return jsonify({
+                'success': False, 'retiree': True,
+                'message': f"La cle a bien ete retiree de {username}@{m['name']}, mais ce retrait n'a pas "
+                           "pu etre inscrit au journal d'audit ni a l'inventaire. Relancez un scan de "
+                           "ce serveur, et signalez l'absence de trace.",
+            }), 500
 
         return jsonify({
             'success': True,

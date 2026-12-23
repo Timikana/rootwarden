@@ -243,3 +243,16 @@ def test_un_nom_de_compte_a_antislash_garde_ses_cles_au_releve(tmp_path):
     passwd.write_text('corp\\charles' + f':x:1001:1001::{h}:/bin/sh\n')
     (cles, ok, _u, _l), _n = _lire(passwd)
     assert ok and list(cles) == ['corp\\charles'], cles
+
+
+@pytest.mark.accorde('can_manage_remote_users')
+def test_une_trace_impossible_n_est_pas_dite_erreur_ssh(client, admin_headers, mock_db):
+    """La cle est deja retiree : dire « Erreur SSH » ferait recommencer le geste."""
+    def refuse(*_a, **_k):
+        raise RuntimeError('verrou du journal')
+
+    with patch('audit_chain.journalise', refuse):
+        r, _ = _retire_par_la_route(client, admin_headers, mock_db, ('removed=1', '', 0))
+    corps = r.get_json()
+    assert r.status_code == 500 and corps['success'] is False and corps['retiree'] is True
+    assert 'a bien ete retiree' in corps['message'] and 'Erreur SSH' not in corps['message']
