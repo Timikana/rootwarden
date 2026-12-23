@@ -19,8 +19,10 @@ from flask import Blueprint, jsonify, request, Response
 from routes.helpers import resolve_ssh_creds as _resolve_ssh_creds, erreur_interne
 from routes.helpers import require_api_key, require_role, require_permission, require_machine_access, check_machine_access, get_current_user, threaded_route, get_db_connection, server_decrypt_password, logger
 from ssh_utils import db_config, ssh_session, execute_as_root, execute_as_root_stream
-from iptables_manager import get_iptables_rules, apply_iptables_rules
-from iptables_garde_ssh import laisse_le_ssh_ouvert
+from iptables_manager import (
+    LecturePareFeu, apply_iptables_rules, dossier_persistant_present, get_iptables_rules,
+)
+from iptables_garde_ssh import laisse_le_ssh_ouvert, lit_chemin
 
 bp = Blueprint('iptables', __name__)
 
@@ -38,10 +40,96 @@ def _jeu_v6_effectif(rules_v6):
     return rules_v6
 
 
-def _archive_puis_applique(client, root_password, data, mid,
-                           rules_v4=None, rules_v6=None,
-                           message="Regles appliquees.", motif=None, port_ssh=None):
-    """Archive l'etat courant PUIS applique les regles. Le SEUL chemin d'application.
+def _premier_refus(rules_v4, rules_v6, port_ssh, chemin):
+    """(famille, verdict) du jeu a refuser, ou None si SSH reste ouvert, prouve.
+
+    Une coupure certaine passe devant un doute : c'est elle qu'il faut dire.
+    """
+    v6 = _jeu_v6_effectif(rules_v6)
+    verdicts = [('IPv4', laisse_le_ssh_ouvert(rules_v4, port_ssh, 4, chemin))]
+    if v6:
+        verdicts.append(('IPv6', laisse_le_ssh_ouvert(v6, port_ssh, 6, chemin)))
+    refus = [v for v in verdicts if v[1] is not True]
+    return next((v for v in refus if v[1] is False), refus[0] if refus else None)
+
+
+def _juge_retour(file_v4, file_v6, port_ssh, chemin):
+    """Pourra-t-on revenir a l'etat EN PLACE depuis RootWarden ?
+
+    L'archive est le fichier rules.v4/rules.v6 de la machine ; y revenir passe
+    par la meme garde que toute application. Un etat que la garde refuserait se
+    quitte sans retour : c'est a dire AVANT, pas a decouvrir apres.
+    """
+    if not (file_v4 or '').strip():
+        return {'possible': False, 'motif': 'etat_vide', 'famille': None}
+    refus = _premier_refus(file_v4, file_v6, port_ssh, chemin)
+    if refus is None:
+        return {'possible': True, 'motif': None, 'famille': None}
+    return {'possible': False, 'motif': 'ferme' if refus[1] is False else 'indecidable',
+            'famille': refus[0]}
+
+
+def _message_refus(famille, ouvert, port_ssh, chemin):
+    """Ce que l'operateur lit. « Ferme » et « non prouve » ne se disent pas pareil :
+    accuser un jeu sain apprend a ignorer la garde."""
+    if ouvert is False:
+        texte = ("Refusé : ces règles %s ferment le port SSH %s. RootWarden ne pourrait plus "
+                 "joindre la machine, ni revenir en arrière." % (famille, port_ssh))
+    else:
+        texte = ("Refusé : nous ne pouvons pas prouver que ces règles %s laissent le port SSH %s "
+                 "ouvert à RootWarden. Elles ne le ferment pas forcément. Causes habituelles : "
+                 "limitation de débit, option ou chaîne que nous ne savons pas lire, adresse ou "
+                 "interface que nous n'avons pas pu vérifier, réponse non autorisée en sortie, "
+                 "règle raw, mangle ou nat qui peut couper%s. Le plus simple est souvent de "
+                 "placer en tête un ACCEPT sur ce port."
+                 % (famille, port_ssh,
+                    ", découverte de voisins (ICMPv6 135 et 136) non autorisée"
+                    if famille == 'IPv6' else ""))
+    recu = chemin.get('port')
+    if recu and recu != port_ssh:
+        texte += (" À noter : la machine reçoit SSH sur le port %s, et non %s ; les règles doivent "
+                  "laisser passer les deux." % (recu, port_ssh))
+    return texte + " Rien n'a été changé."
+
+
+def _journalise(geste, mid, resultat):
+    """Une ligne dans la chaine d'audit signee. Un echec d'ecriture se voit au
+    journal du backend ; il ne defait pas un pare-feu deja applique."""
+    try:
+        from audit_chain import journalise
+        uid, _role = get_current_user()
+        journalise(int(uid or 0), "[iptables] %s machine_id=%s : %s" % (geste, mid, resultat))
+    except Exception as e:
+        logger.warning("iptables : journal d'audit non ecrit (%s) : %s", geste, e)
+
+
+def _archive_puis_applique(client, root_password, data, mid, *, geste, **options):
+    """Le SEUL chemin d'application : applique sous garde, et le journalise.
+
+    Le resultat est ecrit dans tous les cas (applique, refuse, en echec).
+    """
+    try:
+        reponse = _applique_sous_garde(client, root_password, data, mid, **options)
+    except Exception as e:
+        _journalise(geste, mid, "ECHEC, etat a verifier (%s)" % " ".join(str(e).split())[:140])
+        raise
+    corps, statut = reponse if isinstance(reponse, tuple) else (reponse, 200)
+    corps = corps.get_json()
+    if statut == 200:
+        _journalise(geste, mid, "applique, version precedente %s" % (
+            "archivee" if corps.get('archive') else "NON archivee (%s)" % corps.get('archive_motif')))
+    else:
+        _journalise(geste, mid, "REFUSE (%s), rien n'a ete change" % (
+            {False: "SSH ferme", None: "SSH non prouve ouvert"}[corps['ssh_ouvert']] + ", " + corps['famille']
+            if 'ssh_ouvert' in corps else "code %s" % statut))
+    return reponse
+
+
+def _applique_sous_garde(client, root_password, data, mid,
+                         rules_v4=None, rules_v6=None,
+                         message="Règles appliquées.", motif=None,
+                         adresse=None, port_ssh=None):
+    """Archive l'etat courant PUIS applique les regles.
 
     ══ POURQUOI CETTE FONCTION EXISTE ═══════════════════════════════════════
 
@@ -125,36 +213,37 @@ def _archive_puis_applique(client, root_password, data, mid,
     # ══ Audit n°2 (L2-01) : IPv6 PASSE LA MEME GARDE ══════════════════════════
     #
     # `rules_v6` etait applique par `ip6tables-restore` sans jamais etre juge.
-    # Une machine jointe en IPv6 perdait SSH par ce chemin-la, et rien ne le
-    # disait. On ne sait pas d'ici par quelle famille RootWarden joint la
-    # machine : un jeu IPv6 FOURNI doit donc prouver lui aussi qu'il laisse SSH
-    # ouvert.
+    # Un jeu IPv6 FOURNI doit prouver lui aussi qu'il laisse SSH ouvert, sauf si
+    # la session prouve que RootWarden joint la machine en IPv4 (`lit_chemin`).
     #
     # « Fourni » exclut la sentinelle `No IPv6 rules` : c'est ce que
     # `get_iptables_rules` ecrit quand `rules.v6` n'existe pas, et elle finit
-    # archivee (historique) ou copiee (`iptables_rules`). Envoyee a
-    # `ip6tables-restore`, elle echouait APRES l'application d'IPv4 ; elle vaut
-    # « pas de jeu IPv6 ».
+    # archivee (historique) ou copiee (`iptables_rules`).
     rules_v6 = _jeu_v6_effectif(rules_v6)
-    familles = [('IPv4', rules_v4)] + ([('IPv6', rules_v6)] if rules_v6 else [])
-    for famille, jeu in familles:
-        ouvert = laisse_le_ssh_ouvert(jeu, port_ssh)
-        if ouvert is True:
-            continue
+    # Le chemin est LU sur cette session, jamais recu du client.
+    chemin = lit_chemin(client, adresse, port_ssh)
+    refus = _premier_refus(rules_v4, rules_v6, port_ssh, chemin)
+    if refus is not None:
+        famille, ouvert = refus
         logger.warning("[iptables:apply] machine_id=%s : jeu %s refuse, SSH port %s %s",
                        mid, famille, port_ssh, 'coupe' if ouvert is False else 'indecidable')
-        message_refus = (
-            "Refuse : ces regles %s fermeraient le port SSH %s. RootWarden ne pourrait plus "
-            "joindre la machine, ni revenir en arriere." % (famille, port_ssh)
-            if ouvert is False else
-            "Refuse : impossible de prouver que ces regles %s laissent le port SSH %s ouvert "
-            "(table *filter absente ou double, regle -I, chaine inconnue, ACCEPT limite a une "
-            "source, une destination ou une interface, option non reconnue, sortie OUTPUT non "
-            "ouverte a la reponse, table raw/mangle/nat qui peut couper). Ajoutez un ACCEPT "
-            "explicite sur ce port." % (famille, port_ssh)
-        )
         return jsonify({"success": False, "ssh_ouvert": ouvert, "famille": famille,
-                        "message": message_refus}), 409
+                        "message": _message_refus(famille, ouvert, port_ssh, chemin)}), 409
+
+    # Sans ce dossier, rien ne peut etre installe ni recharge au demarrage.
+    # Dit ici, avant toute ecriture, plutot qu'en « Erreur interne ».
+    try:
+        dossier = dossier_persistant_present(client, root_password)
+    except LecturePareFeu as e:
+        return jsonify({"success": False, "applique": False, "famille": e.famille,
+                        "message": "%s. Rien n'a été changé." % e}), 502
+    if not dossier:
+        return jsonify({
+            "success": False, "applique": False,
+            "message": "Le dossier /etc/iptables n'existe pas sur cette machine. Installez le "
+                       "paquet iptables-persistent, puis recommencez : sans lui, les règles ne "
+                       "survivraient pas à un redémarrage. Rien n'a été changé.",
+        }), 409
 
     # Save history before apply
     # ⚠ CE QUE LA REPONSE DOIT DIRE, ET NE DISAIT PAS.
@@ -177,8 +266,9 @@ def _archive_puis_applique(client, root_password, data, mid,
     # Mais que l'appelant ne puisse pas le SAVOIR n'est defendable en rien.
     archive = False
     archive_motif = None
+    retour = {'possible': False, 'motif': 'illisible', 'famille': None}
     try:
-        old_rules = get_iptables_rules(client, root_password)
+        old_rules = get_iptables_rules(client, root_password, actives=False)
         # L'AUTEUR NE VIENT PLUS DU CORPS DE LA REQUETE. Un client
         # pouvait signer une modification de pare-feu au nom de
         # n'importe qui ; et comme aucun frontend n'envoyait ce
@@ -197,6 +287,7 @@ def _archive_puis_applique(client, root_password, data, mid,
         # la sortie de `iptables -L` qui n'est pas rejouable.
         ancien_v4 = old_rules.get('file_rules_v4', '') or ''
         ancien_v6 = old_rules.get('file_rules_v6', '') or ''
+        retour = _juge_retour(ancien_v4, ancien_v6, port_ssh, chemin)
         # La machine est celle DEJA RESOLUE par machine_id en tete de
         # requete. La retrouver par son adresse designait la mauvaise
         # ligne des que deux machines partagent une IP (NAT, ports
@@ -239,12 +330,11 @@ def _archive_puis_applique(client, root_password, data, mid,
 
     # LA REPONSE DIT SI L'ARCHIVE A EU LIEU. Un `success: true` seul etait
     # indiscernable entre « archive puis applique » et « applique sans trace ».
-    reponse = {"success": True, "message": message, "archive": archive}
+    # `retour` : la version archivee passerait-elle la garde ?
+    reponse = {"success": True, "message": message, "archive": archive, "retour": retour}
     if not archive:
         reponse["archive_motif"] = archive_motif
     return jsonify(reponse)
-
-
 
 
 @bp.route('/iptables', methods=['POST'])
@@ -263,15 +353,31 @@ def manage_iptables():
             return jsonify({"success": False, "message": "Action manquante."}), 400
         with ssh_session(server_ip, server_port, ssh_user, ssh_password, service_account=svc_account) as client:
             if action == "get":
-                rules = get_iptables_rules(client, root_password)
-                return jsonify({"success": True, **{k: rules.get(k) for k in ('current_rules_v4','current_rules_v6','file_rules_v4','file_rules_v6')}})
+                try:
+                    rules = get_iptables_rules(client, root_password)
+                except LecturePareFeu as e:
+                    # Une lecture ratee n'est pas un pare-feu vide.
+                    logger.warning("[iptables] machine_id=%s : %s", mid, e)
+                    return jsonify({"success": False, "famille": e.famille, "message": str(e)}), 502
+                # `chemin` et `retour` : de quoi juger a l'ecran comme ici, et
+                # dire AVANT d'appliquer si l'etat en place se retrouvera.
+                port = int(server_port) if str(server_port or '').isdigit() else None
+                chemin = lit_chemin(client, server_ip, port)
+                return jsonify({
+                    "success": True,
+                    **{k: rules.get(k) for k in ('current_rules_v4', 'current_rules_v6',
+                                                 'file_rules_v4', 'file_rules_v6')},
+                    "chemin": chemin,
+                    "retour": _juge_retour(rules.get('file_rules_v4'), rules.get('file_rules_v6'),
+                                           port, chemin),
+                })
             elif action == "apply":
                 # DELEGATION, JAMAIS DUPLICATION. Cette route appliquait SANS
                 # archiver ; elle passe desormais par le SEUL chemin
                 # d'application. Voir `_archive_puis_applique` pour ce que le
                 # trou d'archive coutait au rollback.
-                return _archive_puis_applique(client, root_password, data, mid,
-                                              port_ssh=server_port)
+                return _archive_puis_applique(client, root_password, data, mid, geste="application",
+                                              adresse=server_ip, port_ssh=server_port)
             else:
                 return jsonify({"success": False, "message": "Action non reconnue."}), 400
     except Exception as e:
@@ -364,8 +470,8 @@ def manage_iptables_apply():
                 # La validation des regles vit dans le helper, pas ici : une
                 # seconde copie du controle « rules_v4 manquantes » divergerait
                 # comme le reste.
-                return _archive_puis_applique(client, root_password, data, mid,
-                                              port_ssh=server_port)
+                return _archive_puis_applique(client, root_password, data, mid, geste="application",
+                                              adresse=server_ip, port_ssh=server_port)
             else:
                 return jsonify({"success": False, "message": "Action non reconnue."}), 400
     except Exception as e:
@@ -406,11 +512,11 @@ def manage_iptables_restore():
             # archiver : l'etat COURANT de la machine etait perdu, et un rollback
             # ulterieur ne pouvait plus y revenir.
             return _archive_puis_applique(
-                client, root_password, data, mid,
+                client, root_password, data, mid, geste="restauration de la copie",
                 rules_v4=rules.get('rules_v4', ''), rules_v6=rules.get('rules_v6', ''),
-                message="Regles restaurees.",
+                message="Règles restaurées.",
                 motif="etat quitte avant restauration depuis la copie enregistree",
-                port_ssh=server_port,
+                adresse=server_ip, port_ssh=server_port,
             )
     except Exception as e:
         logger.error("[iptables-restore] %s", e)
@@ -505,10 +611,11 @@ def iptables_rollback():
             # parametre du demandeur.
             return _archive_puis_applique(
                 client, root_pass, {}, row['server_id'],
+                geste="retour a la version #%s" % history_id,
                 rules_v4=row['rules_v4'], rules_v6=row['rules_v6'],
-                message="Regles restaurees",
+                message="Règles restaurées.",
                 motif="etat quitte avant rollback vers la version #%s" % history_id,
-                port_ssh=row['port'],
+                adresse=row['ip'], port_ssh=row['port'],
             )
     except Exception as e:
         logger.error("[iptables-rollback] %s", e)

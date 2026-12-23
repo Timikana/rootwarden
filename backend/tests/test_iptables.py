@@ -182,6 +182,7 @@ class TestLesDeuxPortesArchivent:
         })
         monkeypatch.setattr(ipt, 'apply_iptables_rules',
                             lambda *a, **k: appliques.append(a[2] if len(a) > 2 else None))
+        monkeypatch.setattr(ipt, 'dossier_persistant_present', lambda *a, **k: True)
         monkeypatch.setattr(ipt, 'get_current_user', lambda: (14, 3))
         monkeypatch.setattr(ipt, 'get_db_connection', lambda *a, **k: _Conn())
         monkeypatch.setattr(ipt, '_resolve_ssh_creds',
@@ -288,6 +289,7 @@ class TestRestoreEtRollbackArchivent:
         })
         monkeypatch.setattr(ipt, 'apply_iptables_rules',
                             lambda *a, **k: appliques.append(a[2] if len(a) > 2 else None))
+        monkeypatch.setattr(ipt, 'dossier_persistant_present', lambda *a, **k: True)
         monkeypatch.setattr(ipt, 'get_current_user', lambda: (14, 3))
         monkeypatch.setattr(ipt, 'get_db_connection', lambda *a, **k: _Conn())
         monkeypatch.setattr(ipt, '_resolve_ssh_creds',
@@ -410,6 +412,7 @@ class TestLaReponseDitSiLArchiveAEuLieu:
             'file_rules_v4': etat_precedent, 'file_rules_v6': '',
         })
         monkeypatch.setattr(ipt, 'apply_iptables_rules', lambda *a, **k: appliques.append(True))
+        monkeypatch.setattr(ipt, 'dossier_persistant_present', lambda *a, **k: True)
         monkeypatch.setattr(ipt, 'get_current_user', lambda: (14, 3))
         monkeypatch.setattr(ipt, 'get_db_connection', lambda *a, **k: _base())
         monkeypatch.setattr(ipt, '_resolve_ssh_creds',
