@@ -113,7 +113,7 @@ def server_status():
                 notify_admins(
                     type='server_offline',
                     title=f"Serveur {prev.get('name', ip)} hors ligne",
-                    message=f"Le serveur {ip} ne repond plus sur le port {port}",
+                    message=f"Le serveur {ip} ne répond plus sur le port {port}",
                     link='/',
                 )
             except Exception:
@@ -173,8 +173,8 @@ def check_linux_version():
             return jsonify({
                 "success": False,
                 "concluante": False,
-                "message": "Lecture non concluante : la version de l'OS n'a pas pu etre lue. "
-                           "L'inventaire n'a pas ete modifie.",
+                "message": "Lecture non concluante : la version de l'OS n'a pas pu être lue. "
+                           "L'inventaire n'a pas été modifié.",
                 "machine_id": machine_id,
                 "version": None,
             })
@@ -220,7 +220,7 @@ def last_reboot():
         lines = output.strip().split("\n")
         valid_lines = [line.strip() for line in lines if re.match(r"\d{4}-\d{2}-\d{2}", line.strip())]
         if not valid_lines:
-            return jsonify({'success': False, 'message': 'Aucune donnee de redemarrage trouvee'}), 500
+            return jsonify({'success': False, 'message': 'Aucune donnée de redémarrage trouvée'}), 500
         last_reboot_time = valid_lines[0]
         if not re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", last_reboot_time):
             # Audit n°2 : la sortie distante reste au journal, pas a l'ecran.
@@ -266,7 +266,7 @@ def reboot_server():
     try:
         delay_minutes = max(0, min(int(data.get('delay_minutes') or 0), 1440))  # cap 24h
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'delay_minutes doit etre un nombre'}), 400
+        return jsonify({'success': False, 'message': 'delay_minutes doit être un nombre'}), 400
 
     if not machine_id:
         return jsonify({'success': False, 'message': 'machine_id manquant'}), 400
@@ -291,12 +291,12 @@ def reboot_server():
         allowed, reason = None, 'fail-open'
     if reason == 'fail-open':
         return jsonify({'success': False,
-                        'message': ("Reboot refuse : la fenetre de maintenance n'a pas pu "
-                                    "etre verifiee.")}), 503
+                        'message': ("Reboot refusé : la fenêtre de maintenance n'a pas pu "
+                                    "être vérifiée.")}), 503
     if not allowed:
         logger.info("Reboot bloque (hors fenetre de maintenance) machine_id=%s", machine_id)
         return jsonify({'success': False,
-                        'message': "Reboot bloque : hors fenetre de maintenance autorisee.",
+                        'message': "Reboot bloqué : hors fenêtre de maintenance autorisée.",
                         'reason': reason}), 423
 
     # Approbation 4-eyes : un reboot est une action destructive (coupure de service).
@@ -308,12 +308,12 @@ def reboot_server():
     except Exception as e:
         logger.error("approval gate (reboot) en echec : redemarrage REFUSE : %s", e)
         return jsonify({'success': False,
-                        'message': ("Reboot refuse : la verification d'approbation a "
-                                    "echoue.")}), 503
+                        'message': ("Reboot refusé : la vérification d'approbation a "
+                                    "échoué.")}), 503
     if _ap is not None:
-        msg = ("Demande d'approbation creee : un 2e administrateur doit valider avant le reboot."
+        msg = ("Demande d'approbation créée : un 2e administrateur doit valider avant le reboot."
                if _ap['status'] == 'created'
-               else "Reboot deja en attente d'approbation par un 2e administrateur.")
+               else "Reboot déjà en attente d'approbation par un 2e administrateur.")
         return jsonify({'success': False, 'pending_approval': True,
                         'request_id': _ap['id'], 'message': msg}), 202
 
@@ -334,11 +334,11 @@ def reboot_server():
 
         if delay_minutes == 0:
             cmd = "systemctl reboot 2>&1 || /sbin/shutdown -r now 2>&1"
-            msg_action = "Redemarrage immediat envoye"
+            msg_action = "Redémarrage immédiat envoyé"
         else:
             # `shutdown -r +N` differe ; broadcast un message aux users connectes
             cmd = f"/sbin/shutdown -r +{delay_minutes} 'Reboot programme par RootWarden dans {delay_minutes} min'"
-            msg_action = f"Redemarrage programme dans {delay_minutes} min"
+            msg_action = f"Redémarrage programmé dans {delay_minutes} min"
 
         # ══ LE CODE RETOUR DECIDE — audit n°2, L2-05 ════════════════════════
         #
@@ -382,8 +382,8 @@ def reboot_server():
                                 f"code {rc if cause is None else type(cause).__name__}")
             return jsonify({
                 'success': False,
-                'message': (f"Redemarrage NON effectue sur {row['name']} : la commande a "
-                            f"echoue (code {rc if cause is None else 'connexion perdue'})."),
+                'message': (f"Redémarrage NON effectué sur {row['name']} : la commande a "
+                            f"échoué (code {rc if cause is None else 'connexion perdue'})."),
                 'delay_minutes': delay_minutes,
             }), 502
 
