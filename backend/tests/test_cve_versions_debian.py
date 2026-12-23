@@ -35,7 +35,7 @@ class _Ssh:
 
 def _paquet(version, nom='curl'):
     """Le paquet tel que le lit le scanner."""
-    return cs.get_installed_packages(_Ssh(f'{nom}\t{version}\n'))[0]
+    return cs.get_installed_packages(_Ssh(f'{nom}\t{version}\tinstalled\n'))[0]
 
 
 def _nvd(produit, **match):
@@ -142,3 +142,13 @@ def test_la_lettre_d_openssl_fait_partie_de_la_version():
             return None, _Flux('OpenSSL 1.1.1n  15 Mar 2022\n' if cmd.startswith('openssl') else ''), _Flux('')
     c = [x for x in cs.get_system_components(S()) if x['name'] == 'openssl']
     assert c[0]['clean_version'] == '1.1.1n'
+
+
+def test_un_paquet_desinstalle_non_purge_n_est_pas_scanne():
+    """P4-12 : `dpkg-query -W` liste aussi l'etat `config-files`."""
+    sortie = ('apache2\t2.4.57-2\tconfig-files\n'
+              'curl\t8.5.0-2\tinstalled\n'
+              'man-db\t2.11.2-2\ttriggers-pending\n'
+              'vieux\t1.0-1\t\n')          # dpkg sans ce champ : rien ne disparait
+    noms = [p['name'] for p in cs.get_installed_packages(_Ssh(sortie))]
+    assert noms == ['curl', 'man-db', 'vieux']

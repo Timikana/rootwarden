@@ -896,7 +896,7 @@ def get_installed_packages(ssh_client) -> list[dict]:
     Retourne [{name, version, clean_version}] dédupliqués par nom.
     """
     stdin, stdout, stderr = ssh_client.exec_command(
-        "dpkg-query -W -f='${Package}\\t${Version}\\n'",
+        "dpkg-query -W -f='${Package}\\t${Version}\\t${db:Status-Status}\\n'",
         timeout=30,
     )
     output = stdout.read().decode('utf-8', errors='replace')
@@ -911,10 +911,16 @@ def get_installed_packages(ssh_client) -> list[dict]:
             f"dpkg-query a echoue (code {code}) : {detail or 'aucun paquet liste'}")
     seen = {}  # Déduplique par nom (ex: libc6:amd64 et libc6:i386 → un seul libc6)
     for line in output.strip().splitlines():
-        parts = line.split('\t', 1)
-        if len(parts) != 2:
+        parts = [p.strip() for p in line.split('\t')]
+        if len(parts) < 2:
             continue
-        name, version = parts[0].strip(), parts[1].strip()
+        name, version = parts[0], parts[1]
+        # Un paquet desinstalle mais non purge (`config-files`) n'a plus que ses
+        # fichiers de configuration. Tout autre etat, `unpacked` ou
+        # `triggers-pending` compris, a son code sur le disque ; un etat vide
+        # (dpkg trop ancien pour ce champ) ne fait rien disparaitre.
+        if len(parts) > 2 and parts[2] in ('config-files', 'not-installed'):
+            continue
         if not name or not version or version in ('<none>', ''):
             continue
         clean_name = name.split(':')[0]  # retirer :amd64 etc.

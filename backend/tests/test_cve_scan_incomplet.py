@@ -55,7 +55,7 @@ class _Ssh:
 
     def exec_command(self, cmd, timeout=None):
         if cmd.startswith('dpkg-query'):
-            sortie = ''.join(f"{n}\t{v}\n" for n, v in self.paquets)
+            sortie = ''.join(f"{n}\t{v}\tinstalled\n" for n, v in self.paquets)
             return None, _Flux(sortie, self.code_dpkg), _Flux('dpkg: erreur')
         if '/etc/os-release' in cmd and 'grep' in cmd:
             return None, _Flux('debian\n'), _Flux('')

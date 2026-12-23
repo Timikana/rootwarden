@@ -137,7 +137,7 @@ class _Ssh:
 
 
 def _scan(cs, blanchies):
-    ssh = _Ssh({'dpkg-query': 'openssl\t3.0.11\n', "grep -i '^ID='": 'debian\n'})
+    ssh = _Ssh({'dpkg-query': 'openssl\t3.0.11\tinstalled\n', "grep -i '^ID='": 'debian\n'})
     opencve = MagicMock()
     opencve.get_cves_for_package.side_effect = lambda nom, v: (
         [{'id': 'CVE-2024-1111', 'summary': '', 'cvss': {'v3': 9.8}}] if nom == 'openssl' else [])
