@@ -132,6 +132,19 @@ scenario() {
 scenario defaut
 scenario reduit HSTS_MAX_AGE=600 HSTS_SOUS_DOMAINES=true
 scenario invalide HSTS_MAX_AGE=abc
+# Audit n°3, P6-17 : Apache tourne, le certificat approche de l'echeance. Il est
+# remplace et SERVI sans redemarrer le conteneur.
+SUJET=/C=FR/ST=IDF/L=Paris/O=RootWarden/OU=IT/CN=localhost
+( env SERVER_NAME=localhost LARAVEL_HTTPS_PORT=8443 CERTIFICAT_INTERVALLE=2 rootwarden-laravel-entrypoint apache2ctl start ) \
+    > /sortie/renouvellement.demarrage 2>&1 || true
+openssl req -x509 -nodes -newkey rsa:2048 -keyout /var/www/certs/localhost.pem -out /var/www/certs/localhost.crt -subj "$SUJET" \
+    -not_before "$(date -u -d '-360 days' +%Y%m%d%H%M%SZ)" -not_after "$(date -u -d '+5 days' +%Y%m%d%H%M%SZ)" 2>/dev/null
+openssl x509 -in /var/www/certs/localhost.crt -noout -fingerprint > /sortie/renouvellement.ancien
+sleep 7
+echo | openssl s_client -connect localhost:443 2>/dev/null | openssl x509 -noout -fingerprint > /sortie/renouvellement.servi 2>/dev/null || true
+echo | openssl s_client -connect localhost:443 2>/dev/null | openssl x509 -noout -checkend 25920000 > /sortie/renouvellement.duree 2>&1 || true
+openssl x509 -in /var/www/certs/localhost.crt -noout -fingerprint > /sortie/renouvellement.disque
+apache2ctl stop > /dev/null 2>&1 || true
 echo OK > /sortie/statut
 chmod -R a+rwX /sortie
 SH
@@ -206,6 +219,13 @@ refute "/server-status ne sert pas l'etat d'Apache" grep -q 'Apache Server Statu
 # ── Redirection HTTP -> HTTPS ────────────────────────────────────────────────
 verifie "HTTP : 301 vers https://localhost:8443/connexion" \
     test "$(en_tete "$D.http" Location)" = "https://localhost:8443/connexion"
+
+# ── Certificat renouvele en marche (audit n°3, P6-17) ────────────────────────
+R="$T/sortie/renouvellement"
+verifie "certificat : un certificat est servi" grep -q Fingerprint "$R.servi"
+refute "certificat : l'ancien n'est plus sur le disque" cmp -s "$R.ancien" "$R.disque"
+verifie "certificat : le nouveau est SERVI sans redemarrage" cmp -s "$R.servi" "$R.disque"
+verifie "certificat : il vaut encore 300 jours au moins" grep -q 'will not expire' "$R.duree"
 
 # ── TLS (L7-13 ; mutations M47, M60) ─────────────────────────────────────────
 for v in tls1 tls1_1; do refute "TLS : ${v} refuse" grep -qx "$v accepte" "$D.tls"; done
