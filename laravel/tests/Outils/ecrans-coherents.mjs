@@ -107,7 +107,8 @@ const LIBELLES = {
         url_scan: 'route', url_comparaison: 'route', langue: 'locale' } },
     'services.js': { cat: ['services'] },
     'supervision.js': { cat: ['superv'], hors: { url_profil: 'route', chemins_config: 'calcule', url_version: 'route',
-        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule' } },
+        routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule',
+        profils_lus_par: 'SupervisionController::PLATEFORMES_A_PROFIL' } },
     'taches.js': { cat: ['tasks'] },
     'tickets.js': { cat: ['tickets'] },
     'wazuh.js': { cat: ['wazuh'], hors: { status_: 'prefixe : t(\'status_\' + x)' } },
@@ -177,7 +178,8 @@ function pageSupervision() {
     const lib = libellesDe('supervision.js', {
         routes_machine: JSON.stringify(routesSupervision()),
         chemins_config: JSON.stringify({ zabbix: '/etc/zabbix/z.conf', centreon: '/etc/centreon/c.conf' }),
-        depl_bloque: '{}', reconf_bloque: '{}',
+        depl_bloque: '{}', reconf_bloque: '{}', profils_lus_par: '["zabbix"]',
+        url_profil: '/api/gateway/supervision/machines/{mid}/profile', url_releve_parc: '/releve',
         depl_versions: JSON.stringify({ zabbix: '7.0', centreon: '24.04' }),
         url_version: '/api/gateway/supervision/zabbix/version',
     });
@@ -196,6 +198,9 @@ function pageSupervision() {
             <option value="zabbix" selected>Zabbix</option><option value="centreon">Centreon</option>
         </select>
         <div id="config-zabbix"></div><div id="config-centreon" hidden></div>
+        <div id="reconf-zabbix"></div><div id="reconf-centreon" hidden></div>
+        <a data-rw="superv-reglages-lien-2" href="/supervision?reglages=2&plateforme=zabbix#reglages">r</a>
+        <input type="hidden" data-rw="superv-reglages-plateforme" value="zabbix">
         <button data-rw="superv-desinstaller" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
         <button data-rw="superv-reconfigurer" data-machine="2" data-nom="srv-a">x</button>
         <button data-rw="superv-deployer" data-machine="2" data-nom="srv-a" data-environnement="DEV">x</button>
@@ -223,6 +228,14 @@ function pageSupervision() {
             <button data-rw="superv-restaurer-confirmer">oui</button>
         </div>
         <p data-rw="superv-restaurer-message"></p>
+        ${ilot('superv-profils-donnees', { zabbix: [{ id: 7, name: 'Interne' }, { id: 8, name: 'Externe' }],
+            centreon: [{ id: 9, name: 'Interne' }] })}
+        ${ilot('superv-assignations-donnees', { zabbix: { 2: 7 }, centreon: { 2: 9 } })}
+        <select data-rw="superv-affectation-2" data-machine="2"></select>
+        <button data-rw="superv-relever-parc">parc</button>
+        <div data-rw="superv-panneau-releve" hidden><button data-rw="superv-releve-annuler">non</button>
+            <button data-rw="superv-releve-confirmer">oui</button></div>
+        <p data-rw="superv-releve-message"></p>
         <button data-rw="superv-detecter-version" data-machine="2" data-nom="srv-a">version</button>
         <p data-rw="superv-version-message"></p>`, 'supervision.js');
 }
@@ -295,6 +308,138 @@ scenario('L6-24', 'supervision : « detecter la version » suit la plateforme ch
     p.rw('superv-detecter-version').click();
     const c = p.dernier('/version');
     verifie('Centreon interroge la route Centreon', !! c && c.url === '/api/gateway/supervision/centreon/version', c && c.url);
+});
+
+scenario('P5-10', 'supervision : « Reglages » emporte la plateforme choisie, et les avis de reconfiguration la suivent', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    verifie('le lien garde la machine et porte Centreon',
+        p.rw('superv-reglages-lien-2').getAttribute('href') === '/supervision?reglages=2&plateforme=centreon#reglages',
+        p.rw('superv-reglages-lien-2').getAttribute('href'));
+    verifie('le formulaire ouvert porte Centreon', p.rw('superv-reglages-plateforme').value === 'centreon');
+    const d = p.fenetre.document;
+    verifie('l\'avis de Zabbix laisse la place a celui de Centreon',
+        d.getElementById('reconf-zabbix').hidden && ! d.getElementById('reconf-centreon').hidden);
+});
+
+scenario('P5-11', 'supervision : le panneau de reconfiguration dit fusion pour Zabbix, remplacement ailleurs', async () => {
+    const p = pageSupervision();
+    p.rw('superv-reconfigurer').click();
+    verifie('temoin : Zabbix fusionne', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_fusion'
+        && p.rw('superv-reconf-cout').textContent === 'reconf_cout', p.rw('superv-reconf-effet-fusion').textContent);
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    p.rw('superv-reconfigurer').click();
+    verifie('Centreon remplace le fichier entier', p.rw('superv-reconf-effet-fusion').textContent === 'reconf_effet_remplace'
+        && p.rw('superv-reconf-cout').textContent === 'reconf_cout_remplace', p.rw('superv-reconf-effet-fusion').textContent);
+});
+
+/** Le flux d'un deploiement Zabbix, sous la forme que `zabbix_deploy` rend. */
+const FLUX_DEPOT_EN_ECHEC = `START_MACHINE::2::Deploiement agent zabbix-agent2 v7.0 sur srv-a.
+E: depot injoignable
+Exécution terminée (code 5).
+WARN: Depot Zabbix : code 5. L'installation du paquet dira si cela porte a consequence.
+Exécution terminée (code 0).
+INFO: Fichier /etc/zabbix/zabbix_agent2.conf mis a jour avec succes.
+`;
+
+async function deploieAvec(flux) {
+    const p = pageSupervision();
+    p.rw('superv-deployer').click();
+    p.rw('superv-depl-confirmer').click();
+    p.dernier('/z/deploiement').repond(reponse(200, flux));
+    await laisse();
+    await laisse();
+    return p;
+}
+
+scenario('P5-18', 'supervision : un depot en echec tolere par le backend n\'est pas un deploiement en echec', async () => {
+    const p = await deploieAvec(FLUX_DEPOT_EN_ECHEC + 'SUCCESS_MACHINE::2::Deploiement reussie pour srv-a.\n');
+    const m = p.rw('superv-depl-message');
+    verifie('le verdict suit le marqueur final', m.textContent.startsWith('depl_reussi'), m.textContent);
+    verifie('l\'etape toleree se dit par un avertissement, pas en vert',
+        m.textContent.includes('reconf_avertissements') && m.className.includes('--attention'), m.className);
+});
+
+scenario('P5-18', 'supervision : un marqueur final en erreur reste un echec, et nomme ses seuls codes', async () => {
+    const lib = traduit('superv.depl_echouee');
+    verifie('temoin : le libelle porte les codes', lib.includes(':codes'));
+    const p = await deploieAvec(FLUX_DEPOT_EN_ECHEC
+        + 'ERROR_MACHINE::2::Deploiement echouee sur srv-a — installation du paquet (code 100), dechiffrement de la cle PSK (code illisible). L\'inventaire n\'a pas ete modifie.\n');
+    const m = p.rw('superv-depl-message');
+    verifie('echec annonce', m.textContent.startsWith('depl_echouee') && m.className.includes('--echec'), m.textContent);
+    const coupe = await deploieAvec(FLUX_DEPOT_EN_ECHEC);
+    verifie('sans marqueur, le deploiement est inacheve', coupe.rw('superv-depl-message').textContent === 'depl_inachevee',
+        coupe.rw('superv-depl-message').textContent);
+});
+
+scenario('P5-21', 'supervision : un rattachement refuse rend au selecteur la valeur enregistree', async () => {
+    const p = pageSupervision();
+    const sel = p.rw('superv-affectation-2');
+    verifie('temoin : le profil enregistre est affiche', sel.value === '7', sel.value);
+    p.choisit(sel, '8');
+    p.dernier('/profile?platform=zabbix').repond(reponse(500, { success: false, message: 'Erreur interne' }));
+    await laisse();
+    verifie('la valeur refusee ne reste pas affichee', sel.value === '7' && ! sel.disabled, sel.value);
+    verifie('le refus se dit', p.rw('superv-depl-message').className.includes('--echec'));
+    p.choisit(sel, '8');
+    p.dernier('/profile?platform=zabbix').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('temoin : accepte, le nouveau profil reste', sel.value === '8', sel.value);
+});
+
+scenario('P5-21', 'supervision : une plateforme qui ne lit pas les profils n\'offre pas de rattachement', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-plateforme'), 'centreon');
+    const sel = p.rw('superv-affectation-2');
+    verifie('le selecteur est desactive et dit pourquoi', sel.disabled && sel.textContent === 'profil_non_lu', sel.textContent);
+    p.choisit(p.rw('superv-plateforme'), 'zabbix');
+    verifie('temoin : Zabbix le rend', ! sel.disabled && sel.value === '7', sel.value);
+});
+
+scenario('INCERTAIN', 'supervision : un geste sans reponse (504 ou reseau coupe) se dit inconnu, sans verification', async () => {
+    const gestes = [
+        ['depl', 'superv-deployer', '/z/deploiement', 'depl_refus'],
+        ['reconf', 'superv-reconfigurer', '/z/reconfiguration', 'reconf_refus'],
+        ['desinst', 'superv-desinstaller', '/z/desinstallation', 'desinst_refus'],
+        ['releve', 'superv-relever-parc', '/releve', 'releve_refus'],
+        ['sauver', 'superv-sauver', '/z/ecriture', 'editeur_sauver_refus'],
+    ];
+    for (const [g, ouvrir, route, refus] of gestes) {
+        for (const cas of ['504', 'coupure', 'refus']) {
+            const p = pageSupervision();
+            p.choisit(p.rw('superv-serveur'), '2');
+            p.rw('superv-editeur-contenu').value = 'Server=x';
+            p.rw(ouvrir).click();
+            p.rw('superv-' + g + '-confirmer').click();
+            const appel = p.dernier(route);
+            if (cas === 'coupure') { appel.rejette(); }
+            else if (cas === '504') { appel.repond(reponse(504, { success: false, incertain: true, message: 'delai' })); }
+            else { appel.repond(reponse(400, { success: false, message: 'non' })); }
+            await laisse();
+            const m = p.rw('superv-' + g + '-message');
+            const attendu = cas === 'refus' ? refus : (g === 'releve' ? 'releve_inconnu' : 'issue_inconnue');
+            verifie(g + ', ' + cas, m.textContent === attendu
+                && m.className.includes(cas === 'refus' ? '--echec' : '--attention'), m.className + ' ' + m.textContent);
+            verifie(g + ', ' + cas + ' : aucune verification lancee', ! p.appels.some((a) => a.url.endsWith('/version')));
+        }
+    }
+});
+
+scenario('INCERTAIN', 'supervision : une restauration et un rattachement sans reponse se disent inconnus', async () => {
+    const p = pageSupervision();
+    p.choisit(p.rw('superv-serveur'), '2');
+    p.rw('superv-lire-sauvegardes').click();
+    p.dernier('/z/sauvegardes').repond(reponse(200, { success: true, backups: [{ filename: 'a.bak' }] }));
+    await laisse();
+    p.rw('superv-restaurer').click();
+    p.rw('superv-restaurer-confirmer').click();
+    p.dernier('/z/restauration').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('restauration', p.rw('superv-restaurer-message').textContent === 'issue_inconnue', p.rw('superv-restaurer-message').textContent);
+    p.choisit(p.rw('superv-affectation-2'), '8');
+    p.dernier('/profile?platform=zabbix').rejette();
+    await laisse();
+    verifie('rattachement', p.rw('superv-depl-message').textContent === 'profil_inconnu', p.rw('superv-depl-message').textContent);
 });
 
 scenario('L6-20', 'supervision : le panneau d\'ecriture nomme le serveur, pas « le serveur choisi »', async () => {
@@ -393,6 +538,51 @@ async function listeReglesWazuh(p) {
     return [...p.fenetre.document.querySelectorAll('[data-rw="wazuh-regle-ouvrir"]')];
 }
 const regleWazuh = (nom) => reponse(200, { success: true, rule: { name: nom, rule_type: 'rules', content: '<x/>' } });
+
+scenario('P5-14', 'wazuh : un agent releve sans identifiant n\'est pas « aucun agent »', async () => {
+    const p = page(`${ilot('wazuh-libelles', libellesDe('wazuh.js', { status_active: 'status_active',
+        status_never_connected: 'status_never_connected', status_unknown: 'status_unknown' }))}
+        <div data-rw="wazuh-agents"></div>`, 'wazuh.js');
+    const ligne = (id, plus) => Object.assign({ id, name: 'srv-' + id, agent_id: null, version: null, status: null,
+        group_name: null, environment: 'DEV' }, plus);
+    // La forme de `list_servers` : LEFT JOIN, colonnes d'agent a null sans agent.
+    p.dernier('/wazuh/servers').repond(reponse(200, { success: true, servers: [
+        ligne(1, { version: 'v4.14.5', status: 'active', group_name: 'web' }),
+        ligne(2, { agent_id: '004', version: 'v4.14.5', status: 'never_connected' }),
+        ligne(3, { status: 'unknown' }),
+        ligne(4, { status: 'never_connected' }),
+        ligne(5, {}),
+    ] }));
+    await laisse();
+    const lignes = p.fenetre.document.querySelectorAll('[data-rw="wazuh-agent"]')
+        .map((l) => l.children.map((td) => td.textContent).join('|'));
+    verifie('actif sans identifiant', lignes[0] === 'srv-1|—|status_active|v4.14.5|web|DEV', lignes[0]);
+    verifie('identifiant affiche, statut traduit', lignes[1] === 'srv-2|004|status_never_connected|v4.14.5|—|DEV', lignes[1]);
+    verifie('un paquet reste apres une desinstallation : etat inconnu', lignes[2].includes('status_unknown'), lignes[2]);
+    verifie('temoin : desinstalle, ou jamais eu d\'agent', lignes[3].includes('sans_agent') && lignes[4].includes('sans_agent'),
+        lignes[3] + ' / ' + lignes[4]);
+});
+
+scenario('P5-14', 'wazuh : chaque statut de la base a son libelle, dans les deux langues', async () => {
+    const statuts = ['active', 'disconnected', 'never_connected', 'pending', 'unknown'];
+    for (const langue of ['fr', 'en']) {
+        const cat = readFileSync(join(JS, '../../lang/' + langue + '/wazuh.php'), 'utf8');
+        verifie(langue, statuts.every((x) => cat.includes("'status_" + x + "'")));
+    }
+});
+
+scenario('INCERTAIN', 'wazuh : un enregistrement sans reponse n\'affirme pas que rien n\'est enregistre', async () => {
+    for (const cas of ['504', 'coupure']) {
+        const p = pageWazuhRegles();
+        p.rw('wazuh-regle-nom').value = 'r1';
+        p.rw('wazuh-regle-enregistrer').click();
+        const e = p.appels.filter((a) => a.methode === 'POST').pop();
+        if (cas === '504') { e.repond(reponse(504, { success: false, incertain: true, message: 'delai' })); } else { e.rejette(); }
+        await laisse();
+        verifie(cas, p.rw('wazuh-regle-annonce').textContent === 'enr_reseau', p.rw('wazuh-regle-annonce').textContent);
+    }
+    verifie('le libelle le dit', /inconnue/.test(traduit('wazuh.enr_reseau')) && ! /Rien n'a été/.test(traduit('wazuh.enr_reseau')));
+});
 
 scenario('L6-09', 'wazuh : ouvrir une autre regle question posee ne supprime pas une regle non nommee', async () => {
     const p = pageWazuhRegles();
@@ -1860,11 +2050,16 @@ scenario('L6-19', 'audit SSH : un double clic sur « Suspendre » n\'envoie qu\'
 
 /* ═══ JS-8 — la confirmation envoie ce que le panneau a annonce ════════════ */
 
+/** Les phrases d'issue : composees par le script (`'issue_' + geste`), le banc les pose donc nommement. */
+const PHRASES_POLITIQUES = Object.fromEntries(['issue_deploy_ok', 'issue_deploy_echec', 'issue_remove_ok', 'issue_remove_echec',
+    'issue_rollback_ok', 'issue_rollback_echec', 'issue_audit_ok', 'issue_audit_absent', 'issue_audit_vide',
+    'issue_audit_echec', 'issue_audit_inconnue', 'issue_inconnue'].map((c) => [c, c + ' :compte@:machine :chemin']));
+
 function pagePolitiques(extra) {
     return page(`
         ${extra || ''}
         ${ilot('politiques-libelles', libellesDe('politiques.js', { portee: { borne: 'borne', root_all: 'root' }, aide: {},
-            portee_borne: 'portee_borne', portee_root: 'portee_root' }))}
+            portee_borne: 'portee_borne', portee_root: 'portee_root', ...PHRASES_POLITIQUES }))}
         <form data-rw="politique-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <select data-rw="politique-prereglage"><option value="borne">b</option><option value="root_all">r</option></select>
             <div data-rw="politique-portee"></div><div data-rw="politique-aide"></div>
@@ -1875,6 +2070,7 @@ function pagePolitiques(extra) {
         <div data-rw="politique-panneau" hidden><h2 data-rw="politique-panneau-titre"></h2>
             <p data-rw="politique-panneau-texte"></p><p data-rw="politique-panneau-detail"></p>
             <button data-rw="politique-confirmer">ok</button><button data-rw="politique-annuler">non</button></div>
+        <p data-rw="politique-annonce"></p>
         <div data-rw="politique-resultat" hidden><pre data-rw="politique-sortie"></pre></div>
         <div data-rw="politiques-panneau-stepup" hidden><input data-rw="politiques-stepup-code">
             <button data-rw="politiques-stepup-valider">valider</button>
@@ -1896,7 +2092,7 @@ scenario('JS-8', 'politiques : un prereglage change panneau ouvert ne part pas',
 function pageSftp(extra) {
     return page(`
         ${extra || ''}
-        ${ilot('sftp-libelles', libellesDe('acces-sftp.js'))}
+        ${ilot('sftp-libelles', libellesDe('acces-sftp.js', PHRASES_POLITIQUES))}
         <form data-rw="sftp-form" data-machine="2" data-compte="9" data-nom-machine="srv-b" data-nom-compte="alice">
             <input data-rw="sftp-chroot" value="/srv/sftp"><input data-rw="sftp-working" value="">
             <label><input type="checkbox" name="allow_shell" data-effet="ouvre"><span data-rw="sftp-titre-shell">shell</span></label>
@@ -1905,6 +2101,7 @@ function pageSftp(extra) {
         <div data-rw="sftp-panneau" hidden><h2 data-rw="sftp-panneau-titre"></h2>
             <p data-rw="sftp-panneau-texte"></p><p data-rw="sftp-panneau-detail"></p>
             <button data-rw="sftp-confirmer">ok</button><button data-rw="sftp-annuler">non</button></div>
+        <p data-rw="sftp-annonce"></p>
         <div data-rw="sftp-resultat" hidden><pre data-rw="sftp-sortie"></pre></div>`, 'acces-sftp.js');
 }
 
@@ -2498,10 +2695,13 @@ const FIXTURES_JS9 = {
         </div>`,
     'approbations.js': () => `
         ${ilot('appr-libelles', libellesDe('approbations.js'))}
+        <button class="appr-tab rw-onglet rw-onglet--actif" data-status="pending" data-rw="onglet-pending" aria-selected="true">p</button>
+        <button class="appr-tab rw-onglet" data-status="approved" data-rw="onglet-approved" aria-selected="false">a</button>
+        <p data-rw="appr-annonce"></p>
         <table><tbody id="appr-tbody"></tbody></table>`,
     'taches.js': () => `
         ${ilot('task-libelles', libellesDe('taches.js'))}
-        <p id="task-annonce"></p><div id="task-stats"></div>
+        <p id="task-annonce"></p><p id="task-etat"></p><div id="task-stats"></div>
         <select id="task-filter"><option value="">tout</option></select><input type="checkbox" id="task-autorefresh">
         <table><tbody id="task-tbody"></tbody></table>`,
     'derive-config.js': () => `
@@ -3280,6 +3480,71 @@ scenario('LOT-D', 'wazuh : aucun ecran n\'emet `set_group` (501 au lot D) — la
     verifie('aucun script ne vise /wazuh/group', ! sources.some((s) => /['"`]\/wazuh\/group/.test(s)));
 });
 
+/* ── P5-08 : politiques sudo / SFTP — chaque issue a sa phrase, et le contenu se montre ── */
+
+const ECRANS_POLITIQUES = [
+    ['politiques sudo', pagePolitiques, 'politique', 'sudo', '/etc/sudoers.d/rootwarden-alice', 'alice ALL=(root) /usr/bin/journalctl\n'],
+    ['acces SFTP', pageSftp, 'sftp', 'sftp', '/etc/ssh/sshd_config.d/rootwarden-alice.conf', 'Match User alice\n'],
+];
+
+scenario('P5-08', 'politiques : « Auditer » montre le contenu du fichier, et distingue absent, vide, illisible et inconnu', async () => {
+    for (const [nom, fabrique, pre, type, chemin, contenu] of ECRANS_POLITIQUES) {
+        const cas = [
+            // La forme de `sudo_audit` / `sftp_audit`.
+            [200, { success: true, exists: true, content: contenu, target_path: chemin }, 'issue_audit_ok', contenu],
+            [200, { success: true, exists: false, content: '', target_path: chemin }, 'issue_audit_absent', null],
+            [200, { success: true, exists: true, content: '', target_path: chemin }, 'issue_audit_vide', null],
+            [500, { success: false, message: 'Erreur SSH' }, 'issue_audit_echec', 'Erreur SSH'],
+            [504, { success: false, incertain: true, message: 'delai' }, 'issue_audit_inconnue', null],
+        ];
+        const p = fabrique();
+        for (const [statut, corps, cle, detail] of cas) {
+            p.rw(pre + '-auditer').click();
+            p.dernier('/policy/' + type + '/audit').repond(reponse(statut, corps));
+            await laisse();
+            const attendue = cle + ' alice@srv-b ' + (corps.target_path || '?');
+            verifie(nom + ' ' + cle, p.rw(pre + '-annonce').textContent === attendue, p.rw(pre + '-annonce').textContent);
+            verifie(nom + ' ' + cle + ' : cadre', p.rw(pre + '-resultat').hidden === (detail === null)
+                && (detail === null || p.rw(pre + '-sortie').textContent === detail),
+                p.rw(pre + '-resultat').hidden + ' ' + p.rw(pre + '-sortie').textContent);
+        }
+    }
+});
+
+scenario('P5-08', 'politiques : reussite, echec et issue inconnue ont chacun leur phrase, jamais un cadre vide', async () => {
+    for (const [nom, fabrique, pre, type, chemin] of ECRANS_POLITIQUES) {
+        for (const geste of ['deploy', 'remove', 'rollback']) {
+            const p = fabrique(`<table><tr><td>2026-12-01</td><td><button data-rw="${pre}-rollback" data-deploiement="7">annuler</button></td></tr></table>`);
+            const joue = async (repond) => {
+                if (geste === 'rollback') { p.rw(pre + '-rollback').click(); } else {
+                    p.rw(pre + (geste === 'deploy' ? '-deployer' : '-retirer')).click();
+                    p.rw(pre + '-confirmer').click();
+                }
+                repond(p.dernier(geste === 'rollback' ? '/policy/rollback' : '/policy/' + type + '/' + geste));
+                await laisse();
+                return [p.rw(pre + '-annonce').textContent, p.rw(pre + '-annonce').className, p.rw(pre + '-resultat').hidden];
+            };
+            const [ok, classeOk, videOk] = await joue((a) => a.repond(reponse(200, { success: true, target_path: chemin,
+                previous_content: null, new_content: 'x', validation_output: 'parsed OK', deployment_id: 4 })));
+            verifie(nom + ' ' + geste + ' reussi', ok === 'issue_' + geste + '_ok alice@srv-b ' + chemin
+                && classeOk.includes('--ok') && videOk, ok + ' ' + classeOk);
+            const [ko, classeKo, videKo] = await joue((a) => a.repond(reponse(400, { success: false, message: 'visudo refuse' })));
+            verifie(nom + ' ' + geste + ' en echec', ko.startsWith('issue_' + geste + '_echec') && classeKo.includes('--echec')
+                && ! videKo && p.rw(pre + '-sortie').textContent === 'visudo refuse', ko + ' ' + classeKo);
+            for (const [cas, repond] of [['coupure', (a) => a.rejette()],
+                ['504', (a) => a.repond(reponse(504, { success: false, incertain: true, message: 'delai' }))]]) {
+                const [inc, classeInc, videInc] = await joue(repond);
+                verifie(nom + ' ' + geste + ' ' + cas, inc.startsWith('issue_inconnue alice@srv-b')
+                    && classeInc.includes('--attention') && videInc, inc + ' ' + classeInc);
+            }
+        }
+        for (const cle of Object.keys(PHRASES_POLITIQUES)) {
+            const vraie = traduit((pre === 'sftp' ? 'sftp.' : 'politiques.') + cle);
+            verifie(nom + ' : ' + cle + ' existe et nomme la machine', !! vraie && vraie.includes(':machine'), vraie);
+        }
+    }
+});
+
 /*
  * ── LOT-D : politiques sudo / SFTP — `etat_intermediaire` et `etat_illisible`
  * sont des ALERTES distinctes d'un echec ordinaire. Le texte est le `message`
@@ -3458,6 +3723,74 @@ scenario('L6-23', 'docker : un echec de lecture n\'affiche pas « aucun conteneu
 });
 
 /* ═══ JS-12 — un geste en vol ne part pas deux fois ════════════════════════ */
+
+/* ── P5-22 : ce qu'un lecteur d'ecran entend ── */
+
+const DEMANDE = { id: 5, status: 'pending', action_type: 'sudo_deploy', target: 'alice', machine_name: 'srv-a', requester: 'bob', is_own: false };
+
+async function pageApprobations() {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals?status=pending').repond(reponse(200, { success: true, approvals: [DEMANDE] }));
+    await laisse();
+    return p;
+}
+
+scenario('P5-22', 'approbations : l\'onglet choisi se declare selectionne, et lui seul', async () => {
+    const p = await pageApprobations();
+    p.rw('onglet-approved').click();
+    verifie('aria-selected suit le choix', p.rw('onglet-approved').getAttribute('aria-selected') === 'true'
+        && p.rw('onglet-pending').getAttribute('aria-selected') === 'false');
+});
+
+scenario('P5-22', 'approbations : une decision refusee ou sans reponse s\'annonce et ne remplace pas le tableau', async () => {
+    const cas = [
+        [(a) => a.repond(reponse(409, { success: false, message: 'Demande deja traitee' })), 'Demande deja traitee', '--echec'],
+        [(a) => a.repond(reponse(500, {})), 'err_decide', '--echec'],
+        [(a) => a.repond(reponse(504, { success: false, incertain: true, message: 'delai' })), 'err_inconnue', '--attention'],
+        [(a) => a.rejette(), 'err_inconnue', '--attention'],
+        [(a) => a.repond(reponse(200, { success: true })), 'done', '--ok'],
+    ];
+    for (const [repond, texte, classe] of cas) {
+        const p = await pageApprobations();
+        [...p.q('#appr-tbody').querySelectorAll('button')].find((b) => b.textContent === 'approve').click();
+        repond(p.dernier('/approvals/5/approve'));
+        await laisse();
+        const zone = p.rw('appr-annonce');
+        verifie('annonce : ' + texte, zone.textContent === texte && zone.className.includes(classe), zone.className + ' ' + zone.textContent);
+        verifie(texte + ' : la liste reste, et se relit', p.q('#appr-tbody').textContent.includes('sudo_deploy')
+            && p.enAttente('/approvals?status=pending').length === 1);
+    }
+});
+
+scenario('P5-22', 'approbations : un chargement en echec s\'annonce', async () => {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals?status=pending').repond(reponse(500, {}));
+    await laisse();
+    verifie('annonce', p.rw('appr-annonce').textContent === 'err_load', p.rw('appr-annonce').textContent);
+});
+
+scenario('P5-22', 'taches : la zone annoncee ne change que si l\'etat change', async () => {
+    const p = page(FIXTURES_JS9['taches.js']().replace('"etat_liste":"etat_liste"', '"etat_liste":":total/:en_cours/:echecs"'), 'taches.js');
+    const etat = p.q('#task-etat');
+    let ecritures = 0;
+    const origine = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(etat), 'textContent')
+        || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(etat)), 'textContent');
+    Object.defineProperty(etat, 'textContent', { get() { return origine.get.call(this); },
+        set(v) { ecritures += 1; origine.set.call(this, v); } });
+    const tour = async (taches) => {
+        p.dernier('/tasks/list').repond(taches ? reponse(200, { success: true, tasks: taches }) : reponse(500, {}));
+        p.dernier('/tasks/stats').repond(reponse(200, { success: true, last24h: {}, running: 0 }));
+        await laisse();
+        p.q('#task-filter').dispatchEvent(p.evenement('change'));      // le meme chargement que la minuterie
+        return [etat.textContent, ecritures];
+    };
+    const enCours = { status: 'running', task_type: 'cve_scan', label: 't' };
+    verifie('premier etat', String(await tour([enCours])) === '1/1/0,1', etat.textContent + ' ' + ecritures);
+    verifie('rien de neuf : aucune ecriture', String(await tour([enCours])) === '1/1/0,1', ecritures);
+    verifie('une tache echoue : annonce', String(await tour([{ ...enCours, status: 'error' }])) === '1/0/1,2', etat.textContent);
+    verifie('un chargement en echec : annonce une fois', String(await tour(null)) === 'err_load,3' && String(await tour(null)) === 'err_load,3', ecritures);
+    verifie('temoin : l\'heure reste affichee a chaque tour', p.q('#task-annonce').textContent !== '');
+});
 
 scenario('JS-12', 'approbations : un double clic sur « Approuver » n\'envoie qu\'une decision', async () => {
     const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');

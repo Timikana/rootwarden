@@ -60,6 +60,12 @@ class AccesSftpController extends Controller
             'confirmer_machine', 'confirmer_compte', 'confirmer_effet', 'aucun_reglage_ouvert',
                 // L'annulation d'un deploiement, rouverte le 2026-09-07.
                 'rollback_confirme',
+                // Une phrase par issue. Les jetons (:machine, :compte, :chemin) sont
+                // substitues par le script, qui connait la cible du geste.
+                'issue_deploy_ok', 'issue_deploy_echec', 'issue_remove_ok',
+                'issue_remove_echec', 'issue_rollback_ok', 'issue_rollback_echec',
+                'issue_audit_ok', 'issue_audit_absent', 'issue_audit_vide',
+                'issue_audit_echec', 'issue_audit_inconnue', 'issue_inconnue',
         ] as $cle) {
             $libelles[$cle] = __('sftp.' . $cle);
         }

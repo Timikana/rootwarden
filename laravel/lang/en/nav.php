@@ -77,6 +77,7 @@ return [
     'langue_en'              => 'English',
     'langue_basculer'        => 'Show the portal in :langue',
     'legende_ancien_portail' => 'Entries marked with an arrow open the previous portal in a new tab.',
+    'menu'            => 'Main menu',
     'ouvrir_menu'     => 'Open menu',
     'fermer_menu'     => 'Close menu',
 ];

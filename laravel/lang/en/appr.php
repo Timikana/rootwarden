@@ -43,4 +43,5 @@ return [
     'done'       => 'Decision saved.',
     'err_load'   => 'The requests could not be loaded.',
     'err_decide' => 'The decision could not be saved.',
+    'err_inconnue' => "Outcome unknown: no reply was received. The list has been read again: check the request before trying again.",
 ];

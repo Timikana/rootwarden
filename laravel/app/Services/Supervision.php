@@ -186,8 +186,8 @@ class Supervision
      * Enregistre la configuration globale d'UNE plateforme — sous-lot V4.
      *
      * `WHERE platform = ?` — ET C'EST TOUT LE SUJET. Le backend
-     * (`supervision.py:508`) fait `SELECT id ... ORDER BY id DESC LIMIT 1` SANS
-     * filtre de plateforme puis `UPDATE ... WHERE id`. Mesure du 2026-08-22 :
+     * (`save_config`) faisait, jusqu'a l'audit n°3, un `SELECT id ... ORDER BY id
+     * DESC LIMIT 1` SANS filtre de plateforme puis `UPDATE ... WHERE id`. Mesure du 2026-08-22 :
      * enregistrer le formulaire Zabbix a ecrit la valeur tapee DANS LA LIGNE
      * CENTREON, et laisse la ligne Zabbix intacte — l'exploitant voit un succes,
      * sa configuration Zabbix n'a pas bouge, et celle de Centreon est corrompue.

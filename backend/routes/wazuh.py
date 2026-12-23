@@ -129,6 +129,20 @@ def _dec(enc_val):
         return ''
 
 
+def _lit_agent_id(client, root_pwd):
+    """L'identifiant de l'agent : le premier champ de `client.keys`.
+
+    Rend `(identifiant ou None, lecture faite)`. Une ligne y vaut `001 nom any
+    cle`. L'ancienne commande cherchait `^ID:`, que ce fichier ne contient pas,
+    et son repli apres `||` ne s'executait jamais : `awk` rend 0 sur une entree
+    vide (audit n°3, P5-14).
+    """
+    out, _, code = execute_as_root(
+        client, "awk '$1 ~ /^[0-9]+$/ { print $1; exit }' /var/ossec/etc/client.keys",
+        root_pwd, logger=logger, timeout=10)
+    return (out or '').strip()[:10] or None, code == 0
+
+
 def _upsert_agent(machine_id, **fields):
     if not fields:
         return
@@ -478,13 +492,9 @@ systemctl enable --now wazuh-agent
                 root_pwd, logger=logger, timeout=10)
             version = (v_out or '').strip()[:20] or 'unknown'
 
-            id_out, _, _ = execute_as_root(client,
-                "grep -E '^ID:' /var/ossec/etc/client.keys 2>/dev/null | head -1 | awk '{print $2}' || "
-                "cat /var/ossec/etc/client.keys 2>/dev/null | head -1 | awk '{print $1}'",
-                root_pwd, logger=logger, timeout=10)
-            agent_id = (id_out or '').strip()[:10]
+            agent_id, _ = _lit_agent_id(client, root_pwd)
 
-        _upsert_agent(row['id'], agent_id=agent_id or None, version=version,
+        _upsert_agent(row['id'], agent_id=agent_id, version=version,
                       group_name=group, status='pending', installed_at=datetime.datetime.now())
         _audit(user_id, 'install', f"machine_id={row['id']} agent_id={agent_id} version={version} group={group}")
         return jsonify({'success': True, 'agent_id': agent_id, 'version': version, 'group': group})
@@ -707,13 +717,9 @@ systemctl enable --now wazuh-agent
                     root_pwd, logger=logger, timeout=10)
                 version = (v_out or '').strip()[:20] or 'unknown'
 
-                id_out, _, _ = execute_as_root(client,
-                    "grep -E '^ID:' /var/ossec/etc/client.keys 2>/dev/null | head -1 | awk '{print $2}' || "
-                    "cat /var/ossec/etc/client.keys 2>/dev/null | head -1 | awk '{print $1}'",
-                    root_pwd, logger=logger, timeout=10)
-                agent_id = (id_out or '').strip()[:10]
+                agent_id, _ = _lit_agent_id(client, root_pwd)
 
-            _upsert_agent(t['id'], agent_id=agent_id or None, version=version,
+            _upsert_agent(t['id'], agent_id=agent_id, version=version,
                           group_name=group, status='pending',
                           installed_at=datetime.datetime.now())
             results['ok'] += 1
@@ -773,17 +779,18 @@ def detect():
                 "|| echo NOT_INSTALLED",
                 root_pwd, logger=logger, timeout=10)
             v_out = (v_out or '').strip()
-            if not v_out or v_out == 'NOT_INSTALLED':
+            # Une sonde en echec n'est pas une absence : elle n'a rien lu.
+            if code != 0:
+                return jsonify({'success': False, 'detected': None,
+                                'message': f"Lecture impossible sur {row['name']} : la presence "
+                                           "d'un agent Wazuh n'est pas connue."}), 502
+            if v_out == 'NOT_INSTALLED':
                 return jsonify({'success': False, 'detected': False,
                                 'message': f"Aucun agent Wazuh detecte sur {row['name']}."})
 
             version = v_out[:20] or 'unknown'
 
-            id_out, _, _ = execute_as_root(client,
-                "grep -E '^ID:' /var/ossec/etc/client.keys 2>/dev/null | head -1 | awk '{print $2}' || "
-                "cat /var/ossec/etc/client.keys 2>/dev/null | head -1 | awk '{print $1}'",
-                root_pwd, logger=logger, timeout=10)
-            agent_id = (id_out or '').strip()[:10] or None
+            agent_id, id_lu = _lit_agent_id(client, root_pwd)
 
             grp_out, _, _ = execute_as_root(client,
                 "grep -oP '(?<=<groups>).*?(?=</groups>)' /var/ossec/etc/ossec.conf 2>/dev/null | head -1",
@@ -793,12 +800,21 @@ def detect():
             status_out, _, _ = execute_as_root(client,
                 "systemctl is-active wazuh-agent 2>/dev/null || echo unknown",
                 root_pwd, logger=logger, timeout=10)
-            sys_status = (status_out or '').strip()
+            # La premiere ligne : un service arrete rend « inactive » ET un code
+            # non nul, donc le repli ajoute « unknown » derriere.
+            sys_status = ((status_out or '').split() or [''])[0]
             agent_status = 'active' if sys_status == 'active' else (
                 'disconnected' if sys_status in ('inactive', 'failed') else 'unknown')
 
-        _upsert_agent(row['id'], agent_id=agent_id, version=version,
-                      group_name=grp, status=agent_status)
+        # Seul ce qui a ete LU s'ecrit : `group_name` n'accepte pas NULL (la
+        # detection finissait en erreur 500), et un identifiant deja connu ne
+        # s'efface pas sur une lecture ratee.
+        lus = {'version': version, 'status': agent_status}
+        if id_lu:
+            lus['agent_id'] = agent_id
+        if grp:
+            lus['group_name'] = grp
+        _upsert_agent(row['id'], **lus)
         _audit(user_id, 'detect', f"machine_id={row['id']} agent_id={agent_id} version={version}")
         return jsonify({'success': True, 'detected': True, 'agent_id': agent_id,
                         'version': version, 'group': grp, 'status': agent_status,

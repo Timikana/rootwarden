@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\ParcDeTest;
+use Tests\Support\TablesSupervision;
 use Tests\TestCase;
 
 /**
@@ -25,6 +26,7 @@ use Tests\TestCase;
 class JournalGestesSensiblesTest extends TestCase
 {
     use ParcDeTest;
+    use TablesSupervision;
 
     protected function setUp(): void
     {
@@ -75,22 +77,8 @@ class JournalGestesSensiblesTest extends TestCase
             $t->integer('enabled')->default(1);
             $t->timestamp('updated_at')->nullable();
         });
-        Schema::create('supervision_config', function (Blueprint $t) {
-            $t->increments('id');
-            $t->string('platform');
-            foreach (['agent_type', 'agent_version', 'zabbix_server', 'zabbix_server_active', 'hostname_pattern',
-                      'tls_connect', 'tls_accept', 'tls_psk_identity', 'host_metadata_template', 'tls_psk_value'] as $c) {
-                $t->string($c)->nullable();
-            }
-            $t->text('extra_config')->nullable();
-            $t->integer('listen_port')->nullable();
-            $t->integer('updated_by')->nullable();
-        });
-        Schema::create('supervision_overrides', function (Blueprint $t) {
-            $t->integer('machine_id');
-            $t->string('param_name');
-            $t->text('param_value');
-        });
+        $this->poseConfigurationSupervision();
+        $this->poseReglagesSupervision();
     }
 
     /** @return list<string> les actions journalisees, dans l'ordre */

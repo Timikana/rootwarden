@@ -93,4 +93,18 @@ return [
     'resultat'          => 'Résultat',
     'rollback' => 'Annuler',
     'rollback_confirme' => "Annuler ce déploiement et réécrire sur la machine le sudoers précédent ? Une re-authentification sera demandée.",
+
+    // ── Ce que chaque geste a donne ────────────────────────────────────────
+    'issue_deploy_ok'      => "Politique sudo déployée pour :compte sur :machine. Fichier écrit : :chemin.",
+    'issue_deploy_echec'   => "Le déploiement pour :compte sur :machine n'a pas abouti : la politique n'est pas confirmée sur la machine.",
+    'issue_remove_ok'      => "Politique sudo retirée pour :compte sur :machine. Le fichier :chemin n'est plus sur la machine.",
+    'issue_remove_echec'   => "Le retrait pour :compte sur :machine n'a pas abouti : la politique est peut-être encore en place.",
+    'issue_rollback_ok'    => "Version précédente rétablie pour :compte sur :machine.",
+    'issue_rollback_echec' => "Le retour à la version précédente pour :compte sur :machine n'a pas abouti.",
+    'issue_audit_ok'       => "Contenu actuel de :chemin sur :machine :",
+    'issue_audit_absent'   => "Aucun fichier :chemin sur :machine : ce portail n'accorde aucun droit sudo à :compte.",
+    'issue_audit_vide'     => "Le fichier :chemin existe sur :machine, mais il est vide.",
+    'issue_audit_echec'    => "Le fichier de :compte sur :machine n'a pas pu être lu.",
+    'issue_audit_inconnue' => "La lecture n'a pas répondu : le contenu du fichier sur :machine n'est pas connu.",
+    'issue_inconnue'       => "Issue inconnue : la réponse n'est pas arrivée. Les droits de :compte sur :machine ont peut-être changé : lancez « Auditer » avant de recommencer.",
 ];

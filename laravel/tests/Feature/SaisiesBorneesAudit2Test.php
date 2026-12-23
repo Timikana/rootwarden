@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\Support\ParcDeTest;
+use Tests\Support\TablesSupervision;
 use Tests\TestCase;
 
 /**
@@ -27,6 +28,7 @@ use Tests\TestCase;
 class SaisiesBorneesAudit2Test extends TestCase
 {
     use ParcDeTest;
+    use TablesSupervision;
 
     protected function setUp(): void
     {
@@ -71,24 +73,8 @@ class SaisiesBorneesAudit2Test extends TestCase
             $t->integer('created_by')->nullable();
             $t->timestamp('created_at')->nullable();
         });
-        Schema::create('supervision_config', function (Blueprint $t) {
-            $t->increments('id');
-            $t->string('platform');
-            foreach (['agent_type', 'agent_version', 'zabbix_server', 'zabbix_server_active', 'hostname_pattern',
-                      'tls_connect', 'tls_accept', 'tls_psk_identity', 'host_metadata_template', 'tls_psk_value',
-                      'centreon_host'] as $c) {
-                $t->string($c)->nullable();
-            }
-            $t->text('extra_config')->nullable();
-            $t->integer('listen_port')->nullable();
-            $t->integer('centreon_port')->nullable();
-            $t->integer('updated_by')->nullable();
-        });
-        Schema::create('supervision_overrides', function (Blueprint $t) {
-            $t->integer('machine_id');
-            $t->string('param_name');
-            $t->text('param_value');
-        });
+        $this->poseConfigurationSupervision();
+        $this->poseReglagesSupervision();
     }
 
     /* ═══ L5-06 et C43 : les reglages par machine ═══════════════════════════ */
