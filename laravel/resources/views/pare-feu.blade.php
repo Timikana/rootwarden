@@ -227,6 +227,7 @@
 <div class="rw-section" data-rw="ipt-rb-conf" hidden>
     <p class="rw-sous-titre-fort" data-rw="ipt-rb-conf-titre"></p>
     <p class="rw-prose" data-rw="ipt-rb-conf-texte"></p>
+    <p class="rw-annonce" role="status" aria-live="polite" data-rw="ipt-rb-conf-retour"></p>
     <div class="rw-actions">
         <button type="button" class="rw-bouton rw-bouton--discret"
                 data-rw="ipt-rb-conf-non">{{ __('pare-feu.rb_conf_non') }}</button>
@@ -249,7 +250,7 @@
      Q1  le port SSH vient de la MACHINE (`ipt-ports`, lu en base), jamais de `22`
      Q2  un jeu qui fermerait SSH est REFUSE avant tout envoi — et le doute aussi
      Q3  tout retour produit un message visible, succes comme echec comme doute
-     Q4  avant consentement, AUCUNE requete n'est emise
+     Q4  avant consentement, AUCUNE requete qui ecrit n'est emise
 --}}
 <div class="rw-section" data-rw="ipt-appl" hidden>
     <h2 class="rw-sous-titre">{{ __('pare-feu.appl_titre') }}</h2>
@@ -285,6 +286,8 @@
 <div class="rw-section" data-rw="ipt-appl-conf" hidden>
     <p class="rw-sous-titre-fort" data-rw="ipt-appl-conf-titre"></p>
     <p class="rw-prose" data-rw="ipt-appl-conf-texte"></p>
+    {{-- « Pourra-t-on revenir ? » : lu sur la machine a l'ouverture du panneau. --}}
+    <p class="rw-annonce" role="status" aria-live="polite" data-rw="ipt-appl-conf-retour"></p>
     <div class="rw-actions">
         <button type="button" class="rw-bouton rw-bouton--discret"
                 data-rw="ipt-appl-conf-non">{{ __('pare-feu.appl_conf_non') }}</button>

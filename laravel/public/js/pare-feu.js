@@ -109,6 +109,13 @@
      */
     var jetonMachine = 0;
 
+    /*
+     * Comment RootWarden atteint CETTE machine (adresse source, interface), lu
+     * par le backend et rendu avec le releve. Sans lui, la garde SSH reste dans
+     * le doute sur toute regle limitee a une adresse ou a une interface.
+     */
+    var cheminConnu = null;
+
     if (!selecteur || !bouton || !blocs) { return; }
 
     // Les libelles de repos, lus UNE fois : un bouton clique pendant qu'un
@@ -185,6 +192,7 @@
         // appartenait a la precedente. Sans cela on enregistrerait sous une
         // machine les regles relevees sur une autre (E-162, porte par F3).
         dernierReleve = null;
+        cheminConnu = null;
         if (boutonEnreg) { boutonEnreg.disabled = true; }
         if (sectionCopie) { sectionCopie.hidden = !id; }
         if (blocsCopie) { blocsCopie.hidden = true; blocsCopie.replaceChildren(); }
@@ -255,26 +263,18 @@
     // ── Le rendu des quatre blocs ───────────────────────────────────────
 
     /*
-     * LE BACKEND FABRIQUE SES MARQUEURS D'ABSENCE, ET JETTE LES CODES DE SORTIE.
+     * `No IPv6 rules` est le MARQUEUR que le backend rend quand il n'y a pas de
+     * jeu IPv6 : pas de fichier rules.v6, ou pas d'IPv6 sur la machine. Il est
+     * rendu comme une phrase, jamais comme un contenu.
      *
-     * `iptables_manager.get_iptables_rules` compose :
-     *     cat /etc/iptables/rules.v4 2>/dev/null || echo ''
-     *     cat /etc/iptables/rules.v6 2>/dev/null || echo 'No IPv6 rules'
-     * et retient `out, _, _` — les trois codes de sortie sont perdus.
-     *
-     * Consequence : une chaine VIDE recouvre trois situations — le fichier est
-     * absent, le fichier existe et est vide, la lecture a echoue. **Le portage ne
-     * peut pas les distinguer : cette information a ete jetee en amont.** Il peut
-     * cesser de faire semblant, et c'est ce qu'il fait — meme regle qu'E-161 sur
-     * `fail2ban`, ou le marqueur `[FICHIER ABSENT]` devenait le CONTENU affiche
-     * du fichier.
-     *
-     * `No IPv6 rules` est reconnu comme le marqueur qu'il est, et rendu comme
-     * une phrase, jamais comme le contenu d'un fichier.
+     * Une valeur vide n'a pas le meme sens partout : `iptables -L` ecrit toujours
+     * ses trois chaines, donc des regles ACTIVES vides sont une lecture ratee,
+     * jamais « tout est accepte ».
      */
     var MARQUEUR_V6_ABSENT = 'No IPv6 rules';
 
-    function blocDeTexte(titre, valeur, estFichier) {
+    /** `genre` : 'actives', 'fichier' ou 'copie'. */
+    function blocDeTexte(titre, valeur, genre) {
         var article = document.createElement('article');
         article.className = 'rw-section';
 
@@ -286,16 +286,16 @@
         var brut = String(valeur == null ? '' : valeur);
         var nettoye = brut.trim();
 
-        if (nettoye === MARQUEUR_V6_ABSENT) {
-            article.appendChild(etatVide(t('fichier_absent_titre'), t('fichier_absent')));
-            return article;
-        }
-        if (nettoye === '') {
-            // Trois situations sous une seule valeur — on dit laquelle on ne
-            // peut PAS trancher, plutot que d'en choisir une au hasard.
-            article.appendChild(estFichier
-                ? etatVide(t('fichier_absent_titre'), t('fichier_absent'))
-                : etatVide(t('bloc_vide_titre'), t('bloc_vide')));
+        if (nettoye === '' || nettoye === MARQUEUR_V6_ABSENT) {
+            if (genre === 'fichier') {
+                article.appendChild(etatVide(t('fichier_absent_titre'), t('fichier_absent')));
+            } else if (genre === 'copie') {
+                article.appendChild(etatVide(t('copie_sans_regles_titre'), t('copie_sans_regles')));
+            } else if (nettoye === MARQUEUR_V6_ABSENT) {
+                article.appendChild(etatVide(t('ipv6_absent_titre'), t('ipv6_absent')));
+            } else {
+                article.appendChild(etatVide(t('bloc_illisible_titre'), t('bloc_illisible')));
+            }
             return article;
         }
 
@@ -326,10 +326,10 @@
 
     function rendLeReleve(donnees) {
         blocs.replaceChildren();
-        blocs.appendChild(blocDeTexte(t('bloc_actives_v4'), donnees.current_rules_v4, false));
-        blocs.appendChild(blocDeTexte(t('bloc_actives_v6'), donnees.current_rules_v6, false));
-        blocs.appendChild(blocDeTexte(t('bloc_fichier_v4'), donnees.file_rules_v4, true));
-        blocs.appendChild(blocDeTexte(t('bloc_fichier_v6'), donnees.file_rules_v6, true));
+        blocs.appendChild(blocDeTexte(t('bloc_actives_v4'), donnees.current_rules_v4, 'actives'));
+        blocs.appendChild(blocDeTexte(t('bloc_actives_v6'), donnees.current_rules_v6, 'actives'));
+        blocs.appendChild(blocDeTexte(t('bloc_fichier_v4'), donnees.file_rules_v4, 'fichier'));
+        blocs.appendChild(blocDeTexte(t('bloc_fichier_v6'), donnees.file_rules_v6, 'fichier'));
         blocs.hidden = false;
     }
 
@@ -380,6 +380,7 @@
             }
 
             dernierReleve = r.corps;
+            cheminConnu = r.corps.chemin || null;
             if (boutonEnreg) { boutonEnreg.disabled = false; }
             rendLeReleve(r.corps);
             annonceDire(t('releve_ok', {
@@ -494,8 +495,8 @@
             }
 
             blocsCopie.replaceChildren();
-            blocsCopie.appendChild(blocDeTexte(t('copie_bloc_v4'), r.corps.rules_v4, false));
-            blocsCopie.appendChild(blocDeTexte(t('copie_bloc_v6'), r.corps.rules_v6, false));
+            blocsCopie.appendChild(blocDeTexte(t('copie_bloc_v4'), r.corps.rules_v4, 'copie'));
+            blocsCopie.appendChild(blocDeTexte(t('copie_bloc_v6'), r.corps.rules_v6, 'copie'));
             blocsCopie.hidden = false;
 
             var morceaux = [t('copie_le', { date: String(r.corps.enregistre_le || '') })];
@@ -875,7 +876,7 @@
     //   Q1  le port SSH vient de la MACHINE, jamais de `22` en dur
     //   Q2  un jeu qui fermerait SSH est refuse AVANT tout envoi, le doute aussi
     //   Q3  tout retour produit un message visible
-    //   Q4  avant consentement, AUCUNE requete n'est emise
+    //   Q4  avant consentement, AUCUNE requete qui ECRIT n'est emise
     var sectionAppl  = document.querySelector('[data-rw="ipt-appl"]');
     var selGabarit   = document.querySelector('[data-rw="ipt-appl-gabarit"]');
     var apercuAppl   = document.querySelector('[data-rw="ipt-appl-apercu"]');
@@ -886,6 +887,7 @@
     var confAppl     = document.querySelector('[data-rw="ipt-appl-conf"]');
     var confTitre    = document.querySelector('[data-rw="ipt-appl-conf-titre"]');
     var confTexte    = document.querySelector('[data-rw="ipt-appl-conf-texte"]');
+    var confRetour   = document.querySelector('[data-rw="ipt-appl-conf-retour"]');
     var confOk       = document.querySelector('[data-rw="ipt-appl-conf-ok"]');
     var confNon      = document.querySelector('[data-rw="ipt-appl-conf-non"]');
 
@@ -942,7 +944,7 @@
         if (apercuAppl) { apercuAppl.textContent = regles; }
 
         // Q2 — trois valeurs, et le doute compte comme un refus.
-        var ouvert = window.rwLaisseLeSshOuvert(regles, port);
+        var ouvert = window.rwLaisseLeSshOuvert(regles, port, 4, cheminConnu);
         if (ouvert === true) {
             sshDit.textContent = t('appl_ssh_ouvert', { port: port });
             sshDit.className = 'rw-annonce rw-annonce--ok';
@@ -958,10 +960,57 @@
     }
 
     /*
-     * Q4 — OUVRIR LE PANNEAU N'EMET RIEN. Cette fonction ne fait que remplir et
-     * afficher : aucun `appelle()` n'y figure, et c'est la propriete qui se mesure
-     * AU RESEAU. Le bouton de confirmation nait desactive dans la vue et ne
-     * s'active qu'ici — un panneau ferme ne doit rien pouvoir declencher.
+     * ══ POURRA-T-ON REVENIR ? LA QUESTION SE POSE AVANT LE GESTE ════════════
+     *
+     * L'ecran promettait une version restaurable sans avoir juge l'etat EN PLACE :
+     * un pare-feu que la garde refuse se quittait sans retour, et personne ne le
+     * disait. Le panneau lit donc la machine (LECTURE seule), et ne s'arme
+     * qu'ensuite. `panneau.jeton` perime une lecture revenue apres fermeture.
+     *
+     * Une lecture ratee n'interdit pas d'appliquer : elle se dit. Bloquer ici
+     * empecherait de reparer une machine dont l'etat est justement illisible.
+     */
+    var panneauAppl = { jeton: 0 };
+    var panneauRb = { jeton: 0 };
+
+    function phraseRetour(r) {
+        var corps = r.corps || {};
+        var retour = r.statut === 200 && corps.success === true ? corps.retour : null;
+        if (!retour) {
+            return t('conf_retour_inconnu', { motif: String(corps.message || t('echec')) });
+        }
+        if (retour.possible === true) { return t('conf_retour_possible'); }
+        if (retour.motif === 'etat_vide') { return t('conf_retour_vide'); }
+        var f = { famille: String(retour.famille || '') };
+        return retour.motif === 'ferme' ? t('conf_retour_ferme', f) : t('conf_retour_doute', f);
+    }
+
+    /**
+     * Lit l'etat en place, l'ecrit dans `zone`, puis arme `boutonOk` si
+     * `encoreSur()` tient toujours avec le chemin qui vient d'etre lu.
+     */
+    function annonceLeRetour(panneau, zone, boutonOk, encoreSur) {
+        panneau.jeton += 1;
+        var mien = panneau.jeton;
+        if (boutonOk) { boutonOk.disabled = true; }
+        if (zone) { zone.textContent = t('conf_lecture'); zone.className = 'rw-annonce'; }
+        appelle('/iptables', { machine_id: Number(selecteur.value), action: 'get' }).then(function (r) {
+            if (mien !== panneau.jeton) { return; }
+            if (r.corps && r.corps.chemin) { cheminConnu = r.corps.chemin; }
+            if (!encoreSur()) { return; }
+            var sur = r.corps && r.corps.retour && r.corps.retour.possible === true;
+            if (zone) {
+                zone.textContent = phraseRetour(r);
+                zone.className = 'rw-annonce' + (sur ? '' : ' rw-annonce--attention');
+            }
+            if (boutonOk) { boutonOk.disabled = false; }
+        });
+    }
+
+    /*
+     * Q4 — OUVRIR LE PANNEAU N'APPLIQUE RIEN : il emet une seule requete, qui
+     * LIT. Le bouton de confirmation nait desactive dans la vue et ne s'active
+     * qu'apres cette lecture — un panneau ferme ne doit rien pouvoir declencher.
      */
     function demandeConsentement() {
         if (!jeuCourant) { return; }
@@ -972,7 +1021,13 @@
             confTexte.textContent = t('appl_conf_texte', { machine: machine, gabarit: jeuCourant.nom });
         }
         if (confAppl) { confAppl.hidden = false; }
-        if (confOk) { confOk.disabled = false; }
+        annonceLeRetour(panneauAppl, confRetour, confOk, function () {
+            // Le chemin est connu maintenant : le jeu se rejuge avec lui.
+            composeLeJeu();
+            if (jeuCourant) { return true; }
+            fermeConsentement();
+            return false;
+        });
 
         /*
          * ⚠ ON AMENE LE PANNEAU SOUS LES YEUX. Vu a l'image : le panneau s'ouvre
@@ -989,37 +1044,51 @@
     }
 
     function fermeConsentement() {
+        panneauAppl.jeton += 1;
         if (confAppl) { confAppl.hidden = true; }
         if (confOk) { confOk.disabled = true; }
     }
 
     /*
      * Q3 — TOUT RETOUR PRODUIT UN MESSAGE VISIBLE. On ne lit ni `success` seul ni
-     * le statut seul : `rwRetourPareFeu` distingue les huit cas, dont QUATRE
-     * portent `sur: false` — ils disent « je ne sais pas », jamais « ca a echoue ».
+     * le statut seul : `rwRetourPareFeu` les distingue, et la plupart portent
+     * `sur: false` — ils disent « je ne sais pas », jamais « ca a echoue ».
+     *
+     * Un seul rendu pour les deux gestes : le verdict et ses avertissements dans
+     * l'annonce, la phrase du backend et la sortie brute dessous. `machine` nomme
+     * la cible d'un verdict revenu apres un changement (L6-12, L6-24) : le geste a
+     * eu lieu, on ne le tait pas, mais on n'ecrit pas ses details sous une autre.
      */
-    function rendLeRetour(r, machinePerimee) {
+    function rendVerdict(r, dire, zone, machine) {
         var verdict = window.rwRetourPareFeu
             ? window.rwRetourPareFeu(r.corps, r.statut, r.statut === 0)
-            : { ton: 'inabouti', titre: 'ipt_retour_contrat_inconnu', detail: '', sur: false };
-
-        var variante = verdict.ton === 'succes' ? 'ok'
-            : (verdict.ton === 'echec' ? 'echec' : 'attention');
-        // Audit n°2, L6-12 : un verdict revenu apres un changement de machine
-        // porte le NOM de la machine visee — sinon il se lirait comme celui de
-        // la machine affichee. On ne le tait pas : le geste a eu lieu.
-        annonceApplDire(machinePerimee
-            ? machinePerimee + ' — ' + t(verdict.titre)
-            : t(verdict.titre), variante);
-        if (etatApplZone) {
-            etatApplZone.replaceChildren();
+            : { ton: 'inabouti', titre: 'ipt_retour_contrat_inconnu', valeurs: {}, detail: '',
+                message: '', avertissements: [], sur: false };
+        var variante = verdict.ton === 'echec' ? 'echec'
+            : (verdict.ton === 'succes' && verdict.avertissements.length === 0 ? 'ok' : 'attention');
+        var phrases = [t(verdict.titre, verdict.valeurs)]
+            .concat(verdict.avertissements.map(function (cle) { return t(cle); }));
+        dire((machine ? machine + ' — ' : '') + phrases.join(' '), variante);
+        if (zone && !machine) {
+            zone.replaceChildren();
+            if (verdict.message && verdict.ton !== 'succes') {
+                var p = document.createElement('p');
+                p.className = 'rw-prose';
+                p.textContent = verdict.message;
+                zone.appendChild(p);
+            }
             if (verdict.detail) {
                 var pre = document.createElement('pre');
                 pre.className = 'rw-fichier';
                 pre.textContent = String(verdict.detail);
-                etatApplZone.appendChild(pre);
+                zone.appendChild(pre);
             }
         }
+        return verdict;
+    }
+
+    function rendLeRetour(r, machinePerimee) {
+        var verdict = rendVerdict(r, annonceApplDire, etatApplZone, machinePerimee);
 
         // Un geste dont le verdict n'est PAS sur laisse l'historique a relire :
         // c'est la seule facon de savoir ce que la machine porte vraiment.
@@ -1115,6 +1184,7 @@
     var rbConf      = document.querySelector('[data-rw="ipt-rb-conf"]');
     var rbConfTitre = document.querySelector('[data-rw="ipt-rb-conf-titre"]');
     var rbConfTexte = document.querySelector('[data-rw="ipt-rb-conf-texte"]');
+    var rbConfRetour = document.querySelector('[data-rw="ipt-rb-conf-retour"]');
     var rbConfOk    = document.querySelector('[data-rw="ipt-rb-conf-ok"]');
     var rbConfNon   = document.querySelector('[data-rw="ipt-rb-conf-non"]');
 
@@ -1179,6 +1249,7 @@
     }
 
     function fermeRbConsentement() {
+        panneauRb.jeton += 1;
         if (rbConf) { rbConf.hidden = true; }
         if (rbConfOk) { rbConfOk.disabled = true; }
     }
@@ -1213,10 +1284,36 @@
         rbDire('');
     }
 
+    /**
+     * Q2 sur les DEUX familles de la version : le backend refuse aussi l'IPv6.
+     * Une coupure certaine passe devant un doute. `[verdict, famille]`.
+     */
+    function jugeLaVersion(v) {
+        var verdicts = [[window.rwLaisseLeSshOuvert(v.regles, v.port, 4, cheminConnu), 'IPv4']];
+        if (v.regles6) {
+            verdicts.push([window.rwLaisseLeSshOuvert(v.regles6, v.port, 6, cheminConnu), 'IPv6']);
+        }
+        var refus = verdicts.filter(function (x) { return x[0] !== true; });
+        return refus.filter(function (x) { return x[0] === false; })[0] || refus[0] || [true, ''];
+    }
+
+    /** Ecrit le verdict et arme (ou desarme) la restauration. Rend `true` si armee. */
+    function rendLaVersion(v) {
+        var j = jugeLaVersion(v);
+        versionCourante = j[0] === true ? v : null;
+        var f = { port: v.port, famille: j[1] };
+        rbSsh.textContent = j[0] === true ? t('rb_ssh_ouvert', f)
+            : (j[0] === false ? t('rb_ssh_ferme', f) : t('rb_ssh_doute', f));
+        rbSsh.className = 'rw-annonce rw-annonce--' + (j[0] === true ? 'ok' : 'echec');
+        rbRearme();
+        return j[0] === true;
+    }
+
     /*
-     * Lit la version archivee — LECTURE SEULE, aucune machine jointe — puis rend
-     * Q2 sur le port ACTUEL. Le bouton de restauration ne s'active que si Q2 rend
-     * `true` : `false` ET `null` refusent tous les deux.
+     * Lit la version archivee EN BASE, puis rend Q2 sur le port ACTUEL. Le bouton
+     * de restauration ne s'active que si Q2 rend `true` : `false` ET `null`
+     * refusent tous les deux. Quand Q2 refuse sans connaitre le chemin de la
+     * connexion, la machine est relevee (lecture seule) avant de conclure.
      */
     function litLaVersion(versionId, date) {
         var id = selecteur ? selecteur.value : '';
@@ -1244,35 +1341,35 @@
 
                     return;
                 }
-                var regles = String(corps.rules_v4 || '');
                 var port = Number(corps.port_ssh || 0);
-                if (rbApercu) { rbApercu.textContent = regles; }
+                var regles6 = String(corps.rules_v6 || '');
+                if (regles6.trim() === MARQUEUR_V6_ABSENT || regles6.trim() === '') { regles6 = ''; }
+                var v = { id: Number(versionId), date: date, port: port,
+                    regles: String(corps.rules_v4 || ''), regles6: regles6 };
+                if (rbApercu) {
+                    rbApercu.textContent = v.regles + (regles6 ? '\n\n# ip6tables\n' + regles6 : '');
+                }
                 if (rbArchive) { rbArchive.textContent = t('rb_archive_le', { date: date || corps.created_at }); }
                 rbDire('');
 
                 if (!window.rwLaisseLeSshOuvert || !port) {
-                    rbSsh.textContent = t('rb_ssh_doute', { port: port || '?' });
+                    rbSsh.textContent = t('rb_ssh_doute', { port: port || '?', famille: '' });
                     rbSsh.className = 'rw-annonce rw-annonce--echec';
 
                     return;
                 }
-                var ouvert = window.rwLaisseLeSshOuvert(regles, port);
-                if (ouvert === true) {
-                    rbSsh.textContent = t('rb_ssh_ouvert', { port: port });
-                    rbSsh.className = 'rw-annonce rw-annonce--ok';
-                    versionCourante = { id: Number(versionId), date: date, regles: regles, port: port };
-                    rbRearme();
+                if (cheminConnu || jugeLaVersion(v)[0] === true) { rendLaVersion(v); return; }
 
-                    return;
-                }
-                rbSsh.textContent = ouvert === false
-                    ? t('rb_ssh_ferme', { port: port })
-                    : t('rb_ssh_doute', { port: port });
-                rbSsh.className = 'rw-annonce rw-annonce--echec';
+                rbSsh.textContent = t('rb_ssh_verifie');
+                appelle('/iptables', { machine_id: Number(id), action: 'get' }).then(function (releveVu) {
+                    if (mien !== jetonLecture) { return; }
+                    cheminConnu = (releveVu.corps && releveVu.corps.chemin) || cheminConnu;
+                    rendLaVersion(v);
+                });
             });
     }
 
-    /* Q4 — ouvrir le panneau n'emet rien : aucun `appelle()` ici. */
+    /* Q4 — ouvrir le panneau n'emet qu'une LECTURE (voir `annonceLeRetour`). */
     function demandeRbConsentement() {
         if (!versionCourante) { return; }
         var o = optionChoisie();
@@ -1282,7 +1379,11 @@
         }
         if (rbConfTexte) { rbConfTexte.textContent = t('rb_conf_texte', { machine: machine }); }
         if (rbConf) { rbConf.hidden = false; }
-        if (rbConfOk) { rbConfOk.disabled = false; }
+        annonceLeRetour(panneauRb, rbConfRetour, rbConfOk, function () {
+            if (versionCourante && rendLaVersion(versionCourante)) { return true; }
+            fermeRbConsentement();
+            return false;
+        });
         if (rbConf && rbConf.scrollIntoView) { rbConf.scrollIntoView({ block: 'center' }); }
     }
 
@@ -1414,33 +1515,17 @@
 
         appelle('/iptables-rollback', { history_id: version.id }).then(function (r) {
             rbEnVol = false;
-            // Q3 — le meme juge que I5, donc la meme phrase pour le meme cas.
-            var verdict = window.rwRetourPareFeu
-                ? window.rwRetourPareFeu(r.corps, r.statut, r.statut === 0)
-                : { ton: 'inabouti', titre: 'ipt_retour_contrat_inconnu', detail: '', sur: false };
-            var variante = verdict.ton === 'succes' ? 'ok'
-                : (verdict.ton === 'echec' ? 'echec' : 'attention');
-
+            rbRearme();
             /*
              * Audit n°2 (L6-24, B-2) : PERIME, LE GESTE A EU LIEU. Une autre
-             * version (ou machine) est affichee : on ne rend ni detail ni
-             * historique sous elle, mais le verdict est DIT, avec la machine
-             * visee — le taire laisserait croire que rien n'est parti.
+             * version (ou machine) est affichee : ni detail ni historique sous
+             * elle, mais le verdict est DIT, avec la machine visee.
              */
             if (mien !== jetonLecture) {
-                rbRearme();
-                rbDire((nomVise ? nomVise + ' — ' : '') + t(verdict.titre), variante);
+                rendVerdict(r, rbDire, null, nomVise);
                 return;
             }
-
-            rbRearme();
-            rbDire(t(verdict.titre), variante);
-            if (rbEtatZone && verdict.detail) {
-                var pre = document.createElement('pre');
-                pre.className = 'rw-fichier';
-                pre.textContent = String(verdict.detail);
-                rbEtatZone.appendChild(pre);
-            }
+            var verdict = rendVerdict(r, rbDire, rbEtatZone);
             // Un retour arriere reussi ARCHIVE l'etat precedent : l'historique a
             // donc une ligne de plus, et la liste doit le refleter.
             if (verdict.sur === true && verdict.ton === 'succes') { chargeHistorique(); }

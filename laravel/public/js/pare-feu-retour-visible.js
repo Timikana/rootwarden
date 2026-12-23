@@ -39,7 +39,9 @@
  * qui appellent des gestes opposés — corriger, ou réessayer.
  *
  *     verdict     seul un 200 porte un verdict SUR LES REGLES
- *     inabouti    400 / 500 / reseau : le controle n'a pas eu lieu
+ *     inabouti    refus (4xx), echec serveur ou reseau : pas de verdict. Un refus
+ *                 dit pourquoi (`message`) ; une coupure ne dit PAS que rien n'a
+ *                 ete applique : la requete a pu arriver
  *     doute       200, mais la fondation du verdict est incertaine (ci-dessous)
  *     succes      le geste a eu lieu et on le dit
  *
@@ -83,18 +85,53 @@
         return brut.trim() === '' ? '' : brut;
     }
 
+    /** Ce que le backend prend soin de dire, sauf son texte passe-partout. */
+    function messageDe(reponse) {
+        var m = reponse && typeof reponse === 'object' ? reponse.message : null;
+        m = typeof m === 'string' ? m.trim() : '';
+        return m === 'Erreur interne' ? '' : m;
+    }
+
+    /** Un refus certain : rien n'a ete applique, et on dit pourquoi. */
+    function refus(reponse) {
+        var corps = reponse && typeof reponse === 'object' ? reponse : {};
+        var famille = corps.famille === 'IPv4' || corps.famille === 'IPv6' ? corps.famille : '';
+        var titre = 'ipt_retour_refus';
+        if ('ssh_ouvert' in corps) {
+            titre = corps.ssh_ouvert === false ? 'ipt_retour_refus_ferme' : 'ipt_retour_refus_doute';
+        }
+        return { ton: TONS.INABOUTI, titre: titre, valeurs: { famille: famille },
+                 detail: '', message: messageDe(corps), avertissements: [], sur: false };
+    }
+
+    /** Une reussite dont on ne pourra pas revenir n'est pas une reussite ordinaire. */
+    function avertissementsDe(reponse) {
+        if (reponse.archive === false) {
+            return [reponse.archive_motif === 'etat_precedent_vide'
+                ? 'ipt_avert_archive_vide' : 'ipt_avert_archive_echec'];
+        }
+        return reponse.retour && reponse.retour.possible === false ? ['ipt_avert_retour_refuse'] : [];
+    }
+
     /**
      * @param  {object|null} reponse  le corps rendu, tel quel — jamais suppose
      * @param  {number|null} statut   le statut HTTP, ou null si rien n'est parti
      * @param  {Error|null}  erreur   l'exception si l'appel a leve
-     * @return {{ton: string, titre: string, detail: string, sur: boolean}}
-     *         TOUJOURS un objet, TOUJOURS un `titre` non vide.
+     * @return {{ton: string, titre: string, valeurs: object, detail: string,
+     *           message: string, avertissements: string[], sur: boolean}}
+     *         TOUJOURS un objet, TOUJOURS un `titre` non vide. `titre` et
+     *         `avertissements` sont des cles du catalogue ; `message` est la
+     *         phrase du backend.
      *
      * `sur` dit si le message repose sur un verdict fondé. Il est `false` dès
      * que la fondation est douteuse ou absente — c'est ce que l'écran doit
      * refléter, et c'est ce qu'un booléen `success` ne pouvait pas porter.
      */
     function retour(reponse, statut, erreur) {
+        return Object.assign({ valeurs: {}, message: '', avertissements: [] }, juge(reponse, statut, erreur));
+    }
+
+    function juge(reponse, statut, erreur) {
         var st = statutLisible(statut);
 
         /* ① L'appel n'a pas abouti. C'est un AVEU, pas une accusation. */
@@ -107,12 +144,20 @@
             };
         }
 
-        /* ② Tout ce qui n'est pas 200 est un contrôle qui n'a pas eu lieu. */
+        /*
+         * ② Pas 200. Un 4xx est un REFUS : rien n'a ete applique. Un 5xx ne dit
+         *    rien de l'etat, sauf si le backend l'ecrit (`applique: false`).
+         *    408 est un delai depasse : la requete a pu arriver.
+         */
         if (st !== 200) {
+            if ((st >= 400 && st < 500 && st !== 408) || (reponse && reponse.applique === false)) {
+                return refus(reponse);
+            }
             return {
                 ton: TONS.INABOUTI,
-                titre: st >= 500 ? 'ipt_retour_erreur_serveur' : 'ipt_retour_refus',
+                titre: 'ipt_retour_erreur_serveur',
                 detail: '',
+                message: messageDe(reponse),
                 sur: false,
             };
         }
@@ -195,7 +240,7 @@
 
         /* ⑤ Un verdict sur les règles, et c'est le seul cas où il est fondé. */
         if (reponse.success === true) {
-            return { ton: TONS.SUCCES, titre: 'ipt_retour_succes',
+            return { ton: TONS.SUCCES, titre: 'ipt_retour_succes', avertissements: avertissementsDe(reponse),
                      detail: detailPour(TONS.SUCCES, sortie), sur: true };
         }
         if (reponse.success === false) {
