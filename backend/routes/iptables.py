@@ -540,8 +540,6 @@ def iptables_history():
             (int(server_id),)
         )
         history = cur.fetchall()
-        for h in history:
-            h['created_at'] = h['created_at'].isoformat() if hasattr(h['created_at'], 'isoformat') else str(h['created_at'])
         return jsonify({'success': True, 'history': history})
     finally:
         conn.close()

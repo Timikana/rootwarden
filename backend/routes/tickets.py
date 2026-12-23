@@ -113,9 +113,6 @@ def list_tickets():
         cur = conn.cursor(dictionary=True)
         cur.execute(q, params)
         rows = cur.fetchall()
-        for r in rows:
-            if r.get('created_at') and hasattr(r['created_at'], 'isoformat'):
-                r['created_at'] = r['created_at'].isoformat()
     return jsonify({'success': True, 'tickets': rows, 'provider_enabled': ticketing.is_enabled()})
 
 

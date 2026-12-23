@@ -102,10 +102,9 @@ def global_search():
             "LEFT JOIN users u ON l.user_id = u.id "
             "WHERE l.action LIKE %s ESCAPE '|' ORDER BY l.id DESC LIMIT %s", (like, _CAP))
         for r in cur.fetchall():
-            ts = r['created_at'].isoformat() if hasattr(r.get('created_at'), 'isoformat') else str(r.get('created_at'))
             out['audit'].append({
                 'id': r['id'], 'label': r['action'][:120],
-                'sub': f"{r.get('user_name') or '?'} · {ts}",
+                'sub': r.get('user_name') or '?', 'quand': r.get('created_at'),
                 'link': '/adm/audit_log.php'})
 
     total = sum(len(v) for v in out.values())

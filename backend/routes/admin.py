@@ -237,10 +237,6 @@ def list_temp_permissions():
             ORDER BY tp.expires_at
         """)
         perms = cur.fetchall()
-        for p in perms:
-            for k in ('expires_at', 'created_at'):
-                if p.get(k) and hasattr(p[k], 'isoformat'):
-                    p[k] = p[k].isoformat()
         return jsonify({'success': True, 'permissions': perms})
     finally:
         conn.close()

@@ -49,9 +49,6 @@ def list_approvals():
         rows = cur.fetchall()
         uid, _ = get_current_user()
         for r in rows:
-            for k in ('created_at', 'decided_at', 'expires_at'):
-                if r.get(k) and hasattr(r[k], 'isoformat'):
-                    r[k] = r[k].isoformat()
             # is_own : l'utilisateur courant ne peut pas approuver sa propre demande
             r['is_own'] = (r.get('requested_by') == uid)
     return jsonify({'success': True, 'approvals': rows, 'current_user': uid})

@@ -971,7 +971,7 @@ def _get_machine_agents(machine_id=None):
         result[mid][r['platform']] = {
             'version': r['agent_version'],
             'config_deployed': bool(r.get('config_deployed', False)),
-            'installed_at': str(r['installed_at']) if r.get('installed_at') else None,
+            'installed_at': r.get('installed_at'),
         }
     return result
 
@@ -1039,9 +1039,6 @@ def get_config():
         result = dict(cfg)
         if result.get('tls_psk_value'):
             result['tls_psk_value'] = '********'
-        # Convertir les datetimes en string
-        if result.get('updated_at'):
-            result['updated_at'] = str(result['updated_at'])
         return jsonify({'success': True, 'config': result})
     except Exception as e:
         logger.error("[supervision/config GET] %s", e)
@@ -2840,8 +2837,6 @@ def get_platform_config(platform):
             result['tls_psk_value'] = '********'
         if result.get('telegraf_output_token'):
             result['telegraf_output_token'] = '********'
-        if result.get('updated_at'):
-            result['updated_at'] = str(result['updated_at'])
         return jsonify({'success': True, 'config': result})
     except Exception as e:
         return erreur_interne(e)

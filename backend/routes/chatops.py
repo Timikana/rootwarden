@@ -106,8 +106,6 @@ def list_chatops_users():
             "ORDER BY c.platform, c.label")
         rows = cur.fetchall()
         for r in rows:
-            if r.get('created_at') and hasattr(r['created_at'], 'isoformat'):
-                r['created_at'] = r['created_at'].isoformat()
             r['confirmee'] = r.pop('confirmed_at') is not None
             r['a_moi'] = r['user_id'] == moi
             r['retirable'] = _peut_retirer(moi, role, r['user_id'], r.pop('role_id'))

@@ -216,7 +216,4 @@ def docker_results():
         cur = conn.cursor(dictionary=True)
         cur.execute(q, params)
         rows = cur.fetchall()
-        for r in rows:
-            if r.get('checked_at') and hasattr(r['checked_at'], 'isoformat'):
-                r['checked_at'] = r['checked_at'].isoformat()
     return jsonify({'success': True, 'containers': rows})

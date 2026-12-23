@@ -115,8 +115,6 @@ def list_groups():
                     g['filters'] = json.loads(g['filters'])
                 except (ValueError, TypeError):
                     g['filters'] = {}
-            if g.get('created_at') and hasattr(g['created_at'], 'isoformat'):
-                g['created_at'] = g['created_at'].isoformat()
             try:
                 g['member_count'] = len(_member_ids(cur, g))
             except Exception as e:

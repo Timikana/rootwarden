@@ -446,11 +446,6 @@ def fail2ban_history():
         history = cur.fetchall()
         conn.close()
 
-        # Serialize datetimes
-        for h in history:
-            if hasattr(h.get('created_at'), 'isoformat'):
-                h['created_at'] = h['created_at'].isoformat()
-
         return jsonify({'success': True, 'history': history})
     except Exception as e:
         logger.error("[fail2ban/history] %s", e)
@@ -792,10 +787,6 @@ def fail2ban_stats():
         """, (server_id, days))
         rows = cur.fetchall()
         conn.close()
-
-        for r in rows:
-            if hasattr(r.get('day'), 'isoformat'):
-                r['day'] = r['day'].isoformat()
 
         return jsonify({'success': True, 'stats': rows})
     except Exception as e:

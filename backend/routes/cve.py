@@ -524,9 +524,6 @@ def cve_compare():
         # Scan metadata
         cur.execute("SELECT id, scan_date, cve_count FROM cve_scans WHERE id IN (%s, %s)", (int(scan1_id), int(scan2_id)))
         meta = {r['id']: r for r in cur.fetchall()}
-        for m in meta.values():
-            if m.get('scan_date') and hasattr(m['scan_date'], 'isoformat'):
-                m['scan_date'] = m['scan_date'].isoformat()
 
         return jsonify({
             'success': True,
@@ -591,10 +588,6 @@ def list_cve_schedules():
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT * FROM cve_scan_schedules ORDER BY created_at DESC")
         schedules = cur.fetchall()
-        for s in schedules:
-            for k in ('last_run', 'next_run', 'created_at'):
-                if s.get(k):
-                    s[k] = s[k].isoformat() if hasattr(s[k], 'isoformat') else str(s[k])
         return jsonify({'success': True, 'schedules': schedules})
     finally:
         conn.close()
@@ -952,10 +945,6 @@ def list_cve_whitelist():
             "ORDER BY w.created_at DESC"
         )
         items = cur.fetchall()
-        for i in items:
-            for k in ('created_at', 'expires_at'):
-                if i.get(k) and hasattr(i[k], 'isoformat'):
-                    i[k] = i[k].isoformat()
         return jsonify({'success': True, 'whitelist': items})
     finally:
         conn.close()
@@ -1091,10 +1080,6 @@ def list_cve_remediation():
         query += " ORDER BY FIELD(r.status,'open','in_progress','accepted','wont_fix','resolved'), r.deadline"
         cur.execute(query, params)
         items = cur.fetchall()
-        for i in items:
-            for k in ('opened_at', 'resolved_at', 'deadline'):
-                if i.get(k) and hasattr(i[k], 'isoformat'):
-                    i[k] = i[k].isoformat()
         return jsonify({'success': True, 'remediations': items})
     finally:
         conn.close()

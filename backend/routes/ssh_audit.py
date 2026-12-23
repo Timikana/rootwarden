@@ -378,9 +378,6 @@ def ssh_audit_fleet():
         """)
         rows = cur.fetchall()
         conn.close()
-        for r in rows:
-            if r.get('last_scan') and hasattr(r['last_scan'], 'isoformat'):
-                r['last_scan'] = r['last_scan'].isoformat()
         return jsonify({'success': True, 'results': rows, 'total': len(rows)})
     except Exception as e:
         logger.error("[ssh-audit/fleet] %s", e)
@@ -428,9 +425,6 @@ def ssh_audit_results():
             else:
                 row['findings'] = []
             del row['findings_json']
-            # Serialize datetime
-            if row.get('audited_at'):
-                row['audited_at'] = row['audited_at'].isoformat()
 
         return jsonify({'success': True, 'results': rows, 'total': len(rows)})
     except Exception as e:
@@ -616,10 +610,6 @@ def ssh_audit_policies_get():
                 "ORDER BY directive")
         rows = cur.fetchall()
         conn.close()
-
-        for row in rows:
-            if row.get('updated_at'):
-                row['updated_at'] = row['updated_at'].isoformat()
 
         return jsonify({'success': True, 'policies': rows, 'total': len(rows)})
     except Exception as e:
@@ -893,10 +883,6 @@ def list_ssh_schedules():
         cur.execute("SELECT * FROM ssh_audit_schedules ORDER BY id")
         rows = cur.fetchall()
         conn.close()
-        for r in rows:
-            if r.get('last_run'): r['last_run'] = str(r['last_run'])
-            if r.get('next_run'): r['next_run'] = str(r['next_run'])
-            if r.get('created_at'): r['created_at'] = str(r['created_at'])
         return jsonify({'success': True, 'schedules': rows})
     except Exception as e:
         logger.error("[ssh-audit/schedules] %s", e)
@@ -1027,7 +1013,7 @@ def create_ssh_schedule():
             (name, cron_expr, target_type, target_value, next_run, user_id))
         conn.commit()
         conn.close()
-        return jsonify({'success': True, 'message': 'Planification creee', 'next_run': str(next_run)})
+        return jsonify({'success': True, 'message': 'Planification creee', 'next_run': next_run})
     except Exception as e:
         logger.error("[ssh-audit/schedules POST] %s", e)
         return erreur_interne(e)

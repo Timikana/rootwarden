@@ -99,8 +99,6 @@ def list_windows():
             for k in ('start_time', 'end_time'):
                 tv = mw._to_time(r.get(k))
                 r[k] = tv.strftime('%H:%M') if tv else None
-            if r.get('created_at') and hasattr(r['created_at'], 'isoformat'):
-                r['created_at'] = r['created_at'].isoformat()
     return jsonify({
         'success': True,
         'windows': rows,

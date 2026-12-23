@@ -211,7 +211,8 @@ def last_reboot():
             return jsonify({'success': False, 'message': 'Machine introuvable'}), 404
         ssh_password = server_decrypt_password(row['password'], logger=logger)
         with ssh_session(row['ip'], row['port'], row['user'], ssh_password, logger=logger, service_account=row.get('service_account_deployed', False)) as client:
-            stdin, stdout, stderr = client.exec_command("uptime -s", timeout=15)
+            # En UTC, comme toute la base : l'heure de la machine s'afficherait decalee.
+            stdin, stdout, stderr = client.exec_command("TZ=UTC uptime -s", timeout=15)
             output = stdout.read().decode('utf-8', errors='replace')
             stdin2, stdout2, stderr2 = client.exec_command("test -f /var/run/reboot-required && echo YES || echo NO", timeout=10)
             # Ni YES ni NO : on ne sait pas, et « non » serait une affirmation.
@@ -448,9 +449,10 @@ def filter_servers_route():
             cursor.execute(query, params)
             machines = cursor.fetchall()
         for m in machines:
-            for key in m:
-                if hasattr(m[key], 'isoformat'):
-                    m[key] = m[key].isoformat()
+            # Date de PLANIFICATION, a l'heure de la machine : lui poser un
+            # decalage UTC en ferait un autre instant.
+            if hasattr(m.get('maj_secu_date'), 'strftime'):
+                m['maj_secu_date'] = m['maj_secu_date'].strftime('%Y-%m-%d %H:%M:%S')
         return jsonify({"success": True, "machines": machines})
     except Exception as e:
         logger.error("[filter_servers] Erreur: %s", e)
@@ -504,7 +506,6 @@ def cve_trends():
         """, (role_id, user_id))
         trends = cur.fetchall()
         for t in trends:
-            t['day'] = t['day'].isoformat() if hasattr(t['day'], 'isoformat') else str(t['day'])
             for k in ('total', 'critical', 'high', 'medium'):
                 t[k] = int(t[k] or 0)
         return jsonify({'success': True, 'trends': trends})

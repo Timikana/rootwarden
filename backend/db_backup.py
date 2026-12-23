@@ -674,7 +674,7 @@ def run_backup():
     """Point d'entree pour le scheduler : au plus une tentative par jour."""
     if not sauvegarde_due():
         return
-    debut = datetime.now().isoformat(timespec='seconds')
+    debut = _horodate(time.time())
     avant = _lit_etat()
     _ecrit_etat({'statut': 'en_cours', 'debut': debut})
     try:
@@ -687,11 +687,11 @@ def run_backup():
     except Exception as e:
         # `create_backup` a deja journalise « Backup echoue » et retire son .tmp.
         _ecrit_etat({'statut': 'echec', 'debut': debut,
-                     'fin': datetime.now().isoformat(timespec='seconds'),
+                     'fin': _horodate(time.time()),
                      'cause': str(e)[:300]})
         return
     _ecrit_etat({'statut': 'ok', 'debut': debut,
-                 'fin': datetime.now().isoformat(timespec='seconds'),
+                 'fin': _horodate(time.time()),
                  'fichier': os.path.basename(chemin)})
     try:
         cleanup_old_backups()
@@ -730,6 +730,11 @@ def nettoie_tmp_orphelins(maintenant=None) -> int:
         _log.warning("Sauvegardes : %d fichier(s) .tmp orphelin(s) supprime(s) "
                      "(sauvegardes interrompues)", retires)
     return retires
+
+
+def _horodate(epoque) -> str:
+    """L'instant avec son decalage : sans lui, l'ecran le lisait comme local."""
+    return datetime.fromtimestamp(epoque).astimezone().isoformat(timespec='seconds')
 
 
 def _plus_recente(tentative, derniere_mtime) -> bool:
@@ -773,7 +778,7 @@ def etat_sauvegarde(maintenant=None) -> dict:
         'niveau': niveau,
         'active': _active(),
         'derniere_reussie': None if derniere is None
-        else datetime.fromtimestamp(derniere).isoformat(timespec='seconds'),
+        else _horodate(derniere),
         'age_heures': age_h,
         'derniere_tentative': tentative or None,
         'tmp_orphelins': orphelins,
@@ -789,7 +794,7 @@ def list_backups() -> list:
         backups.append({
             'filename': f.name,
             'size_mb': round(stat.st_size / (1024 * 1024), 2),
-            'created_at': datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            'created_at': _horodate(stat.st_mtime),
         })
     return backups
 
