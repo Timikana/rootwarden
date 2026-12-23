@@ -152,11 +152,10 @@ revient_au_depart() {
 # Une construction qui echoue a mi-chemin laisse des images neuves sous le nom que
 # `up` emploie : un simple ./start.sh les mettrait en service avec l'ancien code.
 rend_images() {
-    local ligne nom id
+    local ligne nom copie
     for ligne in ${IMAGES_AVANT[@]+"${IMAGES_AVANT[@]}"}; do
-        nom=${ligne%%|*}; id=${ligne#*|}
-        [ "$(docker image inspect -f '{{.Id}}' "$nom" 2>/dev/null || true)" != "$id" ] || continue
-        docker tag "$id" "$nom" 2>/dev/null || echo -e "  ${RED}!${NC} image ${nom} : l'ancienne (${id}) n'a pas pu etre remise en place" >&2
+        nom=${ligne%%|*}; copie=${ligne#*|}
+        docker tag "$copie" "$nom" 2>/dev/null || echo -e "  ${RED}!${NC} image ${nom} : l'ancienne (${copie}) n'a pas pu etre remise en place" >&2
     done
 }
 
@@ -630,8 +629,12 @@ if [ "$DO_BUILD" -eq 1 ]; then
         for c in rootwarden_laravel rootwarden_python; do
             nom=$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null || true)
             [ -n "$nom" ] || continue
-            id=$(docker image inspect -f '{{.Id}}' "$nom" 2>/dev/null || true)
-            [ -z "$id" ] || IMAGES_AVANT+=("${nom}|${id}")
+            # Un second NOM, pas l'identifiant : avec le magasin d'images de
+            # containerd, une image dont la construction reprend le nom n'est plus
+            # adressable ensuite (mesure le 2026-12-23).
+            copie="rootwarden-avant-maj:${c##*_}"
+            if docker tag "$nom" "$copie" 2>/dev/null; then IMAGES_AVANT+=("${nom}|${copie}")
+            else echo -e "  ${YELLOW}!${NC} image ${nom} : pas de copie de l'actuelle, un echec de construction ne pourra pas la remettre"; fi
         done
     fi
     # `--pull` : SANS LUI, LES CORRECTIFS DES IMAGES DE BASE N'ARRIVENT JAMAIS.

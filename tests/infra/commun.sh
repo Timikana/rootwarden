@@ -123,7 +123,16 @@ case "${1:-}" in
         exit 0 ;;
     pull) exit 0 ;;
     start) rm -f -- "$T/etat/arretee"; exit 0 ;;
-    tag) case "$3" in *python*) echo "${2#sha256:python-}" > "$E/image-python" ;; esac; exit 0 ;;
+    tag)
+        # Magasin containerd : une image dont une construction a repris le nom
+        # n'est plus adressable par son identifiant (mesure sur un vrai docker).
+        case "$2" in sha256:*) echo "Error response from daemon: No such image: $2" >&2; exit 1 ;; esac
+        case "$3" in *python*)
+            nom_image() { case "$1" in *avant-maj*) echo image-python-copie ;; *) echo image-python ;; esac; }
+            [ -s "$E/$(nom_image "$2")" ] || exit 1
+            cp "$E/$(nom_image "$2")" "$E/$(nom_image "$3")" ;;
+        esac
+        exit 0 ;;
     image)
         [ "${2:-}" = inspect ] || exit 0
         case "$5" in

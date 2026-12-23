@@ -508,17 +508,14 @@ Réglages (`srv-docker.env`) :
 
 ## 15. Gestes distants : comportements et limites à connaître
 
-### Déploiement (`POST /deploy`) : un verrou par processus
+### Déploiement (`POST /deploy`) : un seul à la fois
 
 Un second déploiement lancé pendant qu'un premier tourne est refusé (`409`,
-« Un déploiement est déjà en cours. ») au lieu de tronquer le même
-`deployment.log` et de configurer les mêmes machines en parallèle.
+« Un déploiement est déjà en cours. »). Le verrou est pris en base : il vaut pour
+tous les processus du backend.
 
-**Le verrou vaut par processus.** Le backend tourne avec 4 workers Hypercorn
-(`backend/hypercorn_config.py`). Deux requêtes servies par deux workers
-différents ne se voient pas : deux déploiements simultanés restent possibles.
-Il faut donc éviter de lancer deux déploiements en même temps depuis deux
-onglets ou deux comptes.
+La fin du journal donne le résultat : réussi, partiel ou en échec, avec les
+machines et les comptes en cause. L'écran le reprend au-dessus du journal.
 
 ### Clés SSH DSA (`ssh-dss`)
 
