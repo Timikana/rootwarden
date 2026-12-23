@@ -177,9 +177,9 @@ class StepUp
      * qu'on puisse oublier de l'y declarer — c'est l'oubli qui a produit le
      * quatrieme defaut du legacy.
      */
-    public function actionPour(string $chemin): ?string
+    public function actionPour(string $chemin, ?string $methode = null): ?string
     {
-        return RoutesBackend::actionStepUp($chemin);
+        return RoutesBackend::actionStepUp($chemin, $methode);
     }
 
     /**

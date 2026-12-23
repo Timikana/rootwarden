@@ -3,19 +3,9 @@
  *
  * ══ POURQUOI CE FICHIER EXISTE ═══════════════════════════════════════════
  *
- * Le patron etait ecrit DEUX FOIS — `comptes.js` et `permissions.js` (`demandeStepUp`) — et
- * deux nouveaux consommateurs arrivaient : `politiques` et `acces-sftp`, dont
- * les gestes ecrivent des regles `sudo` et `sftp` sur des machines reelles.
- *
- * Recopier deux fois de plus en aurait fait QUATRE. **Trois implementations
- * d'une meme regle finissent par diverger, et celle-ci garde des deploiements
- * sudo.**
- *
- * ⚠ ET CE N'EST PAS UNE UNIFICATION, C'EST UN CHOIX QUI EN REDUIT LE COMPTE.
- * `comptes` et `permissions` gardent leur implementation : les unifier
- * toucherait des modules couverts par leurs propres suites, et ce n'est pas le
- * perimetre de ce sous-lot. **DEUX implementations subsistent**, et ce fichier
- * est l'endroit ou les faire converger le jour ou quelqu'un s'en chargera.
+ * Chaque ecran qui demande un code s'en sert : une copie de cette regle dans un
+ * script de page finit par diverger, et elle garde des deploiements sudo et des
+ * comptes.
  *
  * Il n'y a pas d'etape de construction dans ce projet : pas d'`import`, donc
  * un fichier charge par les deux pages est ce qui s'approche le plus de
@@ -186,5 +176,22 @@ window.rwStepUp = (function () {
         return { intercepte: intercepte, ferme: ferme };
     }
 
-    return { installe: installe };
+    /**
+     * Le raccourci des pages qui rendent `composants/step-up.blade.php`.
+     *
+     * @param {string} prefixe  celui du panneau (`data-rw="<prefixe>-stepup-code"`)
+     * @param {function} dis    (texte, type)
+     */
+    function installePour(prefixe, dis) {
+        var q = function (nom) { return document.querySelector('[data-rw="' + prefixe + '-' + nom + '"]'); };
+        var bloc = document.getElementById(prefixe + '-stepup-libelles');
+
+        return installe({
+            panneau: q('panneau-stepup'), champ: q('stepup-code'),
+            valider: q('stepup-valider'), annuler: q('stepup-annuler'),
+            dis: dis, textes: bloc ? JSON.parse(bloc.textContent || '{}') : {},
+        });
+    }
+
+    return { installe: installe, installePour: installePour };
 })();

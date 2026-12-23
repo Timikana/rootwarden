@@ -110,7 +110,7 @@ class PasserelleController extends Controller
          * faire valider — et rien d'autre : ni la duree restante, ni l'etat des
          * autres actions.
          */
-        $action = $this->stepUp->actionPour($chemin);
+        $action = $this->stepUp->actionPour($chemin, $requete->method());
         if ($action !== null && ! $this->stepUp->valide($idCompte, $action)) {
             return response()->json([
                 'success'          => false,

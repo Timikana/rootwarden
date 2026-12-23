@@ -10,6 +10,7 @@ condition change le resultat, et le test le voit.
 Traductions MySQL -> SQLite, limitees a ce que les requetes du backend emploient :
   - `%s` -> `?` ;
   - `<=>` -> `IS` (egalite qui accepte NULL) ;
+  - `FOR UPDATE`, `FOR SHARE` retires (SQLite n'a qu'un ecrivain) ;
   - `DATE_SUB(NOW(), INTERVAL n DAY)` -> `datetime(NOW(), '-n days')` ;
   - `ON DUPLICATE KEY UPDATE c = VALUES(c)` -> `ON CONFLICT DO UPDATE SET
     c = excluded.c` (la table du test porte la cle unique) ;
@@ -20,7 +21,7 @@ la forme que `NOW()` rend : les comparaisons restent lexicographiquement justes.
 """
 import re
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 
 _FORMAT = '%Y-%m-%d %H:%M:%S'
@@ -31,6 +32,7 @@ _VALUES_COL = re.compile(r"VALUES\((\w+)\)")
 
 def _traduit(sql):
     sql = sql.replace('%s', '?').replace('<=>', ' IS ')
+    sql = sql.replace(' FOR UPDATE', '').replace(' FOR SHARE', '')
     morceaux = _DOUBLON.split(sql, maxsplit=1)
     if len(morceaux) == 2:
         # `ON DUPLICATE KEY UPDATE c = VALUES(c)` -> `ON CONFLICT DO UPDATE SET
@@ -109,12 +111,25 @@ class Connexion:
         return False
 
 
+#: Les tables que `audit_chain.journalise` lit et ecrit, pour les tests qui
+#: gardent le vrai journal.
+DDL_JOURNAL = """
+CREATE TABLE audit_chain_settings (name TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE user_logs_anchors (id INTEGER PRIMARY KEY AUTOINCREMENT, purged_through_id INTEGER,
+    head_hash TEXT, purged_rows INTEGER, anchor_hash TEXT);
+CREATE TABLE user_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, action TEXT,
+    created_at TEXT, prev_hash TEXT, self_hash TEXT);
+"""
+
+
 class BaseSqlite:
     def __init__(self, ddl):
         self.sqlite = sqlite3.connect(':memory:', check_same_thread=False)
         self.decalage = timedelta(0)
         self.sqlite.create_function(
             'NOW', 0, lambda: (datetime.now() + self.decalage).strftime(_FORMAT))
+        self.sqlite.create_function(
+            'FROM_UNIXTIME', 1, lambda ts: datetime.fromtimestamp(int(ts), timezone.utc).strftime(_FORMAT))
         self.sqlite.executescript(ddl)
         self.requetes = []
 

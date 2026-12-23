@@ -5,7 +5,8 @@ routes/chatops.py - ChatOps bidirectionnel : endpoint entrant + mapping users.
   ou webhook Teams/generique). Auth par signature Slack OU jeton partage (pas de
   session). Atteignable via le passthrough public legacy/chatops/webhook.php.
 - /chatops/users (GET/POST/DELETE) : gestion du mapping chat<->RootWarden,
-  reserve admin, via le proxy authentifie classique.
+  reserve admin, via le proxy authentifie classique. Chacun n'associe que SON
+  compte : un identifiant de chat signe les decisions a quatre yeux.
 
 Securite (OWASP) :
   - A01/A07 : /command exige une auth chat valide ; mapping CRUD = admin only.
@@ -15,9 +16,12 @@ import logging
 
 from flask import Blueprint, jsonify, request
 
+import mysql.connector
+
+from audit_chain import journalise
 from routes.helpers import (
     require_api_key, require_role, require_permission, threaded_route,
-    get_db_connection, logger,
+    get_db_connection, get_current_user, corps_json, logger,
 )
 from config import Config
 import chatops
@@ -92,17 +96,27 @@ def chatops_command():
 @threaded_route
 def list_chatops_users():
     """Liste les mappings chat<->utilisateur."""
+    moi, role = get_current_user()
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
         cur.execute(
-            "SELECT c.platform, c.chat_user_id, c.user_id, c.label, c.created_at, u.name AS user_name "
+            "SELECT c.platform, c.chat_user_id, c.user_id, c.label, c.created_at, "
+            "c.confirmed_at, u.name AS user_name, u.role_id "
             "FROM chatops_users c LEFT JOIN users u ON c.user_id = u.id "
             "ORDER BY c.platform, c.label")
         rows = cur.fetchall()
         for r in rows:
             if r.get('created_at') and hasattr(r['created_at'], 'isoformat'):
                 r['created_at'] = r['created_at'].isoformat()
+            r['confirmee'] = r.pop('confirmed_at') is not None
+            r['a_moi'] = r['user_id'] == moi
+            r['retirable'] = _peut_retirer(moi, role, r['user_id'], r.pop('role_id'))
     return jsonify({'success': True, 'mappings': rows, 'enabled': Config.CHATOPS_ENABLED})
+
+
+def _peut_retirer(moi, role, titulaire, role_titulaire):
+    """Son association, celle d'un rang inferieur, ou toutes pour un superadmin."""
+    return titulaire == moi or role >= 3 or role > int(role_titulaire or 0)
 
 
 @bp.route('/chatops/users', methods=['POST'])
@@ -111,23 +125,49 @@ def list_chatops_users():
 @require_permission('can_admin_portal')
 @threaded_route
 def add_chatops_user():
-    """Ajoute/met a jour un mapping. Body : {platform, chat_user_id, user_id, label}."""
-    data = request.get_json(silent=True) or {}
-    platform = (data.get('platform') or 'slack').lower()[:16]
-    chat_user_id = (data.get('chat_user_id') or '').strip()[:64]
-    label = (data.get('label') or '')[:100]
-    try:
-        user_id = int(data.get('user_id'))
-    except (ValueError, TypeError):
-        return jsonify({'success': False, 'message': 'user_id invalide'}), 400
+    """Associe un identifiant de chat a SON PROPRE compte, ou confirme une
+    association ancienne. Body : {platform, chat_user_id, label}.
+
+    La signature Slack prouve l'identifiant de chat, pas son lien avec le compte.
+    Qui pouvait poser ce lien pour autrui approuvait sa propre demande sous un
+    autre nom. Un superadmin n'y fait pas exception : il voit et retire toutes les
+    associations, il n'en pose que pour lui."""
+    data = corps_json()
+    platform = str(data.get('platform') or 'slack').lower()[:16]
+    chat_user_id = str(data.get('chat_user_id') or '').strip()[:64]
+    label = str(data.get('label') or '')[:100]
+    moi, _ = get_current_user()
+    if data.get('user_id') not in (None, '') and str(data.get('user_id')) != str(moi):
+        return jsonify({'success': False, 'message':
+                        "Vous ne pouvez associer que votre propre compte. Le titulaire doit "
+                        "poser l'association lui-meme, depuis cette page."}), 403
     if not chat_user_id:
         return jsonify({'success': False, 'message': 'chat_user_id requis'}), 400
     with get_db_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO chatops_users (platform, chat_user_id, user_id, label) "
-            "VALUES (%s,%s,%s,%s) ON DUPLICATE KEY UPDATE user_id=VALUES(user_id), label=VALUES(label)",
-            (platform, chat_user_id, user_id, label))
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT user_id FROM chatops_users WHERE platform=%s AND chat_user_id=%s",
+                    (platform, chat_user_id))
+        deja = cur.fetchone()
+        pris = deja is not None and deja['user_id'] != moi
+        if not pris:
+            try:
+                if deja is None:
+                    cur.execute(
+                        "INSERT INTO chatops_users (platform, chat_user_id, user_id, label, confirmed_at) "
+                        "VALUES (%s,%s,%s,%s,NOW())", (platform, chat_user_id, moi, label))
+                else:
+                    cur.execute(
+                        "UPDATE chatops_users SET label=%s, confirmed_at=NOW() "
+                        "WHERE platform=%s AND chat_user_id=%s AND user_id=%s",
+                        (label, platform, chat_user_id, moi))
+            except mysql.connector.IntegrityError:
+                pris = True      # pose par un autre entre la lecture et l'ecriture
+        if pris:
+            conn.rollback()
+            return jsonify({'success': False, 'message':
+                            "Cet identifiant est deja associe a un autre compte. Faites retirer "
+                            "cette association d'abord."}), 409
+        journalise(moi, f"[chatops] {platform}:{chat_user_id} associe a son propre compte", conn=conn)
         conn.commit()
     return jsonify({'success': True})
 
@@ -139,10 +179,21 @@ def add_chatops_user():
 @threaded_route
 def delete_chatops_user(platform, chat_user_id):
     """Supprime un mapping."""
+    moi, role = get_current_user()
+    cle = (platform[:16], chat_user_id[:64])
     with get_db_connection() as conn:
-        cur = conn.cursor()
-        cur.execute("DELETE FROM chatops_users WHERE platform=%s AND chat_user_id=%s",
-                    (platform[:16], chat_user_id[:64]))
-        conn.commit()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT c.user_id, u.role_id FROM chatops_users c LEFT JOIN users u "
+                    "ON u.id = c.user_id WHERE c.platform=%s AND c.chat_user_id=%s", cle)
+        ligne = cur.fetchone()
+        if ligne is None:
+            return jsonify({'success': True, 'deleted': False})
+        if not _peut_retirer(moi, role, ligne['user_id'], ligne['role_id']):
+            return jsonify({'success': False, 'message':
+                            "Seul le titulaire ou un superadministrateur peut retirer "
+                            "cette association."}), 403
+        cur.execute("DELETE FROM chatops_users WHERE platform=%s AND chat_user_id=%s", cle)
         deleted = cur.rowcount > 0
+        journalise(moi, f"[chatops] {cle[0]}:{cle[1]} dissocie du compte #{ligne['user_id']}", conn=conn)
+        conn.commit()
     return jsonify({'success': True, 'deleted': deleted})

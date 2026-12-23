@@ -19,10 +19,17 @@ return [
     'mappings_title' => 'Mappings',
     'f_platform'     => 'Platform',
     'f_chat_id'      => 'Chat identifier',
-    'f_user'         => 'RootWarden account',
+    'f_user'         => 'Your account',
     'f_label'        => 'Label',
     'btn_add'        => 'Add',
-    'tip_add'        => 'Maps this chat identifier to the chosen account.',
+    'tip_add'        => 'Maps this chat identifier to your account.',
+
+    'mappings_aide' => 'Everyone maps their own account. Only enter an identifier that belongs to you: whoever holds it will approve requests on your behalf. A superadministrator can remove any mapping, but only adds their own.',
+    'col_etat' => 'Status',
+    'confirmee' => 'Active',
+    'a_confirmer' => 'No effect: confirm if this identifier is yours, delete it otherwise.',
+    'a_confirmer_titulaire' => 'No effect: to be confirmed by the account holder.',
+    'btn_confirmer' => 'Confirm',
 
     'col_platform' => 'Platform',
     'col_chat_id'  => 'Chat identifier',
@@ -30,7 +37,7 @@ return [
     'col_label'    => 'Label',
 
     'loading'  => 'Loading…',
-    'empty'    => 'No mapping yet. Map a chat identifier to an account.',
+    'empty'    => 'No mapping yet. Map your chat identifier to your account.',
     'enabled'  => 'ChatOps active',
     'disabled' => 'ChatOps disabled',
     'delete'   => 'Delete',

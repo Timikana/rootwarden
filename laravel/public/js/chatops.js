@@ -34,6 +34,8 @@
         message.className = 'rw-annonce' + (type ? ' rw-annonce--' + type : '');
     }
 
+    const stepUp = window.rwStepUp.installePour('chatops', annonce);
+
     async function appelle(chemin, options) {
         const parametres = Object.assign({
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -81,7 +83,7 @@
         const ligne = document.createElement('tr');
         ligne.dataset.rw = 'chatops-panneau';
         const td = document.createElement('td');
-        td.colSpan = 5;
+        td.colSpan = 6;
         // `.rw-panneau-decision` porte `display: flex`. Pose SUR le `<td>`, il
         // ecrase `display: table-cell` : la cellule sort du modele de tableau et
         // son `colspan` est IGNORE — le panneau s'arrete a la largeur de la
@@ -128,12 +130,23 @@
         tr.after(ligne);
     }
 
+    function boutonDeLigne(rw, texte, geste) {
+        const bouton = document.createElement('button');
+        bouton.type = 'button';
+        bouton.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule';
+        bouton.dataset.rw = rw;
+        bouton.textContent = texte;
+        bouton.addEventListener('click', () => geste(bouton));
+
+        return bouton;
+    }
+
     function rend(correspondances) {
         corps.textContent = '';
         if (! correspondances.length) {
             const tr = document.createElement('tr');
             const td = cellule(L.empty);
-            td.colSpan = 5;
+            td.colSpan = 6;
             td.className = 'rw-vide';
             tr.appendChild(td);
             corps.appendChild(tr);
@@ -146,14 +159,16 @@
             tr.appendChild(cellule(m.chat_user_id));
             tr.appendChild(cellule(m.user_name || ('#' + m.user_id)));
             tr.appendChild(cellule(m.label || ''));
+            tr.appendChild(cellule(m.confirmee ? L.confirmee : (m.a_moi ? L.a_confirmer : L.a_confirmer_titulaire)));
             const td = document.createElement('td');
-            const bouton = document.createElement('button');
-            bouton.type = 'button';
-            bouton.className = 'rw-bouton rw-bouton--discret rw-bouton--minuscule';
-            bouton.dataset.rw = 'chatops-supprimer';
-            bouton.textContent = L.delete;
-            bouton.addEventListener('click', () => ouvreConfirmation(tr, m));
-            td.appendChild(bouton);
+            // Le titulaire seul peut confirmer : le serveur le refuse aux autres.
+            if (m.a_moi && ! m.confirmee) {
+                td.appendChild(boutonDeLigne('chatops-confirmer-mienne', L.btn_confirmer, (b) => envoie(
+                    { platform: m.platform, chat_user_id: m.chat_user_id, label: m.label || '' }, b)));
+            }
+            if (m.retirable) {
+                td.appendChild(boutonDeLigne('chatops-supprimer', L.delete, () => ouvreConfirmation(tr, m)));
+            }
             tr.appendChild(td);
             corps.appendChild(tr);
         });
@@ -176,13 +191,22 @@
         const charge_ = {
             platform: document.querySelector('[data-rw="chatops-plateforme"]').value,
             chat_user_id: document.querySelector('[data-rw="chatops-chatid"]').value.trim(),
-            user_id: parseInt(document.querySelector('[data-rw="chatops-utilisateur"]').value, 10),
             label: document.querySelector('[data-rw="chatops-etiquette"]').value.trim(),
         };
         if (! charge_.chat_user_id) { annonce(L.err_chatid, 'echec'); return; }
+        await envoie(charge_, bouton);
+    }
+
+    /** L'envoi seul, avec les valeurs FIGEES : il repart tel quel apres le code. */
+    async function envoie(charge_, bouton) {
         bouton.disabled = true;
         const r = await appelle('/chatops/users', { method: 'POST', body: JSON.stringify(charge_) });
         bouton.disabled = false;
+        if (stepUp.intercepte(r, () => envoie(charge_, bouton))) {
+            annonce(r.corps.message, 'attention');
+
+            return;
+        }
         if (r.ok && r.corps && r.corps.success === true) {
             annonce(L.saved, 'ok');
             document.querySelector('[data-rw="chatops-chatid"]').value = '';
@@ -207,7 +231,7 @@
 
             return;
         }
-        annonce(r.reseau ? L.err_reseau : L.err_save, 'echec');
+        annonce(r.reseau ? L.err_reseau : ((r.corps && r.corps.message) || L.err_save), 'echec');
     }
 
     document.querySelector('[data-rw="chatops-ajouter"]')

@@ -77,6 +77,7 @@ const LIBELLES = {
         g_erreur: 'gabarit_erreur', g_encours: 'gabarit_encours', g_confirmer: 'gabarit_confirmer',
         d_reconnu: 'danger_reconnu', d_confirmer: 'danger_confirmer' },
     hors: { motifs: 'Bashrc::MOTIFS_DANGEREUX, une donnee' } },
+    'chatops.js': { cat: ['chatops'] },
     'cle-plateforme.js': { cat: ['plateforme'] },
     'cles-ssh.js': { cat: ['ssh'], hors: { url_comptes_distants: 'route', url_preflight: 'route',
         url_journal: 'route', url_deployer: 'route', marqueur_fin: 'jeton de protocole' } },
@@ -1938,6 +1939,70 @@ scenario('STEPUP', 'permissions : temoin — retirer une cle refuse sans step_up
     verifie('la saisie reste fermee', p.rw('perms-panneau-stepup').hidden);
     verifie('l\'echec est annonce', p.rw('perms-annonce').textContent === 'hors de rang');
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
+});
+
+/* ── Audit n°3, P1-01 : ChatOps — on associe SON compte, avec un code ── */
+
+/** Le panneau rendu par `composants/step-up.blade.php`. */
+function panneauStepUp(prefixe) {
+    return `<div data-rw="${prefixe}-panneau-stepup" hidden><input data-rw="${prefixe}-stepup-code">
+        <button data-rw="${prefixe}-stepup-valider">valider</button><button data-rw="${prefixe}-stepup-annuler">annuler</button></div>`;
+}
+
+function pageChatops() {
+    return page(`
+        ${ilot('chatops-libelles', libellesDe('chatops.js'))}
+        <span data-rw="chatops-etat"></span>
+        <select data-rw="chatops-plateforme"><option value="slack" selected>Slack</option></select>
+        <input data-rw="chatops-chatid"><input data-rw="chatops-etiquette"><button data-rw="chatops-ajouter">+</button>
+        <table><tbody data-rw="chatops-corps"></tbody></table><p data-rw="chatops-message"></p>
+        ${panneauStepUp('chatops')}`, ['step-up.js', 'chatops.js']);
+}
+
+scenario('P1-01', 'chatops : associer demande le code puis repart tel quel, sans nommer de compte', async () => {
+    const p = pageChatops();
+    p.dernier('/chatops/users').repond(reponse(200, { success: true, enabled: true, mappings: [] }));
+    await laisse();
+    p.saisit(p.rw('chatops-chatid'), 'U-MOI');
+    p.rw('chatops-ajouter').click();
+    await laisse();
+    const premier = p.dernier('/chatops/users');
+    verifie('l\'envoi ne nomme aucun compte', premier.methode === 'POST' && premier.corps.chat_user_id === 'U-MOI'
+        && premier.corps.user_id === undefined, JSON.stringify(premier.corps));
+    premier.repond(reponse(403, { success: false, step_up_required: true, action: 'chatops_associer', message: 'code exige' }));
+    await laisse();
+    verifie('la saisie du code est ouverte', ! p.rw('chatops-panneau-stepup').hidden);
+    p.rw('chatops-stepup-code').value = '123456';
+    p.rw('chatops-stepup-valider').click();
+    await laisse();
+    const defi = p.dernier('/profil/step-up');
+    verifie('le code part avec l\'action nommee', defi && defi.corps.action === 'chatops_associer');
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.methode === 'POST' && a.url.includes('/chatops/users'));
+    verifie('le geste est rejoue avec le meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+});
+
+scenario('P1-01', 'chatops : seul le titulaire confirme, et on ne retire que ce qu\'on peut retirer', async () => {
+    const p = pageChatops();
+    const ligne = (chat, plus) => Object.assign({ platform: 'slack', chat_user_id: chat, user_id: 1, user_name: 'x', label: '' }, plus);
+    p.dernier('/chatops/users').repond(reponse(200, { success: true, enabled: true, mappings: [
+        ligne('U-MOI', { a_moi: true, confirmee: false, retirable: true }),
+        ligne('U-AUTRE', { a_moi: false, confirmee: false, retirable: false }),
+        ligne('U-OK', { a_moi: false, confirmee: true, retirable: true }),
+    ] }));
+    await laisse();
+    const lignes = [...p.rw('chatops-corps').querySelectorAll('tr')];
+    const boutons = (n) => [...lignes[n].querySelectorAll('button')].map((b) => b.dataset.rw).join(',');
+    verifie('la mienne : confirmer et retirer', boutons(0) === 'chatops-confirmer-mienne,chatops-supprimer', boutons(0));
+    verifie('celle d\'un autre, hors de rang : rien', boutons(1) === '', boutons(1));
+    verifie('active et retirable : retirer seulement', boutons(2) === 'chatops-supprimer', boutons(2));
+    lignes[0].querySelectorAll('button')[0].click();
+    await laisse();
+    const envoi = p.dernier('/chatops/users');
+    verifie('confirmer renvoie l\'identifiant de la ligne', envoi.methode === 'POST' && envoi.corps.chat_user_id === 'U-MOI');
 });
 
 /* ── L6-22 et L6-23 : comptes distants — le verdict nomme son compte, un refus garde son motif ── */

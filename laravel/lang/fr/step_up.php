@@ -22,6 +22,7 @@ return [
     // libelle divergent, et celui-ci decrit une garde.
     'panneau_titre'   => 'Confirmez avec votre second facteur',
     'panneau_aide'    => "Cette action écrit sur une machine réelle. Saisissez votre code à six chiffres : il vaut quinze minutes, pour cette action seulement.",
+    'panneau_aide_acces' => "Cette action ouvre un accès. Saisissez votre code à six chiffres : il vaut quinze minutes, pour cette action seulement.",
     'panneau_code'    => 'Code à six chiffres',
     'panneau_valider' => "Valider le code",
     'panneau_annuler' => 'Annuler',

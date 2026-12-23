@@ -323,6 +323,21 @@ class RoutesBackend
         '#^/policy/rollback$#',
     ];
 
+    /**
+     * Les gestes qui n'exigent un code que pour UNE methode : la meme route sert
+     * aussi a lire, ou a retirer (retirer un droit ne demande jamais de code).
+     *
+     * Le nom d'action est ecrit ici, pas derive : `/admin/temp_permissions` porte
+     * un blanc souligne, que `cheminStepUp()` ne saurait pas relire.
+     *
+     * @var array<string, array{methode: string, chemin: string}>
+     */
+    public const STEP_UP_PAR_METHODE = [
+        // Lier un identifiant de messagerie a son compte : il approuvera des
+        // demandes en son nom, hors du portail et sans second facteur.
+        'chatops_associer' => ['methode' => 'POST', 'chemin' => '/chatops/users'],
+    ];
+
     /*
      * ══ AUDIT N°2, L4-01 : TOUTE DECISION PORTE SUR LE CHEMIN CANONIQUE ═══════
      *
@@ -476,9 +491,9 @@ class RoutesBackend
     }
 
     /** Le chemin exige-t-il une re-authentification ponctuelle ? */
-    public static function exigeStepUp(string $chemin): bool
+    public static function exigeStepUp(string $chemin, ?string $methode = null): bool
     {
-        return self::actionStepUp($chemin) !== null;
+        return self::actionStepUp($chemin, $methode) !== null;
     }
 
     /**
@@ -487,14 +502,22 @@ class RoutesBackend
      * UN NOM PAR ROUTE : `/policy/sudo/deploy` -> `policy_sudo_deploy`. C'est ce
      * qui distingue ce portage du legacy, ou les trois routes root partagent
      * `policy_action`.
+     *
+     * Sans `$methode`, la reponse est la plus stricte : l'action est exigee.
      */
-    public static function actionStepUp(string $chemin): ?string
+    public static function actionStepUp(string $chemin, ?string $methode = null): ?string
     {
         // L4-01 : le verdict du chemin que le client HTTP EMETTRAIT.
         $chemin = self::normalise($chemin);
         foreach (self::MOTIFS_STEP_UP as $motif) {
             if (preg_match($motif, $chemin) === 1) {
                 return preg_replace('/[^a-z0-9]+/', '_', trim(strtolower($chemin), '/'));
+            }
+        }
+        foreach (self::STEP_UP_PAR_METHODE as $action => $garde) {
+            if ($garde['chemin'] === $chemin
+                && ($methode === null || strtoupper($methode) === $garde['methode'])) {
+                return $action;
             }
         }
 
@@ -515,6 +538,10 @@ class RoutesBackend
     {
         if ($action === '' || preg_match('/^[a-z0-9_]+$/', $action) !== 1) {
             return null;
+        }
+
+        if (isset(self::STEP_UP_PAR_METHODE[$action])) {
+            return self::STEP_UP_PAR_METHODE[$action]['chemin'];
         }
 
         $chemin = '/' . str_replace('_', '/', $action);
