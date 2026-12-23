@@ -56,8 +56,8 @@ def _date_ou_none(valeur):
     return str(valeur)
 
 
-def _refus(message):
-    return jsonify({'success': False, 'message': message}), 400
+def _refus(message, code=400):
+    return jsonify({'success': False, 'message': message}), code
 
 
 @bp.route('/admin/backups', methods=['GET'])
@@ -66,8 +66,9 @@ def _refus(message):
 @require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def list_backups():
-    from db_backup import list_backups as _list
-    return jsonify({'success': True, 'backups': _list()})
+    from db_backup import list_backups as _list, operation_en_cours
+    # `en_cours` : une operation peut durer plus que la passerelle n'attend.
+    return jsonify({'success': True, 'backups': _list(), 'en_cours': operation_en_cours()})
 
 
 @bp.route('/admin/backups', methods=['POST'])
@@ -76,13 +77,15 @@ def list_backups():
 @require_permission('can_admin_portal')  # Audit 2026-11-24, FRT-1
 @threaded_route
 def create_backup():
-    from db_backup import create_backup as _create, cleanup_old_backups
+    from db_backup import create_backup as _create, cleanup_old_backups, OperationEnCours
     try:
         path = _create()
         cleanup_old_backups()
         # FRT-10 : le NOM du fichier, pas son chemin dans le conteneur — c'est
         # le nom que `/admin/backups/verify` et `/restore` attendent.
         return jsonify({'success': True, 'filename': os.path.basename(str(path))})
+    except OperationEnCours as e:
+        return _refus(str(e), 409)
     except Exception as e:
         return erreur_interne(e)
 
@@ -128,7 +131,7 @@ def restore_backup_route():
     Un backup de securite est cree automatiquement avant ecrasement."""
     from flask import request
     from routes.helpers import get_current_user, logger as _logger
-    from db_backup import restore_backup as _restore
+    from db_backup import restore_backup as _restore, OperationEnCours
     data = corps_json()
     filename = data.get('filename', '')
     # Restaurer sans sauvegarde de securite exige un booleen EXPLICITE (BUG-PY-12).
@@ -141,6 +144,8 @@ def restore_backup_route():
                        sans_empreinte=sans_empreinte)
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
+    except OperationEnCours as e:
+        return _refus(str(e), 409)
     # Journal des commandes (trail bastion) : la restauration est une operation majeure
     try:
         from command_logger import log_command
@@ -152,7 +157,9 @@ def restore_backup_route():
         pass
     if not res.get('success'):
         return jsonify({'success': False, 'message': res.get('error') or 'Restauration echouee',
-                        'safety_backup': res.get('safety_backup')}), 500
+                        'empreinte_absente': bool(res.get('empreinte_absente')),
+                        'safety_backup': res.get('safety_backup')}), (
+                            409 if res.get('empreinte_absente') else 500)
     return jsonify({'success': True, **res})
 
 
@@ -277,10 +284,14 @@ def grant_temp_permission():
     conn = get_db_connection()
     try:
         # L3-16 : une elevation de droits entre dans la chaine d'audit, dans la
-        # transaction de l'octroi.
-        journalise(int(granted_by),
-                   f"[temp_permission] octroi '{permission}' a user #{user_id} pour {hours}h"
-                   f" machine={machine_id or 'toutes'}", conn=conn)
+        # transaction de l'octroi : pas de trace, pas d'octroi.
+        try:
+            journalise(int(granted_by),
+                       f"[temp_permission] octroi '{permission}' a user #{user_id} pour {hours}h"
+                       f" machine={machine_id or 'toutes'}", conn=conn)
+        except Exception:
+            return _refus("Permission NON accordee : le geste n'a pas pu etre inscrit au "
+                          "journal d'audit. Reessayez.", 503)
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO temporary_permissions (user_id, permission, machine_id, granted_by, reason, expires_at) "
@@ -316,9 +327,13 @@ def revoke_temp_permission(perm_id):
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT user_id, permission FROM temporary_permissions WHERE id = %s", (perm_id,))
         ligne = cur.fetchone() or {}
-        journalise(int(revoque_par or 0),
-                   f"[temp_permission] retrait #{perm_id} '{ligne.get('permission', '?')}' "
-                   f"de user #{ligne.get('user_id', '?')}", conn=conn)
+        try:
+            journalise(int(revoque_par or 0),
+                       f"[temp_permission] retrait #{perm_id} '{ligne.get('permission', '?')}' "
+                       f"de user #{ligne.get('user_id', '?')}", conn=conn)
+        except Exception:
+            return _refus("Permission NON retiree : le geste n'a pas pu etre inscrit au "
+                          "journal d'audit. Reessayez.", 503)
         cur.execute("DELETE FROM temporary_permissions WHERE id = %s", (perm_id,))
         conn.commit()
         return jsonify({'success': True, 'deleted': cur.rowcount > 0})

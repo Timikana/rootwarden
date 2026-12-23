@@ -89,6 +89,7 @@ return [
     'parc_btn_deployer' => "Deploy to the :n machines without the key",
     'parc_btn_compte_service' => "Retry the administration account on :n machine(s)",
     'parc_btn_effacer' => "Erase passwords on :n machine(s)",
+    'parc_reserve' => "Deploying the key, creating the administration account and managing passwords are reserved for administrators.",
     'parc_rien' => "Nothing to do: every machine has the key and the administration account, with no stored password.",
 
     'refusees_titre' => ":n machine(s) excluded from erasing",

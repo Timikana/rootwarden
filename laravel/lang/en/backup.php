@@ -58,4 +58,12 @@ return [
     'err_load'   => "Could not load the backups.",
     'err_create' => "The backup failed.",
     'err_restore'=> "The restore failed.",
+
+    'en_cours_sauvegarde' => "A backup is running. The actions will come back when it ends.",
+    'en_cours_restauration' => "A restore is running: the database is being replaced. Do not restart anything. The actions will come back when it ends.",
+    'operation_finie' => "The operation has ended. Check its result in the command log and in this list.",
+    'issue_inconnue' => "Unknown outcome: the answer did not arrive in time, the operation may still be running. Do not run it again.",
+    'verify_sans_reponse' => "The check did not answer in time. It says nothing about this file.",
+    'sans_empreinte_aide' => "This backup has no checksum: nothing proves the file is complete and unchanged. Check it first. Restoring it anyway replaces the whole database with its content.",
+    'sans_empreinte_confirmer' => "Restore without integrity check",
 ];

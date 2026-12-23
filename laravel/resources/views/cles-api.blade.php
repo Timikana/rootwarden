@@ -78,6 +78,8 @@
         </details>
     </section>
 
+    @include('composants.step-up', ['prefixe' => 'cles', 'aide' => 'panneau_aide_acces'])
+
     {{-- ═══ Les clés existantes ══════════════════════════════════════════════ --}}
     <section class="rw-carte rw-carte--pleine">
         <p class="rw-etiquette">{{ __('cles.liste_titre', ['n' => count($cles)]) }}</p>
@@ -168,4 +170,6 @@
             </table>
         </div>
     </section>
+
+    <script src="/js/cles-api.js?v={{ @filemtime(public_path('js/cles-api.js')) ?: '0' }}"></script>
 @endsection

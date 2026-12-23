@@ -36,6 +36,7 @@ class DernierSuperadminVerrouTest extends TestCase
     {
         parent::setUp();
 
+        $this->tableClesApi();
         Schema::create('users', function (Blueprint $t) {
             $t->increments('id');
             $t->string('name', 255);

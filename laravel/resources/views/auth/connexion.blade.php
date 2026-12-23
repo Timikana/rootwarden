@@ -15,7 +15,17 @@
 
         @if ($errors->any())
             <p class="rw-erreur">{{ $errors->first() }}</p>
+        @elseif (request()->boolean('expiree'))
+            {{-- Pose par les gardes de session quand ils renvoient ici. --}}
+            <p class="rw-annonce rw-annonce--attention rw-prose" data-rw="connexion-session-fermee" role="status">{{ __('auth.session_fermee') }}</p>
         @endif
+        {{-- Reinitialisation reussie, effacement des donnees : la page d'arrivee
+             est la seule ou la personne peut lire que c'est fait. --}}
+        @foreach (['succes', 'message'] as $cle)
+            @if (session($cle))
+                <p class="rw-annonce rw-annonce--ok rw-prose" data-rw="connexion-{{ $cle }}" role="status">{{ session($cle) }}</p>
+            @endif
+        @endforeach
 
         <form method="POST" action="{{ route('connexion.soumettre') }}">
             @csrf

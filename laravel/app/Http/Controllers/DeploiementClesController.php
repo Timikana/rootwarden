@@ -97,6 +97,16 @@ class DeploiementClesController extends Controller
         // n'existe pas de chemin qui atteigne cette ligne sans preflight concluant.
         $resultat = $this->deploiement->deploie($verdict['concluant'], $idCompte, $role, $permissions);
 
+        if ($resultat['incertain'] ?? false) {
+            return response()->json([
+                'success' => false,
+                'incertain' => true,
+                'etape' => 'deploiement',
+                'message' => __('ssh.err_issue_inconnue'),
+                'preflight' => $verdict['brut'],
+            ], 504);
+        }
+
         return response()->json([
             'success' => $resultat['success'],
             'etape' => 'deploiement',

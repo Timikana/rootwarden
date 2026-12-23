@@ -184,4 +184,30 @@ class PerimetreRoleUnTest extends TestCase
         $this->assertNull(PerimetreMachines::identifiants(2, 0));
         $this->assertTrue(PerimetreMachines::accede(2, 0, self::PAS_A_MOI));
     }
+
+    /**
+     * Audit n°3, P1-11 : les gestes que le backend refuse sous le role 2 ne sont
+     * offerts qu'a partir du role 2 ; ce qui reste permis au role 1 est toujours la.
+     */
+    public function test_le_role_1_ne_se_voit_offrir_que_ce_qui_lui_est_permis(): void
+    {
+        $gestes = ['cle-deployer-', 'cle-compte-service-poser-', 'cle-effacer-', 'cle-ressaisir-', 'cle-parc-deployer'];
+        // Tous les etats de machine, donc tous les boutons, sont presents.
+        DB::table('machines')->update(['platform_key_deployed' => 0]);
+        $admin = $this->connecte(2, ['can_manage_platform_key'])->get('/cle-plateforme')->assertOk();
+        $admin->assertSee('data-rw="cle-deployer-', false)->assertSee('data-rw="cle-parc-deployer"', false);
+
+        $lecteur = $this->connecte(1, ['can_manage_platform_key'])->get('/cle-plateforme')->assertOk();
+        foreach ($gestes as $geste) {
+            $lecteur->assertDontSee('data-rw="' . $geste, false);
+        }
+        $lecteur->assertSee(__('plateforme.parc_reserve'))->assertDontSee(__('plateforme.parc_rien'));
+        $lecteur->assertSee('data-rw="cle-tester-', false);
+
+        $this->connecte(2, ['can_update_linux'])->get('/mises-a-jour')->assertSee('id="reboot-btn"', false)
+            ->assertSee('<script id="maj-admin" type="application/json">true</script>', false);
+        $this->connecte(1, ['can_update_linux'])->get('/mises-a-jour')->assertDontSee('id="reboot-btn"', false)
+            ->assertSee('<script id="maj-admin" type="application/json">false</script>', false)
+            ->assertSee('id="security-update-btn"', false);
+    }
 }

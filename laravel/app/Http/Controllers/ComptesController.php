@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\DefiDeFormulaire;
+use App\Services\ClesApi;
 use App\Services\Comptes;
 use App\Services\MotDePasse;
 use App\Services\JournalAudit;
@@ -14,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use App\Support\Saisie;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Les comptes du portail — module `adm/`, sous-lot D3.
@@ -48,6 +51,8 @@ use App\Support\Saisie;
  */
 class ComptesController extends Controller
 {
+    use DefiDeFormulaire;
+
     /** Borne de taille du fichier importe, en kio — meme valeur que `serveurs`. */
     private const IMPORT_MAX_KO = 512;
 
@@ -57,6 +62,7 @@ class ComptesController extends Controller
         private readonly StepUp $stepUp,
         private readonly MotDePasse $motDePasse,
         private readonly LienAcces $lienAcces,
+        private readonly ClesApi $clesApi,
     ) {
     }
 
@@ -149,15 +155,21 @@ class ComptesController extends Controller
      * `.csv` renomme depuis un binaire est refuse ici plutot que de finir dans
      * `fgetcsv`.
      */
-    public function importer(Request $requete): View
+    public function importer(Request $requete): View|Response
     {
         $valide = $requete->validate([
             'fichier' => ['required', 'file', 'mimes:csv,txt', 'max:' . self::IMPORT_MAX_KO],
         ], [], ['fichier' => __('comptes.imp_champ')]);
 
         [$auteur, $roleAuteur] = $this->qui($requete);
+        $chemin = $valide['fichier']->getRealPath();
+        $refus = $this->defi($requete, $this->stepUp, 'compte_importer',
+            $this->comptes->csvPrivilegie($chemin, $roleAuteur));
+        if ($refus !== null) {
+            return $refus;
+        }
 
-        $resultat = $this->comptes->importeCsv($valide['fichier']->getRealPath(), $roleAuteur);
+        $resultat = $this->comptes->importeCsv($chemin, $roleAuteur);
 
         if ($resultat['bilan']['crees'] > 0) {
             // Le NOMBRE, jamais les noms ni les secrets : le journal est lisible
@@ -170,9 +182,17 @@ class ComptesController extends Controller
 
     /* ═══ Creation ═════════════════════════════════════════════════════════ */
 
-    public function creer(Request $requete): View|RedirectResponse
+    public function creer(Request $requete): View|Response
     {
         [$auteur, $roleAuteur] = $this->qui($requete);
+        $roleBrut = $requete->input('role_id');
+        $pose = $this->comptes->rolePose(
+            $roleBrut === null ? Comptes::ROLE_PLANCHER : (int) $roleBrut,
+            $roleAuteur,
+        );
+        if (($refus = $this->defi($requete, $this->stepUp, 'compte_creer', $pose->role >= 2)) !== null) {
+            return $refus;
+        }
         $nom = trim(Saisie::texte($requete->input('name', '')));
         if ($nom === '' || mb_strlen($nom) > 255) {
             return back()->with('erreur', __('comptes.err_nom'));
@@ -214,11 +234,6 @@ class ComptesController extends Controller
          * liste FERMEE — atteindre ce chemin demande une requete forgee, et c'est
          * precisement pour celle-la que le signal existe.*
          */
-        $roleBrut = $requete->input('role_id');
-        $pose = $this->comptes->rolePose(
-            $roleBrut === null ? Comptes::ROLE_PLANCHER : (int) $roleBrut,
-            $roleAuteur,
-        );
         $role = $pose->role;
 
         /*
@@ -645,7 +660,16 @@ class ComptesController extends Controller
         $libelle = $override === null ? 'globale' : ($override === 0 ? 'exempte' : $override . ' jours');
         $this->journalise($auteur, "Expiration de mot de passe du compte #{$id} : {$libelle}");
 
-        return response()->json(['success' => true, 'message' => __('comptes.exp_pose')]);
+        // Une echeance se compte depuis le dernier changement : elle peut etre deja
+        // passee, et le compte est alors arrete des sa prochaine page. Le dire.
+        $echeance = DB::table('users')->where('id', $id)->value('password_expires_at');
+        $message = match (true) {
+            $echeance === null => __('comptes.exp_pose'),
+            $this->motDePasse->changementExige($id) === 'expire' => __('comptes.exp_pose_echue'),
+            default => __('comptes.exp_pose_echeance', ['date' => \Illuminate\Support\Carbon::parse((string) $echeance)->format('d/m/Y')]),
+        };
+
+        return response()->json(['success' => true, 'message' => $message]);
     }
 
     /* ═══ Suppression et anonymisation — sous-lot D4 ═══════════════════════ */
@@ -667,6 +691,8 @@ class ComptesController extends Controller
         return response()->json([
             'success' => true,
             'journaux' => $journaux,
+            // Ce qui s'arrete avec le compte et que l'ecran doit annoncer.
+            'cles_api' => $this->clesApi->nombreDe($id),
             'supprimable' => $refus === null && $journaux === 0,
             'anonymisable' => $refus === null,
             'refus' => $refus === null ? null : __($refus),
@@ -725,7 +751,9 @@ class ComptesController extends Controller
         // Le journal AVANT la suppression, comme le legacy — mais ici la ligne
         // ne peut pas creuser de trou : le compte n'a aucun journal a emporter,
         // c'est la condition qu'on vient de verifier.
-        $this->journalise($auteur, "Suppression du compte '{$nom}' (#{$id})");
+        $cles = $this->clesApi->nombreDe($id);
+        $this->journalise($auteur, "Suppression du compte '{$nom}' (#{$id})"
+            . ($cles > 0 ? " - {$cles} cle(s) d'API revoquee(s)" : ''));
         if (($err = $this->comptes->supprime($id)) !== null) {
             return response()->json(['success' => false, 'message' => __($err)], 409);
         }
@@ -748,9 +776,11 @@ class ComptesController extends Controller
 
         $nom = $this->comptes->trouve($id)['name'] ?? ('#' . $id);
         $journaux = $this->comptes->journauxDe($id);
+        $cles = $this->clesApi->nombreDe($id);
         $this->comptes->anonymise($id);
         $this->journalise($auteur,
-            "[rgpd] Anonymisation du compte '{$nom}' (#{$id}) - donnees personnelles effacees, journal conserve");
+            "[rgpd] Anonymisation du compte '{$nom}' (#{$id}) - donnees personnelles effacees, journal conserve"
+            . ($cles > 0 ? ", {$cles} cle(s) d'API revoquee(s)" : ''));
 
         return response()->json([
             'success' => true,

@@ -3,19 +3,9 @@
  *
  * ══ POURQUOI CE FICHIER EXISTE ═══════════════════════════════════════════
  *
- * Le patron etait ecrit DEUX FOIS — `comptes.js` et `permissions.js` (`demandeStepUp`) — et
- * deux nouveaux consommateurs arrivaient : `politiques` et `acces-sftp`, dont
- * les gestes ecrivent des regles `sudo` et `sftp` sur des machines reelles.
- *
- * Recopier deux fois de plus en aurait fait QUATRE. **Trois implementations
- * d'une meme regle finissent par diverger, et celle-ci garde des deploiements
- * sudo.**
- *
- * ⚠ ET CE N'EST PAS UNE UNIFICATION, C'EST UN CHOIX QUI EN REDUIT LE COMPTE.
- * `comptes` et `permissions` gardent leur implementation : les unifier
- * toucherait des modules couverts par leurs propres suites, et ce n'est pas le
- * perimetre de ce sous-lot. **DEUX implementations subsistent**, et ce fichier
- * est l'endroit ou les faire converger le jour ou quelqu'un s'en chargera.
+ * Chaque ecran qui demande un code s'en sert : une copie de cette regle dans un
+ * script de page finit par diverger, et elle garde des deploiements sudo et des
+ * comptes.
  *
  * Il n'y a pas d'etape de construction dans ce projet : pas d'`import`, donc
  * un fichier charge par les deux pages est ce qui s'approche le plus de
@@ -183,8 +173,64 @@ window.rwStepUp = (function () {
             return true;
         }
 
-        return { intercepte: intercepte, ferme: ferme };
+        /**
+         * Un FORMULAIRE dont la reponse est une page (secret montre une fois).
+         *
+         * Il est d'abord envoye par `fetch` avec `verifier_code`, fichier compris :
+         * le serveur dit si un code manque et n'ecrit rien. Puis il part pour de
+         * vrai, depuis la page : le fichier choisi est toujours dans son champ.
+         */
+        function garde(formulaire) {
+            if (! formulaire) { return; }
+            var bouton = formulaire.querySelector('[type="submit"]');
+
+            function envoie() {
+                var corps = new FormData(formulaire);
+                corps.append('verifier_code', '1');
+                if (bouton) { bouton.disabled = true; }
+                fetch(formulaire.getAttribute('action'), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json' },
+                    body: corps,
+                }).then(function (r) {
+                    return r.json().then(function (j) { return j; }, function () { return {}; });
+                }, function () { return null; }).then(function (j) {
+                    if (bouton) { bouton.disabled = false; }
+                    if (j === null) { o.dis(o.textes.sans_reponse, 'echec'); return; }
+                    if (intercepte({ corps: j }, envoie)) { o.dis(j.message, 'attention'); return; }
+                    // Pret, ou refus d'une autre nature (saisie invalide, session
+                    // expiree) : l'envoi ordinaire l'affichera.
+                    formulaire.submit();
+                });
+            }
+
+            formulaire.addEventListener('submit', function (ev) {
+                ev.preventDefault();
+                if (bouton && bouton.disabled) { return; }
+                envoie();
+            });
+        }
+
+        return { intercepte: intercepte, ferme: ferme, garde: garde };
     }
 
-    return { installe: installe };
+    /**
+     * Le raccourci des pages qui rendent `composants/step-up.blade.php`.
+     *
+     * @param {string} prefixe  celui du panneau (`data-rw="<prefixe>-stepup-code"`)
+     * @param {function} dis    (texte, type)
+     */
+    function installePour(prefixe, dis) {
+        var q = function (nom) { return document.querySelector('[data-rw="' + prefixe + '-' + nom + '"]'); };
+        var bloc = document.getElementById(prefixe + '-stepup-libelles');
+
+        return installe({
+            panneau: q('panneau-stepup'), champ: q('stepup-code'),
+            valider: q('stepup-valider'), annuler: q('stepup-annuler'),
+            dis: dis, textes: bloc ? JSON.parse(bloc.textContent || '{}') : {},
+        });
+    }
+
+    return { installe: installe, installePour: installePour };
 })();

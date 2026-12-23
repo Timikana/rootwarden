@@ -16,14 +16,17 @@ return [
 
     // ══ LES LIBELLES DU PANNEAU, ICI ET PAS DANS CHAQUE MODULE ═══════════
     //
-    // `comptes` et `permissions` portent les leurs dans leur propre catalogue
-    // (`comptes.step_up_titre`, …). Les deux nouveaux consommateurs —
-    // `politiques` et `acces-sftp` — les lisent ICI : quatre copies d'un meme
-    // libelle divergent, et celui-ci decrit une garde.
+    // Rendus par `composants/step-up.blade.php` : des copies d'un meme libelle
+    // divergent, et celui-ci decrit une garde.
     'panneau_titre'   => 'Confirmez avec votre second facteur',
     'panneau_aide'    => "Cette action écrit sur une machine réelle. Saisissez votre code à six chiffres : il vaut quinze minutes, pour cette action seulement.",
+    'panneau_aide_geste' => "Saisissez le code à six chiffres de votre authentificateur : il vaut quinze minutes, pour cette action seulement.",
+    'panneau_aide_acces' => "Cette action ouvre un accès. Saisissez votre code à six chiffres : il vaut quinze minutes, pour cette action seulement.",
     'panneau_code'    => 'Code à six chiffres',
     'panneau_valider' => "Valider le code",
     'panneau_annuler' => 'Annuler',
+    'requis' => "Cette action demande une confirmation par votre second facteur.",
+    'requis_formulaire' => "Rien n'a été enregistré : cette action demande un code de votre second facteur. Recommencez, et saisissez le code quand il est demandé.",
+    'sans_reponse' => "Le serveur n'a pas répondu. Rien n'a été envoyé : réessayez.",
     'panneau_echec'   => "La re-authentification n'a pas abouti.",
 ];

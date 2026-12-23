@@ -227,7 +227,7 @@ class ConnexionController extends Controller
             $requete->userAgent(),
         );
 
-        $this->motDePasse->rehacheSiNecessaire(
+        $hacheEnBase = $this->motDePasse->rehacheSiNecessaire(
             (int) $compte->id,
             (string) $compte->password,
             (string) $donnees['password'],
@@ -250,7 +250,7 @@ class ConnexionController extends Controller
             'memoriser' => $requete->boolean('memorisation'),
             // AUTH-7 : la demi-connexion meurt si le mot de passe change avant
             // le second facteur. Voir `EmpreinteMotDePasse`.
-            'empreinte' => EmpreinteMotDePasse::de((string) $compte->password),
+            'empreinte' => EmpreinteMotDePasse::de($hacheEnBase),
         ]);
 
         // Aucun secret TOTP : le compte doit d'abord en enroler un. Il n'existe

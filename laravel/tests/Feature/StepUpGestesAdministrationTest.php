@@ -38,6 +38,7 @@ class StepUpGestesAdministrationTest extends TestCase
         parent::setUp();
         Cache::flush();
 
+        $this->tableClesApi();
         Schema::create('users', function (Blueprint $t) {
             $t->increments('id');
             $t->string('name', 255);
@@ -321,5 +322,40 @@ class StepUpGestesAdministrationTest extends TestCase
         $this->connecte(3, ['can_admin_portal'])
             ->postJson('/permissions/' . self::CIBLE, ['permission' => 'can_scan_cve', 'value' => 1])
             ->assertOk();
+    }
+
+    /* ═══ Audit n°3, P1-04 : les cles d'API partent avec leur createur ═══ */
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function departs(): iterable
+    {
+        yield 'suppression' => ['compte_supprimer', 'DELETE', ''];
+        yield 'anonymisation' => ['compte_anonymiser', 'POST', '/anonymiser'];
+    }
+
+    /**
+     * Supprimer le createur met `created_by` a NULL : la cle lui survivait. Mais
+     * celle du portail peut porter ce compte comme createur, et ne doit pas mourir.
+     */
+    #[Test]
+    #[DataProvider('departs')]
+    public function un_compte_qui_part_emporte_ses_cles_d_api(string $action, string $methode, string $suite): void
+    {
+        config(['rootwarden.backend.cle_api' => 'cle-du-portail']);
+        $cle = static fn (string $nom, int $auteur, string $valeur, int $auto = 0): bool => DB::table('api_keys')->insert([
+            'name' => $nom, 'created_by' => $auteur, 'key_hash' => hash('sha256', $valeur), 'auto_generated' => $auto]);
+        $cle('la-sienne', self::CIBLE, 'a');
+        $cle('celle-d-un-autre', 9102, 'b');
+        $cle('portail', self::CIBLE, 'cle-du-portail', 1);
+        $cle('portail-ancienne-forme', self::CIBLE, 'cle-du-portail');
+        $this->instance(StepUp::class, new StepUpFictif([$action]));
+
+        $etat = $this->connecte(3, ['can_admin_portal'])->getJson('/comptes/' . self::CIBLE . '/etat-suppression');
+        $this->assertSame(1, $etat->json('cles_api'), 'l\'ecran annonce ce qui sera revoque');
+        $this->connecte(3, ['can_admin_portal'])->json($methode, '/comptes/' . self::CIBLE . $suite)->assertOk();
+
+        $this->assertSame(['la-sienne'], DB::table('api_keys')->whereNotNull('revoked_at')->pluck('name')->all());
+        $this->assertStringContainsString('1 cle(s) d\'API revoquee(s)',
+            (string) DB::table('user_logs')->orderByDesc('id')->value('action'));
     }
 }

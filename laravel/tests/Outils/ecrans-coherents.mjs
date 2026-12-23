@@ -77,6 +77,7 @@ const LIBELLES = {
         g_erreur: 'gabarit_erreur', g_encours: 'gabarit_encours', g_confirmer: 'gabarit_confirmer',
         d_reconnu: 'danger_reconnu', d_confirmer: 'danger_confirmer' },
     hors: { motifs: 'Bashrc::MOTIFS_DANGEREUX, une donnee' } },
+    'chatops.js': { cat: ['chatops'] },
     'cle-plateforme.js': { cat: ['plateforme'] },
     'cles-ssh.js': { cat: ['ssh'], hors: { url_comptes_distants: 'route', url_preflight: 'route',
         url_journal: 'route', url_deployer: 'route', marqueur_fin: 'jeton de protocole' } },
@@ -1675,17 +1676,18 @@ scenario('P4-03', 'scan CVE : une passerelle coupee sur delai dit « issue incon
     verifie('l\'issue est inconnue', a.textContent === 'scan_interrompu', a.textContent);
 });
 
-function pageMisesAJour() {
+function pageMisesAJour(parc, estAdmin) {
     // Chaque identifiant que le script lit existe : la fixture se DERIVE du
     // script, elle ne se recopie pas a la main.
     const src = readFileSync(join(JS, 'mises-a-jour.js'), 'utf8');
     const ids = [...new Set([...src.matchAll(/getElementById\('([a-z0-9-]+)'\)/g)].map((m) => m[1]))]
-        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-planif-libelles'].includes(i));
+        .filter((i) => ! ['server-table-body', 'maj-libelles', 'maj-parc', 'maj-admin', 'maj-planif-libelles'].includes(i));
     const html = ids.map((i) => (/-btn$|^(sched|reboot|secu|action)-(save|confirmer|annuler|cancel)$/.test(i)
         ? `<button id="${i}">${i}</button>` : `<input id="${i}">`)).join('\n');
     const p = page(`
         ${ilot('maj-libelles', libellesDe('mises-a-jour.js'))}
-        ${ilot('maj-parc', [])}
+        ${ilot('maj-parc', parc || [])}
+        ${ilot('maj-admin', estAdmin !== false)}
         ${ilot('maj-planif-libelles', {})}
         <p id="maj-annonce"></p>
         <table><tbody id="server-table-body"></tbody></table>
@@ -1694,6 +1696,15 @@ function pageMisesAJour() {
     p.fenetre.rwJournal = { ajoute: (t, g, srv) => p.journal.push({ t, g, srv }), vide() {} };
     return p;
 }
+
+scenario('P1-11', 'mises a jour : le releve du statut n\'est offert qu\'a qui peut l\'obtenir', async () => {
+    const parc = [{ id: 5, name: 'srv-cinq', online_status: 'online' }];
+    const offerts = (p) => p.q('#server-table-body').querySelectorAll('button').map((b) => b.dataset.rw || '').join(' ');
+    const admin = offerts(pageMisesAJour(parc, true));
+    const lecteur = offerts(pageMisesAJour(parc, false));
+    verifie('temoin : l\'administrateur a le statut', admin.includes('statut-5'), admin);
+    verifie('le role 1 garde la version, pas le statut', lecteur.includes('version-5') && ! lecteur.includes('statut-5'), lecteur);
+});
 
 scenario('JS-6', 'mises a jour : une page HTML n\'est pas un flux, et ne finit pas « ok »', async () => {
     const p = pageMisesAJour();
@@ -2430,7 +2441,7 @@ function pagePermissions() {
                     <option value="">aucun</option><option value="none" selected>acces sans sudo</option>
                     <option value="all_nopasswd">sudo complet sans mot de passe</option></select></li></ul>
         </details>
-        <div data-rw="perms-panneau-stepup" hidden></div>`, 'permissions.js');
+        <div data-rw="perms-panneau-stepup" hidden></div>`, ['step-up.js', 'permissions.js']);
 }
 
 scenario('L6-20', 'permissions : le prereglage sudo demande une confirmation qui nomme compte, machine et prereglage', async () => {
@@ -2502,7 +2513,7 @@ function pageComptes() {
             <button data-rw="comptes-suppression-anonymiser">anonymiser</button>
             <button data-rw="comptes-suppression-annuler">non</button></div>
         <div data-rw="comptes-panneau-stepup" hidden><input data-rw="comptes-stepup-code">
-            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, 'comptes.js');
+            <button data-rw="comptes-stepup-valider">valider</button><button data-rw="comptes-stepup-annuler">annuler</button></div>`, ['step-up.js', 'comptes.js']);
 }
 
 for (const [geste, joue, route, attendu] of [
@@ -2617,6 +2628,57 @@ scenario('STEPUP', 'comptes : temoin — un 403 SANS step_up_required reste un e
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
 });
 
+/** Un geste refuse pour step-up, la saisie ouverte et le code envoye : rend le defi en vol. */
+async function codeEnVol(p, prefixe, route, action) {
+    p.dernier(route).repond(reponse(403, { success: false, step_up_required: true, action, message: 'code exige' }));
+    await laisse();
+    p.rw(prefixe + '-stepup-code').value = '123456';
+    p.rw(prefixe + '-stepup-valider').click();
+    await laisse();
+    return p.dernier('/profil/step-up');
+}
+
+scenario('P1-08', 'comptes : annuler pendant l\'envoi du code ne rejoue rien et ne leve pas', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    const defi = await codeEnVol(p, 'comptes', '/comptes/7/sudo', 'compte_sudo_global');
+    verifie('temoin : le code est en vol', !! defi && ! defi.regle);
+    p.rw('comptes-stepup-annuler').click();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le geste annule n\'est pas rejoue', p.appels.filter((a) => a.url.includes('/comptes/7/sudo')).length === 1);
+});
+
+scenario('P1-08', 'comptes : le code donne pour un geste n\'en rejoue pas un autre', async () => {
+    const p = pageComptes();
+    p.rw('compte-sudo-7').click();
+    await laisse();
+    const defi = await codeEnVol(p, 'comptes', '/comptes/7/sudo', 'compte_sudo_global');
+    p.rw('compte-lien-7').click();
+    await laisse();
+    p.dernier('/comptes/7/lien-acces').repond(
+        reponse(403, { success: false, step_up_required: true, action: 'compte_lien_acces', message: 'code exige' }));
+    await laisse();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le second geste attend son propre code', p.appels.filter((a) => a.url.includes('/lien-acces')).length === 1);
+    verifie('sa saisie reste ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+});
+
+scenario('P1-08', 'permissions : annuler pendant l\'envoi du code ne rejoue rien et ne leve pas', async () => {
+    const p = pagePermissionsCles();
+    const c = p.rw('cle-5-2');
+    c.checked = true;
+    c.dispatchEvent(p.evenement('change'));
+    await laisse();
+    const defi = await codeEnVol(p, 'perms', '/permissions/4/cles/5', 'cle_ssh_basculer');
+    p.rw('perms-stepup-annuler').click();
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('la pose annulee n\'est pas rejouee', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
+});
+
 function pagePermissionsCles() {
     return page(`
         ${ilot('perms-libelles', libellesDe('permissions.js'))}
@@ -2625,7 +2687,7 @@ function pagePermissionsCles() {
             <input type="checkbox" data-rw="cle-5-2" data-user-id="4" data-cle-id="5" data-cle-machine="2"></details>
         <div data-rw="perms-panneau-stepup" hidden><input data-rw="perms-stepup-code">
             <button data-rw="perms-stepup-valider">valider</button><button data-rw="perms-stepup-annuler">annuler</button></div>`,
-    'permissions.js');
+    ['step-up.js', 'permissions.js']);
 }
 
 scenario('STEPUP', 'permissions : poser une cle — un refus step_up_required ouvre la saisie, la pose repart avec le code', async () => {
@@ -2669,6 +2731,174 @@ scenario('STEPUP', 'permissions : temoin — retirer une cle refuse sans step_up
     verifie('la saisie reste fermee', p.rw('perms-panneau-stepup').hidden);
     verifie('l\'echec est annonce', p.rw('perms-annonce').textContent === 'hors de rang');
     verifie('rien n\'est rejoue', p.appels.filter((a) => a.url.includes('/permissions/4/cles/5')).length === 1);
+});
+
+/* ── Audit n°3, P1-01 : ChatOps — on associe SON compte, avec un code ── */
+
+/** Le panneau rendu par `composants/step-up.blade.php`. */
+function panneauStepUp(prefixe) {
+    return `<div data-rw="${prefixe}-panneau-stepup" hidden><input data-rw="${prefixe}-stepup-code">
+        <button data-rw="${prefixe}-stepup-valider">valider</button><button data-rw="${prefixe}-stepup-annuler">annuler</button></div>`;
+}
+
+function pageChatops() {
+    return page(`
+        ${ilot('chatops-libelles', libellesDe('chatops.js'))}
+        <span data-rw="chatops-etat"></span>
+        <select data-rw="chatops-plateforme"><option value="slack" selected>Slack</option></select>
+        <input data-rw="chatops-chatid"><input data-rw="chatops-etiquette"><button data-rw="chatops-ajouter">+</button>
+        <table><tbody data-rw="chatops-corps"></tbody></table><p data-rw="chatops-message"></p>
+        ${panneauStepUp('chatops')}`, ['step-up.js', 'chatops.js']);
+}
+
+scenario('P1-01', 'chatops : associer demande le code puis repart tel quel, sans nommer de compte', async () => {
+    const p = pageChatops();
+    p.dernier('/chatops/users').repond(reponse(200, { success: true, enabled: true, mappings: [] }));
+    await laisse();
+    p.saisit(p.rw('chatops-chatid'), 'U-MOI');
+    p.rw('chatops-ajouter').click();
+    await laisse();
+    const premier = p.dernier('/chatops/users');
+    verifie('l\'envoi ne nomme aucun compte', premier.methode === 'POST' && premier.corps.chat_user_id === 'U-MOI'
+        && premier.corps.user_id === undefined, JSON.stringify(premier.corps));
+    premier.repond(reponse(403, { success: false, step_up_required: true, action: 'chatops_associer', message: 'code exige' }));
+    await laisse();
+    verifie('la saisie du code est ouverte', ! p.rw('chatops-panneau-stepup').hidden);
+    p.rw('chatops-stepup-code').value = '123456';
+    p.rw('chatops-stepup-valider').click();
+    await laisse();
+    const defi = p.dernier('/profil/step-up');
+    verifie('le code part avec l\'action nommee', defi && defi.corps.action === 'chatops_associer');
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.methode === 'POST' && a.url.includes('/chatops/users'));
+    verifie('le geste est rejoue avec le meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+});
+
+scenario('P1-01', 'chatops : seul le titulaire confirme, et on ne retire que ce qu\'on peut retirer', async () => {
+    const p = pageChatops();
+    const ligne = (chat, plus) => Object.assign({ platform: 'slack', chat_user_id: chat, user_id: 1, user_name: 'x', label: '' }, plus);
+    p.dernier('/chatops/users').repond(reponse(200, { success: true, enabled: true, mappings: [
+        ligne('U-MOI', { a_moi: true, confirmee: false, retirable: true }),
+        ligne('U-AUTRE', { a_moi: false, confirmee: false, retirable: false }),
+        ligne('U-OK', { a_moi: false, confirmee: true, retirable: true }),
+    ] }));
+    await laisse();
+    const lignes = [...p.rw('chatops-corps').querySelectorAll('tr')];
+    const boutons = (n) => [...lignes[n].querySelectorAll('button')].map((b) => b.dataset.rw).join(',');
+    verifie('la mienne : confirmer et retirer', boutons(0) === 'chatops-confirmer-mienne,chatops-supprimer', boutons(0));
+    verifie('celle d\'un autre, hors de rang : rien', boutons(1) === '', boutons(1));
+    verifie('active et retirable : retirer seulement', boutons(2) === 'chatops-supprimer', boutons(2));
+    lignes[0].querySelectorAll('button')[0].click();
+    await laisse();
+    const envoi = p.dernier('/chatops/users');
+    verifie('confirmer renvoie l\'identifiant de la ligne', envoi.methode === 'POST' && envoi.corps.chat_user_id === 'U-MOI');
+});
+
+/* ── Audit n°3, P1-03 : creer un administrateur, importer, creer une cle, accorder pour un temps ── */
+
+const FORMULAIRE_IMPORT = `<form action="/comptes/importer" data-rw="comptes-import-formulaire">
+    <input type="file" name="fichier"><button type="submit">Importer</button></form>`;
+
+/** Compte les envois ORDINAIRES du formulaire : ce sont eux qui font le geste. */
+function espionneEnvoi(formulaire) {
+    const envois = [];
+    formulaire.submit = () => envois.push(formulaire.querySelector('[type="file"]')?.fichier ?? true);
+    return envois;
+}
+
+async function soumet(p, formulaire) {
+    const ev = p.evenement('submit');
+    formulaire.dispatchEvent(ev);
+    await laisse();
+    return ev;
+}
+
+scenario('P1-03', 'comptes : un import privilegie demande le code, puis part avec le MEME fichier', async () => {
+    const p = page(`${ilot('comptes-libelles', libellesDe('comptes.js'))}<p data-rw="comptes-annonce"></p>
+        ${FORMULAIRE_IMPORT}${panneauStepUp('comptes')}`, ['step-up.js', 'comptes.js']);
+    const f = p.rw('comptes-import-formulaire');
+    f.querySelector('[type="file"]').fichier = 'comptes.csv';
+    const envois = espionneEnvoi(f);
+    const ev = await soumet(p, f);
+    verifie('l\'envoi natif est retenu', ev.defaultPrevented === true);
+    const essai = p.dernier('/comptes/importer');
+    verifie('la verification porte le fichier et ne demande rien d\'autre qu\'un avis',
+        essai && essai.corps.entrees.fichier === 'comptes.csv' && essai.corps.entrees.verifier_code === '1');
+    const defi = await codeEnVol(p, 'comptes', '/comptes/importer', 'compte_importer');
+    verifie('la saisie du code est ouverte', ! p.rw('comptes-panneau-stepup').hidden);
+    verifie('rien n\'est encore parti', envois.length === 0);
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    p.dernier('/comptes/importer').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le formulaire part une fois, avec son fichier', envois.length === 1 && envois[0] === 'comptes.csv', JSON.stringify(envois));
+});
+
+scenario('P1-03', 'comptes : temoin — un import ordinaire part sans saisie', async () => {
+    const p = page(`${ilot('comptes-libelles', libellesDe('comptes.js'))}<p data-rw="comptes-annonce"></p>
+        ${FORMULAIRE_IMPORT}${panneauStepUp('comptes')}`, ['step-up.js', 'comptes.js']);
+    const f = p.rw('comptes-import-formulaire');
+    const envois = espionneEnvoi(f);
+    await soumet(p, f);
+    p.dernier('/comptes/importer').repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('le formulaire est parti', envois.length === 1);
+    verifie('aucun code n\'est demande', p.rw('comptes-panneau-stepup').hidden);
+});
+
+scenario('P1-03', 'cles d\'API : reseau coupe pendant la verification — rien ne part, et l\'ecran le dit', async () => {
+    const p = page(`<p data-rw="cles-annonce"></p><form action="/cles-api" data-rw="cle-api-form"><input name="nom">
+        <button type="submit">Creer</button></form>${ilot('cles-stepup-libelles', { sans_reponse: traduit('step_up.sans_reponse') })}
+        ${panneauStepUp('cles')}`, ['step-up.js', 'cles-api.js']);
+    const f = p.rw('cle-api-form');
+    const envois = espionneEnvoi(f);
+    await soumet(p, f);
+    p.dernier('/cles-api').rejette();
+    await laisse();
+    verifie('rien ne part', envois.length === 0);
+    verifie('l\'ecran le dit', /Rien n'a été envoyé/.test(p.rw('cles-annonce').textContent), p.rw('cles-annonce').textContent);
+    verifie('le bouton revient', f.querySelector('[type="submit"]').disabled === false);
+});
+
+function pagePermissionTemporaire() {
+    return page(`${ilot('perms-libelles', libellesDe('permissions.js'))}<p data-rw="perms-annonce"></p>
+        <select data-rw="temp-compte"><option value="4" selected>alice</option></select>
+        <select data-rw="temp-permission"><option value="can_deploy_keys" selected>x</option></select>
+        <select data-rw="temp-duree"><option value="24" selected>24</option></select><input data-rw="temp-raison">
+        <button data-rw="temp-accorder">Accorder</button><p data-rw="temp-etat"></p>${panneauStepUp('perms')}`,
+    ['step-up.js', 'permissions.js']);
+}
+
+scenario('P1-03', 'permissions : un octroi temporaire demande le code puis repart avec les memes valeurs', async () => {
+    const p = pagePermissionTemporaire();
+    p.rw('temp-accorder').click();
+    await laisse();
+    const premier = p.dernier('/admin/temp_permissions');
+    const defi = await codeEnVol(p, 'perms', '/admin/temp_permissions', 'permission_temporaire');
+    verifie('le code part avec l\'action nommee', defi && defi.corps.action === 'permission_temporaire');
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.url.includes('/admin/temp_permissions'));
+    verifie('l\'octroi repart, meme corps', envois.length === 2
+        && JSON.stringify(envois[1].corps) === JSON.stringify(premier.corps), envois.length);
+    if (envois.length !== 2) { return; }
+    envois[1].repond(reponse(200, { success: true }));
+    await laisse();
+    verifie('la page se recharge', p.rechargements === 1);
+});
+
+scenario('P1-03', 'permissions : l\'issue inconnue d\'un octroi n\'est pas un echec', async () => {
+    const p = pagePermissionTemporaire();
+    p.rw('temp-accorder').click();
+    await laisse();
+    p.dernier('/admin/temp_permissions').repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('l\'ecran dit que le changement a pu avoir lieu', p.rw('temp-etat').textContent === 'err_incertain',
+        p.rw('temp-etat').textContent);
 });
 
 /* ── L6-22 et L6-23 : comptes distants — le verdict nomme son compte, un refus garde son motif ── */
@@ -3065,6 +3295,91 @@ for (const [nomJs, fixture] of Object.entries(FIXTURES_JS9)) {
         }
     });
 }
+
+/* ═══ Audit n°3, P5-15 et P5-17 — sauvegardes.js ═══════════════════════════ */
+
+const FICHIER = 'rootwarden_backup_20260101_020000.sql.gz';
+
+/** La page chargee, ses minuteries retenues (`p.minuteries`) au lieu d'attendre 10 s. */
+async function pageSauvegardes(enCours) {
+    const p = page(FIXTURES_JS9['sauvegardes.js'](), 'sauvegardes.js');
+    p.minuteries = [];
+    p.fenetre.setTimeout = (f) => { p.minuteries.push(f); };
+    p.liste = async (en_cours) => {
+        p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours,
+            backups: [{ filename: FICHIER, size_mb: 1, created_at: '2026-01-01T02:00:00' }] }));
+        await laisse();
+    };
+    p.annonce = () => p.q('#backup-annonce').textContent;
+    await p.liste(enCours || null);
+    return p;
+}
+
+async function demandeRestauration(p) {
+    p.rw('restaurer').click();
+    p.saisit(p.rw('restauration-nom'), FICHIER);
+    p.rw('restauration-confirmer').click();
+    await laisse();
+    return p.dernier('/admin/backups/restore');
+}
+
+scenario('P5-15', 'sauvegardes : restauration coupee par la passerelle — issue inconnue, et rien ne repart', async () => {
+    const p = await pageSauvegardes();
+    const envoi = await demandeRestauration(p);
+    envoi.repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('l\'issue est dite inconnue', p.annonce() === 'issue_inconnue', p.annonce());
+    await p.liste('restauration');
+    verifie('la restauration est dite en cours', p.annonce() === 'en_cours_restauration', p.annonce());
+    verifie('restaurer et creer sont desactives', p.rw('restaurer').disabled && p.q('#create-btn').disabled);
+    p.rw('restaurer').click();
+    verifie('aucun panneau ne s\'ouvre', p.rw('restauration-nom') === null);
+    p.minuteries.shift()();
+    await laisse();
+    await p.liste(null);
+    verifie('a la fin, l\'ecran renvoie au resultat et rend les boutons', p.annonce() === 'operation_finie'
+        && ! p.rw('restaurer').disabled && ! p.q('#create-btn').disabled, p.annonce());
+});
+
+scenario('P5-15', 'sauvegardes : une creation sans reponse n\'est pas un echec ; temoin, un vrai refus en est un', async () => {
+    const p = await pageSauvegardes();
+    p.q('#create-btn').click();
+    await laisse();
+    p.appels.filter((a) => a.methode === 'POST').pop().rejette();
+    await laisse();
+    verifie('reponse perdue : issue inconnue', p.annonce() === 'issue_inconnue', p.annonce());
+    await p.liste(null);
+    p.q('#create-btn').click();
+    await laisse();
+    p.appels.filter((a) => a.methode === 'POST').pop().repond(reponse(409, { success: false, message: 'deja en cours' }));
+    await laisse();
+    verifie('temoin : le refus est dit', p.annonce() === 'deja en cours', p.annonce());
+});
+
+scenario('P5-15', 'sauvegardes : un controle coupe ne dit pas la sauvegarde corrompue', async () => {
+    const p = await pageSauvegardes();
+    p.rw('controler').click();
+    await laisse();
+    p.dernier('/admin/backups/verify').repond(reponse(504, { success: false, incertain: true, message: 'x' }));
+    await laisse();
+    verifie('aucun verdict sur le fichier', p.annonce() === 'verify_sans_reponse', p.annonce());
+});
+
+scenario('P5-17', 'sauvegardes : sans empreinte, une seconde confirmation nommee envoie la demande explicite', async () => {
+    const p = await pageSauvegardes();
+    const premier = await demandeRestauration(p);
+    verifie('le premier envoi ne demande pas a passer outre', premier.corps.sans_empreinte === undefined, JSON.stringify(premier.corps));
+    premier.repond(reponse(409, { success: false, empreinte_absente: true, message: 'Empreinte absente' }));
+    await laisse();
+    const bouton = p.rw('restauration-sans-empreinte');
+    verifie('le second bouton est offert, dans le panneau encore ouvert', !! bouton && p.rw('restauration-confirmer') === null);
+    if (! bouton) { return; }
+    bouton.click();
+    await laisse();
+    const second = p.dernier('/admin/backups/restore');
+    verifie('la demande explicite part pour ce fichier', second.corps.sans_empreinte === true && second.corps.filename === FICHIER,
+        JSON.stringify(second.corps));
+});
 
 /* ═══ JS-10 — une reponse perimee n'ecrit pas, un changement de cible vide ══ */
 
@@ -4370,6 +4685,7 @@ function pageClePlateforme() {
         panneau_cible_une: traduit('plateforme.panneau_cible_une'),
         geste_ligne_echec: traduit('plateforme.geste_ligne_echec'),
         geste_en_cours: traduit('plateforme.geste_en_cours'),
+        geste_echec_reseau: traduit('plateforme.geste_echec_reseau'),
         panneaux: {
             ressaisir: { titre: 'ressaisir', texte: '', effets: [], bouton: 'ressaisir' },
             deployer: { titre: 'deployer', texte: '', effets: [], bouton: 'deployer' },
@@ -4461,6 +4777,24 @@ scenario('L6-23', 'cle de plateforme : temoin — un 502 muet reste « sans verd
     p.dernier('/deploy_platform_key').repond(reponse(502, '<html>bad gateway</html>', { type: 'text/html' }));
     await laisse();
     verifie('l\'incertitude est dite', journalCle(p).includes('geste_sans_verdict'), journalCle(p));
+});
+
+scenario('P2-04', 'cle de plateforme : la passerelle a coupe — issue inconnue, ni refus ni « reessayez »', async () => {
+    const coupure = { success: false, incertain: true, message: 'Issue inconnue' };
+    const p = pageClePlateforme();
+    p.q('[data-portee="parc"]').click();
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/deploy_platform_key').repond(reponse(504, coupure));
+    await laisse();
+    verifie('parc : l\'action est dite peut-etre en cours', /peut être encore en cours/.test(journalCle(p)), journalCle(p));
+    verifie('parc : rien ne la dit echouee', ! /échoué/.test(journalCle(p)), journalCle(p));
+
+    const q = pageClePlateforme();
+    boutonLigne(q, 'effacer', 2).click();
+    q.rw('cle-panneau-confirmer').click();
+    q.dernier('/remove_ssh_password').repond(reponse(504, coupure));
+    await laisse();
+    verifie('une machine : meme verdict', /peut être encore en cours/.test(journalCle(q)) && ! /échoué/.test(journalCle(q)), journalCle(q));
 });
 
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */

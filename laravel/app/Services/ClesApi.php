@@ -206,6 +206,32 @@ class ClesApi
             ->update(['revoked_at' => now()]) > 0;
     }
 
+    /**
+     * Les cles encore actives qui agissent au nom de ce compte. Jamais celle du
+     * portail, meme si son enregistrement porte ce compte comme createur
+     * (`assureCleEnvironnement`) : la revoquer couperait tout le portail.
+     */
+    private function agissantPour(int $idCompte): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('api_keys')->where('created_by', $idCompte)->whereNull('revoked_at')
+            ->where('auto_generated', 0)
+            ->where('key_hash', '!=', hash('sha256', (string) config('rootwarden.backend.cle_api', '')));
+    }
+
+    public function nombreDe(int $idCompte): int
+    {
+        return $this->agissantPour($idCompte)->count();
+    }
+
+    /**
+     * Revoque les cles d'un compte qui s'en va. Supprimer le createur met
+     * `created_by` a NULL : la cle survivrait a la personne.
+     */
+    public function revoqueCellesDe(int $idCompte): int
+    {
+        return $this->agissantPour($idCompte)->update(['revoked_at' => now()]);
+    }
+
     /** Le nom d'une cle, pour l'annoncer. */
     public function nom(int $id): ?string
     {

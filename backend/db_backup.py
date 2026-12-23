@@ -19,11 +19,15 @@ Variables d'environnement :
 import os
 import re
 import sys
+import errno
+import fcntl
 import gzip
 import json
 import time
 import hashlib
 import logging
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -39,6 +43,81 @@ _LIGNES_PAR_PAQUET = 500
 
 # Nom de backup valide : rootwarden_backup_YYYYMMDD_HHMMSS.sql.gz (anti path-traversal)
 _BACKUP_NAME_RE = re.compile(r'^rootwarden_backup_\d{8}_\d{6}\.sql\.gz$')
+
+
+# ══ UNE SEULE OPERATION A LA FOIS, POUR TOUS LES PROCESSUS ═════════════════
+#
+# Une restauration detruit et recree chaque table. Une seconde lancee en meme
+# temps, ou une sauvegarde prise au milieu, laisse une base melangee ou un dump
+# tronque. Hypercorn fait tourner quatre processus : un verrou en memoire n'en
+# verrait qu'un. `flock` les voit tous, et le noyau le rend si le processus meurt.
+_NOM_VERROU = '.operation-en-cours'
+_verrou_du_fil = threading.local()
+
+
+class OperationEnCours(Exception):
+    """Une sauvegarde ou une restauration tourne deja."""
+
+
+def _tente_flock(fd, mode):
+    try:
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        return True
+    except OSError as e:
+        if e.errno in (errno.EWOULDBLOCK, errno.EACCES):
+            return False
+        # Un volume qui ne sait pas verrouiller (certains partages reseau) : les
+        # sauvegardes continuent, sans la protection, et cela se dit.
+        _log.error("Sauvegardes : verrou impossible sur %s (%s), deux operations "
+                   "simultanees ne seront pas empechees", BACKUP_DIR, e)
+        return True
+
+
+@contextmanager
+def _operation(quoi):
+    """Reserve les sauvegardes a cette operation. Leve `OperationEnCours`.
+
+    Reentrant dans un meme fil : la restauration cree sa sauvegarde de securite.
+    """
+    if getattr(_verrou_du_fil, 'tenu', False):
+        yield
+        return
+    BACKUP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(BACKUP_DIR / _NOM_VERROU, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        # Quelques essais : `operation_en_cours()` prend ce verrou un instant.
+        for _ in range(3):
+            if _tente_flock(fd, fcntl.LOCK_EX):
+                break
+            time.sleep(0.05)
+        else:
+            raise OperationEnCours(
+                f"Une {operation_en_cours() or 'operation'} est deja en cours sur la base. "
+                "Attendez sa fin avant d'en lancer une autre.")
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, quoi.encode('utf-8'), 0)
+        _verrou_du_fil.tenu = True
+        try:
+            yield
+        finally:
+            _verrou_du_fil.tenu = False
+    finally:
+        os.close(fd)
+
+
+def operation_en_cours():
+    """'sauvegarde', 'restauration', ou None. Le nom vient du fichier, mais seul le
+    verrou dit si l'operation tourne : un processus tue laisse le fichier."""
+    try:
+        fd = os.open(BACKUP_DIR / _NOM_VERROU, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        if _tente_flock(fd, fcntl.LOCK_SH):
+            return None
+        return os.pread(fd, 32, 0).decode('utf-8', 'replace') or 'operation'
+    finally:
+        os.close(fd)
 
 
 def _safe_backup_path(filename):
@@ -201,7 +280,14 @@ def verify_backup(filename):
 
 
 def restore_backup(filename, sans_sauvegarde_securite=False, sans_empreinte=False):
-    """Restaure la base depuis un backup. DESTRUCTIF (DROP TABLE).
+    """Restaure la base depuis un backup, SEULE (voir `_operation`). DESTRUCTIF."""
+    _safe_backup_path(filename)
+    with _operation('restauration'):
+        return _restaure(filename, sans_sauvegarde_securite, sans_empreinte)
+
+
+def _restaure(filename, sans_sauvegarde_securite, sans_empreinte):
+    """Le travail de `restore_backup`. DESTRUCTIF (DROP TABLE).
 
     Securite :
       - nom valide (anti path-traversal), sha256 verifie avant application ;
@@ -222,8 +308,11 @@ def restore_backup(filename, sans_sauvegarde_securite=False, sans_empreinte=Fals
     # sur demande EXPLICITE (`sans_empreinte=True`).
     if chk.get('sha_ok') is not True and not sans_empreinte:
         return {'success': False, 'statements': 0, 'safety_backup': None,
-                'error': ("Empreinte sha256 absente : integrite non verifiable, restauration "
-                          "refusee (la demander explicitement pour un dump ancien).")}
+                # L'ecran propose alors de restaurer quand meme, apres une seconde
+                # confirmation.
+                'empreinte_absente': True,
+                'error': ("Empreinte sha256 absente : l'integrite de cette sauvegarde ne peut "
+                          "pas etre verifiee. Rien n'a ete modifie.")}
     if chk.get('sha_ok') is not True:
         _log.warning("Restauration de %s SANS empreinte sha256, a la demande explicite "
                      "de l'appelant", filename)
@@ -323,6 +412,14 @@ def _ouvre_prive(chemin, mode_texte):
 
 def create_backup() -> str:
     """Cree un backup mysqldump compresse. Retourne le chemin du fichier.
+
+    Leve `OperationEnCours` si une restauration ou une autre sauvegarde tourne."""
+    with _operation('sauvegarde'):
+        return _ecrit_dump()
+
+
+def _ecrit_dump() -> str:
+    """Le travail de `create_backup`.
 
     Patch (bug/A08) : ecriture atomique via un fichier .tmp renomme seulement
     apres succes complet (avant, un dump tronque par une exception restait sur
@@ -578,9 +675,15 @@ def run_backup():
     if not sauvegarde_due():
         return
     debut = datetime.now().isoformat(timespec='seconds')
+    avant = _lit_etat()
     _ecrit_etat({'statut': 'en_cours', 'debut': debut})
     try:
         chemin = create_backup()
+    except OperationEnCours as e:
+        # Rien n'a ete tente : le prochain passage reessaie, le jour n'est pas use.
+        _log.info("Sauvegarde automatique reportee : %s", e)
+        _ecrit_etat(avant)
+        return
     except Exception as e:
         # `create_backup` a deja journalise « Backup echoue » et retire son .tmp.
         _ecrit_etat({'statut': 'echec', 'debut': debut,
@@ -700,6 +803,9 @@ if __name__ == '__main__':
         etat = etat_sauvegarde()
         print(json.dumps(etat, ensure_ascii=False, indent=2))
         sys.exit(1 if etat['niveau'] in ('echec', 'en_retard') else 0)
-    path = create_backup()
+    try:
+        path = create_backup()
+    except OperationEnCours as e:
+        sys.exit(str(e))
     print(f"Backup cree: {path}")
     cleanup_old_backups()

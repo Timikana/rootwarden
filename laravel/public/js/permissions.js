@@ -14,10 +14,7 @@
 
     const L = JSON.parse(document.getElementById('perms-libelles').textContent);
     const annonce = document.querySelector('[data-rw="perms-annonce"]');
-    const panneau = document.querySelector('[data-rw="perms-panneau-stepup"]');
     if (! annonce) return;
-
-    let enAttente = null;
 
     function jetonCsrf() {
         const m = document.querySelector('meta[name="csrf-token"]');
@@ -28,6 +25,16 @@
     function dis(texte, type) {
         annonce.textContent = texte;
         annonce.className = 'rw-annonce' + (type ? ' rw-annonce--' + type : '');
+    }
+
+    const stepUp = window.rwStepUp.installePour('perms', dis);
+
+    /** Un refus de step-up OUVRE la saisie du code, et le geste repart ensuite. */
+    function siStepUp(r, rejouer) {
+        if (! stepUp.intercepte(r, rejouer)) return false;
+        dis(r.corps.message, 'attention');
+
+        return true;
     }
 
     function garnis(modele, valeurs) {
@@ -87,46 +94,18 @@
      * Requete perdue, delai depasse apres execution, page de connexion, 502 :
      * `perms.err_reseau` disait « Rien n'a ete modifie », un etat certain que
      * personne n'a verifie. Le changement a pu avoir lieu. Seul un corps qui
-     * porte `success` booleen est un verdict.
+     * porte `success` booleen est un verdict ; et la passerelle marque
+     * `incertain` une requete partie dont elle n'a pas attendu la fin.
      * DEPENDANCE lot B (cle `perms.err_incertain`, parametre `:statut`) : tant
      * qu'elle manque, le repli est l'ancienne phrase.
      *
      * Rend `true` (et le dit) si la reponse n'a pas de verdict.
      */
     function sansVerdict(r) {
-        if (r.corps && typeof r.corps.success === 'boolean') return false;
+        if (r.corps && r.corps.incertain !== true && typeof r.corps.success === 'boolean') return false;
         dis(garnis(L.err_incertain || L.err_reseau, { statut: r.statut }), 'attention');
 
         return true;
-    }
-
-    function demandeStepUp(action, rejouer) {
-        enAttente = { action, rejouer };
-        const champ = panneau.querySelector('[data-rw="perms-stepup-code"]');
-        champ.value = '';
-        panneau.hidden = false;
-        champ.focus();
-    }
-
-    async function valideStepUp() {
-        if (! enAttente) return;
-        const champ = panneau.querySelector('[data-rw="perms-stepup-code"]');
-        const bouton = panneau.querySelector('[data-rw="perms-stepup-valider"]');
-        // Un envoi en cours : le meme code renvoye serait refuse par l'anti-rejeu.
-        if (bouton.disabled) return;
-        bouton.disabled = true;
-        const r = await appelle('/profil/step-up',
-            { action: enAttente.action, code: champ.value.trim() });
-        bouton.disabled = false;
-        if (! r.ok || ! r.corps || r.corps.success !== true) {
-            dis((r.corps && r.corps.message) || garnis(L.err_reseau, { statut: r.statut }), 'echec');
-
-            return;
-        }
-        panneau.hidden = true;
-        const rejouer = enAttente.rejouer;
-        enAttente = null;
-        await rejouer();
     }
 
     /**
@@ -148,15 +127,10 @@
         const r = await appelle(chemin, corps);
         caseCible.disabled = false;
 
-        if (r.corps && r.corps.step_up_required) {
-            // Le refus s'ANNONCE, et il ouvre le chemin pour y repondre.
-            dis(r.corps.message, 'attention');
-
-            return demandeStepUp(r.corps.action, async () => {
-                caseCible.checked = voulu;
-                await bascule(caseCible);
-            });
-        }
+        if (siStepUp(r, async () => {
+            caseCible.checked = voulu;
+            await bascule(caseCible);
+        })) { return; }
         if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
@@ -218,14 +192,10 @@
         const r = await appelle(`/permissions/${liste.dataset.userId}/acces`, corps);
         liste.disabled = false;
 
-        if (r.corps && r.corps.step_up_required) {
-            dis(r.corps.message, 'attention');
-
-            return demandeStepUp(r.corps.action, async () => {
-                liste.value = voulu;
-                await changePreset(liste, true);
-            });
-        }
+        if (siStepUp(r, async () => {
+            liste.value = voulu;
+            await changePreset(liste, true);
+        })) { return; }
         if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
@@ -258,14 +228,10 @@
          * `bascule` : la case garde son etat confirme, le refus ouvre la
          * saisie du code, et la pose repart une fois le code valide.
          */
-        if (r.corps && r.corps.step_up_required === true) {
-            dis(r.corps.message, 'attention');
-
-            return demandeStepUp(r.corps.action, async () => {
-                caseCible.checked = voulu;
-                await basculeCle(caseCible);
-            });
-        }
+        if (siStepUp(r, async () => {
+            caseCible.checked = voulu;
+            await basculeCle(caseCible);
+        })) { return; }
         if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
 
@@ -303,11 +269,7 @@
         const r = await appelle(`/permissions/${bouton.dataset.userId}/cles`, corps);
         bouton.disabled = false;
 
-        if (r.corps && r.corps.step_up_required) {
-            dis(r.corps.message, 'attention');
-
-            return demandeStepUp(r.corps.action, () => ajouteCle(bouton));
-        }
+        if (siStepUp(r, () => ajouteCle(bouton))) { return; }
         if (sansVerdict(r)) { return; }
         if (! r.ok || r.corps.success !== true) { dis(r.corps.message, 'echec'); return; }
         window.location.reload();
@@ -341,19 +303,9 @@
     });
     document.addEventListener('click', (ev) => {
         const rw = ev.target instanceof HTMLElement ? (ev.target.dataset.rw || '') : '';
-        if (rw === 'perms-stepup-annuler') { panneau.hidden = true; enAttente = null; }
-        if (rw === 'perms-stepup-valider') valideStepUp();
         if (rw === 'cle-ajouter') ajouteCle(ev.target);
         if (rw === 'cle-retirer') retireCle(ev.target);
     });
-    // ENTREE VALIDE LE CODE. Le panneau n'est pas un formulaire : sans cet
-    // ecouteur, Entree ne faisait rien et le geste restait en attente, muet.
-    document.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Enter' || ! ev.target.matches('[data-rw="perms-stepup-code"]')) return;
-        ev.preventDefault();
-        valideStepUp();
-    });
-
     /* ═══ Permissions temporaires — sous-lot D5b ══════════════════════════
      *
      * L'OCTROI PASSE PAR LA PASSERELLE, et c'est la seule raison qui vaille :
@@ -380,39 +332,27 @@
             const permission = lisTemp('[data-rw="temp-permission"]');
             if (! compte || ! permission) return;
 
+            await accordeTemp({
+                user_id: compte,
+                permission,
+                hours: parseInt(lisTemp('[data-rw="temp-duree"]'), 10),
+                reason: lisTemp('[data-rw="temp-raison"]'),
+            });
+        });
+
+        /** L'envoi seul, avec les valeurs FIGEES : il repart tel quel apres le code. */
+        async function accordeTemp(corps) {
             boutonTemp.disabled = true;
             ditTemp(L.temp_en_cours);
-
-            try {
-                const r = await fetch('/api/gateway/admin/temp_permissions', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        user_id: compte,
-                        permission,
-                        hours: parseInt(lisTemp('[data-rw="temp-duree"]'), 10),
-                        reason: lisTemp('[data-rw="temp-raison"]'),
-                    }),
-                });
-                const d = await r.json().catch(() => null);
-                /* FAIL-CLOSED : sans `success === true`, on annonce un echec.
-                 * Un `undefined` affiche comme « accorde » ferait croire a un
-                 * droit qui n'existe pas. */
-                if (d && d.success === true) {
-                    ditTemp(L.temp_accorde);
-                    /* LA LISTE SE RELIT DU SERVEUR. La reconstruire ici
-                     * dupliquerait la regle « non expire », qui vit dans le
-                     * service — et deux versions d'une regle finissent par
-                     * diverger. */
-                    window.location.reload();
-
-                    return;
-                }
-                ditTemp(L.temp_echec);
-            } catch (e) {
-                ditTemp(L.temp_echec);
-            }
+            const r = await appelle('/api/gateway/admin/temp_permissions', corps);
             boutonTemp.disabled = false;
-        });
+
+            if (siStepUp(r, () => accordeTemp(corps))) { ditTemp(''); return; }
+            if (sansVerdict(r)) { ditTemp(annonce.textContent); return; }
+            if (! r.ok || r.corps.success !== true) { ditTemp(r.corps.message || L.temp_echec); return; }
+            ditTemp(L.temp_accorde);
+            // La liste se relit du serveur : « non expire » se decide la-bas.
+            window.location.reload();
+        }
     }
 })();

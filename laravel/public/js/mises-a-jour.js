@@ -33,6 +33,9 @@
     const annonce = document.getElementById('maj-annonce');
     const libelles = JSON.parse(document.getElementById('maj-libelles').textContent);
 
+    /** Le backend refuse au role 1 le statut et le redemarrage : ne pas les offrir. */
+    const estAdmin = JSON.parse(document.getElementById('maj-admin')?.textContent || 'false') === true;
+
     let parc = JSON.parse(document.getElementById('maj-parc').textContent) || [];
     let dernierChargement = 0;
 
@@ -244,8 +247,9 @@
             tdActions.append(menuLigne(id, m.name ?? '', [
                 boutonReleve(libelles.btn_version, libelles.tip_version, 'version-' + id,
                              (b) => releveVersion(id, tr, b)),
-                boutonReleve(libelles.btn_statut, libelles.tip_statut, 'statut-' + id,
-                             (b) => releveStatut(id, tr, b)),
+                // Refuse sous le role 2 : ne pas l'offrir.
+                ...(estAdmin ? [boutonReleve(libelles.btn_statut, libelles.tip_statut, 'statut-' + id,
+                             (b) => releveStatut(id, tr, b))] : []),
                 boutonReleve(libelles.btn_reboot, libelles.tip_reboot, 'reboot-' + id,
                              (b) => releveRedemarrage(id, tr, b)),
                 boutonReleve(libelles.btn_planifier_secu, libelles.tip_planifier_secu,

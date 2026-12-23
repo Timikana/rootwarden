@@ -39,18 +39,10 @@ class ChatopsController extends Controller
 
     public function page(Request $requete): View
     {
-        /*
-         * Les comptes actifs peuplent le choix de correspondance. C'est la seule
-         * requete SQL de la page — le reste passe par la passerelle.
-         */
-        $comptes = DB::table('users')
-            ->select('id', 'name')
-            ->where('active', 1)
-            ->orderBy('name')
-            ->get();
-
         return view('chatops', [
-            'comptes' => $comptes,
+            // On n'associe que SON compte : l'ecran le nomme, il ne le demande pas.
+            'compte' => (string) DB::table('users')
+                ->where('id', (int) $requete->session()->get('utilisateur_id', 0))->value('name'),
             /*
              * L'URL A CONFIGURER COTE SLACK. Construite depuis la requete
              * courante, comme le legacy le fait avec `HTTP_HOST` : c'est

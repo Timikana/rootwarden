@@ -154,7 +154,8 @@
     <section class="rw-carte rw-carte--pleine">
         <details data-rw="comptes-creation-bloc">
             <summary class="rw-sous-titre-fort">{{ __('comptes.creer_titre') }}</summary>
-            <form method="POST" action="{{ route('comptes.creer') }}" class="rw-barre-filtres">
+            <form method="POST" action="{{ route('comptes.creer') }}" class="rw-barre-filtres"
+                  data-rw="comptes-creation-formulaire">
                 @csrf
                 <label class="rw-filtre">
                     <span class="rw-filtre__etiquette">{{ __('comptes.col_nom') }}</span>
@@ -450,23 +451,9 @@
          consommateur ». Le voici : D4 est ce consommateur. Le legacy fait la
          meme chose dans un modal pose par une surcouche de `window.fetch` — ici
          c'est un panneau en page, qui ne recouvre pas ce sur quoi on decide. --}}
-    <div class="rw-panneau-decision" data-rw="comptes-panneau-stepup" hidden>
-        <p class="rw-panneau-decision__texte">{{ __('comptes.step_up_titre') }}</p>
-        <p class="rw-aide">{{ __('comptes.step_up_aide') }}</p>
-        <label class="rw-champ">
-            <span class="rw-champ__etiquette">{{ __('comptes.step_up_code') }}</span>
-            <input type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
-                   class="rw-saisie rw-saisie--code" data-rw="comptes-stepup-code">
-        </label>
-        <div class="rw-panneau-decision__actions">
-            <button type="button" class="rw-bouton rw-bouton--discret"
-                    data-rw="comptes-stepup-annuler">{{ __('comptes.annuler') }}</button>
-            <button type="button" class="rw-bouton"
-                    data-rw="comptes-stepup-valider">{{ __('comptes.step_up_valider') }}</button>
-        </div>
-    </div>
+    @include('composants.step-up', ['prefixe' => 'comptes', 'aide' => 'panneau_aide_geste'])
 
-    @php($libelles = ['err_reseau' => __('comptes.err_reseau'), 'totp_question' => __('comptes.totp_question'), 'mdp_vide' => __('comptes.err_mdp_vide'), 'suppr_question' => __('comptes.suppr_question'), 'suppr_sans_journal' => __('comptes.suppr_sans_journal'), 'suppr_avec_journal' => __('comptes.suppr_avec_journal'), 'suppr_consigne' => __('comptes.suppr_consigne'), 'anon_question' => __('comptes.anon_question')])
+    @php($libelles = ['err_reseau' => __('comptes.err_reseau'), 'totp_question' => __('comptes.totp_question'), 'mdp_vide' => __('comptes.err_mdp_vide'), 'suppr_question' => __('comptes.suppr_question'), 'suppr_sans_journal' => __('comptes.suppr_sans_journal'), 'suppr_avec_journal' => __('comptes.suppr_avec_journal'), 'suppr_consigne' => __('comptes.suppr_consigne'), 'suppr_cles_api' => __('comptes.suppr_cles_api'), 'anon_cles_api' => __('comptes.anon_cles_api'), 'anon_question' => __('comptes.anon_question')])
     {{-- @json sur UNE SEULE ligne : multiligne, il casse le PHP compile. --}}
     <script id="comptes-libelles" type="application/json">@json($libelles)</script>
     <script src="/js/menu-ligne.js?v={{ @filemtime(public_path('js/menu-ligne.js')) ?: '0' }}"></script>

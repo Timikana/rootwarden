@@ -95,6 +95,8 @@ return [
     'exp_globale' => "Suivre la règle globale",
     'exp_exempte' => "Exempter ce compte",
     'exp_pose'    => "Expiration enregistrée. L'échéance est recalculée depuis la date du dernier changement de mot de passe.",
+    'exp_pose_echue' => "Expiration enregistrée. L'échéance est déjà dépassée : ce compte devra changer son mot de passe dès sa prochaine page.",
+    'exp_pose_echeance' => "Expiration enregistrée. Le mot de passe actuel expire après le :date : le compte devra alors en changer avant toute autre action.",
     'exp_valeur'  => "Valeur d'expiration invalide : attendu une durée positive, zéro pour exempter, ou rien pour suivre la règle globale.",
     /*
      * ⚠ CE REFUS EST UN GESTE PORTE, PAS UNE REPRISE. Le legacy annonce
@@ -149,6 +151,8 @@ return [
     'suppr_question' => 'Supprimer le compte « :nom » ?',
     'suppr_sans_journal' => "Ce compte ne porte aucune ligne de journal : sa suppression n'emporte rien d'autre.",
     'suppr_avec_journal' => "Ce compte porte :nombre ligne(s) de journal d'audit : le supprimer romprait la chaîne de scellement. Anonymisez-le : ses données personnelles sont effacées, le journal est conservé.",
+    'suppr_cles_api' => "Ses :nombre clé(s) d'API seront révoquées : les scripts qui les utilisent cesseront de fonctionner.",
+    'anon_cles_api' => "Ses clés d'API seront révoquées : les scripts qui les utilisent cesseront de fonctionner.",
     'suppr_consigne' => 'Pour confirmer, saisissez exactement : :nom',
     'anon_question' => "Anonymiser le compte « :nom » ? Les données personnelles seront effacées ; le journal d'audit sera conservé.",
     'supprime' => 'Compte « :nom » supprimé.',
@@ -160,10 +164,6 @@ return [
     'err_dernier_sa' => "C'est le dernier super-administrateur actif : il ne peut pas être retiré.",
     'err_journal_present' => "Ce compte porte :nombre ligne(s) de journal d'audit : la suppression les emporterait et romprait la chaîne. Anonymisez-le.",
     'err_step_up' => "Cette action demande une confirmation par votre second facteur.",
-    'step_up_titre' => 'Confirmez avec votre second facteur',
-    'step_up_aide' => "Ce geste est irréversible. Saisissez le code à six chiffres de votre authentificateur.",
-    'step_up_code' => 'Code à six chiffres',
-    'step_up_valider' => "Valider le code",
     'lien_cles_api' => "Gérer les clés d'API",
     'imp_cle_refusee' => 'Clé SSH refusée, compte créé sans clé : :raison',
     /*

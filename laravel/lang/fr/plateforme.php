@@ -89,6 +89,7 @@ return [
     'parc_btn_deployer' => "Déployer sur les :n machines sans clé",
     'parc_btn_compte_service' => "Reprendre le compte d'administration sur :n machine(s)",
     'parc_btn_effacer' => "Effacer les mots de passe de :n machine(s)",
+    'parc_reserve' => "Déployer la clé, poser le compte d'administration et gérer les mots de passe sont réservés aux administrateurs.",
     'parc_rien' => "Rien à faire : toutes les machines ont la clé et le compte d'administration, sans mot de passe conservé.",
 
     'refusees_titre' => ":n machine(s) exclue(s) de l'effacement",

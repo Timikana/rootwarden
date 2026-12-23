@@ -90,11 +90,15 @@ class ClePlateformeController extends Controller
         // decide seulement s'il faut RENDRE un bouton — promettre un geste qui
         // finira en 403 est une garde sur la page, pas sur la requete.
         $estSuperadmin = (int) $requete->session()->get('role_id', 0) >= 3;
+        // Le role 1 ouvre la page pour LIRE et TESTER : deployer, poser le compte de
+        // service, effacer et ressaisir sont refuses sous le role 2.
+        $estAdmin = (int) $requete->session()->get('role_id', 0) >= 2;
 
+        $aucune = ['ids' => [], 'noms' => [], 'sensibles' => []];
         $portees = [
-            'deployer'       => $this->cles->porteeDeploiement($machines),
-            'compte_service' => $this->cles->porteeCompteService($machines),
-            'effacer'        => $this->cles->porteeEffacement($machines),
+            'deployer'       => $estAdmin ? $this->cles->porteeDeploiement($machines) : $aucune,
+            'compte_service' => $estAdmin ? $this->cles->porteeCompteService($machines) : $aucune,
+            'effacer'        => $estAdmin ? $this->cles->porteeEffacement($machines) : $aucune,
         ];
         if ($estSuperadmin) {
             $portees['revoquer'] = $this->cles->porteeRevocation($machines);
@@ -129,8 +133,9 @@ class ClePlateformeController extends Controller
             // et « + ». Le separateur serait un piege silencieux : la liste
             // annoncee dans le panneau differerait de la liste envoyee.
             'portees'            => $portees,
-            'effacementRefusees' => $this->cles->porteeEffacementRefusees($machines),
+            'effacementRefusees' => $estAdmin ? $this->cles->porteeEffacementRefusees($machines) : $aucune,
             'estSuperadmin'      => $estSuperadmin,
+            'estAdmin'           => $estAdmin,
             // Y a-t-il, dans le parc, au moins une machine dont le compte de
             // service pourrait etre reprise ? Sert a dire l'asymetrie de role
             // aux comptes qui NE peuvent PAS reprendre — leur cacher le fait

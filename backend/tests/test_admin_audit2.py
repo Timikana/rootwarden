@@ -107,3 +107,27 @@ def test_L3_18_temoin_octroi_avec_machine_valide(client, superadmin_headers, moc
         r = client.post('/admin/temp_permissions', headers=superadmin_headers,
                         json=dict(OCTROI, machine_id=3))
     assert r.status_code == 200
+
+
+# ── Audit n°3, P6-05 : pas d'octroi sans sa trace ───────────────────────────
+
+class _JournalEnPanne(Exception):
+    pass
+
+
+@pytest.mark.parametrize('geste', ['octroi', 'retrait'])
+def test_sans_trace_le_droit_ne_change_pas(client, geste):
+    banc = _compte(3)
+    banc.reponses = {'from temporary_permissions where id': [{'user_id': 10,
+                                                            'permission': 'can_deploy_keys'}]}
+    with banc.branche(), patch('routes.admin.journalise', side_effect=_JournalEnPanne('1213')):
+        if geste == 'octroi':
+            r = client.post('/admin/temp_permissions', headers=_avec(7), json=OCTROI)
+        else:
+            r = client.delete('/admin/temp_permissions/4', headers=_avec(7))
+    assert r.status_code == 503
+    corps = r.get_json()
+    assert corps['success'] is False and 'journal' in corps['message']
+    ecrites = [q for q, _ in banc.requetes if 'temporary_permissions' in q
+               and q.startswith(('insert', 'delete'))]
+    assert ecrites == []

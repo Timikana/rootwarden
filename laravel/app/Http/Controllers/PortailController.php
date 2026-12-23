@@ -580,7 +580,7 @@ class PortailController extends Controller
             'sessions'         => $sessions,
             'sessionsLisibles' => $etat['lisible'],
             'sessionsTotal'    => (int) ($etat['total'] ?? 0),
-            'changementRequis' => (bool) $requete->session()->get('changement_mot_de_passe_requis', false),
+            'changementRequis' => app(MotDePasse::class)->changementExige((int) $requete->session()->get('utilisateur_id', 0)),
             'libelleRole'      => $this->libelleRole((int) $requete->session()->get('role_id', 0)),
             // La politique s'ANNONCE avant d'etre appliquee : personne ne devrait
             // decouvrir une regle en s'y cognant.
@@ -620,12 +620,6 @@ class PortailController extends Controller
             return redirect()->route('profil')->with('mdp_erreur', __($cle));
         }
 
-        /*
-         * L'EXIGENCE EST LEVEE EN SESSION AUSSI. La base ne porte plus
-         * `force_password_change`, mais le drapeau de session survivrait a la
-         * redirection et le bandeau reapparaitrait sur une exigence satisfaite.
-         */
-        $requete->session()->forget('changement_mot_de_passe_requis');
         /*
          * ⚠ E-203 — SANS LES DEUX LIGNES QUI SUIVENT, CE `regenerate()` MET
          * DEHORS CELUI QUI VIENT DE CHANGER SON MOT DE PASSE.

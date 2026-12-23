@@ -299,7 +299,9 @@ class BaseSimulee:
             'key_hash': hashlib.sha256(valeur.encode('utf-8')).hexdigest(),
             'scope_json': portee,
             'revoked_at': '2026-01-01 00:00:00' if revoquee else None,
-            'created_by': createur,
+            # Sans precision, une cle d'utilisateur a un createur vivant : c'est la
+            # forme que l'ecran produit, et la seule que le backend accepte.
+            'created_by': createur if createur is not None or interne else ADMIN_ID,
             'auto_generated': 1 if interne else 0,
         }
         self.cles_api.append(ligne)
@@ -341,6 +343,11 @@ class MockCursor:
     def fetchone(self):
         q = self._last_query
         base = _BASE
+        # Le journal d'audit relit sa tete en TUPLES : ici un journal vide, jamais
+        # `_results`, dont les lignes sont des dictionnaires.
+        if 'from audit_chain_settings' in q or 'from user_logs_anchors' in q \
+                or ('self_hash' in q and 'from user_logs' in q):
+            return None
         # ══ LE COMPTAGE DES APPROBATEURS PASSE EN PREMIER, ET IL LE FAUT ═════
         # `approvals.gate()` fait `SELECT COUNT(*) AS n FROM users u LEFT JOIN
         # permissions p ...` : la requete contient `from users` ET `role_id`, et

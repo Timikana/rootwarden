@@ -99,6 +99,25 @@ abstract class TestCase extends BaseTestCase
         }, 1);
     }
 
+    /** La table `api_keys` (migrations 037 et 040), pour les gestes qui la touchent. */
+    protected function tableClesApi(): void
+    {
+        \Illuminate\Support\Facades\Schema::create('api_keys', function ($t) {
+            $t->increments('id');
+            $t->string('name', 100)->unique();
+            $t->string('key_prefix', 16)->default('');
+            $t->string('key_hash', 64)->default('');
+            $t->text('scope_json')->nullable();
+            $t->string('consumer_hint', 200)->nullable();
+            $t->integer('created_by')->nullable();
+            $t->dateTime('created_at')->nullable();
+            $t->dateTime('revoked_at')->nullable();
+            $t->dateTime('last_used_at')->nullable();
+            $t->string('last_used_ip', 45)->nullable();
+            $t->tinyInteger('auto_generated')->default(0);
+        });
+    }
+
     /**
      * Pose une session COMPLETEMENT authentifiee et le jeu de permissions du
      * compte, sans toucher la base.
