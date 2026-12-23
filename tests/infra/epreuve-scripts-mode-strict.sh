@@ -13,7 +13,7 @@ for s in maj.sh start.sh stop.sh scripts/env-merge.sh; do
     refute "${s} : aucune option du mode strict relachee (set +e, +u, +o pipefail)" \
         grep -nE '^[^#]*\bset +(\+[a-z]*[eu]|\+o +pipefail)' "$RACINE/$s"
 done
-for s in compose-durci.sh sauvegarde-avant-changement-db.sh compte-operations-composer.sh secrets-par-defaut.sh; do
+for s in compose-durci.sh sauvegarde-avant-changement-db.sh compte-operations-composer.sh secrets-par-defaut.sh attendre-sante.sh; do
     refute "scripts/${s} (source) ne pose aucune option du shell appelant" \
         grep -qE '^[[:space:]]*set -' "$RACINE/scripts/$s"
 done
@@ -25,14 +25,15 @@ verifie "maj.sh va au bout (rc=${rc})" test "$rc" -eq 0
 verifie "maj.sh atteint le resume final" contient "$T/maj.sortie" "[maj] OK"
 verifie "maj.sh remet srv-docker.env en 600 (vu $(stat -c %a "$T/install/srv-docker.env"))" \
     test "$(stat -c %a "$T/install/srv-docker.env")" = "600"
+cp "$T/install/srv-docker.env.example" "$T/install/srv-docker.env"
+joue_maj && rc=0 || rc=$?
+verifie "maj.sh, secrets d'exemple : refuse, le backend ne demarrerait pas (rc=${rc})" test "$rc" -eq 3
 for cle in SECRET_KEY API_KEY DB_PASSWORD MYSQL_ROOT_PASSWORD; do
     verifie "maj.sh signale ${cle} a sa valeur d'exemple" grep -qE "valeur d'exemple :.*\b${cle}\b" "$T/maj.sortie"
 done
 # Temoin : des secrets changes ne declenchent PAS l'alerte. SECRET_KEY prend la
 # forme qu'exige le chiffrement (64 hex, cf. epreuve-maj-secret-key.sh).
-sed -i -E 's/^(SECRET_KEY|API_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD)=.*/\1=valeur-propre-a-l-installation/' \
-    "$T/install/srv-docker.env"
-sed -i -E "s/^SECRET_KEY=.*/SECRET_KEY=$(printf 'c0%.0s' {1..32})/" "$T/install/srv-docker.env"
+secrets_valides
 joue_maj && rc=0 || rc=$?
 verifie "secrets changes : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "secrets changes : aucune alerte" absent "$T/maj.sortie" "valeur d'exemple"
@@ -64,8 +65,7 @@ verifie "start.sh, secrets par defaut, sans terminal : refuse (rc=${rc})" test "
 verifie "start.sh : le refus est enonce" contient "$T/start.sortie" "Demarrage annule"
 verifie "start.sh : les 4 secrets sont nommes" test "$(grep -c 'DANGER' "$T/start.sortie")" -eq 4
 refute "start.sh : rien n'a ete demarre" grep -qE '^compose .* up' "$T/docker.argv"
-sed -i -E 's/^(SECRET_KEY|API_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD)=.*/\1=valeur-propre-a-l-installation/' \
-    "$T/install/srv-docker.env"
+secrets_valides
 ( cd "$T/install" && bash ./start.sh -d < /dev/null ) > "$T/start.sortie" 2>&1 && rc=0 || rc=$?
 verifie "start.sh, secrets changes : rc=0 (vu ${rc})" test "$rc" -eq 0
 verifie "start.sh, secrets changes : up -d demande" grep -qE '^compose .* up -d' "$T/docker.argv"

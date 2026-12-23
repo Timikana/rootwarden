@@ -52,6 +52,7 @@ return [
     'badge_partiel' => 'PARTIAL',
     'a_creer' => 'Accounts that will be created:',
     'a_revoquer' => 'Access that will be revoked (key removed, account kept):',
+    'noms_refuses' => 'Authorised accounts whose name is not accepted (all uppercase, space, accent…) — nothing will be set for them, rename them:',
     'sans_cle' => 'Authorised accounts with no key for this machine — their keys will be removed there:',
     'lien_comptes_distants' => 'Open remote accounts',
 
@@ -63,6 +64,14 @@ return [
     'journal_fin' => '— end of log —',
     'journal_refus' => 'The log was refused by the server (code :statut)',
     'journal_interrompu' => 'The stream ended before the log did: what precedes is incomplete.',
+
+    // ── The outcome of the deployment, read at the end of the log ──────────
+    'verdict_ok' => 'Deployment complete: all requested servers are configured.',
+    'verdict_partiel' => 'Partial deployment: some of it was not done. Read the cause in the log, fix it, then run the deployment again.',
+    'verdict_echec' => 'Deployment failed. What was already done has not been undone. Read the cause in the log, fix it, then run the deployment again.',
+    'verdict_inconnu' => 'Unknown result: the log has no conclusion yet, the deployment may still be running. Reopen the log in a moment.',
+    'verdict_machines_echec' => 'Failed servers: :noms.',
+    'verdict_machines_incompletes' => 'Incomplete servers (accounts affected): :noms.',
 
     // ── Deployment refusals ─────────────────────────────────────────────────
     // Each message says what was NOT done: retrying blindly can revoke access.

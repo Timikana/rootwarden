@@ -56,23 +56,126 @@ bilan() {
 #
 # conteneur_env NOM=valeur   : variable portee par le conteneur `rootwarden_db`
 # FAUX_PS                    : noms affiches par `docker ps` (un par ligne)
+#
+# La BASE a un etat, dans des fichiers que `up` fait evoluer comme le vrai :
+# base_en_service <version>  : volume et conteneur `rootwarden_db` de cette version
+# base_sans_conteneur        : apres `./stop.sh` — le volume reste
+# base_arretee               : conteneur present, arrete
+# conversions                : une ligne par conversion faite par `up`, avec « avec-dump »
+#                              ou « SANS-DUMP » (un dump valide existait-il A CE MOMENT ?)
+# docker.head                : le commit en place dans $T/install a chaque appel de docker
+# FAUX_BUILD=ko, FAUX_UP=ko  : la construction / le demarrage echoue
+# FAUX_SANTE_PYTHON, FAUX_SANTE_LARAVEL : « etat|sante|redemarrages|code », apres `up`
 # mysql.reponses             : lignes « motif-ERE<TAB>sortie », la premiere qui
 #                              correspond a la requete recue est imprimee
 installe_faux_docker() {
     mkdir -p "$T/bin" "$T/conteneur/bin"
     : > "$T/docker.argv"; : > "$T/mysql.journal"; : > "$T/conteneur/env"
     : > "$T/mysql.reponses"
+    mkdir -p "$T/etat"; : > "$T/conversions"; : > "$T/docker.head"
     cat > "$T/bin/docker" <<'FAUX'
 #!/usr/bin/env bash
 set -uo pipefail
 T="__T__"
 printf '%s\n' "$*" >> "$T/docker.argv"
+[ ! -d "$T/install/.git" ] || printf '%s %s\n' "$(git -C "$T/install" rev-parse HEAD)" "$*" >> "$T/docker.head"
+E="$T/etat"
+lit() { cat "$E/$1" 2>/dev/null || true; }
+version_de() { local v="${1##*:}"; [ "$v" != 9.7 ] || v=9.7.4; printf '%s' "$v"; }
 case "${1:-}" in
     compose)
         [ "${2:-}" = "version" ] && { echo "Docker Compose version v2.99.0-faux"; exit 0; }
+        shift; dossier="$PWD"; fichier=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --project-directory) dossier="$2"; shift 2 ;;
+                -f) [ -n "$fichier" ] || fichier="$2"; shift 2 ;;
+                --env-file|--profile|-p) shift 2 ;;
+                *) break ;;
+            esac
+        done
+        fichier="${fichier:-$dossier/docker-compose.yml}"
+        case "${1:-}" in
+            build)
+                # Le contexte vient du dossier du projet : on note ce qu'il contient.
+                echo "$dossier" >> "$T/build.dossiers"
+                cp "$dossier/journal.txt" "$T/build.journal" 2>/dev/null || true
+                [ "${FAUX_BUILD:-ok}" = ok ] || { echo neuve-a-moitie > "$E/image-python"; exit 17; }
+                echo construite > "$E/image-python" ;;
+            up)
+                [ "${FAUX_UP:-ok}" = ok ] || exit 1
+                visee=$(version_de "$(sed -nE 's/^ +image: *(mysql:[0-9.]+).*/\1/p' "$fichier" | head -n 1)")
+                donnees=$(lit volume)
+                if [ -n "$donnees" ] && [ "${donnees%.*}" != "${visee%.*}" ]; then
+                    dump=SANS-DUMP
+                    for d in "$T"/install/backups*/*.sql.gz; do
+                        if [ -s "$d" ] && [ "$(zcat "$d" 2>/dev/null | grep -c 'CREATE TABLE' || true)" -gt 0 ]; then dump=avec-dump; fi
+                    done
+                    echo "$donnees -> $visee $dump" >> "$T/conversions"
+                fi
+                echo "$visee" > "$E/volume"; echo "$visee" > "$E/conteneur"
+                rm -f -- "$T/etat/arretee"; echo oui > "$E/demarre" ;;
+        esac
         exit 0 ;;
     ps) printf '%s\n' ${FAUX_PS:-}; exit 0 ;;
-    inspect|image) exit 1 ;;
+    volume)
+        [ "${2:-}" != ls ] || { [ -z "$(lit volume)" ] || echo rootwarden_db_data; }
+        exit 0 ;;
+    pull) exit 0 ;;
+    start) rm -f -- "$T/etat/arretee"; exit 0 ;;
+    tag)
+        # Magasin containerd : une image dont une construction a repris le nom
+        # n'est plus adressable par son identifiant (mesure sur un vrai docker).
+        case "$2" in sha256:*) echo "Error response from daemon: No such image: $2" >&2; exit 1 ;; esac
+        case "$3" in *python*)
+            nom_image() { case "$1" in *avant-maj*) echo image-python-copie ;; *) echo image-python ;; esac; }
+            [ -s "$E/$(nom_image "$2")" ] || exit 1
+            cp "$E/$(nom_image "$2")" "$E/$(nom_image "$3")" ;;
+        esac
+        exit 0 ;;
+    image)
+        [ "${2:-}" = inspect ] || exit 0
+        case "$5" in
+            mysql:*)
+                case "$4" in
+                    *.Id*) echo "sha256:mysql-$(version_de "$5")" ;;
+                    *) echo "MYSQL_VERSION=$(version_de "$5")-1.el9" ;;
+                esac ;;
+            rootwarden-python) echo "sha256:python-$(lit image-python)" ;;
+            rootwarden-laravel) echo "sha256:laravel" ;;
+            *) exit 1 ;;
+        esac
+        exit 0 ;;
+    inspect)
+        format=""; [ "${2:-}" != -f ] || { format="$3"; shift 2; }
+        case "${2:-}" in
+            rootwarden_db)
+                c=$(lit conteneur); [ -n "$c" ] || exit 1
+                case "$format" in
+                    *RestartCount*) echo "running|healthy|0|0" ;;
+                    *State.Running*) if [ -e "$E/arretee" ]; then echo false; else echo true; fi ;;
+                    *Config.Image*) echo "mysql:$c" ;;
+                    *Config.Env*) echo "MYSQL_VERSION=$c-1.el9" ;;
+                    *) echo "sha256:mysql-$c" ;;
+                esac ;;
+            rootwarden_python|rootwarden_laravel)
+                [ -e "$E/demarre" ] || exit 1
+                case "$format" in
+                    *RestartCount*)
+                        if [ "$2" = rootwarden_python ]; then echo "${FAUX_SANTE_PYTHON:-running|healthy|0|0}"
+                        else echo "${FAUX_SANTE_LARAVEL:-running|healthy|0|0}"; fi ;;
+                    *Config.Image*) echo "${2/_/-}" ;;
+                esac ;;
+            *) exit 1 ;;
+        esac
+        exit 0 ;;
+    run)
+        case "$*" in
+            *mysql_upgrade_history*)
+                printf '{"file_format":"1","upgrade_history":[{"date":"2026-01-01 00:00:00","version":"%s","maturity":"LTS","initialize":true}]}\n' "$(lit volume)" ;;
+            *) echo "sha256:conteneur-temporaire" ;;
+        esac
+        exit 0 ;;
     exec)
         shift
         envs=()
@@ -129,6 +232,7 @@ FAUX
 #!/usr/bin/env bash
 set -uo pipefail
 T="$FAUX_T"
+[ ! -e "$T/etat/dump-ko" ] || exit 2
 { printf 'DUMP %s\n' "$*"; printf 'MYSQL_PWD=%s\n' "${MYSQL_PWD-<absent>}"; } >> "$T/mysql.journal"
 # Assez de contenu pour depasser un tampon de tube (64 Kio) : un lecteur qui
 # s'arrete tot (`grep -q`) provoque alors un SIGPIPE chez l'ecrivain.
@@ -142,6 +246,10 @@ FAUX
 
 conteneur_env() { printf '%s\n' "$1" >> "$T/conteneur/env"; }
 reponse_mysql() { printf '%s\t%s\n' "$1" "$2" >> "$T/mysql.reponses"; }
+
+base_en_service()     { echo "$1" > "$T/etat/volume"; echo "$1" > "$T/etat/conteneur"; echo oui > "$T/etat/demarre"; echo d-origine > "$T/etat/image-python"; }
+base_sans_conteneur() { : > "$T/etat/conteneur"; rm -f -- "$T/etat/demarre"; }
+base_arretee()        { : > "$T/etat/arretee"; }
 
 # Un mot de passe qui casse toute citation naive ET qui laisse une trace s'il
 # est interprete par un shell : place entre apostrophes par l'hote
@@ -163,14 +271,9 @@ prepare_depot_maj() {
     mkdir -p "$src/scripts" "$src/laravel"
     cp "$RACINE/maj.sh" "$RACINE/start.sh" "$RACINE/stop.sh" "$RACINE/docker-compose.yml" \
        "$RACINE/srv-docker.env.example" "$RACINE/VERSION-JALON" "$src/"
-    # Un script absent de CE depot (version anterieure) n'est pas copie : maj.sh
-    # le dira lui-meme en echouant, ce qui est une mesure.
-    for f in compose-durci.sh env-merge.sh sauvegarde-avant-changement-db.sh \
-             compte-operations-composer.sh ecrire-version.sh version.sh secrets-par-defaut.sh; do
-        [ ! -f "$RACINE/scripts/$f" ] || cp "$RACINE/scripts/$f" "$src/scripts/"
-    done
+    cp "$RACINE"/scripts/*.sh "$src/scripts/"
     [ ! -f "$RACINE/laravel/options-composer.sh" ] || cp "$RACINE/laravel/options-composer.sh" "$src/laravel/"
-    printf 'srv-docker.env\nsrv-docker.env.bak.*\n.update_channel\nlaravel/version.txt\nbackups/\n' > "$src/.gitignore"
+    printf 'srv-docker.env\nsrv-docker.env.bak.*\n.update_channel\nlaravel/version.txt\nbackups/\n*.sql.gz\n' > "$src/.gitignore"
     git -C "$src" init -q -b main
     git -C "$src" -c user.name=e -c user.email=e@example.invalid add -A
     git -C "$src" -c user.name=e -c user.email=e@example.invalid commit -q -m "version initiale"
@@ -178,7 +281,15 @@ prepare_depot_maj() {
     git clone -q --bare "$src" "$T/amont.git"
     git clone -q "$T/amont.git" "$T/install"
     cp "$RACINE/srv-docker.env.example" "$T/install/srv-docker.env"
+    secrets_valides
     chmod 644 "$T/install/srv-docker.env"
+}
+
+# secrets_valides : ceux d'une installation en service. Avec les valeurs d'exemple le
+# backend ne demarre pas, et maj.sh comme start.sh refusent.
+secrets_valides() {
+    sed -i -E "s/^SECRET_KEY=.*/SECRET_KEY=$(printf 'ab%.0s' {1..32})/; s/^(API_KEY|DB_PASSWORD|MYSQL_ROOT_PASSWORD)=.*/\\1=valeur-propre-a-l-installation/" \
+        "$T/install/srv-docker.env"
 }
 
 # commit_amont "<message>" [etiquette] : un commit de plus sur l'amont.
@@ -193,5 +304,10 @@ commit_amont() {
 
 # joue_maj [options...] : lance maj.sh de l'installation, non interactif.
 joue_maj() {
-    ( cd "$T/install" && bash ./maj.sh --release "$@" < /dev/null ) > "$T/maj.sortie" 2>&1
+    ( cd "$T/install" && RW_PAS_ATTENTE=0 bash ./maj.sh --release "$@" < /dev/null ) > "$T/maj.sortie" 2>&1
+}
+
+# joue_start [options...] : idem pour start.sh.
+joue_start() {
+    ( cd "$T/install" && RW_PAS_ATTENTE=0 bash ./start.sh "$@" < /dev/null ) > "$T/start.sortie" 2>&1
 }

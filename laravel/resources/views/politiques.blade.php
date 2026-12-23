@@ -5,6 +5,7 @@
     $portee = \App\Services\Politiques::PORTEE;
     $machineCourante = collect($machines)->firstWhere('id', $machine);
     $compteCourant = collect($comptes)->firstWhere('id', $compte);
+    $posePossible = (bool) ($compteCourant->pose_possible ?? true);
 @endphp
 
 <div class="rw-entete-page">
@@ -126,6 +127,9 @@
             confirmation que pour RETIRER — la garde etait sur le geste
             restauratif, pas sur celui qui accorde.
         --}}
+        @unless ($posePossible)
+            <p class="rw-annonce rw-annonce--attention" data-rw="politique-retrait-seul">{{ __('politiques.retrait_seul') }}</p>
+        @endunless
         <div class="rw-actions">
             <div class="rw-actions__gauche">
                 <button type="button" class="rw-bouton rw-bouton--discret"
@@ -136,7 +140,7 @@
                         title="{{ __('politiques.aide_retirer') }}">{{ __('politiques.retirer') }}</button>
             </div>
             <button type="button" class="rw-bouton"
-                    data-rw="politique-deployer"
+                    data-rw="politique-deployer" @disabled(! $posePossible)
                     title="{{ __('politiques.aide_deployer') }}">{{ __('politiques.deployer') }}</button>
         </div>
     </form>

@@ -11,6 +11,9 @@
 #   ./start.sh -d       → demarrage en arriere-plan (detached)
 #   ./start.sh down     → arret des conteneurs
 #   ./start.sh logs     → afficher les logs
+#
+# Refuse de demarrer (sans toucher aux conteneurs) si le backend refuserait
+# srv-docker.env, ou si la base doit etre convertie et ne peut pas etre sauvegardee.
 # =============================================================================
 
 # `-u` : une variable non definie est une faute, pas une chaine vide.
@@ -88,6 +91,8 @@ fi
 # ── Verification des valeurs par defaut dangereuses ──────────────────────────
 # La liste vit dans scripts/secrets-par-defaut.sh, partagee avec maj.sh.
 source "${SCRIPT_DIR}/scripts/secrets-par-defaut.sh"
+source "${SCRIPT_DIR}/scripts/attendre-sante.sh"
+source "${SCRIPT_DIR}/scripts/sauvegarde-avant-changement-db.sh"
 echo -e "${GREEN}[RootWarden]${NC} Verification des secrets..."
 DEFAUTS=$(secrets_par_defaut "${ENV_FILE}")
 WARNINGS=0
@@ -96,6 +101,20 @@ for cle in ${DEFAUTS}; do
     echo -e "    → Generez une valeur unique : ${YELLOW}openssl rand -hex 32${NC}"
     WARNINGS=$((WARNINGS + 1))
 done
+
+# Avec ces valeurs le backend s'arrete aussitot demarre : le dire ici, plutot que
+# laisser un portail dont plus aucun geste ne passe. `down` et `logs` restent libres.
+case "${1:-up}" in
+    down|stop|logs) SECRETS_REFUSES="" ;;
+    *) SECRETS_REFUSES=$(secrets_refuses "${ENV_FILE}") ;;
+esac
+if [ -n "$SECRETS_REFUSES" ]; then
+    echo ""
+    echo -e "${RED}[RootWarden]${NC} Demarrage annule : le backend refuserait de demarrer avec ce srv-docker.env :"
+    explique_secrets_refuses "$SECRETS_REFUSES"
+    echo -e "  Corriger ${YELLOW}srv-docker.env${NC}, puis relancer. Les conteneurs n'ont pas ete touches."
+    exit 3
+fi
 
 if [ "$WARNINGS" -gt 0 ]; then
     echo ""
@@ -116,7 +135,7 @@ fi
 # Si DEBUG_MODE=true dans srv-docker.env, active le profile preprod
 # (mock-opencve + test-server) automatiquement.
 PROFILE_FLAG=""
-DEBUG_MODE=$(grep -m1 "^DEBUG_MODE=" "${ENV_FILE}" 2>/dev/null | cut -d'=' -f2- || true)
+DEBUG_MODE=$(valeur_env "${ENV_FILE}" DEBUG_MODE)
 if [ "${DEBUG_MODE}" = "true" ]; then
     PROFILE_FLAG="--profile preprod"
     echo -e "${YELLOW}[RootWarden]${NC} Mode DEBUG actif → mock-opencve + test-server actives"
@@ -152,6 +171,24 @@ case "${1:-up}" in
         # Le script tolere son propre echec (hors depot git) : voir son en-tete.
         echo -e "${GREEN}[RootWarden]${NC} Version..."
         "${SCRIPT_DIR}/scripts/ecrire-version.sh" || true
+
+        # ── LA BASE NE SE CONVERTIT PAS SANS DUMP, ICI NON PLUS ──────────────
+        # Si le code demande une autre serie MySQL que celle des donnees, `up`
+        # les convertit, sans retour possible. Meme garde que maj.sh : un
+        # demarrage apres un maj.sh arrete, un `git pull` ou une rotation de cle
+        # passait par ici sans dump. Installation neuve ou version inchangee :
+        # rien n'est demande ni sauvegarde.
+        echo -e "${GREEN}[RootWarden]${NC} Verification de la base..."
+        IMG_DB=$(image_de_la_base "${SCRIPT_DIR}" ${DC} --env-file "${ENV_FILE}")
+        if [ -z "$IMG_DB" ] || ! sauvegarde_si_image_db_change rootwarden_db "$IMG_DB" \
+                "${SCRIPT_DIR}/backups-maj" 0 "${ENV_FILE}"; then
+            echo -e "${RED}[RootWarden]${NC} Demarrage annule : la base n'a pas ete sauvegardee (voir ci-dessus)." >&2
+            exit 1
+        fi
+        if [ "$CONVERSION_BASE" -eq 1 ]; then
+            ${DC} --env-file "${ENV_FILE}" up -d db
+            attend_conversion "${MAJ_ATTENTE_BASE:-1800}" || exit 1
+        fi
 
         echo -e "${GREEN}[RootWarden]${NC} Lancement des conteneurs..."
         ${DC} --env-file "${ENV_FILE}" ${PROFILE_FLAG} up "$@"

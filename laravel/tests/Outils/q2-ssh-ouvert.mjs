@@ -26,50 +26,69 @@ const SOURCE = join(ICI, '..', '..', 'public', 'js', 'pare-feu-ssh-ouvert.js');
 const CAS_PARTAGES = join(ICI, '..', '..', '..', 'backend', 'tests', 'fixtures', 'garde_ssh_cas.json');
 
 /*
- * LES MUTATIONS, chacune avec sa PREDICTION SCELLEE — ecrite avant d'avoir
- * joue, et qui porte sa raison. Une mutation dont le compte differe dit que le
+ * LES MUTATIONS, chacune avec son compte attendu et sa raison (`Q2_LISTE=1`
+ * nomme les cas qui rougissent). Une mutation dont le compte differe dit que le
  * code OU ma comprehension est faux : on cherche lequel, on ne corrige pas le
  * nombre.
  */
 const MUTATIONS = [
     {
         nom: "l'asymetrie retiree : un ACCEPT « peut-etre » vaut preuve",
-        avant: "                issues.add('A');\n                if (valeur === true) { return [issues, doute]; }",
-        apres: "                issues.add('A');\n                if (valeur !== false) { return [issues, doute]; }   // MUTATION",
+        avant: "                if (c[1]) { continue; }\n                issues.add('A');\n",
+        apres: "                if (c[1]) { continue; }\n                issues.add('A');\n                return issues;   // MUTATION\n",
         /*
-         * 13 : chaque ACCEPT qui NOMME le port et ne correspond que peut-etre —
-         * `-i eth0`, `-s` (x2 avec le cas reel), `-d`, `--destination`,
-         * iprange, set, `--in-interface`, `--source`, `! -s`, `-m limit`,
-         * option inconnue — plus la reponse OUTPUT limitee par `-d`.
-         * PAS les ACCEPT sans port (`-i lo`) : la convention heritee les
-         * ecarte AVANT la ligne mutee. PAS les sauts sous condition : leur
-         * ACCEPT est sur dans la chaine.
+         * 24 : chaque jeu dont le seul ACCEPT utile ne correspond que peut-etre
+         * (adresse, interface ou module non verifies, option inconnue), en
+         * entree, en sortie, ou pour le voisinage IPv6 limite au lien local.
+         * PAS les ACCEPT sur `-i lo` : ils sont ecartes avant la ligne mutee.
          */
-        attendu: 13,
+        attendu: 24,
     },
     {
         nom: 'la sortie ignoree : OUTPUT ne compte plus',
-        avant: "            sortDuPaquet(filtre, 'OUTPUT', R, port, cache)",
-        apres: "            true   // MUTATION",
-        /*
-         * 5 : les cinq cas de sortie qui ne rendent pas `true` (politique DROP
-         * nue, DROP du port source, loopback seul, reponse limitee a une
-         * destination, politique OUTPUT non declaree). Les deux TEMOINS de
-         * sortie rendent deja `true` : ils restent verts.
-         */
-        attendu: 5,
+        avant: 'var sorts = [N, E, R].map(sort);',
+        apres: 'var sorts = [N, E].map(sort);   // MUTATION',
+        /* 9 : tous les cas de sortie qui ne rendent pas `true`, chemin connu ou non. */
+        attendu: 9,
     },
     {
         nom: '--ctstate redevient invisible (L6-03)',
         avant: "['--ctstate', [1, 'etat']]",
         apres: "['--ctstate', [1, 'neutre']]",
         /*
-         * 7 : ESTABLISHED sur le port, NEW seul, DROP INVALID (filter, et
-         * mangle), NEW sans SYN (mangle), et les deux jeux commentes (le DROP
-         * INVALID devient un DROP total ; l'ACCEPT ESTABLISHED, un ACCEPT
-         * total). PAS « ! --ctstate » : le `!` porte alors sur une option
-         * neutre et le DROP devient total — il rend toujours `false`.
+         * 28 : `--ctstate` neutre rend certain l'ACCEPT « ESTABLISHED » que les
+         * jeux ordinaires portent en tete (faux ouverts), et total le DROP
+         * « INVALID » (jeux sains accuses). Les cas dont l'entree n'a aucune
+         * regle a etat restent verts.
          */
+        attendu: 28,
+    },
+    {
+        nom: 'une adresse inconnue passe pour une autre adresse (P3-02)',
+        avant: '            if (p === null || adresse === null) { return null; }',
+        apres: '            if (p === null || adresse === null) { return false; }   // MUTATION',
+        /*
+         * 23 : tout cas a `-s`/`-d` juge sans l'adresse, ou au masque illisible.
+         * Vers `true` pour un DROP (la coupure ne se voit plus), vers `false`
+         * pour un ACCEPT (l'accusation a tort).
+         */
+        attendu: 23,
+    },
+    {
+        nom: 'un nom de chaine se lit comme une cible (P3-07)',
+        avant: '            var cible = r.cible;',
+        apres: '            var cible = r.cible === null ? null : majuscules(r.cible);   // MUTATION',
+        /*
+         * 12 : les chaines `log`, `accept`, `drop`, plus celles dont le nom en
+         * minuscules n'est plus trouve une fois mis en majuscules (f2b, ufw, mur).
+         */
+        attendu: 12,
+    },
+    {
+        nom: 'la decouverte de voisins IPv6 oubliee (P3-06)',
+        avant: 'var voisins = famille === 6 ? VOISINS : [];',
+        apres: 'var voisins = [];   // MUTATION',
+        /* 7 : tous les jeux IPv6 juges `null` ; les temoins restent `true`. */
         attendu: 7,
     },
 ];
@@ -110,9 +129,9 @@ function joue(predicat, bavard) {
     let echecs = 0;
     for (const c of CAS) {
         const texte = 'texte' in c ? c.texte : c.lignes.join('\n');
-        const obtenu = predicat(texte, c.port);
+        const obtenu = predicat(texte, c.port, c.famille, c.chemin);
         const bon = obtenu === c.attendu;
-        if (!bon) { echecs++; }
+        if (!bon) { echecs++; if (process.env.Q2_LISTE) { console.log(`       ${c.attendu} -> ${obtenu}  [${c.groupe}] ${c.nom}`); } }
         if (bavard) {
             const nom = `[${c.groupe}] ${c.nom}`.slice(0, 92);
             console.log(`  ${bon ? 'ok  ' : 'FAIL'} ${nom.padEnd(92)} attendu=${String(c.attendu).padEnd(5)} obtenu=${obtenu}`);

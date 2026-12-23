@@ -61,48 +61,96 @@ def decrypt_password(encrypted_password: str) -> str:
 # Lecture des règles
 # ---------------------------------------------------------------------------
 
-def get_iptables_rules(client, root_password: str) -> dict:
-    """
-    Récupère les règles iptables actives (IPv4 + IPv6) et les fichiers rules.v4/v6.
+class LecturePareFeu(RuntimeError):
+    """Une lecture du pare-feu a échoué : l'état est INCONNU, pas vide."""
 
-    Exécute quatre commandes en root via SSH :
-      - ``iptables -L -v -n``           → règles IPv4 en mémoire
-      - ``ip6tables -L -v -n``          → règles IPv6 en mémoire (ou message si absent)
-      - ``cat /etc/iptables/rules.v4``  → règles IPv4 persistées sur disque
-      - ``cat /etc/iptables/rules.v6``  → règles IPv6 persistées sur disque
+    def __init__(self, objet: str, famille: str, detail: str):
+        self.famille = famille
+        detail = " ".join((detail or "").split())[:200] or "aucune sortie"
+        super().__init__(f"Lecture impossible : {objet} ({famille}). La machine a répondu : {detail}")
+
+
+# Rendu à la place d'un jeu IPv6 quand il n'y en a pas (l'écran le reconnaît).
+SANS_IPV6 = "No IPv6 rules"
+
+DOSSIER_PERSISTANT = "/etc/iptables"
+
+_FICHIER_ABSENT = 44
+
+
+def _regles_actives(client, root_password: str, binaire: str, famille: str) -> str:
+    """``ip[6]tables -L``. Même sans aucune règle, la commande écrit ses trois
+    chaînes : une sortie vide est toujours un échec."""
+    commande = f"{binaire} -L -v -n"
+    if famille == "IPv6":
+        # Pas d'ip6tables, ou IPv6 coupé dans le noyau : cas normal, pas un échec.
+        commande = (f"if ! command -v {binaire} >/dev/null 2>&1 || [ ! -e /proc/net/if_inet6 ]; "
+                    f"then echo '{SANS_IPV6}'; else {commande}; fi")
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"PATH=\"$PATH:/usr/sbin:/sbin\"; {commande}", root_password)
+    if code != 0 or not (out or "").strip():
+        raise LecturePareFeu("règles actives", famille, err or out)
+    return out
+
+
+def _regles_du_fichier(client, root_password: str, nom: str, famille: str, absent: str) -> str:
+    """Contenu de /etc/iptables/<nom>, ou ``absent`` si le fichier n'existe pas."""
+    chemin = f"{DOSSIER_PERSISTANT}/{nom}"
+    # nosemgrep: rw-shell-fstring-execute-as-root
+    out, err, code = execute_as_root(
+        client, f"if [ -e {chemin} ]; then cat {chemin}; else exit {_FICHIER_ABSENT}; fi", root_password)
+    if code == _FICHIER_ABSENT:
+        return absent
+    if code != 0:
+        raise LecturePareFeu(f"fichier {chemin}", famille, err or out)
+    return out
+
+
+def get_iptables_rules(client, root_password: str, actives: bool = True) -> dict:
+    """
+    Récupère les règles actives (IPv4 + IPv6) et les fichiers rules.v4/v6.
 
     Args:
         client:        Client SSH Paramiko connecté au serveur cible.
         root_password: Mot de passe root en clair pour l'élévation de privilèges.
+        actives:       False : seuls les deux fichiers sont lus (archivage).
 
     Returns:
         dict avec les clés :
             - current_rules_v4 (str) : règles IPv4 actives
-            - current_rules_v6 (str) : règles IPv6 actives
-            - file_rules_v4    (str) : contenu de /etc/iptables/rules.v4
-            - file_rules_v6    (str) : contenu de /etc/iptables/rules.v6
+            - current_rules_v6 (str) : règles IPv6 actives, ou ``No IPv6 rules``
+            - file_rules_v4    (str) : contenu de /etc/iptables/rules.v4, '' si absent
+            - file_rules_v6    (str) : contenu de /etc/iptables/rules.v6, ou ``No IPv6 rules``
 
     Raises:
-        Exception: Re-lève toute exception SSH ou d'exécution après l'avoir loguée.
+        LecturePareFeu: une lecture a échoué. Rien n'est rendu : un échec
+            affiché comme un pare-feu vide se lirait « tout est accepté ».
     """
     try:
         _log.info("Récupération des règles iptables.")
-        rules_v4, _, _   = execute_as_root(client, "iptables -L -v -n", root_password)
-        rules_v6, _, _   = execute_as_root(client,
-            "ip6tables -L -v -n 2>/dev/null || echo 'No IPv6 rules'", root_password)
-        file_v4, _, _    = execute_as_root(client,
-            "cat /etc/iptables/rules.v4 2>/dev/null || echo ''", root_password)
-        file_v6, _, _    = execute_as_root(client,
-            "cat /etc/iptables/rules.v6 2>/dev/null || echo 'No IPv6 rules'", root_password)
-        return {
-            "current_rules_v4": rules_v4,
-            "current_rules_v6": rules_v6,
-            "file_rules_v4":    file_v4,
-            "file_rules_v6":    file_v6,
-        }
+        regles = {}
+        if actives:
+            regles["current_rules_v4"] = _regles_actives(client, root_password, "iptables", "IPv4")
+            regles["current_rules_v6"] = _regles_actives(client, root_password, "ip6tables", "IPv6")
+        regles["file_rules_v4"] = _regles_du_fichier(client, root_password, "rules.v4", "IPv4", "")
+        regles["file_rules_v6"] = _regles_du_fichier(client, root_password, "rules.v6", "IPv6", SANS_IPV6)
+        return regles
     except Exception as e:
         _log.error("get_iptables_rules : %s", e)
         raise
+
+
+def dossier_persistant_present(client, root_password: str) -> bool:
+    """/etc/iptables existe-t-il ? Il vient du paquet iptables-persistent, qui
+    recharge aussi les règles au démarrage."""
+    out, err, code = execute_as_root(
+        client, "if [ -d /etc/iptables ]; then echo RW_DOSSIER_OUI; else echo RW_DOSSIER_NON; fi",
+        root_password, timeout=10)
+    reponses = {ligne.strip() for ligne in (out or "").splitlines()} & {"RW_DOSSIER_OUI", "RW_DOSSIER_NON"}
+    if code != 0 or len(reponses) != 1:
+        raise LecturePareFeu(f"dossier {DOSSIER_PERSISTANT}", "IPv4", err or out)
+    return reponses == {"RW_DOSSIER_OUI"}
 
 
 # ---------------------------------------------------------------------------

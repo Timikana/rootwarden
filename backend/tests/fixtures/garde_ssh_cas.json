@@ -244,7 +244,8 @@
    "COMMIT"
   ],
   "port": 22,
-  "attendu": false
+  "attendu": null,
+  "pourquoi": "sans notre adresse source, rien ne dit que cette regle ne nous vise pas : un doute, pas une accusation"
  },
  {
   "groupe": "historique",
@@ -409,7 +410,16 @@
    "COMMIT"
   ],
   "port": 22,
-  "attendu": true
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  },
+  "pourquoi": "l'adresse bannie n'est pas la notre : prouve seulement parce que la notre est connue"
  },
  {
   "groupe": "historique",
@@ -1787,7 +1797,15 @@
    "COMMIT"
   ],
   "port": 2222,
-  "attendu": true
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 2222,
+   "famille": 4,
+   "traduite": false
+  }
  },
  {
   "groupe": "temoins reels",
@@ -1821,6 +1839,1686 @@
    "COMMIT"
   ],
   "port": 22,
+  "attendu": true,
+  "famille": 6
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "source restreinte a une autre adresse : elle ferme, accusation vraie",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -s 198.51.100.5 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "fail2ban ordinaire, notre adresse INCONNUE : bannie peut-etre",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":f2b-sshd - [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 22 -j f2b-sshd",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j ACCEPT",
+   "-A INPUT -j DROP",
+   "-A f2b-sshd -s 203.0.113.7/32 -j REJECT --reject-with icmp-port-unreachable",
+   "-A f2b-sshd -j RETURN",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "liste blanche ! -s puis ACCEPT : nous n y sommes pas (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":SSH_ADMIN - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j SSH_ADMIN",
+   "-A SSH_ADMIN ! -s 203.0.113.0/24 -j DROP",
+   "-A SSH_ADMIN -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "liste blanche ! -s puis ACCEPT : nous n y sommes pas",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":SSH_ADMIN - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j SSH_ADMIN",
+   "-A SSH_ADMIN ! -s 203.0.113.0/24 -j DROP",
+   "-A SSH_ADMIN -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "TEMOIN liste blanche ! -s qui nous contient",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":SSH_ADMIN - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j SSH_ADMIN",
+   "-A SSH_ADMIN ! -s 198.51.100.0/24 -j DROP",
+   "-A SSH_ADMIN -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "bogons : DROP d un reseau qui nous contient (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":BOGONS - [0:0]",
+   "-A INPUT -j BOGONS",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A BOGONS -s 198.51.0.0/16 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "bogons : DROP d un reseau qui nous contient",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":BOGONS - [0:0]",
+   "-A INPUT -j BOGONS",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A BOGONS -s 198.51.0.0/16 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "TEMOIN bogons qui ne nous contiennent pas",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":BOGONS - [0:0]",
+   "-A INPUT -j BOGONS",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A BOGONS -s 10.0.0.0/8 -j DROP",
+   "-A BOGONS -s 127.0.0.0/8 ! -i lo -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "-i eth0 DROP en chaine (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":WAN - [0:0]",
+   "-A INPUT -j WAN",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A WAN -i eth0 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "-i eth0 DROP en chaine",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":WAN - [0:0]",
+   "-A INPUT -j WAN",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A WAN -i eth0 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "! -i lo DROP en chaine (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":GARDE - [0:0]",
+   "-A INPUT -j GARDE",
+   "-A GARDE ! -i lo -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "! -i lo DROP en chaine",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":GARDE - [0:0]",
+   "-A INPUT -j GARDE",
+   "-A GARDE ! -i lo -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "-o eth0 DROP en chaine de sortie (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":SORTIE - [0:0]",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -j SORTIE",
+   "-A SORTIE -o eth0 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "-o eth0 DROP en chaine de sortie",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":SORTIE - [0:0]",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -j SORTIE",
+   "-A SORTIE -o eth0 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "fail2ban : NOTRE adresse bannie (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":f2b-sshd - [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 22 -j f2b-sshd",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A f2b-sshd -s 198.51.100.20/32 -j REJECT --reject-with icmp-port-unreachable",
+   "-A f2b-sshd -j RETURN",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "fail2ban : NOTRE adresse bannie",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":f2b-sshd - [0:0]",
+   "-A INPUT -p tcp -m multiport --dports 22 -j f2b-sshd",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A f2b-sshd -s 198.51.100.20/32 -j REJECT --reject-with icmp-port-unreachable",
+   "-A f2b-sshd -j RETURN",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "-s 0.0.0.0/0 en chaine : tout le monde",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":BLOC - [0:0]",
+   "-A INPUT -j BLOC",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A BLOC -s 0.0.0.0/0 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "masque en toutes lettres",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":X - [0:0]",
+   "-A INPUT -p tcp -m tcp --dport 22 -j X",
+   "-A X -s 198.51.100.0/255.255.255.0 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "masque troue : illisible",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":X - [0:0]",
+   "-A INPUT -p tcp -m tcp --dport 22 -j X",
+   "-A X -s 198.51.100.0/255.0.255.0 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-02 restriction en chaine",
+  "nom": "nom d hote en source : illisible",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -s bastion.example.net -p tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -i eth0 (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -i eth0 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -i eth0",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -i eth0 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -i eth+ (joker)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -i eth+ -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -i eth1 : pas notre interface",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -i eth1 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -i eth0, interface seule inconnue",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -i eth0 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": null,
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -s reseau d administration (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -s 198.51.100.0/24 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -s reseau d administration",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -s 198.51.100.0/24 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -s bastion, tous ports (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -s 198.51.100.20/32 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT -s bastion, tous ports",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -s 198.51.100.20/32 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT ! -s (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT ! -s 203.0.113.7/32 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ACCEPT ! -s",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT ! -s 203.0.113.7/32 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ban d une adresse tierce dans INPUT (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -s 203.0.113.5/32 -j DROP",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ban d une adresse tierce dans INPUT",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -s 203.0.113.5/32 -j DROP",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "OUTPUT DROP + -o eth0 --sport (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -o eth0 -p tcp -m tcp --sport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "OUTPUT DROP + -o eth0 --sport",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -o eth0 -p tcp -m tcp --sport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "OUTPUT -d notre reseau (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -d 198.51.100.0/24 -p tcp -m tcp --sport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "OUTPUT -d notre reseau",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -d 198.51.100.0/24 -p tcp -m tcp --sport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "-i lo sur un DROP, chemin inconnu : ne prouve rien",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -p tcp -m tcp --dport 22 -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "raw de Docker : DROP vers un conteneur (chemin inconnu)",
+  "lignes": [
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -d 172.17.0.2/32 ! -i docker0 -j DROP",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "raw de Docker : DROP vers un conteneur",
+  "lignes": [
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -d 172.17.0.2/32 ! -i docker0 -j DROP",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "raw de Docker, adresse traduite en route : non prouve",
+  "lignes": [
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -d 172.17.0.2/32 ! -i docker0 -j DROP",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": true
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "mangle : ACCEPT de notre port avant un DROP",
+  "lignes": [
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A PREROUTING -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A PREROUTING -p tcp -j DROP",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
   "attendu": true
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "libvirt : CHECKSUM en mangle",
+  "lignes": [
+   "*mangle",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A POSTROUTING -o virbr0 -p udp -m udp --dport 68 -j CHECKSUM --checksum-fill",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "jeu IPv6 qui ferme tout, machine jointe en IPv4 (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "famille": 6
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "jeu IPv6 qui ferme tout, machine jointe en IPv4",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "famille": 6,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "jeu IPv4 qui ferme tout, machine jointe en IPv6",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "famille": 4,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "REDIRECT vers le port SSH : un doute, pas une accusation",
+  "lignes": [
+   "*nat",
+   ":PREROUTING ACCEPT [0:0]",
+   ":INPUT ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":POSTROUTING ACCEPT [0:0]",
+   "-A PREROUTING -p tcp -m tcp --dport 2222 -j REDIRECT --to-ports 22",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "port traduit (2222 vers 22) : seul le port joint est ouvert, sshd est coupe",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 2222 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": true
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "port traduit : les deux ports ouverts",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m multiport --dports 22,2222 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": true,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": true
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "port traduit : seul celui de sshd est ouvert, non prouve",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 2222,
+  "attendu": null,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": true
+  }
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ufw, port 22 autorise",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":ufw-before-input - [0:0]",
+   ":ufw-not-local - [0:0]",
+   ":ufw-logging-deny - [0:0]",
+   ":ufw-user-input - [0:0]",
+   "-A INPUT -j ufw-before-input",
+   "-A ufw-before-input -i lo -j ACCEPT",
+   "-A ufw-before-input -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A ufw-before-input -m conntrack --ctstate INVALID -j DROP",
+   "-A ufw-before-input -j ufw-not-local",
+   "-A ufw-before-input -j ufw-user-input",
+   "-A ufw-not-local -m addrtype --dst-type LOCAL -j RETURN",
+   "-A ufw-not-local -m addrtype --dst-type MULTICAST -j RETURN",
+   "-A ufw-not-local -m limit --limit 3/min --limit-burst 10 -j ufw-logging-deny",
+   "-A ufw-not-local -j DROP",
+   "-A ufw-user-input -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "ufw, port 22 NON autorise",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":ufw-before-input - [0:0]",
+   ":ufw-not-local - [0:0]",
+   ":ufw-logging-deny - [0:0]",
+   ":ufw-user-input - [0:0]",
+   "-A INPUT -j ufw-before-input",
+   "-A ufw-before-input -i lo -j ACCEPT",
+   "-A ufw-before-input -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A ufw-before-input -m conntrack --ctstate INVALID -j DROP",
+   "-A ufw-before-input -j ufw-not-local",
+   "-A ufw-before-input -j ufw-user-input",
+   "-A ufw-not-local -m addrtype --dst-type LOCAL -j RETURN",
+   "-A ufw-not-local -m addrtype --dst-type MULTICAST -j RETURN",
+   "-A ufw-not-local -m limit --limit 3/min --limit-burst 10 -j ufw-logging-deny",
+   "-A ufw-not-local -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "NEW sans SYN, ecrit par iptables-save",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -p tcp -m tcp ! --tcp-flags FIN,SYN,RST,ACK SYN -m state --state NEW -j DROP",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "anti-scan NULL et SYN,FIN",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --tcp-flags FIN,SYN,RST,PSH,ACK,URG NONE -j DROP",
+   "-A INPUT -p tcp -m tcp --tcp-flags FIN,SYN FIN,SYN -j DROP",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "--tcp-flags SYN SYN DROP : la connexion neuve est jetee",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --tcp-flags SYN SYN -j DROP",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "P3-01 chemin connu",
+  "nom": "--tcp-flags FIN FIN DROP : une partie de la suite est jetee",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --tcp-flags FIN FIN -j DROP",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "chaine « log » qui jette (chemin inconnu)",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":log - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp --dport 443 -j ACCEPT",
+   "-A INPUT -j log",
+   "-A log -m limit --limit 5/min -j LOG",
+   "-A log -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "chaine « log » qui jette",
+  "lignes": [
+   "*filter",
+   ":INPUT ACCEPT [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":log - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp --dport 443 -j ACCEPT",
+   "-A INPUT -j log",
+   "-A log -m limit --limit 5/min -j LOG",
+   "-A log -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false,
+  "chemin": {
+   "source": "198.51.100.20",
+   "destination": "192.0.2.10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 4,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "chaine « accept » qui jette",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":accept - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j accept",
+   "-A accept -j DROP",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": false
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "TEMOIN chaine « drop » qui accepte",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":drop - [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j drop",
+   "-A drop -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "cible en minuscules sans chaine : inconnue",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp --dport 22 -j accept",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "chaine qui porte le nom exact d une cible : ambigu",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":LOG - [0:0]",
+   "-A INPUT -j LOG",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-07 nom de chaine",
+  "nom": "chaine « log » de raw qui jette",
+  "lignes": [
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   ":log - [0:0]",
+   "-A PREROUTING -j log",
+   "-A log -j DROP",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "sans ICMPv6 en entree : injoignable des que le cache expire",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "le meme jeu en IPv4 est ouvert",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "echo seul (type 128)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -m icmp6 --icmpv6-type 128 -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "TEMOIN types 135 et 136 seuls",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -m icmp6 --icmpv6-type 135 -m hl --hl-eq 255 -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -m icmp6 --icmpv6-type 136 -m hl --hl-eq 255 -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "135 sans 136",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -m icmp6 --icmpv6-type 135 -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "ICMPv6 limite au lien local : les voisins ont aussi une adresse globale",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -s fe80::/10 -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "ICMPv6 suivi par conntrack NEW : le voisinage est UNTRACKED",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -m conntrack --ctstate NEW -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "sortie fermee sauf ESTABLISHED",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "TEMOIN sortie fermee sauf ESTABLISHED et ICMPv6",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT DROP [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "-A OUTPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A OUTPUT -p ipv6-icmp -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "raw jette l ICMPv6",
+  "lignes": [
+   "*raw",
+   ":PREROUTING ACCEPT [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A PREROUTING -p ipv6-icmp -j DROP",
+   "COMMIT",
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": null,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "en-tete de routage type 0 jete (ufw)",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -m rt --rt-type 0 -j DROP",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
+ },
+ {
+  "groupe": "P3-06 voisinage IPv6",
+  "nom": "ACCEPT -s notre prefixe IPv6",
+  "lignes": [
+   "*filter",
+   ":INPUT DROP [0:0]",
+   ":FORWARD DROP [0:0]",
+   ":OUTPUT ACCEPT [0:0]",
+   "-A INPUT -i lo -j ACCEPT",
+   "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+   "-A INPUT -p ipv6-icmp -j ACCEPT",
+   "-A INPUT -s 2001:db8:1::/64 -p tcp -m tcp --dport 22 -j ACCEPT",
+   "COMMIT"
+  ],
+  "port": 22,
+  "attendu": true,
+  "famille": 6,
+  "chemin": {
+   "source": "2001:db8:1::20",
+   "destination": "2001:db8::10",
+   "interface": "eth0",
+   "port": 22,
+   "famille": 6,
+   "traduite": false
+  }
  }
 ]

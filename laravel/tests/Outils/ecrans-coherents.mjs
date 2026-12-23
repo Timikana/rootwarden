@@ -633,15 +633,27 @@ async function pagePareFeuHistorique() {
     return p;
 }
 
-function lanceRetour(p) {
+/** Repond a la lecture de l'etat en place que l'ouverture d'un panneau emet. */
+const RETOUR_POSSIBLE = { possible: true, motif: null, famille: null };
+async function etatLu(p, corps, statut) {
+    const lect = p.appels.filter((a) => a.url === '/api/gateway/iptables' && ! a.regle).pop();
+    if (lect) {
+        lect.repond(reponse(statut || 200, corps || { ...RELEVE_A, chemin: null, retour: RETOUR_POSSIBLE }));
+        await laisse();
+    }
+    return lect;
+}
+
+async function lanceRetour(p) {
     p.rw('ipt-rb-bouton').click();
+    await etatLu(p);
     p.rw('ipt-rb-conf-ok').click();
 }
 
 scenario('L6-24', 'pare-feu : une validation perimee ne laisse pas son libelle « en cours » au bouton du geste suivant', async () => {
     const p = await pagePareFeuHistorique();
     verifie('temoin : le bouton est arme', ! p.rw('ipt-rb-bouton').disabled);
-    lanceRetour(p);
+    await lanceRetour(p);
     const valid = p.dernier('/iptables-validate');
     verifie('temoin : la validation part', !! valid);
     await versionLue(p, 8);
@@ -650,7 +662,7 @@ scenario('L6-24', 'pare-feu : une validation perimee ne laisse pas son libelle �
     valid.repond(reponse(200, { success: true, output: '' }));
     await laisse();
     verifie('la validation perimee ne lance rien', ! p.dernier('/iptables-rollback'));
-    lanceRetour(p);
+    await lanceRetour(p);
     p.dernier('/iptables-validate').repond(reponse(200, { success: false, output: 'ligne 3' }));
     await laisse();
     verifie('apres le geste suivant, le libelle est toujours celui de repos',
@@ -659,7 +671,7 @@ scenario('L6-24', 'pare-feu : une validation perimee ne laisse pas son libelle �
 
 scenario('L6-24', 'pare-feu : un retour arriere en vol ne se relance pas sur une autre version, et son verdict est dit', async () => {
     const p = await pagePareFeuHistorique();
-    lanceRetour(p);
+    await lanceRetour(p);
     p.dernier('/iptables-validate').repond(reponse(200, { success: true, output: '' }));
     await laisse();
     const rb = p.dernier('/iptables-rollback');
@@ -667,7 +679,7 @@ scenario('L6-24', 'pare-feu : un retour arriere en vol ne se relance pas sur une
     await versionLue(p, 8);
     verifie('le bouton reste desarme tant que le geste est en vol', p.rw('ipt-rb-bouton').disabled);
     p.rw('ipt-rb-bouton').disabled = false;
-    lanceRetour(p);
+    await lanceRetour(p);
     await laisse();
     verifie('aucune seconde validation ne part', p.appels.filter((a) => a.url.endsWith('/iptables-validate')).length === 1);
     rb.repond(reponse(200, { success: true, message: 'ok', output: '' }));
@@ -680,7 +692,7 @@ scenario('L6-24', 'pare-feu : un retour arriere en vol ne se relance pas sur une
 
 scenario('L6-23', 'pare-feu : une page de connexion rendue a la validation n\'accuse pas les regles', async () => {
     const p = await pagePareFeuHistorique();
-    lanceRetour(p);
+    await lanceRetour(p);
     const v = p.dernier('/iptables-validate');
     verifie('la validation demande du JSON', !! v && v.entetes.Accept === 'application/json', v && JSON.stringify(v.entetes));
     v.repond(pageDeConnexion());
@@ -716,6 +728,7 @@ for (const [nom, juge, arme] of [['doute (null)', null, false], ['temoin : ouver
         verifie(arme ? 'le bouton s\'arme' : 'le bouton reste desarme', p.rw('ipt-appl-bouton').disabled === ! arme);
         p.rw('ipt-appl-bouton').disabled = false;
         p.rw('ipt-appl-bouton').click();
+        await etatLu(p);
         p.rw('ipt-appl-conf-ok').click();
         await laisse();
         verifie(arme ? 'l\'application part' : 'aucune application ne part', !! p.dernier('/iptables-apply') === arme);
@@ -730,27 +743,176 @@ for (const [nom, juge, arme] of [['doute (null)', null, false], ['temoin : ouver
         await versionLue(p, 7);
         verifie(arme ? 'le bouton s\'arme' : 'le bouton reste desarme', p.rw('ipt-rb-bouton').disabled === ! arme);
         p.rw('ipt-rb-bouton').disabled = false;
-        lanceRetour(p);
+        await lanceRetour(p);
         await laisse();
         verifie(arme ? 'la validation part' : 'aucune validation ne part', !! p.dernier('/iptables-validate') === arme);
     });
 }
 
+/* ── Audit n°3 : l'aller sans retour, et ce que l'ecran repete du backend ── */
+
+const CHEMIN = { source: '203.0.113.5', destination: '192.0.2.10', interface: 'eth0', port: 22, famille: 4, traduite: false };
+const PAR_CARTE = REGLES_OUVERTES.replace('-p tcp --dport 22', '-i eth0 -p tcp --dport 22');
+const V6_FERMEES = '*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n';
+
+function choisitUnJeu(p) {
+    p.choisit(p.rw('ipt-serveur'), '1');
+    const g = p.rw('ipt-appl-gabarit');
+    p.choisit(g, g.options[1].value);
+    p.rw('ipt-appl-bouton').click();
+}
+
+for (const [retour, dit] of [
+    [RETOUR_POSSIBLE, 'conf_retour_possible'],
+    [{ possible: false, motif: 'indecidable', famille: 'IPv4' }, 'conf_retour_doute'],
+    [{ possible: false, motif: 'ferme', famille: 'IPv4' }, 'conf_retour_ferme'],
+    [{ possible: false, motif: 'etat_vide', famille: null }, 'conf_retour_vide'],
+]) {
+    scenario('P3-01', `pare-feu : avant d'appliquer, l'ecran dit ${dit}`, async () => {
+        const p = pagePareFeu();
+        choisitUnJeu(p);
+        verifie('rien ne se confirme avant la lecture', p.rw('ipt-appl-conf-ok').disabled
+            && p.rw('ipt-appl-conf-retour').textContent === 'conf_lecture');
+        await etatLu(p, { ...RELEVE_A, chemin: CHEMIN, retour });
+        verifie('la phrase est la bonne', p.rw('ipt-appl-conf-retour').textContent === dit, p.rw('ipt-appl-conf-retour').textContent);
+        verifie('elle avertit si le retour est impossible',
+            p.rw('ipt-appl-conf-retour').className.includes('attention') === (dit !== 'conf_retour_possible'));
+        verifie('le geste reste permis', ! p.rw('ipt-appl-conf-ok').disabled);
+        verifie('aucune ecriture n\'est partie', ! p.dernier('/iptables-apply'));
+    });
+}
+
+scenario('P3-01', 'pare-feu : un etat en place illisible se dit, sans promettre de retour', async () => {
+    const p = pagePareFeu();
+    choisitUnJeu(p);
+    await etatLu(p, { success: false, message: 'refuse' }, 502);
+    verifie('conf_retour_inconnu', p.rw('ipt-appl-conf-retour').textContent === 'conf_retour_inconnu', p.rw('ipt-appl-conf-retour').textContent);
+    verifie('le geste reste permis', ! p.rw('ipt-appl-conf-ok').disabled);
+});
+
+scenario('P3-01', 'pare-feu : le port reellement recu par la machine desarme un jeu qui ne l\'ouvre pas', async () => {
+    const p = pagePareFeu();
+    choisitUnJeu(p);
+    await etatLu(p, { ...RELEVE_A, chemin: { ...CHEMIN, port: 2222, traduite: true }, retour: RETOUR_POSSIBLE });
+    verifie('le panneau se referme', p.rw('ipt-appl-conf').hidden);
+    verifie('et le bouton se desarme', p.rw('ipt-appl-bouton').disabled);
+});
+
+scenario('P3-01', 'pare-feu : la lecture de A revenue sous B n\'arme pas le panneau', async () => {
+    const p = pagePareFeu();
+    choisitUnJeu(p);
+    const lect = p.dernier('/iptables');
+    p.choisit(p.rw('ipt-serveur'), '2');
+    lect.repond(reponse(200, { ...RELEVE_A, chemin: CHEMIN, retour: RETOUR_POSSIBLE }));
+    await laisse();
+    verifie('la confirmation reste desarmee', p.rw('ipt-appl-conf-ok').disabled);
+});
+
+async function versionAvec(corps) {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.appels.filter((a) => a.url === '/pare-feu/historique').forEach((h) => h.repond(reponse(200, { success: true,
+        versions: [{ id: 7, date: 'd7', auteur: 'x', motif: 'm' }], total: 1 })));
+    await laisse();
+    p.rw('ipt-rb-choisir-7').click();
+    p.dernier('/pare-feu/version').repond(reponse(200, { success: true, port_ssh: 22, created_at: 'd7', ...corps }));
+    await laisse();
+    return p;
+}
+
+scenario('P3-01', 'pare-feu : une version limitee a une carte se restaure une fois le chemin lu', async () => {
+    const p = await versionAvec({ rules_v4: PAR_CARTE, rules_v6: '' });
+    verifie('sans le chemin : verification, bouton desarme', p.rw('ipt-rb-bouton').disabled
+        && p.rw('ipt-rb-ssh').textContent === 'rb_ssh_verifie', p.rw('ipt-rb-ssh').textContent);
+    await etatLu(p, { ...RELEVE_A, chemin: CHEMIN, retour: RETOUR_POSSIBLE });
+    verifie('avec : ouvert, bouton arme', ! p.rw('ipt-rb-bouton').disabled
+        && p.rw('ipt-rb-ssh').textContent === 'rb_ssh_ouvert', p.rw('ipt-rb-ssh').textContent);
+});
+
+scenario('P3-01', 'pare-feu : la meme version par une autre carte ferme, et le chemin illisible laisse le doute', async () => {
+    for (const [chemin, dit] of [[{ ...CHEMIN, interface: 'eth1' }, 'rb_ssh_ferme'], [{ ...CHEMIN, interface: null }, 'rb_ssh_doute']]) {
+        const p = await versionAvec({ rules_v4: PAR_CARTE, rules_v6: '' });
+        await etatLu(p, { ...RELEVE_A, chemin, retour: RETOUR_POSSIBLE });
+        verifie(dit, p.rw('ipt-rb-ssh').textContent === dit && p.rw('ipt-rb-bouton').disabled, p.rw('ipt-rb-ssh').textContent);
+    }
+});
+
+scenario('P3-09', 'pare-feu : une version dont le jeu IPv6 coupe SSH n\'est pas proposee', async () => {
+    const p = await versionAvec({ rules_v4: REGLES_OUVERTES, rules_v6: V6_FERMEES });
+    await etatLu(p, { ...RELEVE_A, chemin: { ...CHEMIN, famille: null }, retour: RETOUR_POSSIBLE });
+    verifie('IPv6 ferme : refus a l\'ecran', p.rw('ipt-rb-ssh').textContent === 'rb_ssh_ferme' && p.rw('ipt-rb-bouton').disabled,
+        p.rw('ipt-rb-ssh').textContent);
+    verifie('le jeu IPv6 est montre', p.rw('ipt-rb-apercu').textContent.includes('# ip6tables'));
+    const t = await versionAvec({ rules_v4: REGLES_OUVERTES, rules_v6: 'No IPv6 rules' });
+    verifie('temoin : le marqueur d\'absence n\'est pas un jeu', ! t.rw('ipt-rb-bouton').disabled);
+});
+
+scenario('P3-01', 'pare-feu : le retour arriere ne promet plus de se defaire quand c\'est faux', async () => {
+    const p = await versionAvec({ rules_v4: REGLES_OUVERTES, rules_v6: '' });
+    p.rw('ipt-rb-bouton').click();
+    verifie('desarme pendant la lecture', p.rw('ipt-rb-conf-ok').disabled);
+    await etatLu(p, { ...RELEVE_A, chemin: CHEMIN, retour: { possible: false, motif: 'indecidable', famille: 'IPv4' } });
+    verifie('conf_retour_doute', p.rw('ipt-rb-conf-retour').textContent === 'conf_retour_doute', p.rw('ipt-rb-conf-retour').textContent);
+    verifie('le geste reste permis', ! p.rw('ipt-rb-conf-ok').disabled);
+});
+
+for (const [nom, statut, corps, dit, dessous] of [
+    ['un 409 donne son vrai motif', 409, { success: false, ssh_ouvert: false, famille: 'IPv6', message: 'motif du backend' },
+        'ipt_retour_refus_ferme', 'motif du backend'],
+    ['un 409 sans preuve n\'accuse pas', 409, { success: false, ssh_ouvert: null, famille: 'IPv4', message: 'motif du backend' },
+        'ipt_retour_refus_doute', 'motif du backend'],
+    ['une archive manquee avertit', 200, { success: true, message: 'ok', archive: false, archive_motif: 'echec_archivage' },
+        'ipt_retour_succes ipt_avert_archive_echec', ''],
+    ['une requete coupee ne dit pas « rien n\'a ete applique »', 0, null, 'ipt_retour_inabouti', ''],
+]) {
+    scenario('P3-09', 'pare-feu : ' + nom, async () => {
+        const p = pagePareFeu();
+        await appliqueSurA(p);
+        const app = p.dernier('/iptables-apply');
+        if (statut === 0) { app.rejette(); } else { app.repond(reponse(statut, corps)); }
+        await laisse();
+        verifie('l\'annonce', p.rw('ipt-appl-annonce').textContent === dit, p.rw('ipt-appl-annonce').textContent);
+        verifie('pas en vert', ! p.rw('ipt-appl-annonce').className.includes('--ok'));
+        verifie('la phrase du backend', p.rw('ipt-appl-etat').textContent === dessous, p.rw('ipt-appl-etat').textContent);
+    });
+}
+
+scenario('P3-09', 'le texte d\'une requete coupee laisse l\'issue ouverte', async () => {
+    verifie('fr', traduit('pare-feu.ipt_retour_inabouti').includes('peut-être'), traduit('pare-feu.ipt_retour_inabouti'));
+});
+
+scenario('P3-08', 'pare-feu : un releve rate dit son motif, un vide n\'est jamais « tout est accepte »', async () => {
+    const p = pagePareFeu();
+    p.choisit(p.rw('ipt-serveur'), '1');
+    p.rw('ipt-relever').click();
+    p.dernier('/iptables').repond(reponse(502, { success: false, famille: 'IPv4', message: 'Lecture impossible (IPv4)' }));
+    await laisse();
+    verifie('le motif', p.rw('ipt-annonce').textContent === 'Lecture impossible (IPv4)', p.rw('ipt-annonce').textContent);
+    p.rw('ipt-relever').click();
+    p.dernier('/iptables').repond(reponse(200, { success: true, current_rules_v4: '', current_rules_v6: 'No IPv6 rules',
+        file_rules_v4: '', file_rules_v6: 'No IPv6 rules' }));
+    await laisse();
+    const vu = p.rw('ipt-blocs').textContent;
+    verifie('actives vides : lecture sans reponse', vu.includes('bloc_illisible'), vu);
+    verifie('pas d\'IPv6 : dit comme tel, pas « fichier absent »', vu.includes('ipv6_absent'), vu);
+});
+
 /* ── L6-12 : le verdict d'une application revenu apres un changement de machine ── */
 
-function appliqueSurA(p) {
+async function appliqueSurA(p) {
     p.choisit(p.rw('ipt-serveur'), '1');
     const g = p.rw('ipt-appl-gabarit');
     const nom = g.options[1] && g.options[1].value;
     p.choisit(g, nom);
     p.rw('ipt-appl-bouton').click();
+    await etatLu(p);
     p.rw('ipt-appl-conf-ok').click();
     return nom;
 }
 
 scenario('L6-12', 'le verdict de A revenu sous B nomme A et ne relit pas l\'historique de B', async () => {
     const p = pagePareFeu();
-    const nom = appliqueSurA(p);
+    const nom = await appliqueSurA(p);
     const app = p.dernier('/iptables-apply');
     verifie('temoin : l\'application est partie sur la machine 1', !! nom && app && app.corps.machine_id === 1,
         app ? JSON.stringify(app.corps) : 'aucun appel');
@@ -768,7 +930,7 @@ scenario('L6-12', 'le verdict de A revenu sous B nomme A et ne relit pas l\'hist
 
 scenario('L6-12', 'temoin : sans bascule, le verdict est dit sans prefixe et l\'historique relu', async () => {
     const p = pagePareFeu();
-    appliqueSurA(p);
+    await appliqueSurA(p);
     const histosAvant = p.appels.filter((a) => a.url === '/pare-feu/historique').length;
     p.dernier('/iptables-apply').repond(reponse(200, { success: true, message: 'ok', output: '' }));
     await laisse();
@@ -780,17 +942,52 @@ scenario('L6-12', 'temoin : sans bascule, le verdict est dit sans prefixe et l\'
 
 /* ═══ JS-4 — cles-ssh.js ══════════════════════════════════════════════════ */
 
-function pageClesSsh() {
+function pageClesSsh(surcharges) {
     const ligne = (id, nom) => `<label class="machine-item"><input type="checkbox" name="selected_machines[]" value="${id}">
         <span data-rw="ssh-nom">${nom}</span></label>`;
     return page(`
-        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal' }))}
+        ${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_deployer: '/cles-ssh/deployer', url_journal: '/cles-ssh/journal', ...surcharges }))}
         ${ligne(1, 'srv-a')}${ligne(2, 'srv-b')}
         <p id="ssh-compte-selection"></p>
         <button id="deploy-btn">deployer</button>
         <div id="deploy-panneau" hidden><p id="deploy-cibles"></p>
             <button data-rw="ssh-annuler">non</button><button data-rw="ssh-confirmer">oui</button></div>
-        <button id="journal-btn">journal</button><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+        <button id="journal-btn">journal</button>
+        <p id="journal-verdict" class="rw-annonce"></p><div id="journal-flux" hidden></div>`, 'cles-ssh.js');
+}
+
+/* ═══ P2-09 — le verdict du deploiement, lu a la fin du journal ═══════════ */
+
+const FIN = '[Fin du flux de logs]';
+for (const [nom, lignes, ton, texte] of [
+    ['reussi', ['2026 - srv-a - INFO - ok', '', '[RootWarden] Deploiement termine (code 0).', FIN],
+        'ok', 'verdict_ok'],
+    ['partiel, machine nommee', ['x', '[RootWarden] Machines en echec : srv.a, srv-b',
+        "[RootWarden] PARTIEL : une partie du deploiement a echoue (code 3). Les gestes deja emis n'ont PAS ete annules.", FIN],
+        'attention', 'verdict_partiel ECHECS=srv.a, srv-b'],
+    ['partiel, compte nomme', ['x', '[RootWarden] Machines incompletes : srv-a (alice)',
+        '[RootWarden] PARTIEL : une partie du deploiement a echoue (code 3).', FIN],
+        'attention', 'verdict_partiel INCOMPLETES=srv-a (alice)'],
+    ['en echec', ['x', '[RootWarden] Machines en echec : srv-a',
+        "[RootWarden] ECHEC : aucune machine n'a ete configuree (code 4).", FIN],
+        'echec', 'verdict_echec ECHECS=srv-a'],
+    ['sans conclusion', ['2026 - srv-a - INFO - apt en cours', FIN], 'attention', 'verdict_inconnu'],
+    ['un faux verdict suivi d\'une ligne ordinaire', ['[RootWarden] Deploiement termine (code 0).', 'suite', FIN],
+        'attention', 'verdict_inconnu'],
+    ['coupe avant la fin', ['2026 - srv-a - INFO - ok'], 'attention', 'verdict_inconnu'],
+    ['journal vide', [FIN], '', ''],
+]) {
+    scenario('P2-09', 'cles SSH : un deploiement ' + nom, async () => {
+        const p = pageClesSsh({ marqueur_fin: FIN, verdict_machines_echec: 'ECHECS={noms}',
+            verdict_machines_incompletes: 'INCOMPLETES={noms}' });
+        p.q('#journal-btn').click();
+        p.dernier('/cles-ssh/journal').repond(reponse(200, lignes.map((l) => 'data: ' + l + '\n\n').join('')));
+        await laisse();
+        const z = p.q('#journal-verdict');
+        verifie('le verdict est dit', z.textContent === texte, z.textContent);
+        verifie('avec le bon ton', ton === '' ? z.className === 'rw-annonce' : z.className.includes('rw-annonce--' + ton),
+            z.className);
+    });
 }
 
 scenario('JS-4', 'le deploiement porte sur la selection NOMMEE a l\'ouverture du panneau', async () => {
@@ -2009,6 +2206,42 @@ for (const [code, attendu] of [['nom_reserve', 'motif_nom_reserve'], ['construct
         verifie('le motif est traduit', t.includes('ALL (' + attendu + ')'), t);
     });
 }
+
+scenario('P2-03', 'comptes distants : un nom reserve garde les gestes qui retirent, pas celui qui pose', async () => {
+    const LONG = 'x'.repeat(33);
+    const p = page(`
+        ${ilot('distants-libelles', libellesDe('comptes-distants.js', { url_inventaire: '/api/gateway/server_users_inventory', reserves_texte: 'R:{liste}', illisibles_texte: 'I:{nombre}:{liste}' }))}
+        <button data-rw="distants-scanner" data-machine="3">scanner</button>
+        <div data-rw="distants-illisibles" hidden></div><p data-rw="distants-reserves"></p>
+        <table><tbody>
+            <tr data-rw="distant-ligne" data-username="DEV"><td><span data-rw="distant-statut">gere</span></td></tr>
+            <tr data-rw="distant-ligne" data-username="${LONG}"><td><span data-rw="distant-statut">gere</span></td></tr></tbody></table>
+        <select data-rw="distants-geste-compte"><option value="">--</option>
+            <option value="alice">alice</option><option value="DEV">DEV</option><option value="${LONG}">long</option></select>
+        <button data-rw="distant-retirer-cles">Effacer</button><button data-rw="distant-sshd">sshd</button>
+        <button data-rw="distant-supprimer">Supprimer</button><p data-rw="distant-geste-etat"></p>
+        <div data-rw="distant-panneau" data-machine="3" data-nom-machine="srv-c" hidden>
+            <h2 data-rw="distant-panneau-titre"></h2><p data-rw="distant-panneau-texte"></p>
+            <button data-rw="distant-annuler">non</button><button data-rw="distant-confirmer">oui</button></div>`,
+    'comptes-distants.js');
+    p.dernier('/server_users_inventory').repond(reponse(200, { success: true, invalides_count: 1, comptes: [
+        { username: 'alice', nom_valide: true, retrait_possible: true, motif_invalide: null },
+        { username: 'DEV', nom_valide: false, retrait_possible: true, motif_invalide: 'nom_reserve' },
+        { username: LONG, nom_valide: false, retrait_possible: false, motif_invalide: 'trop_long' }] }));
+    await laisse();
+    verifie('DEV est annonce a part', p.rw('distants-reserves').textContent === 'R:DEV', p.rw('distants-reserves').textContent);
+    const ill = p.rw('distants-illisibles').textContent;
+    verifie('seul le nom trop long est dit illisible', ill.includes('I:1:' + LONG + ' (') && ! ill.includes('DEV'), ill);
+    const choix = [...p.document.querySelectorAll('[data-rw="distants-geste-compte"] option')].map((o) => o.value);
+    verifie('DEV reste proposable, le nom trop long non', JSON.stringify(choix) === '["","alice","DEV"]', JSON.stringify(choix));
+    gesteDistant(p, 'DEV', 'distant-sshd');
+    verifie('autoriser dans sshd ne s\'ouvre pas', p.rw('distant-panneau').hidden
+        && p.rw('distant-geste-etat').textContent === 'geste_reserve', p.rw('distant-geste-etat').textContent);
+    gesteDistant(p, 'DEV', 'distant-supprimer');
+    p.rw('distant-confirmer').click();
+    const a = p.dernier('/delete_remote_user');
+    verifie('la suppression part sur DEV', !! a && a.corps.username === 'DEV', a && JSON.stringify(a.corps));
+});
 
 scenario('L6-19', 'comptes distants : un double clic sur « confirmer » n\'envoie qu\'un geste', async () => {
     const p = pageDistants();

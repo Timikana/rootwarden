@@ -156,7 +156,7 @@ Lance `configure_servers.py` en arriere-plan. Verifie l'acces machine pour role 
 ```
 - `400` - Aucune machine selectionnee
 - `403` - Acces refuse a une machine
-- `409` - Un deploiement est deja en cours **dans ce processus** (verrou par worker : voir OPERATIONS.md §15)
+- `409` - Un deploiement est deja en cours (verrou en base, commun a tous les processus : voir OPERATIONS.md §15)
 
 ---
 

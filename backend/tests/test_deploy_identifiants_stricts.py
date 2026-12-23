@@ -106,7 +106,10 @@ class TestArgvFerme:
     def test_les_identifiants_suivent_un_double_tiret(self, client, admin_headers, mock_db):
         reponse, argv = _deploie(client, admin_headers, [3, '12'])
         assert reponse.status_code == 200
-        assert argv == ['python3', '/app/configure_servers.py', '--', '3', '12']
+        # `--bilan` est pose par la route, avant le `--` qui ferme les options.
+        assert argv[:3] == ['python3', '/app/configure_servers.py', '--bilan']
+        assert argv[3].endswith('/bilan.json')
+        assert argv[4:] == ['--', '3', '12']
 
     def test_le_controle_machine_porte_sur_l_entier_converti(self, client, admin_headers, mock_db):
         """Le controle machine par machine reste en place, sur l'entier converti."""

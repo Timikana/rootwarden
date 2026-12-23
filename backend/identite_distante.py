@@ -88,6 +88,17 @@ def nom_de_compte_valide(nom) -> bool:
     return motif_nom_invalide(nom) is None
 
 
+def nom_sur_pour_retrait(nom) -> bool:
+    """Vrai si l'on peut RETIRER quelque chose a ce compte (cle, sudo, le compte lui-meme).
+
+    La forme sure suffit : caracteres, longueur, ni `-` ni `.` en tete. Un nom
+    RESERVE (`DEV`, `OPS`) n'interdit que de POSER un droit — le refuser aussi
+    ici laissait a un compte deja deploye sa cle et son `NOPASSWD:ALL`, sans
+    moyen de les lui reprendre (audit n°3, P2-03).
+    """
+    return motif_nom_invalide(nom) in (None, MOTIF_NOM_RESERVE)
+
+
 def nom_utilisable_dans_sudoers(nom) -> bool:
     """Le domaine des fichiers `sudoers.d` et `sshd_config.d` : la regle generale, plus deux contraintes.
 
@@ -105,9 +116,10 @@ def nom_utilisable_dans_sudoers(nom) -> bool:
 def en_tant_que(utilisateur: str, script: str) -> str:
     """La commande (a lancer EN ROOT) qui execute `script` sous l'identite de `utilisateur`.
 
-    Le code de sortie rendu est celui du script.
+    Le code de sortie rendu est celui du script. La forme sure du nom suffit ici :
+    c'est a l'appelant qui POSE un droit d'exiger `nom_de_compte_valide`.
     """
-    if not nom_de_compte_valide(utilisateur):
+    if not nom_sur_pour_retrait(utilisateur):
         raise ValueError(f"nom de compte refuse : {utilisateur!r}")
     u = shlex.quote(utilisateur)
     s = shlex.quote(script)

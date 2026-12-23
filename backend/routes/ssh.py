@@ -25,6 +25,7 @@ import base64
 import hashlib
 import logging
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -36,7 +37,7 @@ from configure_servers import (
     _valid_username as _valid_username_decouvert,
 )
 from ssh_utils import ssh_session, execute_as_root, ensure_sudo_installed, politique_cle_hote, _is_safe_ssh_host
-from identite_distante import en_tant_que, nom_utilisable_dans_sudoers
+from identite_distante import en_tant_que, nom_sur_pour_retrait, nom_utilisable_dans_sudoers
 from config import Config
 
 bp = Blueprint('ssh', __name__)
@@ -227,22 +228,29 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
     fonction en rend trois — audit n°2, L1-30.)
     Idempotent : si sa_name deja dans AllowUsers, retourne (False, True, msg).
     """
+    # `-i` et `=` : sshd lit ses mots-cles sans casse, et accepte `mot=valeur`.
+    # `allowusers a b` etait dit absent, et le geste annonce reussi.
     grep_cmd = (
-        "grep -rEH '^[[:space:]]*AllowUsers[[:space:]]' "
+        "grep -rEHi '^[[:space:]]*AllowUsers[[:space:]=]' "
         "/etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true"
     )
-    out, _, _ = execute_as_root(client, grep_cmd, root_pass, logger=logger)
+    out, err_g, code_g = execute_as_root(client, grep_cmd, root_pass, logger=logger)
+    if code_g != 0:
+        # `|| true` rend 0 meme sans correspondance : un autre code dit que la
+        # lecture n'a pas eu lieu (elevation refusee), pas que la ligne manque.
+        return False, False, (f"lecture de sshd_config impossible (code {code_g}) : "
+                              f"{(err_g or '').strip()[:200]} - rien n'a ete modifie")
     if not out or not out.strip():
         return False, True, "AllowUsers absent - pas de patch necessaire"
 
     # Format : /path/to/file:AllowUsers user1 user2 ...
     first_line = out.strip().split('\n')[0]
     if ':' not in first_line:
-        return False, True, "Parse grep AllowUsers ambigu, skip"
+        return False, False, "ligne AllowUsers illisible - rien n'a ete modifie"
     file_path, raw = first_line.split(':', 1)
-    tokens = raw.strip().split()
+    tokens = raw.strip().replace('=', ' ', 1).split()
     if not tokens or tokens[0].lower() != 'allowusers' or len(tokens) < 2:
-        return False, True, "Format AllowUsers inattendu, skip"
+        return False, False, "ligne AllowUsers illisible - rien n'a ete modifie"
     users_listed = tokens[1:]
     if sa_name in users_listed:
         return False, True, f"{sa_name} deja dans AllowUsers"
@@ -269,7 +277,7 @@ def _ensure_sshd_allows_user(client, root_pass, sa_name, logger):
     patch_cmd = (
         f"t=$(mktemp) && "
         f"awk -v u={sa_q} 'BEGIN{{f=0}} "
-        f"/^[[:space:]]*AllowUsers[[:space:]]/ && !f {{print $0\" \"u; f=1; next}} "
+        f"tolower($0) ~ /^[[:space:]]*allowusers[[:space:]=]/ && !f {{print $0\" \"u; f=1; next}} "
         f"{{print}}' {fp_q} > \"$t\" && "
         f"cat \"$t\" > {fp_q}; rc=$?; rm -f \"$t\"; [ \"$rc\" -eq 0 ]"
     )
@@ -440,6 +448,48 @@ def _journalise_verdict_deploiement(texte: str) -> None:
         logging.error("[deploy] verdict non journalise : %s", e)
 
 
+def _verdict_deploiement(code, bilan) -> str:
+    """Le verdict ecrit a la fin du journal, lu par l'ecran (`cles-ssh.js`).
+
+    Une ligne par fait, chacune prefixee par `_journalise_verdict_deploiement` :
+    les machines d'abord, le verdict EN DERNIER. `bilan` est ce que
+    `configure_servers.py --bilan` a ecrit, ou None s'il est illisible.
+    """
+    def nom(n):
+        return ' '.join(str(n).split())
+
+    lignes = []
+    if isinstance(bilan, dict):
+        echecs = bilan.get('echecs') or []
+        incompletes = bilan.get('incompletes') or {}
+        if echecs:
+            lignes.append("Machines en echec : " + ', '.join(nom(n) for n in echecs))
+        if incompletes:
+            lignes.append("Machines incompletes : " + ', '.join(
+                f"{nom(n)} ({', '.join(nom(c) for c in comptes)})"
+                for n, comptes in incompletes.items()))
+    suite = "Les gestes deja emis n'ont PAS ete annules."
+    if code == 0:
+        lignes.append("Deploiement termine (code 0).")
+    elif code == 3:
+        lignes.append(f"PARTIEL : une partie du deploiement a echoue (code 3). {suite}")
+    elif code == 4:
+        lignes.append(f"ECHEC : aucune machine n'a ete configuree (code 4). {suite}")
+    else:
+        lignes.append(f"ECHEC : le deploiement s'est termine avec le code {code}. {suite}")
+    return "\n[RootWarden] ".join(lignes)
+
+
+def _lit_bilan(chemin):
+    """Le bilan ecrit par le sous-processus, ou None."""
+    try:
+        with open(chemin, encoding='utf-8') as f:
+            bilan = json.load(f)
+        return bilan if isinstance(bilan, dict) else None
+    except Exception:
+        return None
+
+
 def _texte(valeur, defaut: str = '') -> str:
     """Une valeur JSON lue comme texte : tout ce qui n'est pas une chaine vaut `defaut`.
 
@@ -471,10 +521,60 @@ def _raison_publique(e) -> str:
 # Borne du preflight (audit n°2, L1-21) : une connexion SSH par machine.
 PREFLIGHT_MAX_MACHINES = 200
 
-# Un seul deploiement a la fois PAR PROCESSUS (audit n°2, L1-22) : deux
-# deploiements simultanes tronquaient le meme `deployment.log` et lancaient
+# Un seul deploiement a la fois (audit n°2, L1-22) : deux deploiements
+# simultanes tronquaient le meme `deployment.log` et lancaient
 # `configure_servers` en parallele sur les memes machines.
+#
+# Le backend tourne en QUATRE processus (`hypercorn_config.py`) : un verrou de
+# processus seul laissait passer un second deploiement servi par un autre. La
+# base arbitre, comme pour le scan CVE (`routes/cve.py`) : un `GET_LOCK` tenu
+# par une connexion dediee pendant tout le deploiement. Le verrou du processus
+# est pris D'ABORD et toujours : il reste la garde quand la base ne repond pas.
 _VERROU_DEPLOIEMENT = threading.Lock()
+_VERROU_DEPLOIEMENT_BASE = 'rootwarden_deploiement'
+
+
+def _prend_verrou_deploiement():
+    """Rend une fonction qui libere le verrou, ou None si un deploiement tourne deja."""
+    if not _VERROU_DEPLOIEMENT.acquire(blocking=False):
+        return None
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT GET_LOCK(%s, 0) AS verrou", (_VERROU_DEPLOIEMENT_BASE,))
+        ligne = cur.fetchone()
+        etat = ligne.get('verrou') if isinstance(ligne, dict) else None
+        if etat == 1:
+            def libere():
+                try:
+                    cur.execute("SELECT RELEASE_LOCK(%s) AS rendu", (_VERROU_DEPLOIEMENT_BASE,))
+                    cur.fetchone()
+                except Exception as e:
+                    logger.warning("Verrou de deploiement : RELEASE_LOCK en echec (%s), "
+                                   "rendu a la fermeture de la connexion", e)
+                finally:
+                    try:
+                        conn.close()
+                    except Exception as e:
+                        logger.warning("Verrou de deploiement : fermeture en echec (%s)", e)
+                    _VERROU_DEPLOIEMENT.release()
+            return libere
+        conn.close()
+        if etat == 0:
+            _VERROU_DEPLOIEMENT.release()
+            return None
+        logger.warning("Verrou de deploiement : GET_LOCK sans reponse exploitable (%r), "
+                       "seul le verrou du processus garde", etat)
+    except Exception as e:
+        logger.warning("Verrou de deploiement en base indisponible (%s) : seul le verrou "
+                       "du processus garde", e)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return _VERROU_DEPLOIEMENT.release
 
 
 def _identifiants_de_machines(valeurs):
@@ -612,14 +712,15 @@ def deploy():
         # Audit n°2, L1-22 : refuser plutot que d'empiler. Le verrou est pris
         # AVANT la rotation du journal (qui tronquerait celui en cours) et
         # rendu par le fil a la fin du sous-processus, quelle qu'elle soit.
-        if not _VERROU_DEPLOIEMENT.acquire(blocking=False):
+        libere = _prend_verrou_deploiement()
+        if libere is None:
             return jsonify({"success": False,
                             "message": "Un deploiement est deja en cours."}), 409
         try:
             # Rotation eventuelle des logs avant le lancement du deploiement
             rotate_logs_deployment()
         except Exception:
-            _VERROU_DEPLOIEMENT.release()
+            libere()
             raise
 
         def run_deployment():
@@ -644,19 +745,25 @@ def deploy():
             try:
                 _execute_deploiement()
             finally:
-                _VERROU_DEPLOIEMENT.release()
+                libere()
 
         def _execute_deploiement():
             code = None
+            bilan = None
             try:
-                with open(deployment_log_file, "w") as log_file:
+                # Dossier neuf a chaque fois : l'ancien bilan ne peut pas etre lu
+                # a la place du nouveau.
+                with tempfile.TemporaryDirectory(prefix='rw-bilan-') as dossier, \
+                        open(deployment_log_file, "w") as log_file:
+                    chemin_bilan = os.path.join(dossier, 'bilan.json')
                     process = subprocess.Popen(
-                        ["python3", "/app/configure_servers.py", "--"]
+                        ["python3", "/app/configure_servers.py", "--bilan", chemin_bilan, "--"]
                         + [str(mid) for mid in machine_ids],
                         stdout=log_file,
                         stderr=subprocess.STDOUT
                     )
                     code = process.wait()
+                    bilan = _lit_bilan(chemin_bilan)
             except Exception as e:
                 logging.error(f"Erreur lors de l'execution de configure_servers.py : {e}")
                 _journalise_verdict_deploiement(
@@ -665,17 +772,14 @@ def deploy():
 
             if code == 0:
                 logging.info("[deploy] configure_servers.py termine (code 0).")
-                _journalise_verdict_deploiement("Deploiement termine (code 0).")
             else:
                 logging.error("[deploy] configure_servers.py termine avec le code %s.", code)
-                _journalise_verdict_deploiement(
-                    f"ECHEC : le deploiement s'est termine avec le code {code}. "
-                    f"Les gestes deja emis n'ont PAS ete annules.")
+            _journalise_verdict_deploiement(_verdict_deploiement(code, bilan))
         thread = threading.Thread(target=run_deployment)
         try:
             thread.start()
         except Exception:
-            _VERROU_DEPLOIEMENT.release()
+            libere()
             raise
         return jsonify({"success": True, "message": "Deploiement lance avec succes."})
     except Exception as e:
@@ -754,8 +858,8 @@ def _blocage_avant_deploiement(m):
 def _audit_impact(machine_id):
     """Ce qu'un deploiement changerait sur la machine, lu dans l'inventaire.
 
-    Rend ``comptes_sans_cle``, ``user_impact``, ``users_to_create`` et
-    ``users_revoked``. Leve si la base ne repond pas : l'appelant (le preflight)
+    Rend ``comptes_sans_cle``, ``user_impact``, ``users_to_create``,
+    ``noms_refuses`` et ``users_revoked``. Leve si la base ne repond pas : l'appelant (le preflight)
     le DIT a l'ecran (E-194) au lieu de rendre des listes vides.
     """
     impact = {}
@@ -805,7 +909,10 @@ def _audit_impact(machine_id):
 
     # Users RootWarden absents du serveur (seront crees)
     inv_names = {r['username'] for r in inventory}
-    impact['users_to_create'] = sorted(authorized - inv_names)
+    # Un nom refuse ne recoit rien au deploiement : l'annoncer « cree » mentirait.
+    refuses = {n for n in authorized if not _validate_username(n)}
+    impact['noms_refuses'] = sorted(refuses)
+    impact['users_to_create'] = sorted(authorized - inv_names - refuses)
 
     # Users managed qui perdent l'acces (cle retiree, compte conserve)
     managed_names = {r['username'] for r in inventory if r['status'] == 'managed' and r['managed_by'] == 'rootwarden'}
@@ -2011,6 +2118,8 @@ def server_users_inventory():
             motif = _motif_nom_invalide(c.get('username'))
             c['nom_valide'] = motif is None
             c['motif_invalide'] = motif
+            # Un nom reserve (`DEV`) n'interdit que de poser un droit.
+            c['retrait_possible'] = nom_sur_pour_retrait(c.get('username'))
 
         # E-199, condition 3 : `en_attente` appelle un TRAVAIL, donc une ligne
         # qui ne peut recevoir aucun geste n'y entre pas. `invalides_count` est
@@ -2022,9 +2131,9 @@ def server_users_inventory():
             'total': total,
             'comptes': comptes,
             'en_attente': sum(1 for c in comptes
-                              if c['status'] == 'pending_review' and c['nom_valide']),
+                              if c['status'] == 'pending_review' and c['retrait_possible']),
             # Toujours present, meme a zero.
-            'invalides_count': sum(1 for c in comptes if not c['nom_valide']),
+            'invalides_count': sum(1 for c in comptes if not c['retrait_possible']),
         })
     except Exception as e:
         logger.error("server_users_inventory(%s): %s", machine_id, e)
@@ -2076,13 +2185,13 @@ def _lire_cles_autorisees(client, root_pass, mid):
         "setpriv --reuid=0 --regid=0 --init-groups true >/dev/null 2>&1; "
         "then mode=compte; else mode=root; fi; "
         "awk -F: '{print $6\":\"$1}' /etc/passwd | "
-        "while IFS=: read home user; do "
+        "while IFS=: read -r home user; do "
         "  ak=\"$home/.ssh/authorized_keys\"; "
         "  [ -f \"$ak\" ] || continue; "
         "  if [ \"$mode\" = root ]; then "
         "    { [ -L \"$home/.ssh\" ] || [ -L \"$ak\" ]; } && continue; "
         "  fi; "
-        "  echo \"###USER_${j}:$user###\"; "
+        "  printf '###USER_%s:%s###\\n' \"$j\" \"$user\"; "
         "  if [ \"$mode\" = compte ]; then "
         "    timeout 5 setpriv --reuid=\"$user\" --regid=\"$(id -g -- \"$user\")\" --init-groups "
         "      head -c 262144 -- \"$ak\" </dev/null 2>/dev/null; "
@@ -2125,7 +2234,7 @@ def _lire_cles_autorisees(client, root_pass, mid):
         user_script = (
             "ak=\"$HOME/.ssh/authorized_keys\"; "
             "if [ -f \"$ak\" ] && [ -r \"$ak\" ]; then "
-            f"  echo \"###USER_{jeton}:$(whoami)###\"; "
+            f"  printf '###USER_%s:%s###\\n' {jeton} \"$(whoami)\"; "
             "  timeout 5 head -c 262144 -- \"$ak\" </dev/null; "
             "  printf '\\n'; "
             f"  echo \"###ENDUSER_{jeton}###\"; "
@@ -2507,6 +2616,8 @@ def scan_server_users():
                 motif = _motif_nom_invalide(row.get('username'))
                 row['nom_valide'] = motif is None
                 row['motif_invalide'] = motif
+                # Un nom reserve (`DEV`) n'interdit que de poser un droit.
+                row['retrait_possible'] = nom_sur_pour_retrait(row.get('username'))
 
             # ══ UNE LIGNE QUI NE PEUT RECEVOIR AUCUN GESTE NE GONFLE PAS ═════
             #    UN NOMBRE SUR LEQUEL ON DECIDE
@@ -2520,8 +2631,8 @@ def scan_server_users():
             # corrige : « 3 a examiner » et « 3 a examiner dont 1 illisible »
             # ne demandent pas le meme geste.
             pending_count = sum(1 for r in inventory
-                                if r['status'] == 'pending_review' and r['nom_valide'])
-            invalides_count = sum(1 for r in inventory if not r['nom_valide'])
+                                if r['status'] == 'pending_review' and r['retrait_possible'])
+            invalides_count = sum(1 for r in inventory if not r['retrait_possible'])
 
         finally:
             conn_inv.close()
@@ -2674,9 +2785,8 @@ def server_user_keys():
     username = (request.args.get('username') or '').strip()
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    # Audit n°2, L1-29 : une cinquieme regle de nom vivait ici ; la regle
-    # unique des noms decouverts (`_validate_username`) la remplace.
-    if not _validate_username(username):
+    # Une lecture : la forme sure du nom suffit, comme pour les retraits.
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'username invalide'}), 400
 
     conn = get_db_connection()
@@ -2729,6 +2839,32 @@ def server_user_keys():
         conn.close()
 
 
+# Ce que chaque code des deux scripts ci-dessous veut dire pour l'operateur.
+_MOTIFS_RETRAIT_CLES = {
+    1: "Aucun fichier authorized_keys pour ce compte - rien n'a ete retire",
+    2: "Aucune des cles visees n'a ete trouvee - le fichier est INTACT",
+    3: "Le fichier n'est pas vide apres le vidage - rien ne garantit le retrait",
+    4: "Ecriture impossible dans le dossier .ssh du compte - le fichier est INTACT",
+    5: "Le controle apres ecriture a echoue - le fichier d'origine a ete remis, "
+       "aucune cle n'a ete retiree",
+    6: "Le controle apres ecriture a echoue et le fichier d'origine n'a pas pu etre remis - "
+       "verifiez authorized_keys sur la machine, l'original est garde a cote "
+       "(.ssh/.authorized_keys.*)",
+}
+
+
+def _motif_retrait_cles(code, sortie, erreur) -> str:
+    """La phrase d'un retrait de cles en echec.
+
+    1 est aussi le code d'une elevation refusee (`_su_exec`) : sans le texte du
+    script, on ne dit pas « aucun fichier », on rend ce que la machine a dit.
+    """
+    brut = (erreur or sortie or f'code {code}').strip()[:200]
+    if code == 1 and 'no authorized_keys for' not in brut:
+        return f"Suppression echouee : {brut}"
+    return _MOTIFS_RETRAIT_CLES.get(code) or f"Suppression echouee : {brut}"
+
+
 def _script_retrait_par_empreintes(username, empreintes):
     """Commande root qui retire d'`authorized_keys` les lignes dont l'empreinte figure dans `empreintes`.
 
@@ -2754,13 +2890,22 @@ def _script_retrait_par_empreintes(username, empreintes):
     - la selection se fait sur l'EMPREINTE SHA256 recalculee ligne par ligne
       (`ssh-keygen -lf`), jamais sur le texte du commentaire ;
     - une sauvegarde est posee AVANT toute reecriture, et RETIREE une fois la
-      reecriture faite (audit n°2, L1-30 : `${tmp}.bak` restait dans `/tmp`
-      apres chaque retrait reussi) ;
+      reecriture CONTROLEE ;
+    - les lignes conservees sont recopiees A L'OCTET : `printf '%s\\n'`, jamais
+      `echo`. Celui de dash interprete `\\c` et `\\n` : un commentaire
+      `corp\\charles` coupait la ligne, la suivante s'y collait, et la cle de
+      plateforme pouvait disparaitre sous un « retiree » ;
+    - le resultat est RELU apres ecriture : les cles restantes sont exactement
+      celles d'avant moins les visees, donc celle de la plateforme aussi.
+      Sinon le fichier d'origine est remis ;
     - les commentaires du fichier sont preserves ;
-    - le code de sortie DISTINGUE les etats :
-        0  au moins une cle retiree
+    - le code de sortie DISTINGUE les etats (`_MOTIFS_RETRAIT_CLES`) :
+        0  au moins une cle retiree, resultat controle
         1  pas de fichier `authorized_keys`
         2  aucune des empreintes visees n'a ete trouvee (fichier INTACT)
+        4  ecriture impossible (fichier INTACT)
+        5  controle en echec, fichier d'origine remis
+        6  controle en echec, fichier d'origine NON remis (sauvegarde gardee)
 
     `empreintes` est une liste : un seul appelant en passe une, l'autre en passe
     plusieurs. La comparaison reste une EGALITE EXACTE, jamais une inclusion.
@@ -2775,31 +2920,58 @@ if [ ! -f "$ak" ]; then
     echo "no authorized_keys for" {user_q} >&2
     exit 1
 fi
-tmp=$(mktemp)
-cp "$ak" "${{tmp}}.bak"
+# Une empreinte par cle lisible du fichier, dans l'ordre.
+empreintes() {{
+    while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in ''|\\#*) continue;; esac
+        f=$(printf '%s\\n' "$l" | ssh-keygen -lf - 2>/dev/null | awk '{{print $2}}' | sed 's/^SHA256://')
+        [ -z "$f" ] || printf '%s\\n' "$f"
+    done < "$1"
+}}
+visee() {{
+    for c in {liste}; do
+        [ "$1" != "$c" ] || return 0
+    done
+    return 1
+}}
+lignes() {{ LC_ALL=C grep -c . "$1" || :; }}
+ecriture_impossible() {{ echo "ecriture impossible dans $home/.ssh" >&2; exit 4; }}
+# Dans `.ssh`, pas dans /tmp : le remplacement est un renommage, donc atomique.
+tmp=''; sauve=''
+trap 'rm -f "$tmp" "$sauve"' EXIT
+tmp=$(mktemp "$home/.ssh/.authorized_keys.XXXXXX") || ecriture_impossible
+sauve=$(mktemp "$home/.ssh/.authorized_keys.XXXXXX") || ecriture_impossible
+cat "$ak" > "$sauve" || ecriture_impossible
+attendu=$(empreintes "$sauve" | while IFS= read -r f; do visee "$f" || printf '%s\\n' "$f"; done)
 removed=0
 while IFS= read -r line || [ -n "$line" ]; do
-    [ -z "$line" ] && continue
-    case "$line" in \\#*) echo "$line" >> "$tmp"; continue;; esac
-    fp=$(printf '%s\\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{{print $2}}' | sed 's/^SHA256://')
-    cible=0
-    for c in {liste}; do
-        if [ "$fp" = "$c" ]; then cible=1; break; fi
-    done
-    if [ "$cible" = 1 ]; then
+    [ -n "$line" ] || continue
+    fp=''
+    case "$line" in
+        \\#*) ;;
+        *) fp=$(printf '%s\\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{{print $2}}' | sed 's/^SHA256://') ;;
+    esac
+    if [ -n "$fp" ] && visee "$fp"; then
         removed=$((removed + 1))
     else
-        echo "$line" >> "$tmp"
+        printf '%s\\n' "$line" >> "$tmp" || ecriture_impossible
     fi
-done < "$ak"
+done < "$sauve"
 if [ "$removed" -eq 0 ]; then
-    rm -f "$tmp" "${{tmp}}.bak"
     echo "fingerprint not found" >&2
     exit 2
 fi
-mv "$tmp" "$ak"
-rm -f "${{tmp}}.bak"
-chmod 600 "$ak"
+restantes=$(( $(lignes "$sauve") - removed ))
+mv -f "$tmp" "$ak" || ecriture_impossible
+if [ "$(empreintes "$ak")" != "$attendu" ] || [ "$(lignes "$ak")" -ne "$restantes" ]; then
+    if mv -f "$sauve" "$ak"; then
+        echo "controle apres ecriture en echec, fichier d'origine remis" >&2
+        exit 5
+    fi
+    trap - EXIT
+    echo "controle apres ecriture en echec, fichier d'origine garde dans $sauve" >&2
+    exit 6
+fi
 echo "removed=$removed"
 """
     return en_tant_que(username, script)
@@ -2820,6 +2992,7 @@ def _script_vidage_complet(username):
         0  fichier vide, verifie
         1  pas de fichier `authorized_keys`
         3  le fichier n'est PAS vide apres l'operation
+        4  ecriture impossible (fichier INTACT)
     """
     user_q = shlex.quote(username)
     script = f"""
@@ -2831,8 +3004,8 @@ if [ ! -f "$ak" ]; then
     exit 1
 fi
 avant=$(grep -c . "$ak" 2>/dev/null || echo 0)
-cp -a "$ak" "$ak.bak.rw"
-printf '' > "$ak"
+cp -a "$ak" "$ak.bak.rw" || {{ echo "sauvegarde impossible" >&2; exit 4; }}
+printf '' > "$ak" || {{ echo "ecriture impossible" >&2; exit 4; }}
 if [ -s "$ak" ]; then
     echo "authorized_keys non vide apres vidage" >&2
     exit 3
@@ -2876,7 +3049,7 @@ def server_user_remove_key():
 
     if not machine_id or not username or not fingerprint:
         return jsonify({'success': False, 'message': 'machine_id, username et fingerprint_sha256 requis'}), 400
-    if not _validate_username(username):
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'username invalide'}), 400
     if not re.fullmatch(r'^[A-Za-z0-9+/]{40,64}$', fingerprint):
         return jsonify({'success': False, 'message': 'fingerprint invalide'}), 400
@@ -2933,7 +3106,8 @@ def server_user_remove_key():
                                machine_id, username, code, (err_out or '')[:300])
                 return jsonify({
                     'success': False,
-                    'message': f"Suppression echouee : {(err_out or out or 'erreur inconnue').strip()[:200]}"
+                    'code': code,
+                    'message': _motif_retrait_cles(code, out, err_out),
                 }), 500
 
         # Cleanup BDD
@@ -3021,7 +3195,7 @@ def remove_user_keys():
 
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    if not _validate_username(username):
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'Nom utilisateur invalide (caracteres interdits)'}), 400
     if mode not in ('all', 'rootwarden_only'):
         return jsonify({'success': False, 'message': "mode doit valoir 'all' ou 'rootwarden_only'"}), 400
@@ -3080,18 +3254,13 @@ def remove_user_keys():
         return jsonify({'success': False, 'message': f'Erreur SSH : {_raison_publique(e)}'}), 500
 
     # ── LE CODE DE SORTIE EST LU, ET IL DISTINGUE ────────────────────────────
-    motifs = {
-        1: "Aucun fichier authorized_keys pour ce compte - rien n'a ete retire",
-        2: "Aucune des cles visees n'a ete trouvee - le fichier est INTACT",
-        3: "Le fichier n'est pas vide apres le vidage - rien ne garantit le retrait",
-    }
     if code != 0:
         logger.warning("remove_user_keys(%s,%s) mode=%s : exit=%s err=%s",
                        machine_id, username, mode, code, (err_out or '')[:200])
         return jsonify({
             'success': False,
             'code': code,
-            'message': motifs.get(code) or (err_out or out or f'exit={code}').strip()[:200],
+            'message': _motif_retrait_cles(code, out, err_out),
         }), 500
 
     retirees = None
@@ -3134,7 +3303,7 @@ def delete_remote_user():
 
     if not machine_id or not username:
         return jsonify({'success': False, 'message': 'machine_id et username requis'}), 400
-    if not _validate_username(username):
+    if not nom_sur_pour_retrait(username):
         return jsonify({'success': False, 'message': 'Nom utilisateur invalide (caracteres interdits)'}), 400
 
     # Protection : ne jamais supprimer root ou l'utilisateur SSH de connexion

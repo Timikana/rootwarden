@@ -95,7 +95,9 @@ def test_le_retrait_d_un_compte_inactif_est_sous_son_identite():
     commandes = _deploie({'name': 'alice', 'active': 0,
                           'ssh_keys': [{'cle': CLE, 'toutes': True, 'machines': set()}]})
 
-    assert [deballe(c) for c in commandes] == [('alice', 'rm -f /home/alice/.ssh/authorized_keys')]
+    # Suivi de la sonde d'absence : lecture seule, elle peut rester en root.
+    assert [deballe(c) for c in commandes[:1]] == [('alice', 'rm -f /home/alice/.ssh/authorized_keys')]
+    assert [c.startswith('test ! -e ') for c in commandes[1:]] == [True], commandes
 
 
 def test_la_revocation_retire_la_cle_sous_l_identite_du_compte():

@@ -263,7 +263,9 @@ chaîne :
 
 1. Copier la valeur **actuelle** de `SECRET_KEY` dans `AUDIT_HMAC_KEY` (même valeur : la chaîne
    continue à l'identique).
-2. Redémarrer `python` et `laravel` (`./start.sh -d`, ou `docker compose ... up -d`).
+2. Redémarrer par `./start.sh -d` (pas par `docker compose up -d` : `start.sh` sauvegarde la base si
+   sa version MySQL change). Si c'est `./maj.sh` qui a demandé la rotation, ne pas redémarrer ici :
+   suivre « Rotation de `SECRET_KEY` », où un seul `./maj.sh` applique tout.
 3. Vérifier : `integre: true` (section précédente).
 
 `SECRET_KEY` peut ensuite tourner sans toucher au journal. Changer `AUDIT_HMAC_KEY` elle-même
@@ -288,8 +290,18 @@ serveurs injoignables, supervision cassée, **comptes privés de leur second fac
 2. Sauvegarde de la base : page `/sauvegardes` du portail (backend `POST /admin/backups`, dump dans
    `backups/`), ou un `mysqldump` (les dumps ne sont pas chiffrés : les ranger hors du serveur,
    en mode 600).
-3. `SECRET_KEY=<nouvelle>` (`openssl rand -hex 32`, 64 caractères hexadécimaux : `maj.sh` refuse
-   une autre forme) et `OLD_SECRET_KEY=<ancienne>` dans `srv-docker.env`, redémarrage.
+3. Dans `srv-docker.env` : `OLD_SECRET_KEY=<valeur actuelle de SECRET_KEY>`, puis
+   `SECRET_KEY=<nouvelle>` (`openssl rand -hex 32`, 64 caractères hexadécimaux). Si `OLD_SECRET_KEY`
+   porte déjà une valeur, une rotation précédente n'est pas terminée : la finir d'abord (étapes 4 à
+   6), sinon ses secrets sont perdus. Puis appliquer, par **un seul** de ces gestes :
+   - une mise à jour est en attente, ou `maj.sh` a refusé la clé : `./maj.sh`, **sans redémarrer
+     avant**. Les conteneurs gardent l'ancienne clé jusqu'à ce que la nouvelle version, qui sait
+     relire les secrets des deux côtés, la prenne ;
+   - sinon : `./start.sh -d`.
+
+   Les deux sauvegardent la base dans `backups-maj/` avant une conversion MySQL 9.2 → 9.7, et
+   s'arrêtent si ce dump est impossible. Ne pas passer par `docker compose up -d` : il convertirait
+   la base sans dump.
 4. Backend : `docker exec rootwarden_python python rechiffrer_secrets.py` (simulation), puis
    `--appliquer`. Une seconde simulation doit annoncer 0 à rechiffrer et 0 illisible pour chaque
    table.
@@ -298,7 +310,14 @@ serveurs injoignables, supervision cassée, **comptes privés de leur second fac
    Code de sortie 2 = au moins un compte illisible, nommé par son id : sa valeur n'est pas
    touchée ; ce compte devra se réinscrire au second facteur. Code 3 = `SECRET_KEY` non conforme,
    rien n'est écrit.
-6. `OLD_SECRET_KEY` vide, redémarrage — seulement quand les deux simulations annoncent 0.
+6. `OLD_SECRET_KEY` vide, puis `./start.sh -d` — seulement quand les deux simulations annoncent 0.
+
+**Ce que `maj.sh` et `start.sh` acceptent** (audit n°3). `SECRET_KEY` vide, laissée à sa valeur
+d'exemple ou de moins de 32 caractères : refus, sans échappatoire, le backend ne démarrerait pas.
+Au moins 32 caractères mais pas 64 hexadécimaux : `start.sh` démarre (les secrets se lisent),
+`maj.sh` refuse, sauf `MAJ_SECRET_KEY_NON_CONFORME=1` ; aucun nouveau secret ne peut alors être
+chiffré tant que la rotation n'est pas faite. Dans tous ces refus, le code et les conteneurs en
+place n'ont pas changé.
 
 ---
 
@@ -489,17 +508,14 @@ Réglages (`srv-docker.env`) :
 
 ## 15. Gestes distants : comportements et limites à connaître
 
-### Déploiement (`POST /deploy`) : un verrou par processus
+### Déploiement (`POST /deploy`) : un seul à la fois
 
 Un second déploiement lancé pendant qu'un premier tourne est refusé (`409`,
-« Un déploiement est déjà en cours. ») au lieu de tronquer le même
-`deployment.log` et de configurer les mêmes machines en parallèle.
+« Un déploiement est déjà en cours. »). Le verrou est pris en base : il vaut pour
+tous les processus du backend.
 
-**Le verrou vaut par processus.** Le backend tourne avec 4 workers Hypercorn
-(`backend/hypercorn_config.py`). Deux requêtes servies par deux workers
-différents ne se voient pas : deux déploiements simultanés restent possibles.
-Il faut donc éviter de lancer deux déploiements en même temps depuis deux
-onglets ou deux comptes.
+La fin du journal donne le résultat : réussi, partiel ou en échec, avec les
+machines et les comptes en cause. L'écran le reprend au-dessus du journal.
 
 ### Clés SSH DSA (`ssh-dss`)
 

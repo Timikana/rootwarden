@@ -49,6 +49,7 @@ return [
     'auditer'       => 'Auditer',
     'retirer'       => 'Retirer…',
     'aide_deployer' => "Écrit le bloc sur la machine, après validation de la configuration.",
+    'retrait_seul' => "Rien ne peut être déployé pour ce compte : son nom est tout en majuscules, contient un point ou commence par un chiffre, et la machine n'appliquerait pas la règle. Une politique déjà en place peut être retirée.",
     'aide_auditer'  => "Lit le bloc présent sur la machine. Ne modifie rien.",
     'aide_retirer'  => "Supprime ce bloc de la machine.",
 

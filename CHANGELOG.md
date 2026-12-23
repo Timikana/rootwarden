@@ -5,6 +5,106 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Audit n°3 du 2026-12-22, première partie : accès aux serveurs, mise en production, pare-feu
+
+Relecture par parcours, de l'écran jusqu'à la machine, puis essai sur une vraie pile (MySQL, backend, portail,
+serveurs SSH). Chaque correctif de comportement a un test qui échoue sans lui. `maj.sh` a aussi été joué pour
+de vrai dans un clone jetable : conversion MySQL 9.2 → 9.7 avec dump, mise à jour ordinaire, construction
+cassée, clé refusée, arrêt puis démarrage.
+
+**Au déploiement**
+1. Lire « Mettre à jour » dans le README avant la première mise à jour vers cette version.
+2. Aucune migration.
+3. Installer `iptables-persistent` sur les machines dont RootWarden gère le pare-feu.
+4. Après la mise à jour, contrôler les comptes et les clés signalés plus bas (« À savoir »).
+
+### Clés SSH, comptes distants et déploiement
+
+- **Retirer une clé distante pouvait en détruire une autre, dont celle de la plateforme.** Un commentaire de clé
+  contenant `\` (forme `domaine\utilisateur`) coupait la ligne et rendait la suivante illisible par sshd, alors que
+  l'écran annonçait « supprimée ». Les clés conservées sont recopiées à l'octet et le fichier est relu après
+  écriture. Si le résultat est faux, le fichier d'origine est remis et la route répond par un échec clair.
+- **Déploiement des clés impossible quand l'utilisateur SSH est `root`.** Il fonctionne de nouveau, même sans mot de
+  passe root enregistré. Sur une machine jointe en `root` et sans sudo, le mot de passe root pouvait partir dans
+  l'entrée de la commande lancée, et revenir dans sa sortie : il n'est plus envoyé.
+- **« Déploiement terminé (code 0) » alors que des machines avaient échoué.** Le résultat est maintenant réussi,
+  partiel ou en échec. Il nomme les machines en échec, et les comptes non traités sur les machines jointes. L'écran
+  l'affiche au-dessus du journal, et dit « résultat inconnu » si le journal n'a pas encore de conclusion.
+- **Un compte au nom en majuscules (`DEV`, `OPS`) ne pouvait plus être révoqué.** Désactivation, retrait d'accès,
+  effacement des clés, suppression et retrait de politique fonctionnent de nouveau pour ces comptes. Il reste interdit
+  de leur accorder un droit.
+- **Deux déploiements simultanés étaient possibles** quand deux processus du backend recevaient les demandes. Le
+  verrou passe par la base et vaut pour tous ; le second reçoit « Un déploiement est déjà en cours » (409).
+- **`allowusers` écrit en minuscules (ou `AllowUsers=…`)** était annoncé absent, avec un succès, et le compte restait
+  refusé. Une lecture ratée de `sshd_config` n'est plus prise pour une directive absente.
+
+**À savoir**
+- **Après la mise à jour, lancer un scan puis un déploiement** sur les machines qui portent un compte au nom en
+  majuscules : les révocations restées bloquées partent à ce moment-là.
+- **Contrôler les machines où une clé a été retirée depuis l'écran** : `ssh-keygen -lf ~/.ssh/authorized_keys` doit
+  lister les clés attendues, dont celle de la plateforme si le compte la portait. Sinon, reposer la clé de plateforme
+  depuis sa page, ou relancer un déploiement pour les clés des comptes.
+- Un compte habilité **actif** au nom refusé rend chaque déploiement « partiel ». La vérification avant déploiement
+  le liste : le renommer.
+- `configure_servers.py` sort maintenant en code 3 (partiel) ou 4 (aucune machine configurée), et accepte
+  `--bilan <fichier>`. À reprendre dans tout script qui lisait son code de sortie.
+
+### Pare-feu iptables et garde SSH
+
+- **Garde SSH : « ouvert, prouvé » pour des règles qui coupaient SSH.** Une liste blanche `! -s`, un blocage de réseau ou d'interface placé dans une chaîne, ou notre propre adresse bannie passaient la garde. Elle ne tolère plus un blocage par adresse que si l'adresse de RootWarden est connue et n'est pas visée. Même correction pour une chaîne nommée comme une cible (`log`, `accept`) et pour IPv6 sans découverte de voisins (ICMPv6 135 et 136).
+- **Garde SSH : règles saines refusées.** RootWarden lit maintenant, sur la machine, l'adresse et l'interface par lesquelles il arrive. Les règles `-i eth0`, `-s réseau d'administration`, `-o eth0 --sport`, le bannissement d'une adresse tierce, ufw, libvirt et les règles `raw` de Docker sont acceptés. Un doute n'est plus présenté comme une coupure.
+- **Aller sans retour.** Avant d'appliquer ou de restaurer, l'écran lit les règles en place et dit si vous pourrez y revenir. Il ne promet plus une version restaurable quand elle ne l'est pas.
+- **Messages du pare-feu.** Un refus affiche son motif et la famille IP. Une archive manquée se voit. Une connexion coupée n'est plus annoncée « rien n'a été appliqué ». Le retour arrière contrôle aussi les règles IPv6 de la version.
+- **Relevé.** Une lecture en échec n'affiche plus « Tout est accepté par défaut » : l'écran donne le motif. Une machine sans IPv6 reste un cas normal.
+- **Dossier `/etc/iptables` absent.** Le refus nomme le paquet à installer au lieu de « Erreur interne ».
+- **Audit.** Appliquer ou restaurer un pare-feu (réussi, refusé ou en échec) s'inscrit dans le journal signé.
+
+**À savoir**
+- Ouvrir la confirmation d'une application ou d'un retour arrière ouvre une session SSH en lecture. Choisir une version archivée aussi, si elle ne peut pas être jugée sans cela.
+- `iptables-persistent` doit être installé sur chaque machine dont RootWarden gère le pare-feu.
+- API `POST /iptables` : `action: get` rend 502 si une lecture échoue (avant : 200 et des champs vides), et ajoute `chemin` et `retour`. L'application ajoute `retour`.
+- Un jeu IPv6 n'est plus refusé quand RootWarden joint la machine par une adresse IPv4 : il ne peut pas couper cet accès. Il peut en revanche fermer SSH aux personnes qui se connectent en IPv6.
+- Si un routeur redirige le port SSH (2222 vers 22 par exemple), les règles doivent laisser passer les deux ports. Avant, un jeu qui n'ouvrait que 2222 était accepté et coupait l'accès.
+- Restent refusés, faute de preuve : `limit`, `recent`, `connlimit`, `ipset` et `-f` sur le port SSH.
+
+### Mise en production (`maj.sh`, `start.sh`)
+
+- **Base MySQL 9.2 → 9.7 : plus aucune conversion sans dump vérifié.** Seul `maj.sh` prenait ce dump ; un
+  `./start.sh -d` après un `maj.sh` arrêté, un `git pull` ou une rotation de clé convertissait la base sans
+  sauvegarde. `start.sh` applique maintenant la même garde, aussi quand la base est arrêtée ou que son
+  conteneur a été retiré par `./stop.sh` (les données sont ouvertes avec leur version d'origine, le temps du
+  dump). Installation neuve ou base déjà en 9.7 : rien n'est demandé. Après la conversion, `maj.sh` et
+  `start.sh` attendent la base jusqu'à 30 min (`MAJ_ATTENTE_BASE`, en secondes) avant de lancer le reste.
+- **Le dump marche pour un opérateur non root.** `backups/` appartient au compte du backend ; le dump va
+  désormais dans `backups-maj/` (mode 700), et l'écriture est vérifiée avant tout changement. *À faire :
+  ranger ce dump, non chiffré, hors du serveur.*
+- **Le code servi ne change qu'après tous les contrôles.** `maj.sh` avançait le dépôt en premier : une clé
+  refusée, une construction ratée ou un dump impossible laissaient le nouveau portail sur l'ancienne base.
+  Contrôles, images et dump se font maintenant sur une copie de la version visée ; un arrêt laisse le code,
+  les images et les conteneurs d'origine. Les modifications locales suivies par git sont conservées et
+  incluses dans les images.
+- **Secrets refusés avant toute mise à jour** : `SECRET_KEY` vide, d'exemple ou de moins de 32 caractères,
+  `API_KEY` vide ou d'exemple, `DB_PASSWORD` absent ou par défaut. `maj.sh` concluait « OK » avec un backend
+  arrêté. `MAJ_SECRET_KEY_NON_CONFORME=1` ne couvre plus que les clés que le backend accepte. `start.sh`
+  refuse les mêmes secrets.
+- **« [maj] OK » veut dire que `python` et `laravel` répondent** (attente de 300 s chacun,
+  `MAJ_ATTENTE_SANTE`). Sinon : sortie en erreur, avec la cause et la commande des journaux.
+- **`SSL_MODE=disabled`** : le contrôle de santé du portail visait le port 443, sans TLS dans ce mode ; le
+  conteneur restait « unhealthy » en permanence. Corrigé.
+- **`--beta`** ne sert plus une tête que la CI n'a pas étiquetée, et le canal n'est mémorisé qu'une fois le
+  code basculé.
+- **Historique du dépôt réécrit, étiquettes locales divergentes, commits locaux** : message clair et marche à
+  suivre, sans rien modifier.
+- `./maj.sh --check` sort en code 3 si la mise à jour réelle serait refusée (0 auparavant dans tous les cas).
+- **À savoir pour la première mise à jour** (README, « Mettre à jour ») : l'ancien `maj.sh` démarre, avance le
+  code, puis passe la main au nouveau, qui remet le code d'origine en service le temps des contrôles. Ne pas
+  utiliser `--beta` cette fois-là, ni `./start.sh` de l'ancienne version après un arrêt. Une installation
+  antérieure au 2026-11-15 (historique réécrit) suit la marche décrite au même endroit.
+- **Rotation de `SECRET_KEY`** (OPERATIONS.md §7) : poser l'ancienne valeur dans `OLD_SECRET_KEY` et la nouvelle
+  dans `SECRET_KEY`, puis un seul `./maj.sh`, sans redémarrer avant.
+
+---
+
 ## Audit n°2 du 2026-12-22 : correctifs
 
 Revue complète du code (portail, backend, écrans, infrastructure, tests), confrontée à l'OWASP
