@@ -93,8 +93,14 @@ UNITES_SENSIBLES = frozenset({
 UNITES_RESEAU_ET_JOURNAL = frozenset({
     'networking', 'networkmanager', 'systemd-networkd', 'systemd-resolved',
     'dhcpcd', 'rsyslog', 'syslog-ng',
+    # Un `ifup@eth0` arrete execute `ifdown eth0`. Lien Wi-Fi et tunnel compris.
+    'ifup', 'wpa_supplicant', 'wg-quick', 'connman', 'iwd',
 })
 ROLE_PILOTE_RESEAU = 2
+
+# Une base de donnees peut mettre plus d'une minute a s'arreter. Reste sous le
+# delai de la passerelle (120 s), pour que l'ecran recoive une vraie reponse.
+DELAI_GESTE = 90
 
 SERVICE_CATEGORIES = {
     'web':        ['nginx', 'apache2', 'httpd', 'caddy', 'lighttpd', 'traefik', 'haproxy'],
@@ -162,6 +168,25 @@ def _parse_service_list(output: str) -> list[dict]:
     return services
 
 
+# ── Lecture qui ne se tait pas ─────────────────────────────────────────────
+
+class ServiceEchec(RuntimeError):
+    """Une lecture a echoue : son resultat est inconnu, pas vide."""
+
+
+class UniteRefusee(ValueError):
+    """Cette unite ne se pilote pas d'ici (ou pas avec ce role)."""
+
+
+def _lit(client, root_password: str, commande: str, objet: str) -> str:
+    out, err, rc = execute_as_root(client, commande, root_password, timeout=15)
+    if rc != 0:
+        lignes = (err or out or '').strip().splitlines()
+        motif = f' : {lignes[0][:200]}' if lignes else ''
+        raise ServiceEchec(f"Impossible de lire {objet} (code {rc}){motif}")
+    return out
+
+
 # ── Liste des services ─────────────────────────────────────────────────────
 
 def list_services(client, root_password: str, role=None) -> list[dict]:
@@ -169,11 +194,10 @@ def list_services(client, root_password: str, role=None) -> list[dict]:
     Liste tous les services systemd avec leur statut et categorie.
     Combine list-units (etat runtime) et list-unit-files (enabled/disabled).
     """
-    # Etat runtime
-    out, _, _ = execute_as_root(
-        client,
-        'systemctl list-units --type=service --all --no-pager --plain',
-        root_password, timeout=15)
+    # Etat runtime. Un echec se dit : « aucun service » serait une fausse lecture.
+    out = _lit(client, root_password,
+               'systemctl list-units --type=service --all --no-pager --plain',
+               'la liste des services')
     services = _parse_service_list(out)
 
     # Statut enabled/disabled depuis unit-files
@@ -224,10 +248,8 @@ def get_service_status(client, root_password: str, service: str) -> dict:
     #   C'est le REJET qui neutralise. `shlex.quote` serait redondant.
     #   `props` (:139) est un litteral pose UNE ligne au-dessus : la liste des
     #   proprietes systemd demandees. Aucune donnee de requete n'y entre.
-    # nosemgrep: rw-shell-fstring-execute-as-root
-    out, _, _ = execute_as_root(
-        client, f'systemctl show --property={props} -- {service}',
-        root_password, timeout=10)
+    out = _lit(client, root_password, f'systemctl show --property={props} -- {service}',
+               f"l'état de {service}")
 
     result = {'service': service}
     for line in out.splitlines():
@@ -294,13 +316,34 @@ def _check_protected(service: str, role=None):
     """Leve une ValueError si l'unite ne se pilote pas d'ici. Voir `motif_refus_unite`."""
     motif = motif_refus_unite(service, role)
     if motif:
-        raise ValueError(motif)
+        raise UniteRefusee(motif)
+
+
+def _verifie_identite(client, root_password: str, service: str, role=None):
+    """Juge l'unite REELLE que ce nom designe sur la machine.
+
+    `syslog.service` est un autre nom de `rsyslog.service`, et
+    `dbus-org.freedesktop.login1` de `systemd-logind` : juger le nom recu
+    laisserait piloter par un alias ce qui est protege. systemd rend tous les
+    noms d'une unite, meme inconnue ; une reponse sans nom est un refus.
+    """
+    out = _lit(client, root_password, f'systemctl show --property=Id,Names -- {service}',
+               f"l'identité de {service}")
+    noms = {n for ligne in out.splitlines() if ligne.startswith(('Id=', 'Names='))
+            for n in ligne.split('=', 1)[1].split()}
+    if not noms:
+        raise ServiceEchec(f"Impossible de lire l'identité de {service} : rien n'a été fait")
+    for nom in sorted(noms):
+        motif = motif_refus_unite(nom, role)
+        if motif:
+            raise UniteRefusee(f"{service} désigne {nom} sur cette machine. {motif}")
 
 
 def start_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Demarre un service systemd."""
     service = _validate_service_name(service)
     _check_protected(service, role)
+    _verifie_identite(client, root_password, service, role)
     #   `service` valide a la ligne 187 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
@@ -308,13 +351,14 @@ def start_service(client, root_password: str, service: str, role=None) -> tuple[
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
         client, f'systemctl start -- {service}',
-        root_password, timeout=30)
+        root_password, timeout=DELAI_GESTE)
 
 
 def stop_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Arrete un service systemd."""
     service = _validate_service_name(service)
     _check_protected(service, role)
+    _verifie_identite(client, root_password, service, role)
     #   `service` valide a la ligne 196 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
@@ -322,13 +366,14 @@ def stop_service(client, root_password: str, service: str, role=None) -> tuple[s
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
         client, f'systemctl stop -- {service}',
-        root_password, timeout=30)
+        root_password, timeout=DELAI_GESTE)
 
 
 def restart_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Redemarre un service systemd."""
     service = _validate_service_name(service)
     _check_protected(service, role)
+    _verifie_identite(client, root_password, service, role)
     #   `service` valide a la ligne 205 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
@@ -336,13 +381,14 @@ def restart_service(client, root_password: str, service: str, role=None) -> tupl
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
         client, f'systemctl restart -- {service}',
-        root_password, timeout=30)
+        root_password, timeout=DELAI_GESTE)
 
 
 def enable_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Active un service au demarrage."""
     service = _validate_service_name(service)
     _check_protected(service, role)
+    _verifie_identite(client, root_password, service, role)
     #   `service` valide a la ligne 214 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
@@ -350,13 +396,14 @@ def enable_service(client, root_password: str, service: str, role=None) -> tuple
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
         client, f'systemctl enable -- {service}',
-        root_password, timeout=15)
+        root_password, timeout=DELAI_GESTE)
 
 
 def disable_service(client, root_password: str, service: str, role=None) -> tuple[str, str, int]:
     """Desactive un service au demarrage."""
     service = _validate_service_name(service)
     _check_protected(service, role)
+    _verifie_identite(client, root_password, service, role)
     #   `service` valide a la ligne 223 — meme validateur que les six autres
     #   fonctions de controle de ce module, dont l'epreuve est detaillee au
     #   premier site annote (`get_service_status`). Ce qui est propre a CE site :
@@ -364,7 +411,7 @@ def disable_service(client, root_password: str, service: str, role=None) -> tupl
     # nosemgrep: rw-shell-fstring-execute-as-root
     return execute_as_root(
         client, f'systemctl disable -- {service}',
-        root_password, timeout=15)
+        root_password, timeout=DELAI_GESTE)
 
 
 # ── Logs ───────────────────────────────────────────────────────────────────
@@ -380,8 +427,5 @@ def get_service_logs(client, root_password: str, service: str, lines: int = 50) 
     #   `lines` (:235) est `max(10, min(500, int(lines)))` : `int()` LEVE sur
     #   tout non-numerique et le clamp borne le reste. La valeur interpolee est
     #   un ENTIER de [10, 500] — c'est le TYPE qui neutralise, pas un rejet.
-    # nosemgrep: rw-shell-fstring-execute-as-root
-    out, _, _ = execute_as_root(
-        client, f'journalctl --unit={service} -n {lines} --no-pager',
-        root_password, timeout=15)
-    return out
+    return _lit(client, root_password, f'journalctl --unit={service} -n {lines} --no-pager',
+                f'le journal de {service}')

@@ -306,6 +306,15 @@ def test_chaque_geste_est_journalise_avec_son_resultat(appli, api_headers, banc,
     assert libelle in appli.audit[0] and appli.audit[0].endswith(f'resultat={resultat}')
 
 
+def test_un_delai_depasse_est_une_issue_inconnue(appli, api_headers, monkeypatch):
+    def trop_long(*a):
+        raise TimeoutError('timed out')
+    monkeypatch.setattr(rf, 'restart_fail2ban', trop_long)
+    r = _post(appli, api_headers, '/fail2ban/restart')
+    assert r.status_code == 504 and r.get_json()['incertain'] is True
+    assert appli.audit[0].endswith('resultat=inconnu')
+
+
 def test_lire_la_liste_ne_journalise_rien(appli, api_headers, banc):
     assert _post(appli, api_headers, '/fail2ban/whitelist', action='list').status_code == 200
     assert appli.audit == []

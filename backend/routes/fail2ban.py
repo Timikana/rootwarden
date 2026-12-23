@@ -171,6 +171,11 @@ def _geste(data, libelle: str, action, prefixe: str = ''):
         logger.warning("[fail2ban] %s machine_id=%s : %s", libelle, mid, e)
         _audit(mid, libelle, 'refuse' if refus else 'echec')
         return jsonify({'success': False, 'message': prefixe + str(e)}), 409 if refus else 502
+    except TimeoutError:
+        _audit(mid, libelle, 'inconnu')
+        return jsonify({'success': False, 'incertain': True, 'message':
+                        "La machine n'a pas fini à temps : relevez son état avant de "
+                        "recommencer."}), 504
     except Exception as e:
         logger.error("[fail2ban] %s machine_id=%s : %s", libelle, mid, e)
         _audit(mid, libelle, _issue(e))

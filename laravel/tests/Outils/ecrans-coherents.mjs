@@ -2373,6 +2373,54 @@ scenario('L6-23', 'services : un refus 403 garde son motif dans le journal', asy
     verifie('le motif du refus est dit', j.includes('echec nginx : service protege'), j);
 });
 
+/** Redemarrer nginx sur A, requete en attente. */
+async function servicesRedemarre() {
+    const p = pageServices({ geste_echec: 'ECHEC :message', echec: 'ILLISIBLE' });
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(200, SVC('nginx')));
+    await laisse();
+    p.rw('services-action-restart-nginx').click();
+    p.rw('services-panneau-confirmer').click();
+    await laisse();
+    return p;
+}
+const listes = (p) => p.appels.filter((a) => a.url.endsWith('/services/list')).length;
+
+scenario('P3-20', 'services : une liste illisible dit pourquoi, pas « aucun service »', async () => {
+    const p = pageServices({ echec: 'ILLISIBLE' });
+    p.choisit(p.rw('services-serveur'), '1');
+    p.rw('services-charger').click();
+    p.dernier('/services/list').repond(reponse(502, { success: false, message: 'sudo: a refuse' }));
+    await laisse();
+    verifie('la raison', p.rw('services-etat').textContent === 'ILLISIBLE sudo: a refuse', p.rw('services-etat').textContent);
+});
+
+scenario('P5-06', 'services : 504 incertain — l\'issue est dite inconnue', async () => {
+    const p = await servicesRedemarre();
+    p.dernier('/services/restart').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    const j = p.rw('services-journaux').textContent;
+    verifie('« issue inconnue »', j.includes('geste_incertain') && ! j.includes('ECHEC'), j);
+});
+
+scenario('P5-20', 'services : un geste sur A revenu sous B ne lit pas B', async () => {
+    const p = await servicesRedemarre();
+    const avant = listes(p);
+    p.choisit(p.rw('services-serveur'), '2');
+    p.dernier('/services/restart').repond(reponse(200, { success: true, message: 'ok' }));
+    await laisse();
+    verifie('aucune lecture de B', listes(p) === avant, listes(p) - avant);
+});
+
+scenario('P5-20', 'services : temoin — reste sur A, la liste est relue', async () => {
+    const p = await servicesRedemarre();
+    const avant = listes(p);
+    p.dernier('/services/restart').repond(reponse(200, { success: true, message: 'ok' }));
+    await laisse();
+    verifie('une relecture', listes(p) === avant + 1, listes(p) - avant);
+});
+
 scenario('JS-10', 'services : une liste de A arrivee apres celle de B ne la remplace pas', async () => {
     const p = pageServices();
     p.choisit(p.rw('services-serveur'), '1');
@@ -2919,7 +2967,7 @@ scenario('LOT-D', 'graylog : un deploiement refuse nomme les gabarits en echec (
     d.repond(reponse(200, { success: false, templates_pushed: ['tpl-ok'], templates_failed: ['tpl-x', 'tpl-y'], stderr: '' }));
     await laisse();
     const dit = p.rw('graylog-machines-etat').textContent;
-    verifie('les gabarits refuses sont nommes', dit === 'err_config · en echec : tpl-x, tpl-y', dit);
+    verifie('les gabarits refuses sont nommes', dit === 'err_deploiement · en echec : tpl-x, tpl-y', dit);
 });
 
 for (const [nom, rep, attendu, interdit] of [
