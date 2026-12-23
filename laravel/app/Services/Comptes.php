@@ -889,13 +889,18 @@ class Comptes
      *
      * L'appelant doit avoir verifie `supprimableSansPerte()`. On le REVERIFIE
      * ici : une garde qui n'existe qu'a l'appel n'est pas une garde.
+     *
+     * Ses cles d'API sont revoquees dans la meme transaction.
      */
     public function supprime(int $id): ?string
     {
         if (! $this->supprimableSansPerte($id)) {
             return 'comptes.err_journal_present';
         }
-        DB::table('users')->where('id', $id)->delete();
+        DB::transaction(function () use ($id): void {
+            (new ClesApi())->revoqueCellesDe($id);
+            DB::table('users')->where('id', $id)->delete();
+        });
 
         return null;
     }
@@ -924,6 +929,7 @@ class Comptes
                 return 'comptes.err_dernier_sa';
             }
             (new ClesPubliques())->retireTout($id);
+            (new ClesApi())->revoqueCellesDe($id);
             DB::table('users')->where('id', $id)->update([
                 'name' => $marque,
                 'email' => null,

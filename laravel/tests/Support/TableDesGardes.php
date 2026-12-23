@@ -31,15 +31,15 @@ namespace Tests\Support;
  * de ligne remis a jour le 2026-12-17 :
  *
  *     ClesApiController:45        cle_api_creer          (audit n°3, P1-03)
- *     ComptesController:164        compte_importer        (audit n°3, role >= 2 ou sudo=1)
- *     ComptesController:191        compte_creer           (audit n°3, role >= 2)
- *     ComptesController:372      compte_mot_de_passe     (audit n°2, L4-04)
- *     ComptesController:427      compte_lien_acces       (audit n°2, L4-04)
- *     ComptesController:545      compte_role             (audit n°2, L4-04)
- *     ComptesController:581      compte_sudo_global      (audit n°2, a l'octroi)
- *     ComptesController:733      compte_supprimer
- *     ComptesController:758      compte_anonymiser
- *     ComptesController:787      compte_second_facteur   (audit n°2, L4-04)
+ *     ComptesController:166        compte_importer        (audit n°3, role >= 2 ou sudo=1)
+ *     ComptesController:193        compte_creer           (audit n°3, role >= 2)
+ *     ComptesController:374      compte_mot_de_passe     (audit n°2, L4-04)
+ *     ComptesController:429      compte_lien_acces       (audit n°2, L4-04)
+ *     ComptesController:547      compte_role             (audit n°2, L4-04)
+ *     ComptesController:583      compte_sudo_global      (audit n°2, a l'octroi)
+ *     ComptesController:737      compte_supprimer
+ *     ComptesController:764      compte_anonymiser
+ *     ComptesController:795      compte_second_facteur   (audit n°2, L4-04)
  *     PermissionsController:184  permission_definir
  *     PermissionsController:245  acces_sudo              (audit n°2, prereglage != none)
  *     PermissionsController:317  cle_ssh_basculer        (audit n°2, a la pose)

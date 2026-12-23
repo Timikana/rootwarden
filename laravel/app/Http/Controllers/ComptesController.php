@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\DefiDeFormulaire;
+use App\Services\ClesApi;
 use App\Services\Comptes;
 use App\Services\MotDePasse;
 use App\Services\JournalAudit;
@@ -61,6 +62,7 @@ class ComptesController extends Controller
         private readonly StepUp $stepUp,
         private readonly MotDePasse $motDePasse,
         private readonly LienAcces $lienAcces,
+        private readonly ClesApi $clesApi,
     ) {
     }
 
@@ -680,6 +682,8 @@ class ComptesController extends Controller
         return response()->json([
             'success' => true,
             'journaux' => $journaux,
+            // Ce qui s'arrete avec le compte et que l'ecran doit annoncer.
+            'cles_api' => $this->clesApi->nombreDe($id),
             'supprimable' => $refus === null && $journaux === 0,
             'anonymisable' => $refus === null,
             'refus' => $refus === null ? null : __($refus),
@@ -738,7 +742,9 @@ class ComptesController extends Controller
         // Le journal AVANT la suppression, comme le legacy — mais ici la ligne
         // ne peut pas creuser de trou : le compte n'a aucun journal a emporter,
         // c'est la condition qu'on vient de verifier.
-        $this->journalise($auteur, "Suppression du compte '{$nom}' (#{$id})");
+        $cles = $this->clesApi->nombreDe($id);
+        $this->journalise($auteur, "Suppression du compte '{$nom}' (#{$id})"
+            . ($cles > 0 ? " - {$cles} cle(s) d'API revoquee(s)" : ''));
         if (($err = $this->comptes->supprime($id)) !== null) {
             return response()->json(['success' => false, 'message' => __($err)], 409);
         }
@@ -761,9 +767,11 @@ class ComptesController extends Controller
 
         $nom = $this->comptes->trouve($id)['name'] ?? ('#' . $id);
         $journaux = $this->comptes->journauxDe($id);
+        $cles = $this->clesApi->nombreDe($id);
         $this->comptes->anonymise($id);
         $this->journalise($auteur,
-            "[rgpd] Anonymisation du compte '{$nom}' (#{$id}) - donnees personnelles effacees, journal conserve");
+            "[rgpd] Anonymisation du compte '{$nom}' (#{$id}) - donnees personnelles effacees, journal conserve"
+            . ($cles > 0 ? ", {$cles} cle(s) d'API revoquee(s)" : ''));
 
         return response()->json([
             'success' => true,

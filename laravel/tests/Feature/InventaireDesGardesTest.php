@@ -395,15 +395,15 @@ class InventaireDesGardesTest extends TestCase
             // AUDIT N°3 (P1-03) : trois sites AJOUTES, les gestes portes par un
             //    formulaire (`DefiDeFormulaire`). Les autres se decalent, RELUS.
             'ClesApiController.php:45',        // cle_api_creer
-            'ComptesController.php:164',        // compte_importer (role >= 2 ou sudo=1)
-            'ComptesController.php:191',        // compte_creer    (role >= 2)
-            'ComptesController.php:372',      // compte_mot_de_passe   (audit n°2)
-            'ComptesController.php:427',      // compte_lien_acces     (audit n°2)
-            'ComptesController.php:545',      // compte_role           (audit n°2)
-            'ComptesController.php:581',      // compte_sudo_global    (audit n°2, a l'octroi)
-            'ComptesController.php:733',      // compte_supprimer
-            'ComptesController.php:758',      // compte_anonymiser
-            'ComptesController.php:787',      // compte_second_facteur (audit n°2)
+            'ComptesController.php:166',        // compte_importer (role >= 2 ou sudo=1)
+            'ComptesController.php:193',        // compte_creer    (role >= 2)
+            'ComptesController.php:374',      // compte_mot_de_passe   (audit n°2)
+            'ComptesController.php:429',      // compte_lien_acces     (audit n°2)
+            'ComptesController.php:547',      // compte_role           (audit n°2)
+            'ComptesController.php:583',      // compte_sudo_global    (audit n°2, a l'octroi)
+            'ComptesController.php:737',      // compte_supprimer
+            'ComptesController.php:764',      // compte_anonymiser
+            'ComptesController.php:795',      // compte_second_facteur (audit n°2)
             // ⚠ 89 -> 107 le 2026-12-17 : liste blanche de caracteres du chemin
             //    (audit 2026-11-24, FRT-3), plus haut. Site RELU a sa nouvelle
             //    place : le step-up y est inchange, et il voit desormais un

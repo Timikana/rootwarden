@@ -136,6 +136,8 @@ return [
     'suppr_question' => 'Delete account ":nom"?',
     'suppr_sans_journal' => 'This account carries no audit log line: deleting it takes nothing else with it.',
     'suppr_avec_journal' => "This account carries :nombre audit log line(s): deleting it would break the sealing chain. Anonymise it instead: its personal data is erased, the log is kept.",
+    'suppr_cles_api' => "Its :nombre API key(s) will be revoked: scripts using them will stop working.",
+    'anon_cles_api' => "Its API keys will be revoked: scripts using them will stop working.",
     'suppr_consigne' => 'To confirm, type exactly: :nom',
     'anon_question' => 'Anonymise account ":nom"? Personal data will be erased; the audit log will be kept.',
     'supprime' => 'Account ":nom" deleted.',

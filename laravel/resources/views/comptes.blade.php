@@ -453,7 +453,7 @@
          c'est un panneau en page, qui ne recouvre pas ce sur quoi on decide. --}}
     @include('composants.step-up', ['prefixe' => 'comptes', 'aide' => 'panneau_aide_geste'])
 
-    @php($libelles = ['err_reseau' => __('comptes.err_reseau'), 'totp_question' => __('comptes.totp_question'), 'mdp_vide' => __('comptes.err_mdp_vide'), 'suppr_question' => __('comptes.suppr_question'), 'suppr_sans_journal' => __('comptes.suppr_sans_journal'), 'suppr_avec_journal' => __('comptes.suppr_avec_journal'), 'suppr_consigne' => __('comptes.suppr_consigne'), 'anon_question' => __('comptes.anon_question')])
+    @php($libelles = ['err_reseau' => __('comptes.err_reseau'), 'totp_question' => __('comptes.totp_question'), 'mdp_vide' => __('comptes.err_mdp_vide'), 'suppr_question' => __('comptes.suppr_question'), 'suppr_sans_journal' => __('comptes.suppr_sans_journal'), 'suppr_avec_journal' => __('comptes.suppr_avec_journal'), 'suppr_consigne' => __('comptes.suppr_consigne'), 'suppr_cles_api' => __('comptes.suppr_cles_api'), 'anon_cles_api' => __('comptes.anon_cles_api'), 'anon_question' => __('comptes.anon_question')])
     {{-- @json sur UNE SEULE ligne : multiligne, il casse le PHP compile. --}}
     <script id="comptes-libelles" type="application/json">@json($libelles)</script>
     <script src="/js/menu-ligne.js?v={{ @filemtime(public_path('js/menu-ligne.js')) ?: '0' }}"></script>

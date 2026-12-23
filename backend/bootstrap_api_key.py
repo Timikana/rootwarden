@@ -21,6 +21,8 @@ Securite :
     - Nom suffixe date UTC pour eviter collision avec une eventuelle ancienne
       legacy revoquee laissee en base pour audit.
     - Pas de UPDATE silencieux : on ne ressuscite jamais une cle revoquee.
+    - Une cle orpheline (createur supprime) est revoquee au demarrage : le
+      backend la refuse deja (`_validate_api_key_from_db`).
     - Aucun secret n'est log (seulement le prefix et le hash 12 premiers chars).
 """
 
@@ -45,6 +47,10 @@ def bootstrap_legacy_api_key():
       3. Sinon INSERT IGNORE 'proxy-internal-legacy-bootstrap-YYYYMMDD'
          avec hash, prefix derive, scope=NULL, auto_generated=1.
       4. Log WARNING explicite avec action recommandee.
+      5. Revoque les cles d'utilisateur SANS createur, sauf celle de
+         l'environnement. Les anciennes API_KEY (`auto_generated=1`) ne sont que
+         refusees : revoquees, un retour a l'ancien `srv-docker.env` couperait
+         le portail sans recours.
 
     Best-effort : toute exception est logged en warning et ne bloque pas
     le boot du backend (le scheduler et les routes doivent demarrer meme
@@ -67,6 +73,8 @@ def bootstrap_legacy_api_key():
         conn = get_db_connection()
         try:
             cur = conn.cursor()
+            _revoque_les_orphelines(cur, key_hash)
+            conn.commit()
             cur.execute(
                 "SELECT COUNT(*) FROM api_keys "
                 "WHERE key_hash = %s AND revoked_at IS NULL",
@@ -143,4 +151,19 @@ def bootstrap_legacy_api_key():
             "bootstrap_legacy_api_key: echec best-effort (%s) - "
             "le backend demarre quand meme",
             exc
+        )
+
+
+def _revoque_les_orphelines(cur, hachage_env):
+    """Revoque les cles d'utilisateur dont le createur n'existe plus."""
+    cur.execute(
+        "UPDATE api_keys SET revoked_at = NOW() WHERE revoked_at IS NULL "
+        "AND created_by IS NULL AND COALESCE(auto_generated, 0) = 0 AND key_hash <> %s",
+        (hachage_env,)
+    )
+    if cur.rowcount > 0:
+        logger.warning(
+            "bootstrap_legacy_api_key: %d cle(s) d'API revoquee(s) : leur createur "
+            "n'existe plus. Creez-en de nouvelles pour les scripts qui les utilisaient.",
+            cur.rowcount
         )

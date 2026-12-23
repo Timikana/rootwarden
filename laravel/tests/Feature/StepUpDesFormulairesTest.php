@@ -54,17 +54,7 @@ class StepUpDesFormulairesTest extends TestCase
             $t->string('prev_hash', 64)->nullable();
             $t->string('self_hash', 64)->nullable();
         });
-        Schema::create('api_keys', function (Blueprint $t) {
-            $t->increments('id');
-            foreach (['name', 'key_prefix', 'key_hash', 'scope_json', 'consumer_hint', 'last_used_ip'] as $c) {
-                $t->string($c, 255)->nullable();
-            }
-            $t->integer('created_by')->nullable();
-            $t->tinyInteger('auto_generated')->default(0);
-            foreach (['created_at', 'revoked_at', 'last_used_at'] as $c) {
-                $t->dateTime($c)->nullable();
-            }
-        });
+        $this->tableClesApi();
         Schema::create('notifications', function (Blueprint $t) {
             $t->increments('id');
             $t->integer('user_id')->default(0);

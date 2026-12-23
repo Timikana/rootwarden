@@ -299,7 +299,9 @@ class BaseSimulee:
             'key_hash': hashlib.sha256(valeur.encode('utf-8')).hexdigest(),
             'scope_json': portee,
             'revoked_at': '2026-01-01 00:00:00' if revoquee else None,
-            'created_by': createur,
+            # Sans precision, une cle d'utilisateur a un createur vivant : c'est la
+            # forme que l'ecran produit, et la seule que le backend accepte.
+            'created_by': createur if createur is not None or interne else ADMIN_ID,
             'auto_generated': 1 if interne else 0,
         }
         self.cles_api.append(ligne)

@@ -149,6 +149,8 @@ return [
     'suppr_question' => 'Supprimer le compte « :nom » ?',
     'suppr_sans_journal' => "Ce compte ne porte aucune ligne de journal : sa suppression n'emporte rien d'autre.",
     'suppr_avec_journal' => "Ce compte porte :nombre ligne(s) de journal d'audit : le supprimer romprait la chaîne de scellement. Anonymisez-le : ses données personnelles sont effacées, le journal est conservé.",
+    'suppr_cles_api' => "Ses :nombre clé(s) d'API seront révoquées : les scripts qui les utilisent cesseront de fonctionner.",
+    'anon_cles_api' => "Ses clés d'API seront révoquées : les scripts qui les utilisent cesseront de fonctionner.",
     'suppr_consigne' => 'Pour confirmer, saisissez exactement : :nom',
     'anon_question' => "Anonymiser le compte « :nom » ? Les données personnelles seront effacées ; le journal d'audit sera conservé.",
     'supprime' => 'Compte « :nom » supprimé.',

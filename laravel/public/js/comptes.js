@@ -345,9 +345,10 @@
         panneauSuppr.querySelector('[data-rw="comptes-suppression-texte"]').textContent =
             garnis(L.suppr_question, { nom });
         panneauSuppr.querySelector('[data-rw="comptes-suppression-detail"]').textContent =
-            journaux === 0
+            (journaux === 0
                 ? L.suppr_sans_journal
-                : garnis(L.suppr_avec_journal, { nombre: journaux });
+                : garnis(L.suppr_avec_journal, { nombre: journaux }))
+            + (r.corps.cles_api > 0 ? ' ' + garnis(L.suppr_cles_api, { nombre: r.corps.cles_api }) : '');
         panneauSuppr.querySelector('[data-rw="comptes-suppression-consigne"]').textContent =
             garnis(L.suppr_consigne, { nom });
         const saisie = panneauSuppr.querySelector('[data-rw="comptes-suppression-saisie"]');
@@ -452,7 +453,7 @@
             stepUp.ferme();
             panneauSuppr.querySelector('[data-rw="comptes-suppression-texte"]').textContent =
                 garnis(L.anon_question, { nom: el.dataset.nom || '' });
-            panneauSuppr.querySelector('[data-rw="comptes-suppression-detail"]').textContent = '';
+            panneauSuppr.querySelector('[data-rw="comptes-suppression-detail"]').textContent = L.anon_cles_api;
             panneauSuppr.querySelector('[data-rw="comptes-suppression-consigne"]').textContent = '';
             panneauSuppr.querySelector('[data-rw="comptes-suppression-confirmer"]').hidden = true;
             const a = panneauSuppr.querySelector('[data-rw="comptes-suppression-anonymiser"]');
