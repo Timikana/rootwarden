@@ -89,7 +89,7 @@ class TestLaListeFermeeDesPortees:
         vues = _trace(mock_db)
 
         reponse = _cree(client, admin_headers, target_type=portee,
-                        target_value='PROD')
+                        target_value='[3]' if portee == 'machines' else 'PROD')
 
         assert reponse.status_code == 200, self.ARBITRE
         assert _insertion(vues) is not None, "la planification n'a pas ete inseree"
@@ -204,29 +204,35 @@ class TestUnePorteeRestreinteExigeSaValeur:
 class TestCeQueLaGardeNeRATTRAPE_PAS:
     """⚠ NE PAS LIRE CES TESTS COMME UN DEFAUT DE LA GARDE.
 
-    Ils mesurent la FRONTIERE entre deux couches. La garde de la route filtre le
-    VIDE ; elle ne juge pas le contenu, et ce n'est pas son role — le
-    planificateur resout la portee et sait, lui, ce qu'une liste vide veut dire.
+    Ils mesurent la FRONTIERE entre deux couches. La garde de la route refuse le
+    vide et une liste de machines illisible ; elle ne verifie pas qu'une etiquette
+    ou un environnement existe.
 
     Les ecrire evite la conclusion que la route « refuse tout ce qui est
     dangereux », qu'un seul cas de refus laisserait croire.
     """
 
-    def test_une_liste_vide_ECRITE_passe_la_garde(self, client, admin_headers, mock_db):
-        """`'[]'` est une chaine NON vide : elle traverse `.strip() or None`.
-
-        Ce n'est pas un trou : le planificateur la resout en `WHERE 1=0`, donc
-        ZERO machine — l'inverse exact du defaut d'E-280, qui visait tout. Mais
-        celui qui lit le seul test de refus pourrait croire la route capable de
-        juger le contenu. Elle ne l'est pas, et les deux couches se lisent
-        ensemble."""
+    @pytest.mark.parametrize('valeur', ('[]', '3', '"3"', 'pas du json', '{}', '[true]', '[0]', '["x"]'))
+    def test_une_portee_machines_illisible_est_refusee(self, client, admin_headers, mock_db, valeur):
+        """Audit n°3, P5-04. Ce test affirmait l'inverse : la route laissait passer
+        `[]` et `3`, l'ecran annoncait « creee », et rien ne se relevait jamais."""
         vues = _trace(mock_db)
 
-        reponse = _cree(client, admin_headers, target_type='machines',
-                        target_value='[]')
+        reponse = _cree(client, admin_headers, target_type='machines', target_value=valeur)
 
-        assert reponse.status_code == 200
-        assert _insertion(vues)[3] == '[]'
+        assert reponse.status_code == 400
+        assert 'liste' in reponse.get_json()['message']
+        assert _insertion(vues) is None
+
+    @pytest.mark.parametrize('valeur', ('[3, 7]', ' [3,7] ', [3, 7], '["3", "7"]'))
+    def test_une_liste_de_machines_est_enregistree_sous_une_seule_forme(
+            self, client, admin_headers, mock_db, valeur):
+        vues = _trace(mock_db)
+
+        reponse = _cree(client, admin_headers, target_type='machines', target_value=valeur)
+
+        assert reponse.status_code == 200, reponse.get_json()
+        assert _insertion(vues)[3] == '[3, 7]'
 
     def test_une_valeur_absurde_passe_aussi(self, client, admin_headers, mock_db):
         """Meme frontiere : `environment` n'est pas confronte a la liste des

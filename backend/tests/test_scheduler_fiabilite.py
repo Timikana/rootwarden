@@ -194,11 +194,36 @@ def test_machine_a_cle_de_plateforme_seule_est_scannee(sched, monkeypatch):
     assert 'platform_key_deployed' in sql
 
 
-def test_machine_sans_aucun_moyen_reste_ignoree(sched, monkeypatch):
-    parc = _Parc(monkeypatch, [_machine('rien', password=None)], {})
+def test_machine_sans_aucun_moyen_reste_ignoree_et_la_tache_le_dit(sched, monkeypatch):
+    """Audit n°3, P4-16 : ignoree avec un simple avertissement au journal, tache verte."""
+    parc = _Parc(monkeypatch, [_machine('ok'), _machine('rien', password=None)], {})
     monkeypatch.setattr(sched, '_get_db', parc.base)
-    sched._run_scheduled_scan(_planif())
-    assert parc.sessions == []
+    with pytest.raises(RuntimeError, match=r"1/2 .*ignoree.*rien"):
+        sched._run_scheduled_scan(_planif())
+    assert parc.sessions == ['ok'], 'les autres machines sont scannees quand meme'
+
+
+@pytest.mark.parametrize('portee,dit', [
+    ({'target_type': 'tag', 'target_value': 'inconnu'}, 'inconnu'),
+    ({'target_type': 'machines', 'target_value': 'pas du json'}, 'serveurs designes'),
+    ({'target_type': '', 'target_value': None}, 'illisible'),
+])
+def test_P4_16_une_planification_qui_ne_vise_rien_echoue(sched, monkeypatch, portee, dit):
+    parc = _Parc(monkeypatch, [], {})
+    monkeypatch.setattr(sched, '_get_db', parc.base)
+    for joue in (sched._run_scheduled_scan, sched._run_scheduled_ssh_audit):
+        with pytest.raises(RuntimeError, match='aucune machine') as exc:
+            joue(_planif(**portee))
+        assert dit in str(exc.value)
+
+
+def test_P5_04_une_portee_enregistree_en_nombre_seul_est_lue(sched):
+    """L'ecran d'audit SSH enregistrait `3` : TypeError attrapee, `WHERE 1=0`."""
+    assert sched._ids_de_portee('3') == [3]
+    assert sched._ids_de_portee('"3"') == [3]
+    assert sched._ids_de_portee('[3, "7"]') == [3, 7]
+    for illisible in ('', 'pas du json', '{}', 'null', 'true', '[]', '[true]', '["²"]', None):
+        assert sched._ids_de_portee(illisible) == [], illisible
 
 
 def test_echec_par_machine_fait_echouer_la_tache(sched, monkeypatch):

@@ -736,7 +736,11 @@
             cron_expression: planifFreq ? planifFreq.value : '',
             target_type: type,
         };
-        if (type !== 'all') { corps.target_value = valeur; }
+        // « machines » s'enregistre en LISTE : c'est la forme que le planificateur
+        // lit, et la seule que la route accepte.
+        if (type !== 'all') {
+            corps.target_value = type === 'machines' ? JSON.stringify([Number(valeur)]) : valeur;
+        }
 
         ecris('/ssh-audit/schedules', corps).then(function (r) {
             var ok = r.ok && r.corps && r.corps.success === true;
@@ -950,7 +954,13 @@
         if (type === 'environment' && valeur) { return t('planif_cible_env', { valeur: String(valeur) }); }
         if (type === 'machines' && valeur) {
             var n = 0;
-            try { var ids = JSON.parse(valeur); n = Array.isArray(ids) ? ids.length : 0; } catch (e) { n = 0; }
+            try {
+                var ids = JSON.parse(valeur);
+                // `3` seul : une ligne enregistree avant la correction, que le
+                // planificateur lit comme `[3]`.
+                n = Array.isArray(ids) ? ids.length : (typeof ids === 'number' ? 1 : 0);
+            } catch (e) { n = 0; }
+            if (n === 0) { return t('planif_cible_inconnue'); }
             return t('planif_cible_machines', { n: n });
         }
         if (type === 'all') { return t('planif_cible_parc'); }

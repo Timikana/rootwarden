@@ -1672,6 +1672,36 @@ scenario('P5-03', 'audit SSH : une directive auditee n\'est pas dite ignoree, l\
     verifie('la date du releve est affichee', h.includes('2026-12-22T03:00'), h);
 });
 
+/* ══ P5-04 : UNE PLANIFICATION « SUR UNE MACHINE » PART EN LISTE ══ */
+scenario('P5-04', 'audit SSH : la portee « machines » part en liste JSON', async () => {
+    const p = pageAuditSsh(true);
+    p.rw('audit-ssh-planif-creer').click();
+    p.saisit(p.rw('audit-ssh-planif-nom'), 'nuit');
+    p.choisit(p.rw('audit-ssh-planif-portee'), 'machines');
+    p.choisit(p.rw('audit-ssh-planif-valeur'), '2');
+    p.rw('audit-ssh-planif-valider').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    const post = p.enAttente('/ssh-audit/schedules').find((a) => a.methode === 'POST');
+    verifie('la requete part', !! post);
+    if (! post) { return; }
+    verifie('target_value est une liste', post.corps.target_value === '[2]', JSON.stringify(post.corps));
+    post.repond(reponse(200, { success: true, message: 'Planification creee', next_run: '2026-12-23 03:00:00' }));
+    await laisse();
+    verifie('la creation se voit', visible(p.rw('audit-ssh-planif-message'))
+        && p.rw('audit-ssh-planif-message').textContent.startsWith('planif_creee'), p.rw('audit-ssh-planif-message').textContent);
+});
+
+scenario('P5-04', 'audit SSH : une ancienne ligne « 3 » compte pour une machine, une illisible se dit', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [
+        Object.assign({}, PLANIF_RENDUE, { target_value: '3' }),
+        Object.assign({}, PLANIF_RENDUE, { id: 5, name: 'casse', target_value: 'pas du json' })] }));
+    await laisse();
+    const texte = p.rw('audit-ssh-planifs').textContent;
+    verifie('l\'ancienne ligne vise une machine', /planif_cible_machines/.test(texte), texte);
+    verifie('l\'illisible se dit', texte.includes('planif_cible_inconnue'), texte);
+});
+
 /* ══ P5-09 : UN MESSAGE DE PLANIFICATION SE VOIT ══ */
 const PLANIF_RENDUE = { id: 4, name: 'nuit', enabled: 1, target_type: 'machines', target_value: '[1]',
     cron_expression: '0 3 * * *', last_run: null, next_run: '2026-12-23 03:00:00', created_by: 1, created_at: '2026-12-01 10:00:00' };

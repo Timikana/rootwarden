@@ -983,7 +983,8 @@ def create_ssh_schedule():
     # `'all'` qu'il n'a jamais envoye. **Une portee ne se devine plus.**
     PORTEES = ('tag', 'environment', 'machines')
     target_type = _texte(data.get('target_type')).strip()
-    target_value = _texte(data.get('target_value')).strip() or None
+    brut = data.get('target_value')
+    target_value = brut if isinstance(brut, list) else (_texte(brut).strip() or None)
 
     if not target_type:
         return jsonify({
@@ -1014,6 +1015,14 @@ def create_ssh_schedule():
             'message': (f"Une portee '{target_type}' exige target_value. "
                         "Sans valeur, la planification viserait tout le parc.")
         }), 400
+    if target_type == 'machines':
+        from routes.cve import portee_machines
+        try:
+            target_value = portee_machines(target_value)
+        except ValueError as e:
+            return jsonify({'success': False, 'message': str(e)}), 400
+    elif not isinstance(target_value, str):
+        return jsonify({'success': False, 'message': 'target_value doit etre un texte'}), 400
 
     try:
         conn = get_db_connection()

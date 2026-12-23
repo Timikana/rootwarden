@@ -202,6 +202,26 @@ def test_L3_18_temoin_entrees_valides(client, admin_headers, mock_db):
     assert r.status_code == 200
 
 
+# ── Audit n°3, P5-04 : la portee « machines » est une liste, des deux cotes ─
+
+@pytest.mark.parametrize('valeur,statut', [('[1, 2]', 200), ('3', 400), ('[]', 400), ('x', 400)])
+def test_P5_04_portee_machines_a_la_creation(client, admin_headers, mock_db, valeur, statut):
+    r = client.post('/cve_schedules', headers=admin_headers, json={
+        'name': 'nuit', 'cron_expression': '0 3 * * *', 'target_type': 'machines', 'target_value': valeur})
+    assert r.status_code == statut, r.get_json()
+
+
+@pytest.mark.parametrize('corps,statut', [
+    ({'target_value': '3'}, 400), ({'target_value': '[3]'}, 200), ({'name': 'autre'}, 200)])
+def test_P5_04_portee_machines_a_la_modification(client, corps, statut):
+    banc = _banc(reponses={'from cve_scan_schedules': [
+        {'id': 1, 'target_type': 'machines', 'target_value': '[1]', 'enabled': 1,
+         'cron_expression': '0 3 * * *'}]})
+    with banc.branche():
+        r = client.put('/cve_schedules/1', headers=ADMIN, json=corps)
+    assert r.status_code == statut, r.get_json()
+
+
 # ── R02 : comparaison bornee a la machine ───────────────────────────────────
 
 def test_R02_comparer_des_scans_d_une_autre_machine_est_refuse(client):

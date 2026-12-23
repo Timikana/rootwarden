@@ -756,6 +756,23 @@ def _refus_date(valeur, champ):
 PORTEES = ('tag', 'machines')
 
 
+def portee_machines(valeur):
+    """La portee « machines » sous sa forme enregistree : `[3, 7]` en JSON.
+
+    Leve ValueError si ce n'est pas une liste NON VIDE d'identifiants. L'ecran
+    d'audit SSH envoyait `3` : la planification s'affichait active et ne relevait
+    jamais rien. Acceptee ici, une portee illisible n'echoue qu'a l'echeance.
+    """
+    try:
+        ids = json.loads(valeur) if isinstance(valeur, str) else valeur
+        if not isinstance(ids, list) or not ids or any(isinstance(i, bool) for i in ids):
+            raise ValueError
+        return json.dumps([validate_machine_id(i) for i in ids])
+    except (TypeError, ValueError):
+        raise ValueError("Une portee 'machines' exige une liste d'identifiants, "
+                         "par exemple [3, 7]") from None
+
+
 @bp.route('/cve_schedules', methods=['POST'])
 @require_api_key
 @require_role(2)
@@ -801,6 +818,11 @@ def create_cve_schedule():
     if not target_value:
         return jsonify({'success': False, 'message':
             f"target_value requis pour la portee '{target_type}'"}), 400
+    if target_type == 'machines':
+        try:
+            target_value = portee_machines(target_value)
+        except ValueError as e:
+            return jsonify({'success': False, 'message': str(e)}), 400
 
     if not name:
         return jsonify({'success': False, 'message': 'Nom requis'}), 400
@@ -838,7 +860,8 @@ def update_cve_schedule(schedule_id):
     try:
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT * FROM cve_scan_schedules WHERE id = %s", (schedule_id,))
-        if not cur.fetchone():
+        ligne = cur.fetchone()
+        if not ligne:
             return jsonify({'success': False, 'message': 'Planification introuvable'}), 404
 
         # VALIDER AVANT D'ECRIRE. La modification acceptait n'importe quelle
@@ -854,6 +877,13 @@ def update_cve_schedule(schedule_id):
                 return jsonify({'success': False, 'message': refus}), 400
         if 'name' in data and not str(data['name'] or '').strip():
             return jsonify({'success': False, 'message': 'Nom requis'}), 400
+        if ('target_type' in data or 'target_value' in data) \
+                and data.get('target_type', ligne.get('target_type')) == 'machines':
+            try:
+                data['target_value'] = portee_machines(
+                    data.get('target_value', ligne.get('target_value')))
+            except ValueError as e:
+                return jsonify({'success': False, 'message': str(e)}), 400
 
         updates = []
         params = []

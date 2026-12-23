@@ -189,7 +189,8 @@ _PARC = [('actif', None), ('archive', 'archived'), ('retire', 'retiring')]
 def test_S03_une_portee_illisible_ne_scanne_aucune_machine(sched, monkeypatch, portee):
     parc = _Parc(monkeypatch, [], {})
     monkeypatch.setattr(sched, '_get_db', _BaseSqlite(_PARC, tags=[(1, 'web')]))
-    sched._run_scheduled_scan(_planif(**portee))
+    with pytest.raises(RuntimeError, match='aucune machine'):   # audit n°3, P4-16
+        sched._run_scheduled_scan(_planif(**portee))
     assert parc.sessions == []
 
 

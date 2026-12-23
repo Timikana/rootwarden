@@ -189,6 +189,42 @@ def _expire_stale_tasks():
         return 0
 
 
+def _ids_de_portee(valeur) -> list:
+    """Les identifiants d'une portee « machines » enregistree ; [] si illisible.
+
+    `3` seul est lu comme `[3]` : l'ecran d'audit SSH a enregistre cette forme, et
+    ces lignes existent en base.
+    """
+    try:
+        lu = json.loads(valeur)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(lu, list):
+        lu = [lu]
+    return [int(x) for x in lu
+            if not isinstance(x, bool) and (isinstance(x, int) or str(x).isdecimal())]
+
+
+def _refuse_portee_vide(schedule: dict, machines: list, quoi: str) -> None:
+    """Leve si la portee ne designe aucune machine : rien fait n'est pas reussi.
+
+    Sans cela, une etiquette retiree, une portee illisible ou un parc archive
+    laissaient une tache verte a chaque echeance (audit n°3, P4-16).
+    """
+    if machines:
+        return
+    genre, valeur = schedule.get('target_type'), schedule.get('target_value')
+    portee = 'portee illisible'
+    if genre == 'all':
+        portee = 'tout le parc'
+    elif valeur:
+        portee = {'tag': f"etiquette « {valeur} »", 'environment': f"environnement « {valeur} »",
+                  'machines': 'serveurs designes'}.get(genre, portee)
+    raise RuntimeError(f"{quoi} '{schedule.get('name')}' : aucune machine active ne correspond "
+                       f"a la portee ({portee}). Rien n'a ete fait : corrigez ou supprimez la "
+                       "planification.")
+
+
 def _run_scheduled_scan(schedule: dict):
     """Execute un scan CVE pour une planification donnee."""
     from ssh_utils import db_config, connect_ssh, ssh_session
@@ -241,11 +277,7 @@ def _run_scheduled_scan(schedule: dict):
                 (schedule['target_value'],)
             )
         elif schedule['target_type'] == 'machines' and schedule.get('target_value'):
-            try:
-                ids = json.loads(schedule['target_value'])
-                ids = [int(x) for x in ids if isinstance(x, int) or str(x).isdigit()]
-            except Exception:
-                ids = []
+            ids = _ids_de_portee(schedule['target_value'])
             if ids:
                 fmt = ','.join(['%s'] * len(ids))
                 cur.execute(
@@ -281,6 +313,7 @@ def _run_scheduled_scan(schedule: dict):
         machines = cur.fetchall()
     finally:
         conn.close()
+    _refuse_portee_vide(schedule, machines, 'Scan planifie')
 
     # BUG-PY-13 : `float(... or 7.0)` changeait un seuil 0 (accepte par
     # routes/cve.py) en 7.0. Seule une valeur ABSENTE prend le defaut.
@@ -308,6 +341,7 @@ def _run_scheduled_scan(schedule: dict):
             ssh_pass = encryption.decrypt_password(m['password']) if m.get('password') else ''
             if not ssh_pass and not has_keypair:
                 skipped.append(m['name'])
+                enregistre_tentative_echouee(m['id'], min_cvss)
                 continue
             with ssh_session(m['ip'], m['port'], m['user'], ssh_pass or None,
                              logger=_log, service_account=svc) as client:
@@ -343,8 +377,10 @@ def _run_scheduled_scan(schedule: dict):
     # liste blanche, et doublait celles que scan_server emet deja, machine par
     # machine, avec les bons compteurs.
 
-    if echecs or incomplets:
+    if echecs or incomplets or skipped:
         morceaux = []
+        if skipped:
+            morceaux.append(f"ignoree(s) faute d'acces SSH ({len(skipped)}) : " + ', '.join(skipped))
         if echecs:
             morceaux.append(f"echec sur {len(echecs)} : " + ', '.join(echecs))
         if incomplets:
@@ -379,11 +415,7 @@ def _run_scheduled_ssh_audit(schedule: dict):
                 "FROM machines WHERE environment = %s AND (lifecycle_status IS NULL OR lifecycle_status != 'archived')",
                 (schedule['target_value'],))
         elif schedule['target_type'] == 'machines' and schedule.get('target_value'):
-            try:
-                ids = json.loads(schedule['target_value'])
-                ids = [int(x) for x in ids if str(x).isdigit() or isinstance(x, int)]
-            except Exception:
-                ids = []
+            ids = _ids_de_portee(schedule['target_value'])
             if ids:
                 fmt = ','.join(['%s'] * len(ids))
                 cur.execute(
@@ -433,6 +465,7 @@ def _run_scheduled_ssh_audit(schedule: dict):
                         "service_account_deployed FROM machines WHERE 1=0")
 
         machines = cur.fetchall()
+        _refuse_portee_vide(schedule, machines, 'Audit SSH planifie')
         scanned = 0
         # Audit n°2, L3-17 : les echecs par machine etaient avales — la tache
         # finissait `success` meme a 0/N. Meme regle que le scan CVE (BUG-PY-15).
