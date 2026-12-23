@@ -108,7 +108,7 @@ class TestArgvFerme:
         assert reponse.status_code == 200
         # `--bilan` est pose par la route, avant le `--` qui ferme les options.
         assert argv[:3] == ['python3', '/app/configure_servers.py', '--bilan']
-        assert argv[3].endswith('deployment.log.bilan')
+        assert argv[3].endswith('/bilan.json')
         assert argv[4:] == ['--', '3', '12']
 
     def test_le_controle_machine_porte_sur_l_entier_converti(self, client, admin_headers, mock_db):

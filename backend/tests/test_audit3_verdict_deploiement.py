@@ -201,7 +201,6 @@ def _attend():
 @pytest.mark.accorde('can_deploy_keys')
 def test_la_route_nomme_les_machines_en_echec(client, admin_headers, mock_db, tmp_path):
     journal = tmp_path / 'deployment.log'
-    (tmp_path / 'deployment.log.bilan').write_text('{"echecs": ["vieux-bilan"], "incompletes": {}}')
 
     class _Proc:
         def __init__(self, argv, **_k):

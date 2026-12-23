@@ -25,6 +25,7 @@ import base64
 import hashlib
 import logging
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -748,13 +749,13 @@ def deploy():
 
         def _execute_deploiement():
             code = None
-            # Un deploiement a la fois : le chemin est fixe, et l'ancien bilan
-            # est retire pour ne pas etre lu a la place du nouveau.
-            chemin_bilan = deployment_log_file + '.bilan'
+            bilan = None
             try:
-                if os.path.exists(chemin_bilan):
-                    os.remove(chemin_bilan)
-                with open(deployment_log_file, "w") as log_file:
+                # Dossier neuf a chaque fois : l'ancien bilan ne peut pas etre lu
+                # a la place du nouveau.
+                with tempfile.TemporaryDirectory(prefix='rw-bilan-') as dossier, \
+                        open(deployment_log_file, "w") as log_file:
+                    chemin_bilan = os.path.join(dossier, 'bilan.json')
                     process = subprocess.Popen(
                         ["python3", "/app/configure_servers.py", "--bilan", chemin_bilan, "--"]
                         + [str(mid) for mid in machine_ids],
@@ -762,6 +763,7 @@ def deploy():
                         stderr=subprocess.STDOUT
                     )
                     code = process.wait()
+                    bilan = _lit_bilan(chemin_bilan)
             except Exception as e:
                 logging.error(f"Erreur lors de l'execution de configure_servers.py : {e}")
                 _journalise_verdict_deploiement(
@@ -772,7 +774,7 @@ def deploy():
                 logging.info("[deploy] configure_servers.py termine (code 0).")
             else:
                 logging.error("[deploy] configure_servers.py termine avec le code %s.", code)
-            _journalise_verdict_deploiement(_verdict_deploiement(code, _lit_bilan(chemin_bilan)))
+            _journalise_verdict_deploiement(_verdict_deploiement(code, bilan))
         thread = threading.Thread(target=run_deployment)
         try:
             thread.start()
