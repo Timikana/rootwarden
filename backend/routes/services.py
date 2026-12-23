@@ -215,7 +215,7 @@ def services_status():
 @threaded_route
 def services_start():
     """Demarre un service."""
-    return _pilote('start', start_service, 'demarre')
+    return _pilote('start', start_service, 'démarré')
 
 
 @bp.route('/services/stop', methods=['POST'])
@@ -225,7 +225,7 @@ def services_start():
 @threaded_route
 def services_stop():
     """Arrete un service."""
-    return _pilote('stop', stop_service, 'arrete')
+    return _pilote('stop', stop_service, 'arrêté')
 
 
 @bp.route('/services/restart', methods=['POST'])
@@ -235,7 +235,7 @@ def services_stop():
 @threaded_route
 def services_restart():
     """Redemarre un service."""
-    return _pilote('restart', restart_service, 'redemarre')
+    return _pilote('restart', restart_service, 'redémarré')
 
 
 @bp.route('/services/enable', methods=['POST'])
@@ -245,7 +245,7 @@ def services_restart():
 @threaded_route
 def services_enable():
     """Active un service au demarrage."""
-    return _pilote('enable', enable_service, 'active au demarrage')
+    return _pilote('enable', enable_service, 'activé au démarrage')
 
 
 @bp.route('/services/disable', methods=['POST'])
@@ -255,7 +255,7 @@ def services_enable():
 @threaded_route
 def services_disable():
     """Desactive un service au demarrage."""
-    return _pilote('disable', disable_service, 'desactive au demarrage')
+    return _pilote('disable', disable_service, 'désactivé au démarrage')
 
 
 @bp.route('/services/logs', methods=['POST'])
