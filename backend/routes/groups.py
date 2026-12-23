@@ -115,8 +115,6 @@ def list_groups():
                     g['filters'] = json.loads(g['filters'])
                 except (ValueError, TypeError):
                     g['filters'] = {}
-            if g.get('created_at') and hasattr(g['created_at'], 'isoformat'):
-                g['created_at'] = g['created_at'].isoformat()
             try:
                 g['member_count'] = len(_member_ids(cur, g))
             except Exception as e:
@@ -163,7 +161,7 @@ def create_group():
             conn.commit()
         except Exception as e:
             logger.error("create_group: %s", e)
-            return jsonify({'success': False, 'message': 'Nom de groupe deja utilise ?'}), 400
+            return jsonify({'success': False, 'message': 'Nom de groupe déjà utilisé ?'}), 400
     return jsonify({'success': True, 'id': gid})
 
 
@@ -296,13 +294,13 @@ def _draine_scan_cve(mid, min_cvss):
     for ligne in _stream_cve_scan([mid], min_cvss):
         evenement = json.loads(ligne)
         if evenement.get('type') == 'error':
-            raise RuntimeError(str(evenement.get('message') or 'scan en echec')[:300])
+            raise RuntimeError(str(evenement.get('message') or 'scan en échec')[:300])
         if evenement.get('type') == 'done':
             fin = evenement
     if fin is None:
         raise RuntimeError('scan interrompu sans conclusion')
     if fin.get('status') != 'completed':
-        sources = ', '.join(fin.get('sources_failed') or []) or 'duree maximale atteinte'
+        sources = ', '.join(fin.get('sources_failed') or []) or 'durée maximale atteinte'
         raise RuntimeError(f'scan incomplet ({sources})')
 
 
@@ -323,7 +321,7 @@ def run_group_action(group_id):
     try:
         min_cvss = max(0.0, min(10.0, float(data.get('min_cvss', Config.CVE_MIN_CVSS))))
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'min_cvss doit etre un nombre'}), 400
+        return jsonify({'success': False, 'message': 'min_cvss doit être un nombre'}), 400
 
     with get_db_connection() as conn:
         cur = conn.cursor(dictionary=True)
@@ -344,7 +342,7 @@ def run_group_action(group_id):
                 f"ORDER BY id", ids)
             ids = [r['id'] for r in cur.fetchall()]
     if not ids:
-        return jsonify({'success': False, 'message': 'Groupe vide (hors machines archivees)'}), 400
+        return jsonify({'success': False, 'message': 'Groupe vide (hors machines archivées)'}), 400
 
     user_id, _ = get_current_user()
     t = threading.Thread(target=_run_bulk, args=(action, ids, min_cvss, user_id),

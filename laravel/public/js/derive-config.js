@@ -182,7 +182,7 @@
             const tdQuand = document.createElement('td');
             tdQuand.className = 'rw-tableau__discret';
             tdQuand.textContent = m.checked_at
-                ? new Date(m.checked_at).toLocaleString()
+                ? window.RW.date(m.checked_at)
                 : libelles.never;
             tr.appendChild(tdQuand);
 

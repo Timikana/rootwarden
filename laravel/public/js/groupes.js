@@ -769,7 +769,7 @@
          */
         var provenance = [];
         if (groupe.creator) { provenance.push(t('cree_par') + ' : ' + String(groupe.creator)); }
-        if (groupe.created_at) { provenance.push(t('cree_le') + ' : ' + String(groupe.created_at).slice(0, 10)); }
+        if (groupe.created_at) { provenance.push(t('cree_le') + ' : ' + window.RW.jour(groupe.created_at)); }
         if (provenance.length) {
             var pp = document.createElement('p');
             pp.className = 'rw-vide__texte';

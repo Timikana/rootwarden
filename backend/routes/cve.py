@@ -139,7 +139,7 @@ def _refus_seuils(data):
     par_machine = data.get('per_machine_cvss', None)
     if par_machine is not None:
         if not isinstance(par_machine, dict):
-            return None, None, 'per_machine_cvss doit etre un objet {machine_id: seuil}'
+            return None, None, 'per_machine_cvss doit être un objet {machine_id: seuil}'
         for valeur in par_machine.values():
             refus = _refus_cvss(valeur)
             if refus:
@@ -262,7 +262,7 @@ def cve_scan():
 
     libere = _prend_verrou_scan()
     if libere is None:
-        return jsonify({'success': False, 'message': 'Un scan CVE est deja en cours. Reessayez plus tard.'}), 429
+        return jsonify({'success': False, 'message': 'Un scan CVE est déjà en cours. Réessayez plus tard.'}), 429
 
     def locked_stream():
         try:
@@ -294,7 +294,7 @@ def cve_scan_all():
 
     libere = _prend_verrou_scan()
     if libere is None:
-        return jsonify({'success': False, 'message': 'Un scan CVE est deja en cours. Reessayez plus tard.'}), 429
+        return jsonify({'success': False, 'message': 'Un scan CVE est déjà en cours. Réessayez plus tard.'}), 429
 
     def locked_stream():
         try:
@@ -374,7 +374,7 @@ def cve_reprioritize():
         )
         scan = cur.fetchone()
         if not scan:
-            return jsonify({'success': False, 'message': 'Aucun scan a re-prioriser'}), 404
+            return jsonify({'success': False, 'message': 'Aucun scan à re-prioriser'}), 404
 
         cur.execute(
             "SELECT id, cve_id, cvss_score FROM cve_findings WHERE scan_id = %s",
@@ -415,7 +415,7 @@ def cve_reprioritize():
             return jsonify({
                 'success': False,
                 'message': ('Enrichissement indisponible (' + ', '.join(sources) +
-                            ') : les donnees existantes ne sont pas ecrasees.')
+                            ') : les données existantes ne sont pas écrasées.')
             }), 503
 
         upd = conn.cursor()
@@ -453,7 +453,7 @@ def cve_history():
     try:
         limit = int(request.args.get('limit', 10))
     except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'limit doit etre un entier'}), 400
+        return jsonify({'success': False, 'message': 'limit doit être un entier'}), 400
     limit = max(1, min(limit, 50))
     history = get_scan_history(machine_id, limit)
     return jsonify({'success': True, 'history': history})
@@ -524,9 +524,6 @@ def cve_compare():
         # Scan metadata
         cur.execute("SELECT id, scan_date, cve_count FROM cve_scans WHERE id IN (%s, %s)", (int(scan1_id), int(scan2_id)))
         meta = {r['id']: r for r in cur.fetchall()}
-        for m in meta.values():
-            if m.get('scan_date') and hasattr(m['scan_date'], 'isoformat'):
-                m['scan_date'] = m['scan_date'].isoformat()
 
         return jsonify({
             'success': True,
@@ -591,10 +588,6 @@ def list_cve_schedules():
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT * FROM cve_scan_schedules ORDER BY created_at DESC")
         schedules = cur.fetchall()
-        for s in schedules:
-            for k in ('last_run', 'next_run', 'created_at'):
-                if s.get(k):
-                    s[k] = s[k].isoformat() if hasattr(s[k], 'isoformat') else str(s[k])
         return jsonify({'success': True, 'schedules': schedules})
     finally:
         conn.close()
@@ -692,7 +685,7 @@ def _refus_cron(expr):
         for _ in range(1000):
             suivante = it.get_next(datetime)
             if (suivante - precedente).total_seconds() < INTERVALLE_MIN_S:
-                return 'Frequence cron trop elevee (intervalle minimum 10 minutes)'
+                return 'Fréquence cron trop élevée (intervalle minimum 10 minutes)'
             precedente = suivante
     except Exception as e:  # expression valide mais incalculable
         return f'Expression cron incalculable : {str(e)[:120]}'
@@ -710,9 +703,9 @@ def _refus_cvss(valeur):
     try:
         v = float(valeur)
     except (TypeError, ValueError):
-        return 'min_cvss doit etre un nombre'
+        return 'min_cvss doit être un nombre'
     if not 0 <= v <= 10:
-        return 'min_cvss doit etre compris entre 0 et 10'
+        return 'min_cvss doit être compris entre 0 et 10'
     return None
 
 
@@ -758,7 +751,7 @@ def portee_machines(valeur):
             raise ValueError
         return json.dumps([validate_machine_id(i) for i in ids])
     except (TypeError, ValueError):
-        raise ValueError("Une portee 'machines' exige une liste d'identifiants, "
+        raise ValueError("Une portée 'machines' exige une liste d'identifiants, "
                          "par exemple [3, 7]") from None
 
 
@@ -799,14 +792,14 @@ def create_cve_schedule():
     # savoir lire.
     if target_type == 'all':
         return jsonify({'success': False, 'message':
-            "Portee 'all' refusee a la creation : choisis 'tag' ou 'machines'. "
+            "Portée 'all' refusée à la création : choisis 'tag' ou 'machines'. "
             "Les planifications 'all' existantes continuent de fonctionner."}), 400
     if target_type not in PORTEES:
         return jsonify({'success': False, 'message':
             f"target_type requis, parmi {', '.join(PORTEES)}"}), 400
     if not target_value:
         return jsonify({'success': False, 'message':
-            f"target_value requis pour la portee '{target_type}'"}), 400
+            f"target_value requis pour la portée '{target_type}'"}), 400
     if target_type == 'machines':
         try:
             target_value = portee_machines(target_value)
@@ -893,7 +886,7 @@ def update_cve_schedule(schedule_id):
                 if field == 'target_type' and (val or '') not in PORTEES:
                     return jsonify({'success': False, 'message':
                         f"target_type invalide : {val!r}. Attendu parmi "
-                        f"{', '.join(PORTEES)}. La portee 'all' ne se pose "
+                        f"{', '.join(PORTEES)}. La portée 'all' ne se pose "
                         "plus par modification."}), 400
                 updates.append(f"{field} = %s")
                 params.append(val)
@@ -952,10 +945,6 @@ def list_cve_whitelist():
             "ORDER BY w.created_at DESC"
         )
         items = cur.fetchall()
-        for i in items:
-            for k in ('created_at', 'expires_at'):
-                if i.get(k) and hasattr(i[k], 'isoformat'):
-                    i[k] = i[k].isoformat()
         return jsonify({'success': True, 'whitelist': items})
     finally:
         conn.close()
@@ -1091,10 +1080,6 @@ def list_cve_remediation():
         query += " ORDER BY FIELD(r.status,'open','in_progress','accepted','wont_fix','resolved'), r.deadline"
         cur.execute(query, params)
         items = cur.fetchall()
-        for i in items:
-            for k in ('opened_at', 'resolved_at', 'deadline'):
-                if i.get(k) and hasattr(i[k], 'isoformat'):
-                    i[k] = i[k].isoformat()
         return jsonify({'success': True, 'remediations': items})
     finally:
         conn.close()

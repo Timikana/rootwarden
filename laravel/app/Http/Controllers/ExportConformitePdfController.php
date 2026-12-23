@@ -44,7 +44,7 @@ class ExportConformitePdfController extends Controller
 
     public function __invoke(Request $requete): Response
     {
-        $rapport = $this->conformite->rapport(\App\Support\Horodatage::maintenant()->format('d/m/Y H:i'));
+        $rapport = $this->conformite->rapport(\App\Support\Horodatage::maintenant()->format('Y-m-d H:i'));
 
         $html = view('rapport-conformite-pdf', $rapport + [
             'genereePar' => (string) $requete->session()->get('utilisateur_nom', ''),

@@ -113,8 +113,9 @@
     /** Duree lisible. Une tache en cours se mesure jusqu'a maintenant. */
     function duree(debut, fin) {
         if (!debut) return '—';
-        const d = new Date(debut).getTime();
-        const f = fin ? new Date(fin).getTime() : Date.now();
+        const d = window.RW.instant(debut);
+        const f = fin ? window.RW.instant(fin) : new Date();
+        if (!d || !f) return '—';
         const secondes = Math.max(0, Math.round((f - d) / 1000));
         if (secondes < 60) return secondes + 's';
         const m = Math.floor(secondes / 60);
@@ -209,7 +210,7 @@
             tr.appendChild(tdTache);
 
             tr.appendChild(cellule(
-                t.started_at ? new Date(t.started_at).toLocaleString() : '—',
+                window.RW.date(t.started_at) || '—',
                 'rw-tableau__discret'));
             tr.appendChild(cellule(duree(t.started_at, t.finished_at), 'rw-tableau__discret rw-tableau__nombre'));
 
@@ -218,7 +219,7 @@
     }
 
     function heure() {
-        return new Date().toLocaleTimeString();
+        return window.RW.heure();
     }
 
     async function charge() {

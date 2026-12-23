@@ -596,8 +596,10 @@ def app():
     from routes.ssh_audit import bp as ssh_audit_bp
     from routes.graylog import bp as graylog_bp
 
+    from dates_json import installe as installe_dates_json
     test_app = Flask(__name__)
     test_app.config['TESTING'] = True
+    installe_dates_json(test_app)  # comme server.py
 
     for _bp in (monitoring_bp, admin_bp, ssh_bp, cve_bp, iptables_bp, updates_bp,
                 supervision_bp, tickets_bp, search_bp, approvals_bp, maintenance_bp,

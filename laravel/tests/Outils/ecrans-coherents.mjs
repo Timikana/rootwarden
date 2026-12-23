@@ -92,20 +92,20 @@ const LIBELLES = {
     'groupes.js': { cat: ['groups'] },
     'journal-audit.js': { cat: ['audit'] },
     'journal-commandes.js': { cat: ['cmdlog'] },
-    'liste-blanche-cve.js': { cat: ['liste_blanche'], hors: { langue: 'locale de la session', url_liste: 'route' } },
+    'liste-blanche-cve.js': { cat: ['liste_blanche'], hors: { url_liste: 'route' } },
     'maintenance.js': { cat: ['maint'] },
     'notifications.js': { cat: ['notif'] },
     'mises-a-jour.js': { cat: ['maj'] },
     'pare-feu.js': { cat: ['pare-feu'] },
     'permissions.js': { cat: ['perms'] },
-    'planification-cve.js': { cat: ['planif'], hors: { langue: 'locale', url_planifs: 'route', url_apercu: 'route' } },
+    'planification-cve.js': { cat: ['planif'], hors: { url_planifs: 'route', url_apercu: 'route' } },
     'politiques.js': { cat: ['politiques'], hors: { portee: 'Politiques::PORTEE', aide: 'calcule' } },
     'recherche.js': { cat: ['search'] },
     'recherche-menu.js': { cat: ['search'] },
     'sauvegardes.js': { cat: ['backup'] },
     'scan-cve.js': { cat: ['cve', 'suivi'], hors: { statuts: 'table calculee', choisissables: 'SuiviCve',
         peut_ticket: 'droit calcule', url_suivi: 'route', url_ticket: 'route', url_reprio: 'route',
-        url_scan: 'route', url_comparaison: 'route', langue: 'locale' } },
+        url_scan: 'route', url_comparaison: 'route' } },
     'services.js': { cat: ['services'] },
     'supervision.js': { cat: ['superv'], hors: { url_profil: 'route', chemins_config: 'calcule', url_version: 'route',
         routes_machine: 'calcule', url_releve_parc: 'route', url_taches: 'route', depl_versions: 'calcule',
@@ -1640,11 +1640,18 @@ function finDeScan(surcharges) {
         incomplete: false, source_errors: 0, sources_failed: [], timed_out: false }, surcharges)) + '\n';
 }
 
+/** Les phrases du catalogue, avec les parametres que le controleur transmet. */
+const COMPLEMENTS_CVE = {
+    scan_incomplet_sources: traduit('cve.scan_incomplet_sources').replaceAll(':sources', '{sources}'),
+    scan_incomplet_composants: traduit('cve.scan_incomplet_composants').replaceAll(':nombre', '{nombre}'),
+    liaison_et: traduit('cve.liaison_et'),
+};
+
 async function joueScan(flux) {
     const p = pageScanCve(`<button data-rw="cve-scanner-7" data-machine="7" id="btn-7">scanner</button>
         <div id="scan-panneau-7" hidden><button data-scan-confirme="7">oui</button></div>
         ${ilot('cve-libelles', Object.assign(libellesDe('scan-cve.js'), { url_scan: '/api/gateway/cve_scan',
-        scan_incomplet: 'scan_incomplet {cause}', scan_incomplet_source: 'source {sources} {nombre}' }))}`);
+        scan_incomplet: 'scan_incomplet {cause}', ...COMPLEMENTS_CVE }))}`);
     p.q('[data-scan-confirme="7"]').click();
     p.dernier('/api/gateway/cve_scan').repond(typeof flux === 'string' ? reponse(200, flux) : flux);
     await laisse();
@@ -1655,9 +1662,20 @@ scenario('P4-03', 'scan CVE : une source muette rend un echec NOMME, sans rechar
     const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: 12,
         sources_failed: ['OpenCVE'] }));
     verifie('l\'annonce est un echec', a.className.includes('rw-annonce--echec'), a.className);
-    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet source OpenCVE 12', a.textContent);
+    verifie('elle nomme la source et le compte', a.textContent === 'scan_incomplet OpenCVE n’a pas répondu, 12 composants non vérifiés.', a.textContent);
     verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
 });
+
+for (const [sources, erreurs, attendu] of [
+    [['NVD', 'OpenCVE'], 1, 'NVD et OpenCVE n’ont pas répondu, 1 composant non vérifié.'],
+    [['A', 'B', 'C'], 2, 'A, B et C n’ont pas répondu, 2 composants non vérifiés.'],
+    [['NVD'], 1, 'NVD n’a pas répondu, 1 composant non vérifié.'],
+]) {
+    scenario('P4-03', `scan CVE : ${sources.length} source(s) muette(s), ${erreurs} composant(s) — la phrase s'accorde`, async () => {
+        const { a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, source_errors: erreurs, sources_failed: sources }));
+        verifie('la phrase', a.textContent === 'scan_incomplet ' + attendu, a.textContent);
+    });
+}
 
 scenario('P4-03', 'scan CVE : la duree maximale atteinte le dit', async () => {
     const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }));
@@ -1782,11 +1800,11 @@ function planifsRendues(execution, options) {
 }
 
 for (const [cas, execution, options, attendu, colonne] of [
-    ['reussie', { le: '2026-12-22T02:31:00+00:00', code: 0 }, {}, /réussie/, '2026-12-22 02:31:00'],
+    ['reussie', { le: '2026-12-22T02:31:00+00:00', code: 0 }, {}, /réussie/, '2026-12-22 03:31:00'],
     ['en echec', { le: '2026-12-22T02:31:00+00:00', code: 100 }, {}, /échec \(code 100\)/, 'execution_non_relevee'],
     ['pas encore faite', null, {}, /Pas encore exécutée/, 'execution_non_relevee'],
     ['posee avant le suivi', null, { suivi: false }, /non suivies/, 'execution_non_relevee'],
-    ['unique, deja faite et retiree', { le: '2026-12-22T02:31:00+00:00', code: 0 }, { present: false }, /réussie/, '2026-12-22 02:31:00'],
+    ['unique, deja faite et retiree', { le: '2026-12-22T02:31:00+00:00', code: 0 }, { present: false }, /réussie/, '2026-12-22 03:31:00'],
 ]) {
     scenario('P4-09', `mises a jour : la derniere execution lue sur la machine — ${cas}`, async () => {
         const p = pageMajPlanif(MACHINE_PLANIFIEE);
@@ -1842,7 +1860,7 @@ for (const [cas, requis] of [['requis', true], ['non requis', false], ['inconnu'
         p.dernier('/last_reboot').repond(reponse(200, { success: true, last_reboot: '2026-12-01 08:00:00', reboot_required: requis }));
         await laisse();
         const texte = p.q('.last-reboot').textContent;
-        verifie('la date est la', texte.includes('2026-12-01 08:00:00'), texte);
+        verifie('la date est la', texte.includes('2026-12-01 09:00:00'), texte);
         verifie('la marque suit le releve', texte.includes('redemarrage_requis') === (requis === true), texte);
         verifie('l\'annonce aussi', p.q('#maj-annonce').className.includes(requis ? 'attention' : 'ok'), p.q('#maj-annonce').className);
     });
@@ -2196,11 +2214,11 @@ function pageAuditSsh(planifParMachine) {
  * `tests/test_audit3_contrat_ecran_audit_ssh.py` tient le meme contrat de l'autre cote.
  */
 const PARC_RENDU = { machine_id: 1, server: 'srv-a', name: 'srv-a', ip: '192.0.2.1', score: 65, grade: 'C',
-    critical_count: 1, high_count: 0, ssh_version: 'OpenSSH_9.2p1', last_scan: '2026-12-22T03:00:00' };
+    critical_count: 1, high_count: 0, ssh_version: 'OpenSSH_9.2p1', last_scan: '2026-12-22T03:00:00+00:00' };
 const POLITIQUE_RENDUE = { id: 1, machine_id: null, directive: 'PermitRootLogin', policy: 'audit', reason: null,
-    updated_by: '1', updated_at: '2026-12-01T10:00:00' };
+    updated_by: '1', updated_at: '2026-12-01T10:00:00+00:00' };
 const RELEVE_RENDU = { id: 5, machine_id: 1, score: 65, grade: 'C', critical_count: 1, high_count: 0, medium_count: 1,
-    low_count: 0, ssh_version: 'OpenSSH_9.2p1', audited_at: '2026-12-22T03:00:00', audited_by: '1', findings: [] };
+    low_count: 0, ssh_version: 'OpenSSH_9.2p1', audited_at: '2026-12-22T03:00:00+00:00', audited_by: '1', findings: [] };
 
 scenario('P5-03', 'audit SSH : le parc releve s\'affiche', async () => {
     const p = pageAuditSsh();
@@ -2229,7 +2247,7 @@ scenario('P5-03', 'audit SSH : une directive auditee n\'est pas dite ignoree, l\
     verifie('PermitRootLogin est auditee', pol.includes('PermitRootLoginpolitique_auditee'), pol);
     verifie('X11Forwarding est ignoree', pol.includes('X11Forwardingpolitique_ignoree'), pol);
     const h = p.rw('audit-ssh-historique').textContent;
-    verifie('la date du releve est affichee', h.includes('2026-12-22T03:00'), h);
+    verifie('la date du releve est affichee', h.includes('2026-12-22 04:00:00'), h);
 });
 
 /* ══ P5-04 : UNE PLANIFICATION « SUR UNE MACHINE » PART EN LISTE ══ */
@@ -2245,7 +2263,7 @@ scenario('P5-04', 'audit SSH : la portee « machines » part en liste JSON', asy
     verifie('la requete part', !! post);
     if (! post) { return; }
     verifie('target_value est une liste', post.corps.target_value === '[2]', JSON.stringify(post.corps));
-    post.repond(reponse(200, { success: true, message: 'Planification creee', next_run: '2026-12-23 03:00:00' }));
+    post.repond(reponse(200, { success: true, message: 'Planification creee', next_run: '2026-12-23T03:00:00+00:00' }));
     await laisse();
     verifie('la creation se voit', visible(p.rw('audit-ssh-planif-message'))
         && p.rw('audit-ssh-planif-message').textContent.startsWith('planif_creee'), p.rw('audit-ssh-planif-message').textContent);
@@ -2264,7 +2282,7 @@ scenario('P5-04', 'audit SSH : une ancienne ligne « 3 » compte pour une machin
 
 /* ══ P5-09 : UN MESSAGE DE PLANIFICATION SE VOIT ══ */
 const PLANIF_RENDUE = { id: 4, name: 'nuit', enabled: 1, target_type: 'machines', target_value: '[1]',
-    cron_expression: '0 3 * * *', last_run: null, next_run: '2026-12-23 03:00:00', created_by: 1, created_at: '2026-12-01 10:00:00' };
+    cron_expression: '0 3 * * *', last_run: null, next_run: '2026-12-23T03:00:00+00:00', created_by: 1, created_at: '2026-12-01T10:00:00+00:00' };
 
 function visible(noeud) {
     for (let n = noeud; n; n = n.parentNode) { if (n.hidden) { return false; } }
@@ -3307,7 +3325,7 @@ async function pageSauvegardes(enCours) {
     p.fenetre.setTimeout = (f) => { p.minuteries.push(f); };
     p.liste = async (en_cours) => {
         p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours,
-            backups: [{ filename: FICHIER, size_mb: 1, created_at: '2026-01-01T02:00:00' }] }));
+            backups: [{ filename: FICHIER, size_mb: 1, created_at: '2026-01-01T02:00:00+00:00' }] }));
         await laisse();
     };
     p.annonce = () => p.q('#backup-annonce').textContent;
@@ -4796,6 +4814,230 @@ scenario('P2-04', 'cle de plateforme : la passerelle a coupe — issue inconnue,
     await laisse();
     verifie('une machine : meme verdict', /peut être encore en cours/.test(journalCle(q)) && ! /échoué/.test(journalCle(q)), journalCle(q));
 });
+
+/* ═══ Audit n°3, P5-16 — une date UTC s'affiche dans le fuseau du portail ═══ */
+
+const DATES_UTC = {
+    ete: { iso: '2026-07-01T10:00:00', paris: '2026-07-01 12:00:00', kiritimati: '2026-07-02 00:00:00' },
+    hiver: { iso: '2026-12-01T10:00:00', paris: '2026-12-01 11:00:00', kiritimati: '2026-12-02 00:00:00' },
+};
+
+/** Joue `corps` avec un navigateur dans le fuseau `tz`, puis le rend. */
+async function dansLeFuseau(tz, corps) {
+    const avant = process.env.TZ;
+    process.env.TZ = tz;
+    try { await corps(); } finally {
+        if (avant === undefined) { delete process.env.TZ; } else { process.env.TZ = avant; }
+    }
+}
+
+/** Chaque ecran a dates : charge, repond avec la date `d`, rend le texte affiche. */
+const ECRANS_A_DATES = {
+    'taches': async (d) => {
+        const p = page(FIXTURES_JS9['taches.js'](), 'taches.js');
+        p.dernier('/tasks/list').repond(reponse(200, { success: true, tasks: [
+            { id: 1, status: 'success', task_type: 'x', label: 't', started_at: d, finished_at: d }] }));
+        p.dernier('/tasks/stats').repond(reponse(200, { success: true, last24h: {}, running: 0 }));
+        await laisse();
+        return p.q('#task-tbody').textContent;
+    },
+    'journal des commandes': async (d) => {
+        const p = page(FIXTURES_JS9['journal-commandes.js'](), 'journal-commandes.js');
+        p.dernier('/command_log').repond(reponse(200, { success: true, commands: [{ id: 1, command: 'ls', created_at: d }] }));
+        await laisse();
+        return p.q('#cmdlog-tbody').textContent;
+    },
+    'tickets': async (d) => {
+        const p = pageTickets();
+        p.dernier('/tickets').repond(reponse(200, { success: true, provider_enabled: false,
+            tickets: [{ id: 1, source: 'manual', summary: 's', created_at: d }] }));
+        await laisse();
+        return p.q('#tickets-tbody').textContent;
+    },
+    'derive': async (d) => {
+        const p = page(FIXTURES_JS9['derive-config.js'](), 'derive-config.js');
+        p.dernier('/drift/results').repond(reponse(200, { success: true, machines: [
+            { machine_id: 1, name: 'srv-a', categories: { sshd: { status: 'ok', detail: '' } }, drift_count: 0, checked_at: d }] }));
+        await laisse();
+        return p.q('#drift-tbody').textContent;
+    },
+    'docker': async (d) => {
+        const p = pageDocker();
+        p.dernier('/docker/results').repond(reponse(200, { success: true, containers: [
+            { machine_id: 1, machine_name: 'srv-a', container_name: 'c', image: 'i', checked_at: d }] }));
+        await laisse();
+        return p.q('body').textContent;
+    },
+    'fail2ban, historique': async (d) => {
+        const p = pageFail2ban();
+        p.choisit(p.rw('f2b-serveur'), '1');
+        p.dernier('/fail2ban/history').repond(reponse(200, { success: true, history: [
+            { id: 1, jail: 'sshd', ip_address: '192.0.2.9', action: 'ban', performed_by: '1', created_at: d }] }));
+        await laisse();
+        return p.rw('f2b-historique-corps').textContent;
+    },
+    'sauvegardes': async (d) => {
+        const p = page(FIXTURES_JS9['sauvegardes.js'](), 'sauvegardes.js');
+        p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours: null,
+            backups: [{ filename: FICHIER, size_mb: 1, created_at: d }] }));
+        await laisse();
+        return p.q('#backup-tbody').textContent;
+    },
+    'mises a jour': async (d) => pageMajPlanif({ ...MACHINE_PLANIFIEE, last_checked: d }).q('.last-checked').textContent,
+    'mises a jour, execution lue sur la machine': async (d) => {
+        const p = pageMajPlanif(MACHINE_PLANIFIEE);
+        p.rw('planifier-secu-5').click();
+        p.dernier('/scheduled_updates').repond(planifsRendues({ le: d, code: 0 }));
+        await laisse();
+        return p.rw('planif-derniere-execution').textContent;
+    },
+    'graylog': async (d) => {
+        const p = page(`
+            ${ilot('graylog-libelles', libellesDe('graylog.js'))}
+            <button data-onglet="deploy" data-rw="onglet-deploy">deployer</button><p data-rw="graylog-machines-etat"></p>
+            ${fixtureParAncres('graylog.js', { 'graylog-gabarit-panneau': '<div data-rw="graylog-gabarit-panneau" hidden></div>' })}`,
+        'graylog.js');
+        p.rw('onglet-deploy').click();
+        p.dernier('/graylog/servers').repond(reponse(200, { success: true, servers: [
+            { id: 4, name: 'srv-g', ip: '192.0.2.4', last_deploy_at: d }] }));
+        await laisse();
+        return p.q('body').textContent;
+    },
+    'audit SSH, parc': async (d) => {
+        const p = pageAuditSsh();
+        p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [{ ...PARC_RENDU, last_scan: d }], total: 1 }));
+        await laisse();
+        return p.rw('audit-ssh-flotte').textContent;
+    },
+    'audit SSH, historique': async (d) => {
+        const p = pageAuditSsh();
+        p.choisit(p.rw('audit-ssh-serveur'), '1');
+        p.dernier('/ssh-audit/results').repond(reponse(200, { success: true, results: [{ ...RELEVE_RENDU, audited_at: d }], total: 1 }));
+        await laisse();
+        return p.rw('audit-ssh-historique').textContent;
+    },
+    'audit SSH, planifications': async (d) => {
+        const p = pageAuditSsh();
+        p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [{ ...PLANIF_RENDUE, next_run: d }] }));
+        await laisse();
+        return p.rw('audit-ssh-planifs').textContent;
+    },
+    'pare-feu, historique': async (d) => {
+        const p = pagePareFeu();
+        p.choisit(p.rw('ipt-serveur'), '1');
+        p.rw('ipt-histo-charger')?.click();
+        p.appels.filter((a) => a.url.includes('historique')).forEach((h) => h.repond(reponse(200,
+            { success: true, versions: [{ id: 7, date: d, auteur: 'x', motif: 'm' }], total: 1 })));
+        await laisse();
+        return p.rw('ipt-histo-corps').textContent;
+    },
+    'recherche, journal d\'audit': async (d) => {
+        const p = pageRecherche('srv');
+        p.dernier('/search?q=srv').repond(reponse(200, { success: true, total: 1,
+            results: { audit: [{ id: 1, label: 'a', sub: 'alice', quand: d, link: '/adm/audit_log.php' }] } }));
+        await laisse();
+        return p.q('#search-results').textContent;
+    },
+};
+
+for (const [ecran, texteAffiche] of Object.entries(ECRANS_A_DATES)) {
+    scenario('P5-16', `${ecran} : une date UTC s'affiche dans le fuseau du portail, quel que soit le navigateur`, async () => {
+        for (const tz of ['Europe/Paris', 'UTC', 'America/New_York']) {
+            await dansLeFuseau(tz, async () => {
+                for (const [saison, d] of Object.entries(DATES_UTC)) {
+                    // Sans decalage (ancienne forme, base lue par le portail) et avec (backend).
+                    for (const forme of [d.iso, d.iso.replace('T', ' '), d.iso + '+00:00']) {
+                        const texte = await texteAffiche(forme);
+                        verifie(`${saison}, navigateur ${tz}, forme ${forme}`, texte.includes(d.paris), texte.trim().slice(0, 160));
+                    }
+                }
+            });
+        }
+    });
+}
+
+scenario('P5-16', 'taches : une tache lancee depuis une minute dure une minute', async () => {
+    for (const tz of ['Europe/Paris', 'UTC']) {
+        await dansLeFuseau(tz, async () => {
+            const p = page(FIXTURES_JS9['taches.js'](), 'taches.js');
+            const debut = new Date(Date.now() - 61000).toISOString().slice(0, 19);
+            p.dernier('/tasks/list').repond(reponse(200, { success: true, tasks: [
+                { id: 1, status: 'running', task_type: 'x', label: 't', started_at: debut, finished_at: null },
+                { id: 2, status: 'success', task_type: 'x', label: 't', started_at: '2026-10-25T00:59:30+00:00',
+                    finished_at: '2026-10-25T01:00:30+00:00' }] }));
+            p.dernier('/tasks/stats').repond(reponse(200, { success: true, last24h: {}, running: 1 }));
+            await laisse();
+            const durees = p.q('#task-tbody').querySelectorAll('tr').map((tr) => tr.children[4].textContent);
+            verifie(`en cours, navigateur ${tz}`, /^1m[1-5]s$/.test(durees[0]), durees[0]);
+            verifie(`a cheval sur le changement d'heure, navigateur ${tz}`, durees[1] === '1m', durees[1]);
+        });
+    }
+});
+
+scenario('P5-16', 'mises a jour : l\'heure planifiee reste celle de la machine, et le dit', async () => {
+    for (const forme of ['2026-12-22 02:30:00', '2026-12-22T02:30:00']) {
+        const p = pageMajPlanif({ ...MACHINE_PLANIFIEE, maj_secu_date: forme });
+        const cellule = p.q('.maj-secu-date');
+        verifie('aucune conversion', cellule.textContent === '2026-12-22 02:30:00', cellule.textContent);
+        verifie('l\'horloge est nommee', cellule.parentElement.textContent.includes('heure_machine'), cellule.parentElement.textContent);
+    }
+    const sans = pageMajPlanif({ ...MACHINE_PLANIFIEE, maj_secu_date: null });
+    verifie('temoin : sans planification, aucune horloge', ! sans.q('.maj-secu-date').parentElement.textContent.includes('heure_machine'));
+});
+
+scenario('P5-16', 'planification CVE : une date deja mise dans le fuseau par le portail n\'est pas decalee', async () => {
+    const p = pagePlanification();
+    p.dernier('/scan-cve/planifications').repond(reponse(200, { success: true, planifications: [
+        { id: 1, name: 'n', cron_expression: '0 3 * * *', enabled: 1, target_type: 'all', next_run: '2026-07-01 05:00:00', last_run: null }] }));
+    await laisse();
+    const texte = p.q('#schedules-list').textContent;
+    verifie('la date est celle du serveur', texte.includes('2026-07-01 05:00:00'), texte);
+    verifie('« jamais » pour la derniere', texte.includes('jamais'), texte);
+});
+
+scenario('P5-16', 'liste blanche : l\'echeance est un jour, juge au jour du serveur', async () => {
+    const jourUtc = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    for (const tz of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
+        await dansLeFuseau(tz, async () => {
+            const p = pageListeBlanche();
+            p.dernier('/scan-cve/liste-blanche').repond(reponse(200, { success: true, entrees: [
+                { id: 1, cve_id: 'CVE-2024-0001', reason: 'r', expires_at: jourUtc(0), created_at: '2026-06-30 23:30:00' },
+                { id: 2, cve_id: 'CVE-2024-0002', reason: 'r', expires_at: jourUtc(-1), created_at: '2026-06-30 23:30:00' }] }));
+            await laisse();
+            const [active, echue] = p.rw('lb-corps').querySelectorAll('tr').map((tr) => tr.textContent);
+            verifie(`encore valable le jour meme (${tz})`, active.includes(jourUtc(0)) && ! active.includes('echue'), active);
+            verifie(`echue le lendemain (${tz})`, echue.includes(jourUtc(-1)) && echue.includes('echue'), echue);
+            verifie(`le jour de pose suit le fuseau du portail (${tz})`, active.includes('2026-07-01'), active);
+        });
+    }
+});
+
+scenario('P5-16', 'aucun script ne formate une date sans passer par le socle', async () => {
+    const fautifs = readdirSync(JS).filter((n) => n.endsWith('.js') && n !== 'socle.js')
+        .filter((n) => /\.toLocale(Time)?String\(/.test(readFileSync(join(JS, n), 'utf8')));
+    verifie('chacun appelle RW.date, RW.jour ou RW.heure', fautifs.length === 0, fautifs.join(', '));
+});
+
+scenario('P5-16', 'RW.date : un autre fuseau, la forme anglaise, et ce qui n\'est pas un instant', async () => {
+    const avec = (fuseau) => page('', [], { fuseau }).fenetre.RW;
+    for (const d of Object.values(DATES_UTC)) {
+        verifie('fuseau transmis par la vue', avec('Pacific/Kiritimati').date(d.iso) === d.kiritimati, avec('Pacific/Kiritimati').date(d.iso));
+    }
+    const rw = avec('Europe/Paris');
+    for (const [entree, attendu] of [
+        ['Wed, 01 Jul 2026 10:00:00 GMT', '2026-07-01 12:00:00'],
+        ['2026-07-01T12:00:00+02:00', '2026-07-01 12:00:00'],
+        ['2026-07-01T10:00:00.123456+0000', '2026-07-01 12:00:00'],
+        ['2026-07-01T10:00:00Z', '2026-07-01 12:00:00'],
+        ['2026-07-01', '2026-07-01'], ['pas une date', 'pas une date'], ['', ''], [null, ''], [undefined, ''],
+    ]) {
+        verifie(`RW.date(${JSON.stringify(entree)})`, rw.date(entree) === attendu, rw.date(entree));
+    }
+    verifie('minuit s\'ecrit 00', rw.date('2026-06-30T22:00:00') === '2026-07-01 00:00:00', rw.date('2026-06-30T22:00:00'));
+    verifie('sans fuseau transmis, l\'heure est dite UTC', avec(null).date('2026-07-01T10:00:00') === '2026-07-01 10:00:00 UTC',
+        avec(null).date('2026-07-01T10:00:00'));
+});
+
 
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */
 

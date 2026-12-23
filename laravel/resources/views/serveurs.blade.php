@@ -373,7 +373,7 @@
                     <p class="rw-sous-titre-fort">{{ __('serveurs.cle_hote_titre') }}</p>
                     @if ($cle)
                         <p class="rw-aide" data-rw="serveur-cle-hote-empreinte">{{ __('serveurs.cle_hote_memorisee', [
-                            'depuis' => $cle['depuis'], 'type' => $cle['type'], 'empreinte' => substr($cle['empreinte'], 0, 16) . '…',
+                            'depuis' => \App\Support\Horodatage::affiche($cle['depuis']), 'type' => $cle['type'], 'empreinte' => substr($cle['empreinte'], 0, 16) . '…',
                         ]) }}</p>
                         <p class="rw-aide">{{ __('serveurs.cle_hote_aide') }}</p>
                         @if ($peutOublierCleHote)
@@ -447,7 +447,7 @@
                     <p class="rw-etiquette">{{ __('serveurs.notes_titre') }}</p>
                     @forelse ($notes[$m['id']] ?? [] as $n)
                         <div class="rw-ligne-note">
-                            <span class="rw-tableau__discret">{{ \Illuminate\Support\Carbon::parse($n['created_at'])->format('d/m H:i') }}</span>
+                            <span class="rw-tableau__discret">{{ \App\Support\Horodatage::affiche($n['created_at']) }}</span>
                             <strong>{{ $n['author'] }}</strong>
                             <span>{{ $n['content'] }}</span>
                             <form method="POST"

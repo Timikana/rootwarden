@@ -122,7 +122,8 @@ class ExportCveController extends Controller
         };
 
         $ligne(['# ' . __('cve.export_titre', ['machine' => $scan->machine_name])]);
-        $ligne(['# ' . __('cve.export_date', ['date' => $scan->scan_date])]);
+        $ligne(['# ' . __('cve.export_date', ['date' => \App\Support\Horodatage::affiche($scan->scan_date)
+            . ' (' . \App\Support\Horodatage::nomFuseau() . ')'])]);
         $ligne(['# ' . __('cve.export_paquets', ['nombre' => $scan->packages_scanned])]);
         $ligne(['# ' . __('cve.export_seuil', ['seuil' => $scan->min_cvss])]);
         $ligne(['# ' . __('cve.export_repartition', [

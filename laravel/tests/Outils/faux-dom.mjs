@@ -474,6 +474,10 @@ export function creePage(html, options) {
     doc.dispatchEvent = (ev) => { (doc._ecouteurs[ev.type] || []).forEach((f) => f(ev)); return true; };
 
     analyse(doc, '<meta name="csrf-token" content="jeton-de-test">', doc.head);
+    // `theme-tete.blade.php` ; `fuseau: null` = une page qui ne le porte pas.
+    if (o.fuseau !== null) {
+        analyse(doc, '<meta name="rw-fuseau" content="' + (o.fuseau || 'Europe/Paris') + '">', doc.head);
+    }
     analyse(doc, html, doc.body);
 
     const appels = [];

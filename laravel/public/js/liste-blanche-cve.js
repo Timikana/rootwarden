@@ -94,8 +94,7 @@
 
     function dateSeule(valeur) {
         if (!valeur) { return null; }
-        const d = new Date(String(valeur).replace(' ', 'T'));
-        return Number.isNaN(d.getTime()) ? String(valeur) : d.toLocaleDateString(L.langue || 'fr');
+        return window.RW.jour(valeur);
     }
 
     /**
@@ -107,9 +106,9 @@
      */
     function echeance(e) {
         if (!e.expires_at) { return { texte: L.sans_echeance || '', echue: false }; }
-        const j = new Date(String(e.expires_at).replace(' ', 'T'));
-        const passee = !Number.isNaN(j.getTime()) && j < new Date(new Date().toDateString());
-        return { texte: dateSeule(e.expires_at), echue: passee };
+        // Un jour de calendrier. Le serveur le juge au jour UTC : l'ecran aussi.
+        const jour = String(e.expires_at).slice(0, 10);
+        return { texte: jour, echue: jour < new Date().toISOString().slice(0, 10) };
     }
 
     function rend(entrees) {

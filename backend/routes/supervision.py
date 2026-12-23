@@ -106,7 +106,7 @@ def _cause_affichable(e, contexte):
     logger.error("[supervision] %s : %s", contexte, e)
     if isinstance(e, ConfigurationInvalide) or type(e).__name__ in _ERREURS_DE_CONNEXION:
         return str(e)[:300]
-    return "erreur interne (detail au journal du backend)"
+    return "erreur interne (détail au journal du backend)"
 
 
 def _champs_non_textuels(data, cles):
@@ -971,7 +971,7 @@ def _get_machine_agents(machine_id=None):
         result[mid][r['platform']] = {
             'version': r['agent_version'],
             'config_deployed': bool(r.get('config_deployed', False)),
-            'installed_at': str(r['installed_at']) if r.get('installed_at') else None,
+            'installed_at': r.get('installed_at'),
         }
     return result
 
@@ -1016,7 +1016,7 @@ def _backup_agent_config(client, root_pass, config_path):
     if rc != 0:
         # Le fichier existait et la copie a echoue : c'est un ECHEC, et il ne
         # doit plus pouvoir passer pour une absence de fichier.
-        raise RuntimeError(f"Echec backup: {stderr or out}")
+        raise RuntimeError(f"Échec backup: {stderr or out}")
     if 'NO_FILE' in out:
         return None
 
@@ -1039,9 +1039,6 @@ def get_config():
         result = dict(cfg)
         if result.get('tls_psk_value'):
             result['tls_psk_value'] = '********'
-        # Convertir les datetimes en string
-        if result.get('updated_at'):
-            result['updated_at'] = str(result['updated_at'])
         return jsonify({'success': True, 'config': result})
     except Exception as e:
         logger.error("[supervision/config GET] %s", e)
@@ -1159,7 +1156,7 @@ def save_config():
                 ))
             conn.commit()
 
-        return jsonify({'success': True, 'message': 'Configuration sauvegardee'})
+        return jsonify({'success': True, 'message': 'Configuration sauvegardée'})
     except Exception as e:
         logger.error("[supervision/config POST] %s", e)
         return erreur_interne(e)
@@ -1396,8 +1393,8 @@ def zabbix_version():
                 return jsonify({
                     'success': False,
                     'concluante': False,
-                    'message': "Sonde non concluante : la version n'a pas pu etre lue. "
-                               "L'inventaire n'a pas ete modifie.",
+                    'message': "Sonde non concluante : la version n'a pas pu être lue. "
+                               "L'inventaire n'a pas été modifié.",
                     'version': None,
                     'agent_type': None,
                     'machine_id': row['id'],
@@ -1715,7 +1712,7 @@ def zabbix_config_save():
 
     new_config = data.get('config', '')
     if not isinstance(new_config, str):
-        return jsonify({'success': False, 'message': 'config doit etre un texte'}), 400
+        return jsonify({'success': False, 'message': 'config doit être un texte'}), 400
     if not new_config.strip():
         return jsonify({'success': False, 'message': 'Configuration vide'}), 400
 
@@ -1749,7 +1746,7 @@ def zabbix_config_save():
                     # provenance.
                     # nosemgrep: rw-shell-fstring-execute-as-root
                     execute_as_root(client, f"cp {backup_path} {config_path}", root_pass)
-                return jsonify({'success': False, 'message': f'Ecriture echouee: {stderr}'}), 500
+                return jsonify({'success': False, 'message': f'Écriture échouée: {stderr}'}), 500
 
             # Restart agent
             # `config_path` / `config_dir` / `filename` / `service_name` — catalogue litteral `AGENT_REGISTRY:125`, cf. :1250.
@@ -1759,13 +1756,13 @@ def zabbix_config_save():
             if rc_r != 0:
                 return jsonify({
                     'success': True, 'restarted': False,
-                    'message': f'Config sauvegardee mais restart echoue: {stderr_r}',
+                    'message': f'Config sauvegardée mais restart échoué: {stderr_r}',
                     'backup': backup_path,
                 })
 
             return jsonify({
                 'success': True, 'restarted': True,
-                'message': 'Configuration sauvegardee et agent redemarre.',
+                'message': 'Configuration sauvegardée et agent redémarré.',
                 'backup': backup_path,
             })
     except Exception as e:
@@ -1896,7 +1893,7 @@ def zabbix_restore_backup():
             # nosemgrep: rw-shell-fstring-execute-as-root
             _, stderr, rc = execute_as_root(client, f"cp {backup_path} {config_path}", root_pass)
             if rc != 0:
-                return jsonify({'success': False, 'message': f'Restauration echouee: {stderr}'}), 500
+                return jsonify({'success': False, 'message': f'Restauration échouée: {stderr}'}), 500
 
             # Restart
             # `config_path` / `config_dir` / `filename` / `service_name` — catalogue litteral `AGENT_REGISTRY:125`, cf. :1250.
@@ -1906,11 +1903,11 @@ def zabbix_restore_backup():
             if rc_r != 0:
                 return jsonify({
                     'success': True, 'restarted': False,
-                    'message': f'Backup {backup_name} restaure mais restart echoue: {stderr_r}',
+                    'message': f'Backup {backup_name} restauré mais restart échoué: {stderr_r}',
                 })
 
             return jsonify({'success': True, 'restarted': True,
-                            'message': f'Backup {backup_name} restaure et agent redemarre.'})
+                            'message': f'Backup {backup_name} restauré et agent redémarré.'})
     except Exception as e:
         logger.error("[supervision] %s", e)
         return erreur_interne(e)
@@ -1957,7 +1954,7 @@ def save_overrides(machine_id):
             # Le cas mesure : un saut de ligne dans la valeur produisait une
             # directive autonome dans le fichier de configuration (E-85).
             refuses.append({'param': str(param)[:100],
-                            'raison': 'valeur multiligne ou avec un caractere de controle'})
+                            'raison': 'valeur multiligne ou avec un caractère de contrôle'})
             continue
         retenus[str(param)] = texte
 
@@ -1976,11 +1973,11 @@ def save_overrides(machine_id):
         if refuses:
             return jsonify({
                 'success': True, 'saved': len(retenus), 'rejected': refuses,
-                'message': f'{len(retenus)} override(s) enregistre(s), {len(refuses)} refuse(s).',
+                'message': f'{len(retenus)} override(s) enregistré(s), {len(refuses)} refusé(s).',
             })
 
         return jsonify({'success': True, 'saved': len(retenus), 'rejected': [],
-                        'message': 'Overrides sauvegardes'})
+                        'message': 'Overrides sauvegardés'})
     except Exception as e:
         logger.error("[supervision] %s", e)
         return erreur_interne(e)
@@ -2260,7 +2257,7 @@ def supervision_scan_all():
 
     if not machines:
         return jsonify({'success': True, 'queued': 0, 'background': True,
-                        'task_id': None, 'message': 'Aucune machine a relever'})
+                        'task_id': None, 'message': 'Aucune machine à relever'})
 
     from task_tracker import create_task
     try:
@@ -2269,7 +2266,7 @@ def supervision_scan_all():
         cree_par = None
     task_id = create_task(
         'supervision_scan',
-        f'Releve des agents de supervision ({len(machines)} machine(s), '
+        f'Relevé des agents de supervision ({len(machines)} machine(s), '
         f'{len(platforms)} plateforme(s))',
         created_by=cree_par)
 
@@ -2429,8 +2426,8 @@ def generic_version(platform):
                 return jsonify({
                     'success': False,
                     'concluante': False,
-                    'message': "Sonde non concluante : la version n'a pas pu etre lue. "
-                               "L'inventaire n'a pas ete modifie.",
+                    'message': "Sonde non concluante : la version n'a pas pu être lue. "
+                               "L'inventaire n'a pas été modifié.",
                     'version': None,
                     'platform': platform,
                     'machine_id': row['id'],
@@ -2661,7 +2658,7 @@ def generic_config_save(platform):
 
     new_config = data.get('config', '')
     if not isinstance(new_config, str):
-        return jsonify({'success': False, 'message': 'config doit etre un texte'}), 400
+        return jsonify({'success': False, 'message': 'config doit être un texte'}), 400
     if not new_config.strip():
         return jsonify({'success': False, 'message': 'Configuration vide'}), 400
 
@@ -2687,7 +2684,7 @@ def generic_config_save(platform):
                     # nosemgrep: rw-shell-fstring-execute-as-root
                     execute_as_root(client, f"cp {backup_path} {config_path}", root_pass)
                 return jsonify({'success': False, 'restarted': False,
-                                'message': f'Ecriture echouee: {stderr}'}), 500
+                                'message': f'Écriture échouée: {stderr}'}), 500
 
             # `config_path` / `config_dir` / `filename` / `service_name` — catalogue litteral `AGENT_REGISTRY:125`, cf. :1250.
             # nosemgrep: rw-shell-fstring-execute-as-root
@@ -2696,13 +2693,13 @@ def generic_config_save(platform):
             if rc_r != 0:
                 return jsonify({
                     'success': True, 'restarted': False,
-                    'message': f'Config {platform} sauvegardee mais restart echoue: {stderr_r}',
+                    'message': f'Config {platform} sauvegardée mais restart échoué: {stderr_r}',
                     'backup': backup_path,
                 })
 
             return jsonify({
                 'success': True, 'restarted': True,
-                'message': f'Config {platform} sauvegardee et agent redemarre.',
+                'message': f'Config {platform} sauvegardée et agent redémarré.',
                 'backup': backup_path,
             })
     except Exception as e:
@@ -2804,7 +2801,7 @@ def generic_restore(platform):
                 client, f"cp {backup_path} {config_path}", root_pass, logger=logger)
             if rc != 0:
                 return jsonify({'success': False, 'restarted': False,
-                                'message': f'Restauration echouee: {stderr}'}), 500
+                                'message': f'Restauration échouée: {stderr}'}), 500
 
             # `config_path` / `config_dir` / `filename` / `service_name` — catalogue litteral `AGENT_REGISTRY:125`, cf. :1250.
             # nosemgrep: rw-shell-fstring-execute-as-root
@@ -2813,11 +2810,11 @@ def generic_restore(platform):
             if rc_r != 0:
                 return jsonify({
                     'success': True, 'restarted': False,
-                    'message': f'Backup {backup_name} restaure mais restart echoue: {stderr_r}',
+                    'message': f'Backup {backup_name} restauré mais restart échoué: {stderr_r}',
                 })
 
             return jsonify({'success': True, 'restarted': True,
-                            'message': f'Backup {backup_name} restaure et {service_name} redemarre.'})
+                            'message': f'Backup {backup_name} restauré et {service_name} redémarré.'})
     except Exception as e:
         logger.error("[supervision] %s", e)
         return erreur_interne(e)
@@ -2840,8 +2837,6 @@ def get_platform_config(platform):
             result['tls_psk_value'] = '********'
         if result.get('telegraf_output_token'):
             result['telegraf_output_token'] = '********'
-        if result.get('updated_at'):
-            result['updated_at'] = str(result['updated_at'])
         return jsonify({'success': True, 'config': result})
     except Exception as e:
         return erreur_interne(e)
@@ -2947,7 +2942,7 @@ def save_platform_config(platform):
                     user_id,
                 ))
             conn.commit()
-        return jsonify({'success': True, 'message': f'Configuration {platform} sauvegardee'})
+        return jsonify({'success': True, 'message': f'Configuration {platform} sauvegardée'})
     except Exception as e:
         logger.error("[supervision/config/%s POST] %s", platform, e)
         return erreur_interne(e)
@@ -2968,7 +2963,7 @@ def _profile_fields(data):
         return None, 'Valeur invalide : listen_port'
     name = (data.get('name') or '').strip()
     if not _PROFILE_NAME_RE.fullmatch(name):
-        return None, 'Nom de profil invalide (alphanumerique, _, -, commence par lettre).'
+        return None, 'Nom de profil invalide (alphanumérique, _, -, commence par lettre).'
     platform = (data.get('platform') or 'zabbix').strip()
     if platform not in _VALID_PLATFORMS:
         return None, f'Plateforme invalide : {platform}'
@@ -3062,7 +3057,7 @@ def upsert_profile():
         return jsonify({'success': True, 'id': profile_id})
     except Exception as e:
         logger.error("[supervision/profiles POST] %s", e)
-        return jsonify({'success': False, 'message': 'Erreur interne (nom deja pris ?)'}), 500
+        return jsonify({'success': False, 'message': 'Erreur interne (nom déjà pris ?)'}), 500
 
 
 @bp.route('/supervision/profiles/<int:pid>', methods=['DELETE'])

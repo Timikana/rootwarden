@@ -84,7 +84,7 @@
         for (const c of commandes) {
             const tr = document.createElement('tr');
 
-            const quand = c.created_at ? new Date(c.created_at).toLocaleString() : '—';
+            const quand = window.RW.date(c.created_at) || '—';
             tr.appendChild(cellule(quand, 'rw-tableau__discret'));
             tr.appendChild(cellule(c.machine_name || (c.machine_id ? '#' + c.machine_id : '—')));
             tr.appendChild(cellule(c.user_name || (c.user_id ? '#' + c.user_id : libelles.system)));

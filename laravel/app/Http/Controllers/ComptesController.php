@@ -666,7 +666,7 @@ class ComptesController extends Controller
         $message = match (true) {
             $echeance === null => __('comptes.exp_pose'),
             $this->motDePasse->changementExige($id) === 'expire' => __('comptes.exp_pose_echue'),
-            default => __('comptes.exp_pose_echeance', ['date' => \Illuminate\Support\Carbon::parse((string) $echeance)->format('d/m/Y')]),
+            default => __('comptes.exp_pose_echeance', ['date' => \Illuminate\Support\Carbon::parse((string) $echeance)->format('Y-m-d')]),
         };
 
         return response()->json(['success' => true, 'message' => $message]);

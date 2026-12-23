@@ -24,7 +24,7 @@ temoin par UNE seule variable :
   - role suffisant, toutes les permissions SAUF celle(s) exigee(s) -> 403
   - role juste en dessous du role exige, toutes les permissions  -> 403
   - role 1 porteur de toutes les permissions et de la machine 4242, qui
-    demande la machine 4243 (corps, query, chemin) -> 403 « Acces refuse a cette
+    demande la machine 4243 (corps, query, chemin) -> 403 « Accès refusé à cette
     machine » (seulement si la route admet le role 1 : au-dessus, tout le parc
     est accorde et la borne ne peut pas refuser)
   - la meme chose avec une LISTE `machine_ids` [4242, 4243] seule -> 403 ;
@@ -43,7 +43,7 @@ from tests.releve_gardes import releve
 _TABLE = Path(__file__).with_name('gardes_backend.json')
 
 REFUS_DE_GARDE = 'Permission insuffisante'
-REFUS_MACHINE = 'Acces refuse a cette machine'
+REFUS_MACHINE = 'Accès refusé à cette machine'
 MACHINE_ACCORDEE = 4242
 MACHINE_REFUSEE = 4243
 _PARAMS_MACHINE = ('mid', 'machine_id', 'server_id')

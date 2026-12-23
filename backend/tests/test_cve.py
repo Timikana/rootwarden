@@ -363,7 +363,7 @@ class TestRequireMachineAccessLitToutesLesSources:
         resp = client.get('/cve_results?machine_id=99', headers=user_headers,
                           json={'machine_id': 1})
         assert resp.status_code == 403
-        assert resp.get_json()['message'] == 'Acces refuse a cette machine'
+        assert resp.get_json()['message'] == 'Accès refusé à cette machine'
 
     def test_refuse_quand_le_corps_porte_une_machine_interdite(self, client, user_headers, mock_cursor):
         """Et la symetrie : query autorisee, corps interdit. Les deux comptent."""
@@ -371,7 +371,7 @@ class TestRequireMachineAccessLitToutesLesSources:
         resp = client.get('/cve_results?machine_id=1', headers=user_headers,
                           json={'machine_id': 99})
         assert resp.status_code == 403
-        assert resp.get_json()['message'] == 'Acces refuse a cette machine'
+        assert resp.get_json()['message'] == 'Accès refusé à cette machine'
 
     def test_autorise_une_source_unique_legitime(self, client, user_headers, mock_cursor):
         """Non-regression : un appel normal n'a qu'une source, et il passe."""

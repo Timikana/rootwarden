@@ -415,22 +415,10 @@ window.RW_FAIL2BAN = true;
     }
 
     /**
-     * LA DATE SUIT LA LANGUE DE L'INTERFACE.
-     *
-     * Le legacy ecrit `toLocaleString('fr-FR')` en dur (`main.js:298`) : la date
-     * reste au format francais meme en anglais (E-158). On lit la langue sur
-     * `<html lang>`, que le gabarit du portage remplit par `app()->getLocale()`
-     * — a la difference du legacy, qui l'ecrit « fr » en dur.
+     * La langue de l'interface, lue sur `<html lang>`, pour l'axe de la frise.
      */
     function langue() {
         return document.documentElement.getAttribute('lang') || 'fr';
-    }
-    function dateLisible(brut) {
-        if (! brut) { return ''; }
-        var d = new Date(brut);
-        if (isNaN(d.getTime())) { return String(brut); }
-
-        return d.toLocaleString(langue());
     }
 
     /**
@@ -473,7 +461,7 @@ window.RW_FAIL2BAN = true;
         lignes.forEach(function (h) {
             var tr = document.createElement('tr');
             [
-                dateLisible(h.created_at),
+                window.RW.date(h.created_at),
                 h.jail || '',
                 h.ip_address || '',
             ].forEach(function (v, i) {
@@ -606,7 +594,7 @@ window.RW_FAIL2BAN = true;
             // L'AXE EST VISIBLE. Le legacy ne met les dates que dans `title`.
             var etiquette = document.createElement('span');
             etiquette.className = 'rw-frise__date';
-            // La date de l'axe suit la LANGUE, comme celles du tableau : un
+            // La date de l'axe suit la LANGUE : un
             // fragment d'ISO (« 08-24 ») n'est ni francais ni anglais, et se lit
             // a l'envers selon le lecteur.
             var d = new Date(j + 'T00:00:00');
@@ -1700,7 +1688,7 @@ window.RW_FAIL2BAN = true;
             (m.jamais ? 'f2b-cible-jamais-' : 'f2b-cible-date-') + m.id);
         etat.textContent = m.jamais
             ? (textes.portee_jamais || '')
-            : remplit('portee_releve_le', { date: dateLisible(m.releve_le) });
+            : remplit('portee_releve_le', { date: window.RW.date(m.releve_le) });
         marques.appendChild(etat);
 
         ligne.appendChild(marques);

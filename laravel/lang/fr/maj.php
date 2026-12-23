@@ -27,6 +27,7 @@ return [
     'th_status'        => 'Disponibilité',
     'th_planification' => 'Planification',
     'planif_execution' => 'Dernière exécution :',
+    'heure_machine'    => '(heure de la machine)',
     'execution_non_relevee' => 'non relevée',
     'redemarrage_requis'      => 'redémarrage requis',
     'redemarrage_requis_aide' => ':machine attend un redémarrage pour finir une mise à jour.',

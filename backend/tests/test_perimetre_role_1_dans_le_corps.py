@@ -55,10 +55,10 @@ def _rollback(client, user_headers, mock_cursor):
 
 @pytest.mark.accorde('can_manage_iptables', a=UTILISATEUR_ID, machines=[A_MOI])
 def test_rollback_refuse_la_version_d_une_machine_non_attribuee(client, user_headers, mock_cursor):
-    assert _rollback(client, user_headers, mock_cursor) == (403, 'Acces refuse a cette machine')
+    assert _rollback(client, user_headers, mock_cursor) == (403, 'Accès refusé à cette machine')
 
 
 @pytest.mark.accorde('can_manage_iptables', a=UTILISATEUR_ID, machines=[A_MOI, A_AUTRUI])
 def test_temoin_rollback_passe_le_controle_si_la_machine_est_attribuee(
         client, user_headers, mock_cursor):
-    assert _rollback(client, user_headers, mock_cursor) == (409, 'Version vide, restauration refusee')
+    assert _rollback(client, user_headers, mock_cursor) == (409, 'Version vide, restauration refusée')

@@ -538,18 +538,7 @@
                 n.className = 'rw-liste-etats__nom';
                 n.textContent = String(x.name || x.rule_name || '—');
                 var d = document.createElement('span');
-                /*
-                 * ⚠ E-335 — FLASK SERIALISE LES DATES EN RFC 1123, PAS EN ISO.
-                 * `jsonify` rend « Tue, 26 May 2026 15:49:45 GMT », et un
-                 * `slice(0, 10)` dessus donnait « Tue, 26 Ma » — vu a l'image.
-                 * On PARSE au lieu de decouper : une date qui se lit par sa
-                 * position suppose un format.
-                 */
-                var quand = '';
-                if (x.updated_at) {
-                    var d0 = new Date(x.updated_at);
-                    quand = isNaN(d0.getTime()) ? String(x.updated_at) : d0.toISOString().slice(0, 10);
-                }
+                var quand = window.RW.jour(x.updated_at);
                 /*
                  * ⚠ `x.kind` N'EXISTE PAS. `list_rules` rend `rule_type`
                  * (`wazuh.py:1078`) : le type d'une regle ne s'affichait donc

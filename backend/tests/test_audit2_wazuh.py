@@ -137,7 +137,7 @@ class TestValidationXmlSansXmllint:
     ])
     def test_declaration_refusee_avant_l_analyse(self, contenu, sans_xmllint):
         """La surete ne repose plus sur la seule enveloppe <root>."""
-        assert wz._validate_xml(contenu) == (False, 'XML invalide : declaration DOCTYPE ou ENTITY refusee')
+        assert wz._validate_xml(contenu) == (False, 'XML invalide : déclaration DOCTYPE ou ENTITY refusée')
 
     @pytest.mark.parametrize('contenu', [
         '<group name="local,"><rule id="100001" level="5"><match>x</match></rule></group>',

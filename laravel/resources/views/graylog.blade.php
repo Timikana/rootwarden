@@ -179,7 +179,7 @@
                         <tbody>
                             @foreach ($historique as $ligne)
                                 <tr>
-                                    <td>{{ $ligne->created_at }}</td>
+                                    <td>{{ \App\Support\Horodatage::affiche($ligne->created_at) }}</td>
                                     <td>{{ $ligne->user_name ?? '—' }}</td>
                                     <td class="rw-tableau__discret">{{ $ligne->action }}</td>
                                 </tr>

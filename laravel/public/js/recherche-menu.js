@@ -75,10 +75,10 @@
         titre.textContent = item.label || '';
         a.appendChild(titre);
 
-        if (item.sub) {
+        if (item.sub || item.quand) {
             var detail = document.createElement('div');
             detail.className = 'rw-resultat__detail';
-            detail.textContent = item.sub;
+            detail.textContent = [item.sub, window.RW.date(item.quand)].filter(Boolean).join(' · ');
             a.appendChild(detail);
         }
         if (cible && cible.externe) {

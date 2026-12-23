@@ -67,10 +67,6 @@ def tasks_list():
         logger.error("tasks_list: %s", e)
         return jsonify({'success': False, 'message': 'Erreur BDD'}), 500
 
-    for r in rows:
-        for k in ('created_at', 'started_at', 'finished_at'):
-            if r.get(k) and hasattr(r[k], 'isoformat'):
-                r[k] = r[k].isoformat()
     return jsonify({'success': True, 'total': total, 'limit': limit,
                     'offset': offset, 'tasks': rows})
 
