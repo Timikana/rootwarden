@@ -52,6 +52,7 @@ return [
     'badge_partiel' => 'PARTIAL',
     'a_creer' => 'Accounts that will be created:',
     'a_revoquer' => 'Access that will be revoked (key removed, account kept):',
+    'noms_refuses' => 'Authorised accounts whose name is not accepted (all uppercase, space, accent…) — nothing will be set for them, rename them:',
     'sans_cle' => 'Authorised accounts with no key for this machine — their keys will be removed there:',
     'lien_comptes_distants' => 'Open remote accounts',
 

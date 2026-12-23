@@ -46,7 +46,9 @@ FILE_SUFFIX = '.conf'
 def _validate_username(username: str) -> str:
     username = (username or '').strip()
     if not nom_utilisable_dans_sudoers(username):
-        raise ValueError(f"Nom d'utilisateur invalide : {username!r}")
+        reste = (" - rien ne peut lui etre pose, une politique en place peut etre retiree"
+                 if nom_sur_pour_retrait(username) else '')
+        raise ValueError(f"Nom d'utilisateur invalide : {username!r}{reste}")
     return username
 
 

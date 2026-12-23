@@ -2045,6 +2045,42 @@ for (const [code, attendu] of [['nom_reserve', 'motif_nom_reserve'], ['construct
     });
 }
 
+scenario('P2-03', 'comptes distants : un nom reserve garde les gestes qui retirent, pas celui qui pose', async () => {
+    const LONG = 'x'.repeat(33);
+    const p = page(`
+        ${ilot('distants-libelles', libellesDe('comptes-distants.js', { url_inventaire: '/api/gateway/server_users_inventory', reserves_texte: 'R:{liste}', illisibles_texte: 'I:{nombre}:{liste}' }))}
+        <button data-rw="distants-scanner" data-machine="3">scanner</button>
+        <div data-rw="distants-illisibles" hidden></div><p data-rw="distants-reserves"></p>
+        <table><tbody>
+            <tr data-rw="distant-ligne" data-username="DEV"><td><span data-rw="distant-statut">gere</span></td></tr>
+            <tr data-rw="distant-ligne" data-username="${LONG}"><td><span data-rw="distant-statut">gere</span></td></tr></tbody></table>
+        <select data-rw="distants-geste-compte"><option value="">--</option>
+            <option value="alice">alice</option><option value="DEV">DEV</option><option value="${LONG}">long</option></select>
+        <button data-rw="distant-retirer-cles">Effacer</button><button data-rw="distant-sshd">sshd</button>
+        <button data-rw="distant-supprimer">Supprimer</button><p data-rw="distant-geste-etat"></p>
+        <div data-rw="distant-panneau" data-machine="3" data-nom-machine="srv-c" hidden>
+            <h2 data-rw="distant-panneau-titre"></h2><p data-rw="distant-panneau-texte"></p>
+            <button data-rw="distant-annuler">non</button><button data-rw="distant-confirmer">oui</button></div>`,
+    'comptes-distants.js');
+    p.dernier('/server_users_inventory').repond(reponse(200, { success: true, invalides_count: 1, comptes: [
+        { username: 'alice', nom_valide: true, retrait_possible: true, motif_invalide: null },
+        { username: 'DEV', nom_valide: false, retrait_possible: true, motif_invalide: 'nom_reserve' },
+        { username: LONG, nom_valide: false, retrait_possible: false, motif_invalide: 'trop_long' }] }));
+    await laisse();
+    verifie('DEV est annonce a part', p.rw('distants-reserves').textContent === 'R:DEV', p.rw('distants-reserves').textContent);
+    const ill = p.rw('distants-illisibles').textContent;
+    verifie('seul le nom trop long est dit illisible', ill.includes('I:1:' + LONG + ' (') && ! ill.includes('DEV'), ill);
+    const choix = [...p.document.querySelectorAll('[data-rw="distants-geste-compte"] option')].map((o) => o.value);
+    verifie('DEV reste proposable, le nom trop long non', JSON.stringify(choix) === '["","alice","DEV"]', JSON.stringify(choix));
+    gesteDistant(p, 'DEV', 'distant-sshd');
+    verifie('autoriser dans sshd ne s\'ouvre pas', p.rw('distant-panneau').hidden
+        && p.rw('distant-geste-etat').textContent === 'geste_reserve', p.rw('distant-geste-etat').textContent);
+    gesteDistant(p, 'DEV', 'distant-supprimer');
+    p.rw('distant-confirmer').click();
+    const a = p.dernier('/delete_remote_user');
+    verifie('la suppression part sur DEV', !! a && a.corps.username === 'DEV', a && JSON.stringify(a.corps));
+});
+
 scenario('L6-19', 'comptes distants : un double clic sur « confirmer » n\'envoie qu\'un geste', async () => {
     const p = pageDistants();
     gesteDistant(p, 'alice', 'distant-supprimer');

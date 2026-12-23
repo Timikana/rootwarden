@@ -52,6 +52,7 @@ return [
     'badge_partiel' => "PARTIEL",
     'a_creer' => 'Comptes qui seront créés :',
     'a_revoquer' => 'Accès qui seront révoqués (clé retirée, compte conservé) :',
+    'noms_refuses' => "Comptes habilités dont le nom n'est pas accepté (tout en majuscules, espace, accent…) — rien ne leur sera posé, renommez-les :",
     'sans_cle' => 'Comptes autorisés sans clé pour cette machine — leurs clés y seront retirées :',
     'lien_comptes_distants' => 'Ouvrir les comptes distants',
 

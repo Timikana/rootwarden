@@ -507,6 +507,8 @@ export function creePage(html, options) {
         TextDecoder, TextEncoder, URLSearchParams, URL, JSON, Promise, Date, Math, Number, String,
         Object, Array, Boolean, Error, TypeError, RegExp, Map, Set, Symbol, parseInt, parseFloat, isNaN,
         encodeURIComponent, decodeURIComponent,
+        // Des noms simples dans les scenarios : rien a echapper.
+        CSS: { escape: (x) => String(x) },
         fetch: fetchPilote,
         confirm: (q) => { page.confirmations.push(q); return page.reponseConfirm; },
         alert: () => {},

@@ -266,18 +266,14 @@ class AccesSftp
      */
     public function comptes(int $machine): array
     {
-        // Audit n°2, L1-02 : un nom que le backend refuse pour une politique
-        // (`ALL`, un alias en majuscules, un point, un tiret en tete) n'est plus
-        // propose. Le refus du backend reste la garde ; ceci evite d'offrir un
-        // geste voue a l'echec — ou, avant le correctif, a `ALL ALL=...`.
-        return array_values(array_filter(
-            DB::select(
-                'SELECT id, username, status FROM server_user_inventory '
-                . "WHERE machine_id = ? AND status IN ('managed','pending_review') "
-                . 'ORDER BY username',
-                [$machine]
-            ),
-            static fn (object $c): bool => ComptesDistants::nomPourSudoers($c->username ?? null),
+        // Un nom que le backend refuse pour POSER une politique (`ALL`, un alias
+        // en majuscules, un point) reste liste pour la RETIRER : l'ecran eteint
+        // « Deployer » d'apres `pose_possible`. Un nom dangereux n'est pas liste.
+        return ComptesDistants::pourPolitiques(DB::select(
+            'SELECT id, username, status FROM server_user_inventory '
+            . "WHERE machine_id = ? AND status IN ('managed','pending_review') "
+            . 'ORDER BY username',
+            [$machine]
         ));
     }
 

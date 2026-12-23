@@ -48,6 +48,7 @@ return [
     'auditer'       => 'Audit',
     'retirer'       => 'Remove…',
     'aide_deployer' => 'Writes the block to the machine, after validating the configuration.',
+    'retrait_seul' => 'Nothing can be deployed for this account: its name is all uppercase, contains a dot or starts with a digit, and the machine would not apply the rule. A policy already in place can be removed.',
     'aide_auditer'  => 'Reads the block present on the machine. Changes nothing.',
     'aide_retirer'  => 'Deletes this block from the machine.',
 

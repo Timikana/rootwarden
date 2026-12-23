@@ -55,6 +55,8 @@
                 DECIDE. Ce qui manque pour un affichage durable est dit au Lead.
             --}}
             <div class="rw-encart" data-rw="distants-illisibles" hidden></div>
+            {{-- Noms RESERVES (`DEV`) : on ne leur pose rien, on peut tout leur retirer. --}}
+            <p class="rw-annonce rw-annonce--attention" data-rw="distants-reserves"></p>
         @endif
     </section>
 
