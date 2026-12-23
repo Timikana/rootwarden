@@ -481,38 +481,99 @@ def get_opencve_client() -> OpenCVEClient:
 # Cache TTL 7 jours par defaut : les CPE d'une CVE bougent peu, on evite de
 # bombarder NVD a chaque scan.
 
+_EPOCH_RE = re.compile(r'^\d+:')
+# Marques de reempaquetage Debian (`1.2.13.dfsg`, `4.13+dfsg1`, `1.0~ds2`) : le
+# code amont est le meme, elles ne comptent pas dans la version.
+_REEMPAQUETAGE_RE = re.compile(r'[.+~-](?:dfsg|ds|repack|debian)(?=[\d.+~-]|$).*$')
+# Paquet natif reconstruit pour une version stable (`1.2~deb12u1`).
+_RECONSTRUCTION_RE = re.compile(r'~(?:deb|bpo|ubuntu)\d.*$')
+_PREVERSIONS = frozenset({'alpha', 'beta', 'rc', 'pre', 'preview', 'dev'})
+
+
+def version_amont(version: str) -> str:
+    """La version AMONT d'un paquet Debian (`[epoque:]amont[-revision]`).
+
+    NVD ne connait que l'amont. Laisser la revision (`8.5.0-2`) faisait juger
+    `8.5.0-2` superieur a `8.5.0` : une CVE « jusqu'a 8.5.0 inclus », ou donnee
+    pour 8.5.0 exactement, etait ecartee.
+
+        8.5.0-2                 -> 8.5.0
+        1:9.2p1-2+deb12u3       -> 9.2p1
+        1:1.2.13.dfsg-1         -> 1.2.13
+        2.0.0~rc1-1             -> 2.0.0~rc1     (AVANT 2.0.0 : le ~ est garde)
+        1:2.7.0+really2.6.1-1   -> 2.6.1         (la vraie version installee)
+        12.4+deb12u5            -> 12.4          (paquet natif, sans revision)
+    """
+    v = _EPOCH_RE.sub('', (version or '').strip())
+    if '-' in v:
+        v = v.rsplit('-', 1)[0]
+    reelle = re.search(r'\+really(\d.*)$', v)
+    if reelle:
+        v = reelle.group(1)
+    v = _REEMPAQUETAGE_RE.sub('', v)
+    v = _RECONSTRUCTION_RE.sub('', v)
+    v = re.sub(r'\+.*$', '', v)
+    return v or version
+
+
 class _VersionTuple:
     """
     Parser de version "tolerant" pour comparaisons CPE.
 
-    Linux/Debian/upstream produisent des versions tres heterogenes :
-        '6.1.0-18-amd64', '3.0.11-1~deb12u2', '1:9.2p1', '2.31', '4.32.1f'.
+    Les deux cotes sont des versions AMONT (voir `version_amont`), tres
+    heterogenes : '6.1.76', '9.2p1', '2.31', '1.1.1n', '2.0.0~rc1'.
 
     On extrait la sequence numerique principale (entiers + suffixes alpha) et
-    on compare lexicographiquement par tuples. Approximatif mais robuste : si
+    on compare champ par champ ; le plus court est complete par des zeros
+    (`12` = `12.0`). Une preversion (`rc`, `beta`...) passe AVANT la version
+    finale, un autre suffixe (`p1`, `n`) APRES. Approximatif mais robuste : si
     on peut pas parser, on retombe sur la comparaison string.
     """
-    _SPLIT_RE = re.compile(r'(\d+|[A-Za-z]+)')
+    _SPLIT_RE = re.compile(r'(\d+|[A-Za-z]+|~)')
+    _ZERO = (0, 0)
 
     def __init__(self, raw: str):
         self.raw = raw or ''
-        # Strip epoch Debian (1:9.2p1 -> 9.2p1) et suffixe distro (-deb12u3)
-        cleaned = _EPOCH_RE.sub('', self.raw)
-        cleaned = _DISTRO_RE.sub('', cleaned)
+        cleaned = re.sub(r'\+.*$', '', _EPOCH_RE.sub('', self.raw))
+        jetons = [j.lower() for j in self._SPLIT_RE.findall(cleaned)]
         parts = []
-        for tok in self._SPLIT_RE.findall(cleaned):
-            if tok.isdigit():
+        for i, tok in enumerate(jetons):
+            if tok == '~':
+                # `~rc1` vaut `rc1` ; tout autre `~x` precede aussi la version.
+                if i + 1 >= len(jetons) or jetons[i + 1] not in _PREVERSIONS:
+                    parts.append((-2, ''))
+            elif tok.isdigit():
                 parts.append((0, int(tok)))
             else:
-                # alpha < digit dans CPE (ex: rc1 < 1) : on prefixe 1 pour mettre apres
-                parts.append((1, tok.lower()))
+                parts.append((-1 if tok in _PREVERSIONS else 1, tok))
         self.parts = tuple(parts) if parts else ((1, cleaned.lower()),)
 
-    def __lt__(self, other): return self.parts < other.parts
-    def __le__(self, other): return self.parts <= other.parts
-    def __gt__(self, other): return self.parts > other.parts
-    def __ge__(self, other): return self.parts >= other.parts
-    def __eq__(self, other): return self.parts == other.parts
+    def _compare(self, other) -> int:
+        n = max(len(self.parts), len(other.parts))
+        a = self.parts + (self._ZERO,) * (n - len(self.parts))
+        b = other.parts + (self._ZERO,) * (n - len(other.parts))
+        return (a > b) - (a < b)
+
+    def __lt__(self, other): return self._compare(other) < 0
+    def __le__(self, other): return self._compare(other) <= 0
+    def __gt__(self, other): return self._compare(other) > 0
+    def __ge__(self, other): return self._compare(other) >= 0
+    def __eq__(self, other): return self._compare(other) == 0
+
+
+def _version_exacte(installed: '_VersionTuple', version: str, maj: str) -> bool:
+    """La version installee est-elle celle, EXACTE, d'un CPE (champs version et update) ?
+
+    NVD range `9.2p1` en `9.2` + `p1`, et `2.0.0-rc1` en `2.0.0` + `rc1`. Une
+    preversion ne vaut que pour elle : `2.0.0:rc1` ne dit rien de `2.0.0`.
+    """
+    maj = re.sub(r'^patch(?=\d)', 'p', (maj or '').replace('\\', '').lower())
+    if maj in ('', '*', '-'):
+        return installed == _VersionTuple(version)
+    if installed == _VersionTuple(version + maj):
+        return True
+    preversion = re.match(r'[a-z]*', maj).group(0) in _PREVERSIONS
+    return not preversion and installed == _VersionTuple(version)
 
 
 def _version_matches_cpe_range(installed: str, cpe_match: dict) -> bool:
@@ -541,7 +602,7 @@ def _version_matches_cpe_range(installed: str, cpe_match: dict) -> bool:
     if len(parts) >= 6:
         cpe_version = parts[5]
         if cpe_version not in ('*', '-', '', 'ANY'):
-            return _VersionTuple(cpe_version) == inst
+            return _version_exacte(inst, cpe_version, parts[6] if len(parts) > 6 else '')
 
     # 2) Range check
     has_range = False
@@ -829,10 +890,6 @@ def cve_applies_to_version(cve_id: str, product: str, installed_version: str,
 # Récupération des packages via SSH
 # ────────────────────────────────────────────────────────────────────────────
 
-_EPOCH_RE   = re.compile(r'^\d+:')
-_DISTRO_RE  = re.compile(r'[+~].*$')
-
-
 def get_installed_packages(ssh_client) -> list[dict]:
     """
     Liste les packages installés via dpkg-query (ne nécessite pas root).
@@ -863,13 +920,10 @@ def get_installed_packages(ssh_client) -> list[dict]:
         clean_name = name.split(':')[0]  # retirer :amd64 etc.
         if clean_name in seen:
             continue  # Déjà vu - skip le doublon multiarch
-        # Nettoyer le numéro de version (epoch + suffixe Debian)
-        clean = _EPOCH_RE.sub('', version)
-        clean = _DISTRO_RE.sub('', clean)
         seen[clean_name] = {
             'name':          clean_name,
             'version':       version,
-            'clean_version': clean,
+            'clean_version': version_amont(version),
         }
     return list(seen.values())
 
@@ -1002,10 +1056,10 @@ def get_system_components(ssh_client) -> list[dict]:
             "openssl version 2>/dev/null | head -1", timeout=10
         )
         ssl_raw = stdout.read().decode().strip()
-        # OpenSSL 3.0.11 → 3.0.11
+        # OpenSSL 3.0.11 → 3.0.11 ; 1.1.1n → 1.1.1n (la lettre EST la version)
         if ssl_raw and 'OpenSSL' in ssl_raw:
             import re as _re
-            match = _re.search(r'OpenSSL\s+(\d+\.\d+\.\d+)', ssl_raw)
+            match = _re.search(r'OpenSSL\s+(\d+\.\d+\.\d+[a-z]{0,2})\b', ssl_raw)
             if match:
                 components.append({
                     'name': 'openssl',
