@@ -311,7 +311,7 @@ def _build_forward_conf(cfg):
         if '\n' in ligne or '\r' in ligne:
             raise ValueError(
                 f'directive rsyslog multiligne a l index {i} : une valeur porte '
-                f'un saut de ligne et injecterait une directive non demandee'
+                f'un saut de ligne et injecterait une directive non demandée'
             )
     return '\n'.join(lines)
 
@@ -510,7 +510,7 @@ def deploy():
             out, err_out, code = execute_as_root(client, install_cmd, root_pwd, logger=logger, timeout=180)
             if code != 0:
                 _audit(user_id, 'deploy_fail_install', f"machine_id={row['id']} code={code}")
-                return jsonify({'success': False, 'message': 'Installation rsyslog echouee',
+                return jsonify({'success': False, 'message': 'Installation rsyslog échouée',
                                 'stderr': (err_out or '')[-1500:]}), 500
 
             # Detection version
@@ -657,7 +657,7 @@ def uninstall():
             # ecrire `False` affirmerait un retrait qui n'a pas eu lieu.
             _audit(user_id, 'uninstall_fail', f"machine_id={row['id']} code={code}")
             return jsonify({'success': False,
-                            'message': 'Retrait echoue : le transfert peut etre encore actif',
+                            'message': 'Retrait échoué : le transfert peut être encore actif',
                             'stderr': (err_out or '')[-1500:]}), 500
 
         _upsert_state(row['id'], forward_deployed=False)
