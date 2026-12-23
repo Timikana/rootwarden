@@ -1582,15 +1582,31 @@ scenario('L6-22', 'groupes : un depliage de membres ancien ne remplace pas la li
         && ! boite.textContent.includes('m-perime'), boite.textContent);
 });
 
+/*
+ * Audit n°3, P5-09 : la PLACE du message vient du gabarit, pas de la fixture. La
+ * fixture le posait hors du formulaire alors que la vue l'y enfermait.
+ */
+function messagePlanifDansLaVue() {
+    const vue = readFileSync(join(ICI, '..', '..', 'resources', 'views', 'audit-ssh.blade.php'), 'utf8');
+    const debut = vue.indexOf('data-rw="audit-ssh-planif-bloc"');
+    const message = vue.indexOf('data-rw="audit-ssh-planif-message"');
+    // Le nombre de <div> encore ouverts entre le debut du formulaire et le message.
+    const entre = vue.slice(debut, message);
+    const profondeur = 1 + (entre.match(/<div\b/g) || []).length - (entre.match(/<\/div>/g) || []).length;
+    const p = '<p data-rw="audit-ssh-planif-message"></p>';
+    return profondeur > 0 ? `<div hidden>${p}</div>` : p;
+}
+
 function pageAuditSsh(planifParMachine) {
-    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planif-bloc',
-        'planif-message', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
+    const ancres = ['config-bloc', 'config-contenu', 'config-titre', 'flotte', 'historique', 'planifs', 'planif-valeur-aide', 'planif-valeur-bloc', 'politique', 'relever-message'];
     return page(`
         ${ilot('audit-ssh-libelles', libellesDe('audit-ssh.js', { np_sur_serveur: 'sur :nom' }))}
         <select data-rw="audit-ssh-serveur"><option value="">--</option>
             <option value="1">srv-a</option><option value="2">srv-b</option></select>
         <button data-rw="audit-ssh-relever">relever</button><button data-rw="audit-ssh-config">config</button>
         <button data-rw="audit-ssh-parc">parc</button>
+        <button data-rw="audit-ssh-planif-creer">c</button>
+        <div data-rw="audit-ssh-planif-bloc" hidden>
         <input data-rw="audit-ssh-planif-nom"><select data-rw="audit-ssh-planif-portee"><option value="all">all</option>
             ${planifParMachine ? '<option value="machines">machines</option>' : ''}</select>
         <select data-rw="audit-ssh-planif-freq"><option value="0 3 * * *">q</option></select>
@@ -1598,8 +1614,10 @@ function pageAuditSsh(planifParMachine) {
         ? `${ilot('audit-ssh-planif-listes', { environment: [], tag: [], machines: [{ id: 1, nom: 'srv-a' }, { id: 2, nom: 'srv-b' }] })}
            <select data-rw="audit-ssh-planif-valeur"></select>`
         : '<input data-rw="audit-ssh-planif-valeur">'}
-        <button data-rw="audit-ssh-planif-creer">c</button><button data-rw="audit-ssh-planif-annuler">a</button>
+        <button data-rw="audit-ssh-planif-annuler">a</button>
         <button data-rw="audit-ssh-planif-valider">v</button>
+        </div>
+        ${messagePlanifDansLaVue()}
         ${ancres.map((a) => `<div data-rw="audit-ssh-${a}"></div>`).join('')}
         <div data-rw="audit-ssh-panneau" hidden>
             <h2 data-rw="audit-ssh-panneau-titre"></h2><p data-rw="audit-ssh-panneau-texte"></p>
@@ -1609,6 +1627,85 @@ function pageAuditSsh(planifParMachine) {
             <button data-rw="audit-ssh-panneau-confirmer" hidden>confirmer</button>
         </div>`, 'audit-ssh.js');
 }
+
+/*
+ * ══ AUDIT N°3, P5-03 : L'ECRAN LIT CE QUE LA ROUTE REND ══
+ *
+ * Les lignes ci-dessous ont la forme EXACTE de `ssh_audit_fleet`,
+ * `ssh_audit_policies_get` et `ssh_audit_results` (backend/routes/ssh_audit.py) ;
+ * `tests/test_audit3_contrat_ecran_audit_ssh.py` tient le meme contrat de l'autre cote.
+ */
+const PARC_RENDU = { machine_id: 1, server: 'srv-a', name: 'srv-a', ip: '192.0.2.1', score: 65, grade: 'C',
+    critical_count: 1, high_count: 0, ssh_version: 'OpenSSH_9.2p1', last_scan: '2026-12-22T03:00:00' };
+const POLITIQUE_RENDUE = { id: 1, machine_id: null, directive: 'PermitRootLogin', policy: 'audit', reason: null,
+    updated_by: '1', updated_at: '2026-12-01T10:00:00' };
+const RELEVE_RENDU = { id: 5, machine_id: 1, score: 65, grade: 'C', critical_count: 1, high_count: 0, medium_count: 1,
+    low_count: 0, ssh_version: 'OpenSSH_9.2p1', audited_at: '2026-12-22T03:00:00', audited_by: '1', findings: [] };
+
+scenario('P5-03', 'audit SSH : le parc releve s\'affiche', async () => {
+    const p = pageAuditSsh();
+    p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [PARC_RENDU], total: 1 }));
+    await laisse();
+    const texte = p.rw('audit-ssh-flotte').textContent;
+    verifie('le serveur et sa note sont la', texte.includes('srv-a') && texte.includes('65') && texte.includes('2026-12-22'), texte);
+    verifie('« aucun serveur releve » n\'est pas dit', ! texte.includes('flotte_vide'), texte);
+});
+
+scenario('P5-03', 'audit SSH : temoin — un parc jamais releve le dit', async () => {
+    const p = pageAuditSsh();
+    p.dernier('/ssh-audit/fleet').repond(reponse(200, { success: true, results: [], total: 0 }));
+    await laisse();
+    verifie('le vide est dit', p.rw('audit-ssh-flotte').textContent === 'flotte_vide', p.rw('audit-ssh-flotte').textContent);
+});
+
+scenario('P5-03', 'audit SSH : une directive auditee n\'est pas dite ignoree, l\'historique porte sa date', async () => {
+    const p = pageAuditSsh();
+    p.choisit(p.rw('audit-ssh-serveur'), '1');
+    p.dernier('/ssh-audit/policies').repond(reponse(200, { success: true, total: 2, policies: [POLITIQUE_RENDUE,
+        Object.assign({}, POLITIQUE_RENDUE, { id: 2, directive: 'X11Forwarding', policy: 'ignore', reason: 'poste graphique' })] }));
+    p.dernier('/ssh-audit/results').repond(reponse(200, { success: true, results: [RELEVE_RENDU], total: 1 }));
+    await laisse();
+    const pol = p.rw('audit-ssh-politique').textContent;
+    verifie('PermitRootLogin est auditee', pol.includes('PermitRootLoginpolitique_auditee'), pol);
+    verifie('X11Forwarding est ignoree', pol.includes('X11Forwardingpolitique_ignoree'), pol);
+    const h = p.rw('audit-ssh-historique').textContent;
+    verifie('la date du releve est affichee', h.includes('2026-12-22T03:00'), h);
+});
+
+/* ══ P5-09 : UN MESSAGE DE PLANIFICATION SE VOIT ══ */
+const PLANIF_RENDUE = { id: 4, name: 'nuit', enabled: 1, target_type: 'machines', target_value: '[1]',
+    cron_expression: '0 3 * * *', last_run: null, next_run: '2026-12-23 03:00:00', created_by: 1, created_at: '2026-12-01 10:00:00' };
+
+function visible(noeud) {
+    for (let n = noeud; n; n = n.parentNode) { if (n.hidden) { return false; } }
+    return true;
+}
+
+scenario('P5-09', 'audit SSH : un echec de suppression se voit, formulaire ferme', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [PLANIF_RENDUE] }));
+    await laisse();
+    p.rw('audit-ssh-planif-supprimer').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    p.dernier('/ssh-audit/schedules/4').repond(reponse(500, { success: false, message: 'Erreur interne' }));
+    await laisse();
+    const m = p.rw('audit-ssh-planif-message');
+    verifie('temoin : le message est ecrit', m.textContent.startsWith('planif_suppr_echec'), m.textContent);
+    verifie('il est visible', visible(m));
+});
+
+scenario('P5-09', 'audit SSH : une suppression coupee sur delai dit « issue inconnue » et relit la liste', async () => {
+    const p = pageAuditSsh(true);
+    p.dernier('/ssh-audit/schedules').repond(reponse(200, { success: true, schedules: [PLANIF_RENDUE] }));
+    await laisse();
+    p.rw('audit-ssh-planif-supprimer').click();
+    p.rw('audit-ssh-panneau-confirmer').click();
+    p.dernier('/ssh-audit/schedules/4').repond(reponse(504, { success: false, incertain: true, message: 'delai' }));
+    await laisse();
+    verifie('l\'issue est inconnue', p.rw('audit-ssh-planif-message').textContent === 'issue_inconnue',
+        p.rw('audit-ssh-planif-message').textContent);
+    verifie('la liste est relue', p.enAttente('/ssh-audit/schedules').length === 1);
+});
 
 scenario('L6-20', 'audit SSH : la planification sur une machine nomme la machine dans le panneau', async () => {
     const p = pageAuditSsh(true);
