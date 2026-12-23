@@ -223,3 +223,87 @@ def test_la_route_nomme_les_machines_en_echec(client, admin_headers, mock_db, tm
     lignes = [l for l in journal.read_text().splitlines() if l]
     assert lignes[0] == '[RootWarden] Machines en echec : srv-prod'
     assert lignes[-1].startswith('[RootWarden] PARTIEL : ')
+
+
+# ── P2-05 : un deploiement a la fois, pour les QUATRE processus ─────────────
+
+class _Base:
+    """Un `GET_LOCK` partage, comme MySQL : le nom appartient a une CONNEXION."""
+
+    def __init__(self, reponse=None, panne=False):
+        self.tenu_par, self.reponse, self.panne, self.ouvertes = {}, reponse, panne, 0
+
+    def connexion(self):
+        if self.panne:
+            raise OSError('base injoignable')
+        base = self
+        base.ouvertes += 1
+
+        class _Conn:
+            def cursor(self, **_k):
+                conn = self
+
+                class _Cur:
+                    def execute(self, sql, params=()):
+                        nom = params[0]
+                        if 'GET_LOCK' in sql:
+                            libre = base.tenu_par.get(nom) in (None, conn)
+                            if libre and base.reponse is None:
+                                base.tenu_par[nom] = conn
+                            self.r = {'verrou': base.reponse if base.reponse is not None else int(libre)}
+                        else:
+                            base.tenu_par.pop(nom, None)
+                            self.r = {'rendu': 1}
+
+                    def fetchone(self):
+                        return self.r
+                return _Cur()
+
+            def close(self):
+                base.ouvertes -= 1
+                for nom, qui in list(base.tenu_par.items()):
+                    if qui is self:
+                        del base.tenu_par[nom]
+        return _Conn()
+
+
+def _processus(monkeypatch, base):
+    """Le verrou vu d'un AUTRE processus : meme base, `threading.Lock` neuf."""
+    monkeypatch.setattr(rs, 'get_db_connection', base.connexion)
+    monkeypatch.setattr(rs, '_VERROU_DEPLOIEMENT', threading.Lock())
+    return rs._prend_verrou_deploiement()
+
+
+def test_un_autre_processus_est_refuse_tant_que_le_premier_deploie(monkeypatch):
+    base = _Base()
+    premier = _processus(monkeypatch, base)
+    verrou_du_premier = rs._VERROU_DEPLOIEMENT
+    assert premier is not None
+    assert _processus(monkeypatch, base) is None, 'deux processus deploient ensemble'
+    assert not rs._VERROU_DEPLOIEMENT.locked(), 'le refus garde le verrou du second processus'
+    monkeypatch.setattr(rs, '_VERROU_DEPLOIEMENT', verrou_du_premier)
+    premier()
+    assert not verrou_du_premier.locked()
+    troisieme = _processus(monkeypatch, base)
+    assert troisieme is not None, 'le verrou n a pas ete rendu'
+    troisieme()
+    assert base.ouvertes == 0, 'connexion oubliee'
+
+
+@pytest.mark.parametrize('base', [_Base(panne=True), _Base(reponse='NULL')], ids=['panne', 'sans-reponse'])
+def test_sans_base_le_verrou_du_processus_garde(monkeypatch, base):
+    libere = _processus(monkeypatch, base)
+    assert libere is not None, 'une base muette ne doit pas interdire tout deploiement'
+    assert rs._prend_verrou_deploiement() is None
+    libere()
+    assert not rs._VERROU_DEPLOIEMENT.locked() and base.ouvertes == 0
+
+
+@pytest.mark.accorde('can_deploy_keys')
+def test_la_route_repond_409_et_ne_touche_pas_au_journal(client, admin_headers, mock_db, monkeypatch):
+    monkeypatch.setattr(rs, '_prend_verrou_deploiement', lambda: None)
+    with patch.object(rs, 'rotate_logs_deployment') as rotation, patch.object(rs.subprocess, 'Popen') as popen:
+        r = client.post('/deploy', headers=admin_headers, json={'machines': [1]})
+    assert r.status_code == 409 and r.get_json()['success'] is False
+    rotation.assert_not_called()
+    popen.assert_not_called()

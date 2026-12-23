@@ -513,10 +513,60 @@ def _raison_publique(e) -> str:
 # Borne du preflight (audit n°2, L1-21) : une connexion SSH par machine.
 PREFLIGHT_MAX_MACHINES = 200
 
-# Un seul deploiement a la fois PAR PROCESSUS (audit n°2, L1-22) : deux
-# deploiements simultanes tronquaient le meme `deployment.log` et lancaient
+# Un seul deploiement a la fois (audit n°2, L1-22) : deux deploiements
+# simultanes tronquaient le meme `deployment.log` et lancaient
 # `configure_servers` en parallele sur les memes machines.
+#
+# Le backend tourne en QUATRE processus (`hypercorn_config.py`) : un verrou de
+# processus seul laissait passer un second deploiement servi par un autre. La
+# base arbitre, comme pour le scan CVE (`routes/cve.py`) : un `GET_LOCK` tenu
+# par une connexion dediee pendant tout le deploiement. Le verrou du processus
+# est pris D'ABORD et toujours : il reste la garde quand la base ne repond pas.
 _VERROU_DEPLOIEMENT = threading.Lock()
+_VERROU_DEPLOIEMENT_BASE = 'rootwarden_deploiement'
+
+
+def _prend_verrou_deploiement():
+    """Rend une fonction qui libere le verrou, ou None si un deploiement tourne deja."""
+    if not _VERROU_DEPLOIEMENT.acquire(blocking=False):
+        return None
+    conn = None
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT GET_LOCK(%s, 0) AS verrou", (_VERROU_DEPLOIEMENT_BASE,))
+        ligne = cur.fetchone()
+        etat = ligne.get('verrou') if isinstance(ligne, dict) else None
+        if etat == 1:
+            def libere():
+                try:
+                    cur.execute("SELECT RELEASE_LOCK(%s) AS rendu", (_VERROU_DEPLOIEMENT_BASE,))
+                    cur.fetchone()
+                except Exception as e:
+                    logger.warning("Verrou de deploiement : RELEASE_LOCK en echec (%s), "
+                                   "rendu a la fermeture de la connexion", e)
+                finally:
+                    try:
+                        conn.close()
+                    except Exception as e:
+                        logger.warning("Verrou de deploiement : fermeture en echec (%s)", e)
+                    _VERROU_DEPLOIEMENT.release()
+            return libere
+        conn.close()
+        if etat == 0:
+            _VERROU_DEPLOIEMENT.release()
+            return None
+        logger.warning("Verrou de deploiement : GET_LOCK sans reponse exploitable (%r), "
+                       "seul le verrou du processus garde", etat)
+    except Exception as e:
+        logger.warning("Verrou de deploiement en base indisponible (%s) : seul le verrou "
+                       "du processus garde", e)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return _VERROU_DEPLOIEMENT.release
 
 
 def _identifiants_de_machines(valeurs):
@@ -654,14 +704,15 @@ def deploy():
         # Audit n°2, L1-22 : refuser plutot que d'empiler. Le verrou est pris
         # AVANT la rotation du journal (qui tronquerait celui en cours) et
         # rendu par le fil a la fin du sous-processus, quelle qu'elle soit.
-        if not _VERROU_DEPLOIEMENT.acquire(blocking=False):
+        libere = _prend_verrou_deploiement()
+        if libere is None:
             return jsonify({"success": False,
                             "message": "Un deploiement est deja en cours."}), 409
         try:
             # Rotation eventuelle des logs avant le lancement du deploiement
             rotate_logs_deployment()
         except Exception:
-            _VERROU_DEPLOIEMENT.release()
+            libere()
             raise
 
         def run_deployment():
@@ -686,7 +737,7 @@ def deploy():
             try:
                 _execute_deploiement()
             finally:
-                _VERROU_DEPLOIEMENT.release()
+                libere()
 
         def _execute_deploiement():
             code = None
@@ -719,7 +770,7 @@ def deploy():
         try:
             thread.start()
         except Exception:
-            _VERROU_DEPLOIEMENT.release()
+            libere()
             raise
         return jsonify({"success": True, "message": "Deploiement lance avec succes."})
     except Exception as e:
