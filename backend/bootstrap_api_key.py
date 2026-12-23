@@ -18,8 +18,8 @@ Contexte :
 Securite :
     - Insertion auto uniquement si Config.API_KEY est set (sinon no-op).
     - auto_generated=1 pour tracabilite UI/audit.
-    - Nom suffixe date UTC pour eviter collision avec une eventuelle ancienne
-      legacy revoquee laissee en base pour audit.
+    - Nom suffixe par la date UTC et le debut du hachage : deux cles posees le
+      meme jour portent deux noms (la colonne est UNIQUE).
     - Pas de UPDATE silencieux : on ne ressuscite jamais une cle revoquee.
     - Une cle orpheline (createur supprime) est revoquee au demarrage : le
       backend la refuse deja (`_validate_api_key_from_db`).
@@ -44,7 +44,7 @@ def bootstrap_legacy_api_key():
       2b. Si une ligne REVOQUEE porte ce hachage : la cle d'environnement a ete
          revoquee par un exploitant -> on ne la reinsere PAS (log ERROR avec la
          marche a suivre : changer API_KEY). Audit 2026-11-24, FRT-9.
-      3. Sinon INSERT IGNORE 'proxy-internal-legacy-bootstrap-YYYYMMDD'
+      3. Sinon INSERT IGNORE 'proxy-internal-legacy-bootstrap-YYYYMMDD-xxxxxxxx'
          avec hash, prefix derive, scope=NULL, auto_generated=1.
       4. Log WARNING explicite avec action recommandee.
       5. Revoque les cles d'utilisateur SANS createur, sauf celle de
@@ -67,7 +67,7 @@ def bootstrap_legacy_api_key():
         prefix_seed = hashlib.sha256(b'proxy-internal-legacy').hexdigest()[:6]
         legacy_prefix = f"legacy_{prefix_seed}"
         bootstrap_date = datetime.now(timezone.utc).strftime('%Y%m%d')
-        legacy_name = f"proxy-internal-legacy-bootstrap-{bootstrap_date}"
+        legacy_name = f"proxy-internal-legacy-bootstrap-{bootstrap_date}-{key_hash[:8]}"
 
         from routes.helpers import get_db_connection
         conn = get_db_connection()
@@ -139,11 +139,20 @@ def bootstrap_legacy_api_key():
                     total, legacy_name, legacy_prefix
                 )
             else:
-                logger.info(
-                    "bootstrap_legacy_api_key: INSERT IGNORE noop "
-                    "(collision name unique sur %s, probablement re-run le meme jour)",
-                    legacy_name
+                # Un autre processus a pu l'inserer au meme instant. Sinon, le portail
+                # sera refuse a chaque requete : ce n'est pas une information.
+                cur.execute(
+                    "SELECT COUNT(*) FROM api_keys WHERE key_hash = %s AND revoked_at IS NULL",
+                    (key_hash,)
                 )
+                row = cur.fetchone()
+                if not (row and int(row[0])):
+                    logger.error(
+                        "bootstrap_legacy_api_key: la cle Config.API_KEY n'a PAS pu etre "
+                        "enregistree (nom %s deja pris) : toutes les requetes du portail "
+                        "seront refusees (401). Renommez ou supprimez cette ligne de "
+                        "api_keys, puis redemarrez le backend.", legacy_name
+                    )
         finally:
             conn.close()
     except Exception as exc:

@@ -10,6 +10,7 @@ condition change le resultat, et le test le voit.
 Traductions MySQL -> SQLite, limitees a ce que les requetes du backend emploient :
   - `%s` -> `?` ;
   - `<=>` -> `IS` (egalite qui accepte NULL) ;
+  - `INSERT IGNORE` -> `INSERT OR IGNORE` ;
   - `FOR UPDATE`, `FOR SHARE` retires (SQLite n'a qu'un ecrivain) ;
   - `DATE_SUB(NOW(), INTERVAL n DAY)` -> `datetime(NOW(), '-n days')` ;
   - `ON DUPLICATE KEY UPDATE c = VALUES(c)` -> `ON CONFLICT DO UPDATE SET
@@ -32,6 +33,7 @@ _VALUES_COL = re.compile(r"VALUES\((\w+)\)")
 
 def _traduit(sql):
     sql = sql.replace('%s', '?').replace('<=>', ' IS ')
+    sql = sql.replace('INSERT IGNORE', 'INSERT OR IGNORE')
     sql = sql.replace(' FOR UPDATE', '').replace(' FOR SHARE', '')
     morceaux = _DOUBLON.split(sql, maxsplit=1)
     if len(morceaux) == 2:

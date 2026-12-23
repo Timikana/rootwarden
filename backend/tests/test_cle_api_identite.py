@@ -162,3 +162,40 @@ def test_au_demarrage_les_orphelines_sont_revoquees_et_elles_seules(cles):
 
     assert [l['name'] for l in cles.lit('SELECT name FROM api_keys WHERE revoked_at IS NOT NULL')] == ['orpheline']
     assert len(cles.lit('SELECT 1 FROM api_keys')) == 4, 'la cle du portail etait deja la'
+
+
+# ── Audit n°3, P1-12 : changer API_KEY deux fois le meme jour ───────────────
+
+def test_deux_changements_de_cle_le_meme_jour_restent_acceptes(app, cles, monkeypatch):
+    import bootstrap_api_key
+    for valeur in ('premiere-api-key-du-jour', 'seconde-api-key-du-jour'):
+        monkeypatch.setattr(Config, 'API_KEY', valeur)
+        bootstrap_api_key.bootstrap_legacy_api_key()
+        assert _qui(app, valeur, annonce=1) == ('oui', (1, 3)), valeur
+    # Et l'ancienne ne parle plus au nom de personne.
+    assert _qui(app, 'premiere-api-key-du-jour', annonce=1) == ('non', 401)
+
+
+def test_une_cle_qui_n_a_pas_pu_s_inserer_le_dit_en_erreur(cles, caplog):
+    import logging
+    from unittest.mock import patch
+    import bootstrap_api_key
+    vrai = cles.connexion
+
+    class _NomPris:
+        """La base refuse l'insertion (nom deja pris), comme `INSERT IGNORE` le tait."""
+        def __init__(self):
+            self._c = vrai()
+
+        def cursor(self, *a, **k):
+            cur = self._c.cursor(*a, **k)
+            executer = cur.execute
+            cur.execute = lambda q, p=None: executer(
+                q.replace('VALUES (%s, %s, %s, NULL, NULL, 1)', 'SELECT %s, %s, %s, NULL, NULL, 1 WHERE 0'), p)
+            return cur
+
+        def __getattr__(self, nom):
+            return getattr(self._c, nom)
+    with patch.object(helpers, 'get_db_connection', _NomPris), caplog.at_level(logging.INFO, logger='rootwarden'):
+        bootstrap_api_key.bootstrap_legacy_api_key()
+    assert any(r.levelno == logging.ERROR and "n'a PAS pu" in r.getMessage() for r in caplog.records)
