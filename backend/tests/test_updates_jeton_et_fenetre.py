@@ -20,6 +20,7 @@ import pytest
 
 import routes.updates as updates
 from tests.banc_droits import Banc
+from tests.banc_maj_secu import ligne_cron, machine_ssh, planifie, script
 
 # Banc qui refuse par defaut : le fichier accorde la permission de son
 # module au compte role 2 (ADMIN_ID).
@@ -95,48 +96,58 @@ def test_U03_table_absente_garde_le_jeton_herite(client):
 
 # ── Planification : ou vit le jeton ─────────────────────────────────────────
 
-def _planifie(client, repeat, date='2099-01-05'):
+def _planifie(client, repeat, date='2099-01-05', **k):
     banc = Banc(comptes={2: (3, True)}, resultats=[MACHINE])
-    vues = []
-
-    def faux(client_ssh, commande, mdp, logger=None, timeout=120):
-        vues.append(commande)
-        return '', '', 0
-
-    ssh = MagicMock()
-    ssh.__enter__ = MagicMock(return_value=ssh)
-    ssh.__exit__ = MagicMock(return_value=False)
-    with banc.branche(), patch('routes.updates.ssh_session', return_value=ssh), \
-            patch('routes.updates.execute_as_root', side_effect=faux):
-        r = client.post('/schedule_advanced_security_update',
-                        headers={'X-API-KEY': 'test-api-key-for-pytest', 'X-User-ID': '2'},
-                        json={'machine_id': 5, 'date': date, 'time': '03:30', 'repeat': repeat})
+    with banc.branche():
+        r, vues, _ = planifie(client, {'X-API-KEY': 'test-api-key-for-pytest', 'X-User-ID': '2'},
+                              {'machine_id': 5, 'date': date, 'time': '03:30', 'repeat': repeat}, **k)
     return r, vues, banc
 
 
 def _jeton_ecrit(vues):
-    ecrit = [c for c in vues if updates._FICHIER_JETON in c and 'base64 -d' not in c]
+    ecrit = [c for c in vues if updates._FICHIER_JETON in c]
     assert ecrit, f'aucune ecriture du fichier de jeton : {vues}'
     m = re.search(r"printf '%s' '([0-9a-f]{64})' > " + re.escape(updates._FICHIER_JETON), ecrit[0])
     assert m, ecrit[0]
     return ecrit[0], m.group(1)
 
 
-def test_L3_10_le_jeton_est_ecrit_en_0600_et_absent_de_la_ligne_cron(client):
-    import base64
+def test_L3_10_le_jeton_est_ecrit_en_0600_et_absent_du_cron_et_du_script(client):
     r, vues, banc = _planifie(client, 'daily')
     assert r.status_code == 200, r.get_json()
     commande, jeton = _jeton_ecrit(vues)
     assert commande.startswith('umask 077') and 'chmod 0600 ' + updates._FICHIER_JETON in commande
-    cron = [c for c in vues if 'base64 -d' in c][0]
-    ligne = base64.b64decode(re.search(r"printf '%s' '([^']+)'", cron).group(1)).decode()
-    assert jeton not in ligne
-    assert '$(cat ' + updates._FICHIER_JETON in ligne
-    # l'ecriture du jeton precede celle de la ligne cron
-    assert vues.index(commande) < vues.index(cron)
+    assert 'chmod 0700 ' + updates._SCRIPT_SECU in commande
+    assert jeton not in ligne_cron(vues) and jeton not in script(vues)
+    assert '$(cat ' + updates._FICHIER_JETON in script(vues)
+    # le jeton et le script precedent la ligne cron
+    assert vues.index(commande) < next(i for i, c in enumerate(vues) if '/etc/cron.d/' in c)
     inserts = [p for q, p in banc.requetes if 'into update_exec_tokens' in q]
     assert inserts and inserts[0][1] == hashlib.sha256(jeton.encode()).hexdigest()
     assert inserts[0][2] is None          # une repetition n'expire pas
+
+
+def test_P4_13_une_machine_en_echec_garde_son_ancien_jeton(client):
+    """Audit n°3 : l'empreinte neuve etait en base AVANT la connexion ; le cron en
+    place gardait l'ancien jeton, et ses rappels etaient refuses."""
+    r, _, banc = _planifie(client, 'daily', root=lambda c: ('', 'disque plein', 1))
+    assert r.status_code == 500
+    assert not [q for q, _ in banc.requetes if 'update_exec_tokens' in q or 'update machines' in q]
+
+
+def test_P4_13_apres_un_retrait_le_jeton_herite_reste_refuse(client):
+    """La ligne supprimee au retrait rendait sa valeur au jeton HMAC, lisible en 0644."""
+    banc = Banc(comptes={2: (3, True)}, resultats=[MACHINE])
+    with banc.branche(), patch('routes.updates.ssh_session', return_value=machine_ssh()), \
+            patch('routes.updates.execute_as_root', return_value=('', '', 0)):
+        r = client.post('/scheduled_updates/remove',
+                        headers={'X-API-KEY': 'test-api-key-for-pytest', 'X-User-ID': '2'},
+                        json={'machine_id': 5, 'fichier': 'auto_security_update_advanced'})
+    assert r.status_code == 200, r.get_json()
+    poses = [p for q, p in banc.requetes if 'update_exec_tokens' in q]
+    assert len(poses) == 1 and poses[0][0] == 5, 'la ligne reste, revoquee'
+    apres = Banc(jeton=_ligne(poses[0][1]))
+    assert _rappel(client, apres, updates._security_exec_token(5)) == (401, False)
 
 
 def test_L3_10_une_execution_unique_a_un_jeton_qui_expire(client):
@@ -162,9 +173,6 @@ _ROUTES_MUTANTES = [
     ('/apt_update', {'machine_id': 5, 'method': 'full'}),
     ('/apt_update', {'machine_id': 5, 'method': 'security'}),
     ('/dpkg_repair', {'machine_id': 5}),
-    ('/schedule_advanced_security_update',
-     {'machine_id': 5, 'date': '2099-01-05', 'time': '03:30', 'repeat': 'none'}),
-    ('/scheduled_updates/remove', {'machine_id': 5, 'fichier': 'auto_update'}),
 ]
 
 
@@ -192,6 +200,81 @@ def test_U08_temoin_dans_la_fenetre_la_route_n_est_pas_bloquee(client, admin_hea
             assert 'arret du temoin' in str(e)
             statut = 'session ouverte'
     assert statut != 423, route
+
+
+# ── Audit n°3, P4-07 : une planification se juge a l'heure PLANIFIEE ─────────
+
+def _sous_fenetre(client, entetes, mock_db, jours, debut, fin, corps, horloge='2026-12-23T14:00:00+0000'):
+    """Planifie avec une fenetre reelle ; le mercredi 23/12/2026 a 14:00 sur la machine."""
+    import datetime as dt
+
+    import maintenance
+    mock_db._cursor._results = [MACHINE]
+
+    class _Conn:
+        def cursor(self, **k):
+            return self
+
+        def execute(self, *a):
+            pass
+
+        def fetchall(self):
+            return [{'days': jours, 'start_time': dt.time(*debut), 'end_time': dt.time(*fin)}]
+
+        def close(self):
+            pass
+    with patch.object(maintenance, '_conn', return_value=_Conn()):
+        r, vues, _ = planifie(client, entetes, {'machine_id': 5, 'date': '2026-12-30', **corps}, horloge=horloge)
+    return r, vues
+
+
+TOUS, SEMAINE = '0,1,2,3,4,5,6', '0,1,2,3,4'
+
+
+@pytest.mark.parametrize('jours,corps,statut', [
+    # la fenetre est 02:00-04:00 ; le clic a lieu a 14:00
+    (TOUS, {'time': '02:30', 'repeat': 'none'}, 200),
+    (TOUS, {'time': '02:30', 'repeat': 'daily'}, 200),
+    (TOUS, {'time': '02:30', 'repeat': 'monthly'}, 200),
+    (TOUS, {'time': '14:30', 'repeat': 'none'}, 423),
+    (TOUS, {'time': '14:30', 'repeat': 'daily'}, 423),
+    # la semaine seulement : le 30/12/2026 est un mercredi
+    (SEMAINE, {'time': '02:30', 'repeat': 'weekly'}, 200),
+    (SEMAINE, {'time': '02:30', 'repeat': 'none'}, 200),
+    (SEMAINE, {'time': '02:30', 'repeat': 'daily'}, 423),      # samedi et dimanche
+    (SEMAINE, {'time': '02:30', 'repeat': 'monthly'}, 423),    # le 30 tombe un jour un dimanche
+])
+def test_P4_07_l_heure_planifiee_est_jugee(client, admin_headers, mock_db, jours, corps, statut):
+    r, vues = _sous_fenetre(client, admin_headers, mock_db, jours, (2, 0), (4, 0), corps)
+    assert r.status_code == statut, r.get_json()
+    assert (ligne_cron(vues) is not None) is (statut == 200)
+    if statut == 423:
+        assert vues == [], 'rien n est ecrit sur la machine'
+        assert corps['time'] in r.get_json()['message']
+
+
+def test_P4_07_le_fuseau_de_la_machine_compte(client, admin_headers, mock_db):
+    """02:30 a +0100 est 01:30 en UTC, l'heure du serveur : avant la fenetre."""
+    corps = {'time': '02:30', 'repeat': 'daily'}
+    decalage = (__import__('datetime').datetime.now().astimezone().utcoffset().total_seconds())
+    if decalage:
+        pytest.skip('ce banc suppose un serveur en UTC, comme les conteneurs')
+    r, _ = _sous_fenetre(client, admin_headers, mock_db, TOUS, (2, 0), (4, 0), corps,
+                         horloge='2026-12-23T15:00:00+0100')
+    assert r.status_code == 423 and '01:30' in r.get_json()['message']
+    r, _ = _sous_fenetre(client, admin_headers, mock_db, TOUS, (2, 0), (4, 0),
+                         {'time': '03:30', 'repeat': 'daily'}, horloge='2026-12-23T15:00:00+0100')
+    assert r.status_code == 200, r.get_json()
+
+
+def test_P4_07_le_retrait_reste_permis_hors_fenetre(client, admin_headers, mock_db):
+    mock_db._cursor._results = [MACHINE]
+    with patch('maintenance.is_allowed', return_value=(False, 'outside-window')), \
+            patch('routes.updates.ssh_session', return_value=machine_ssh()), \
+            patch('routes.updates.execute_as_root', return_value=('', '', 0)):
+        r = client.post('/scheduled_updates/remove', headers=admin_headers,
+                        json={'machine_id': 5, 'fichier': 'auto_security_update_advanced'})
+    assert r.status_code == 200, r.get_json()
 
 
 def test_U08_le_contournement_superadmin_est_journalise(client, superadmin_headers, mock_db, caplog):

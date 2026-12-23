@@ -396,3 +396,67 @@ def test_webhook_hebdomadaire_appele_avec_la_bonne_signature(sched, monkeypatch)
     titre, message = args[0], args[1]
     assert titre != 'server_offline'
     assert '12' in message and 'orphelin' not in (titre + message).lower()
+
+
+# ── Audit n°3, P4-09 : la derniere mise a jour de securite est relue par SSH ─
+
+def _releve(sched, monkeypatch, etats, deja=False, heure=7):
+    import contextlib
+
+    import routes.updates
+    lues, taches = [], []
+
+    def lit(mid):
+        lues.append(mid)
+        r = etats[mid]
+        if isinstance(r, Exception):
+            raise r
+        return r
+    monkeypatch.setattr(routes.updates, 'releve_maj_secu', lit)
+
+    @contextlib.contextmanager
+    def track(type_, libelle, **k):
+        taches.append(type_)
+        yield
+    monkeypatch.setitem(sys.modules, 'task_tracker', types.SimpleNamespace(track=track))
+    monkeypatch.setattr(sched, '_get_db', _Base(
+        lambda sql, p: [(1,)] if 'FROM tasks' in sql and deja else
+        [(m, f'srv-{m}') for m in etats] if 'FROM machines' in sql else []))
+    try:
+        return sched._releve_maj_secu_si_du(_dt(2026, 12, 23, heure, 30)), lues, taches, None
+    except RuntimeError as e:
+        return None, lues, taches, str(e)
+
+
+def test_le_releve_des_mises_a_jour_lit_chaque_serveur_planifie(sched, monkeypatch):
+    fait, lues, taches, erreur = _releve(sched, monkeypatch, {1: {'epoque': 1, 'code': 0}, 2: None})
+    assert (fait, lues, taches, erreur) == (True, [1, 2], ['releve_maj_secu'], None)
+
+
+def test_le_releve_dit_les_echecs_et_lit_les_autres(sched, monkeypatch):
+    _, lues, _, erreur = _releve(sched, monkeypatch, {
+        1: OSError('injoignable'), 2: {'epoque': 1, 'code': 100}, 3: {'epoque': 1, 'code': 0}})
+    assert lues == [1, 2, 3]
+    assert '1/3' in erreur and 'srv-1 (non lue' in erreur and 'srv-2 (mise a jour en echec, code 100)' in erreur
+
+
+@pytest.mark.parametrize('cas', [{'deja': True}, {'heure': 5}])
+def test_le_releve_n_a_lieu_qu_une_fois_par_jour_apres_6_h(sched, monkeypatch, cas):
+    fait, lues, taches, _ = _releve(sched, monkeypatch, {1: None}, **cas)
+    assert (fait, lues, taches) == (False, [], [])
+
+
+def test_sans_serveur_planifie_aucune_tache_n_est_creee(sched, monkeypatch):
+    assert _releve(sched, monkeypatch, {})[:3] == (False, [], [])
+
+
+def test_la_boucle_horaire_appelle_le_releve(sched, monkeypatch):
+    appels = []
+    for nom in ('_expire_stale_tasks', '_purge_old_logs', '_purge_taches_terminees', '_sauvegarde_si_due',
+                '_purge_cve_bornee', '_check_password_expiry_in_app', '_purge_expired_temp_permissions',
+                '_drift_scan_all'):
+        monkeypatch.setattr(sched, nom, lambda *a, **k: None)
+    monkeypatch.setattr(sched, '_releve_maj_secu_si_du', lambda: appels.append(1))
+    monkeypatch.setattr(sched, '_get_db', _Base(lambda s, p: []))
+    sched._taches_horaires()
+    assert appels == [1]

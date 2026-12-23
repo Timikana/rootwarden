@@ -741,6 +741,53 @@ def _lance_scan_hebdo_si_du(maintenant: datetime = None) -> bool:
     return True
 
 
+# ── Derniere mise a jour de securite : relue sur les machines, une fois par jour ──
+#
+# La machine rappelait le backend a la fin de sa mise a jour, sur un port que le
+# deploiement documente ne publie pas : la date restait vide (audit n°3, P4-09).
+# Elle laisse desormais son resultat dans un fichier, relu ici par SSH, apres 6 h
+# pour prendre les executions de la nuit. Meme garde que le scan hebdomadaire : le
+# passage du jour est memorise en base, un redemarrage ne le rejoue pas.
+_TACHE_RELEVE_MAJ = 'releve_maj_secu'
+_HEURE_RELEVE_MAJ = 6
+
+
+def _releve_maj_secu_si_du(maintenant: datetime = None) -> bool:
+    maintenant = maintenant or datetime.now()
+    if maintenant.hour < _HEURE_RELEVE_MAJ:
+        return False
+    conn = _get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT 1 FROM tasks WHERE task_type = %s AND started_at >= %s LIMIT 1",
+                    (_TACHE_RELEVE_MAJ, maintenant.replace(hour=0, minute=0, second=0, microsecond=0)))
+        if cur.fetchone() is not None:
+            return False
+        cur.execute("SELECT id, name FROM machines WHERE maj_secu_date IS NOT NULL "
+                    "AND (lifecycle_status IS NULL OR lifecycle_status != 'archived') ORDER BY id")
+        machines = cur.fetchall()
+    finally:
+        conn.close()
+    if not machines:
+        return False
+    from routes.updates import releve_maj_secu
+    from task_tracker import track
+    with track(_TACHE_RELEVE_MAJ, 'Derniere mise a jour de securite des serveurs planifies'):
+        echecs = []
+        for mid, nom in machines:
+            try:
+                etat = releve_maj_secu(mid)
+                if etat and etat['code'] != 0:
+                    echecs.append(f"{nom} (mise a jour en echec, code {etat['code']})")
+            except Exception as e:
+                _log.warning("Releve des mises a jour de securite, %s : %s", nom, e)
+                echecs.append(f"{nom} (non lue : {str(e)[:100]})")
+        if echecs:
+            raise RuntimeError(f"{len(machines) - len(echecs)}/{len(machines)} serveur(s) lu(s) sans echec ; "
+                               + ', '.join(echecs))
+    return True
+
+
 def _weekly_user_scan():
     """Scan hebdomadaire des utilisateurs distants : compte les cles SSH
     autorisees des comptes (hors root) sur les machines a cle de plateforme.
@@ -975,6 +1022,7 @@ def _taches_horaires():
         cleanup_old_notifications(days=90)
     _tache('purge des notifications', _notifications)
     _tache('permissions temporaires', _purge_expired_temp_permissions)
+    _tache('releve des mises a jour de securite', _releve_maj_secu_si_du)
     # Detection de derive de configuration (toutes les machines)
     _tache('derive de configuration', _drift_scan_all)
 

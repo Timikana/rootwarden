@@ -97,10 +97,14 @@ class TestChaineExecutee:
         assert _installs(appels) == []
         assert 'Aucune mise a jour' not in fin.stdout
 
-    def test_un_apt_update_en_echec_arrete_tout(self, tmp_path):
+    def test_un_apt_update_en_echec_n_est_jamais_une_reussite(self, tmp_path):
+        """Audit n°3, P7-02. Ce test exigeait l'arret : un depot TIERS en panne
+        privait alors la machine de ses correctifs de securite. Ils s'installent,
+        et le verdict reste un echec."""
         fin, appels = _execute(tmp_path, updates._COMMANDE_SECURITE, rc_update=100)
         assert fin.returncode != 0
-        assert appels == ['update']
+        assert 'ERREUR: un depot au moins ne repond pas' in fin.stdout
+        assert len(_installs(appels)) == 1
 
 
 class TestFormes:
@@ -166,17 +170,11 @@ class TestRoutes:
         assert updates._COMMANDE_SECURITE in vues
 
     def test_cron_de_securite(self, client, superadmin_headers, mock_cursor):
-        import base64
-        import re
-        from unittest.mock import patch
+        from tests.banc_maj_secu import ligne_cron, planifie, script
         mock_cursor._results = [self.MACHINE]
-        vues = []
-        with patch('routes.updates.ssh_session', return_value=self._ssh()), \
-             patch('routes.updates.execute_as_root', side_effect=self._root(vues)):
-            client.post('/schedule_advanced_security_update', headers=superadmin_headers,
-                        json={'machine_id': 5, 'date': '2099-01-05', 'time': '03:30',
-                              'repeat': 'weekly'})
-        ecriture = next(c for c in vues if 'base64 -d' in c)
-        ligne = base64.b64decode(re.search(r"printf '%s' '([^']+)'", ecriture).group(1)).decode()
-        assert '( ' + updates._COMMANDE_SECURITE_CRON + ' ) >> /var/log/auto_security_update.log 2>&1' in ligne
-        assert 'upgrade --with-new-pkgs' not in ligne
+        resp, vues, _ = planifie(client, superadmin_headers, {
+            'machine_id': 5, 'date': '2099-01-05', 'time': '03:30', 'repeat': 'weekly'})
+        assert resp.status_code == 200, resp.get_json()
+        assert ligne_cron(vues) == f'30 3 * * 1 root /bin/sh {updates._SCRIPT_SECU}\n'
+        assert '( ' + updates._COMMANDE_SECURITE_CRON + ' ) >> /var/log/auto_security_update.log 2>&1' in script(vues)
+        assert 'upgrade --with-new-pkgs' not in script(vues)
