@@ -69,7 +69,7 @@ if ! grep -qx -- "${CONTAINER}" <<< "${NOMS_CONTENEURS}"; then
         CONTAINER="gestion_ssh_key_db"
         warn "Conteneur detecte avec l'ancien nom : ${CONTAINER}"
     else
-        error "Le conteneur MySQL n'est pas en cours d'execution. Lancez : docker compose up -d db"
+        error "Le conteneur MySQL n'est pas en cours d'execution. Lancez : ./start.sh -d"
     fi
 fi
 

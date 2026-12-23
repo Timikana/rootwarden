@@ -102,6 +102,16 @@ fi
 # base avant que le backend ne s'y connecte.
 titre "base de donnees"
 cd "$CIBLE"
+# Une VM deja servie peut porter une base d'une serie MySQL anterieure : `up` la
+# convertirait sans retour possible. Meme garde que start.sh et maj.sh (absente
+# d'un depot plus ancien, qui ne demande pas cette conversion).
+if [ -f scripts/attendre-sante.sh ]; then
+    . scripts/secrets-par-defaut.sh
+    . scripts/sauvegarde-avant-changement-db.sh
+    image_db=$(image_de_la_base "$CIBLE" docker compose --env-file srv-docker.env)
+    sauvegarde_si_image_db_change rootwarden_db "$image_db" "$CIBLE/backups-maj" 0 "$CIBLE/srv-docker.env" \
+        || { echo "   la base deja presente sur la VM n'a pas pu etre sauvegardee : arret, rien n'a ete demarre"; exit 1; }
+fi
 docker compose --env-file srv-docker.env up -d db
 
 # ATTENDRE UNE REQUETE AUTHENTIFIEE, PAS UN PING.

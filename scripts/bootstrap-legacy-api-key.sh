@@ -57,7 +57,7 @@ fi
 NOMS_CONTENEURS=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
 if ! grep -qx 'rootwarden_db' <<< "${NOMS_CONTENEURS}"; then
     echo -e "${RED}ERREUR${NC} : container rootwarden_db non demarre" >&2
-    echo "Lance 'docker compose up -d db' avant ce script." >&2
+    echo "Lancer './start.sh -d' avant ce script." >&2
     exit 1
 fi
 
