@@ -51,6 +51,9 @@
         }).then(function (r) {
             return r.json().catch(function () { return null; });
         }).then(function (d) {
+            // `incertain` : la passerelle a coupe sur DELAI, la machine travaille
+            // peut-etre encore. Teste AVANT `success`, qui vaut false.
+            if (d && d.incertain === true) { return { issue: 'incertain', message: '' }; }
             if (d && d.success === true) { return { issue: 'fait', message: '' }; }
             if (d && d.success === false) {
                 return { issue: 'refus', message: typeof d.message === 'string' ? d.message : '' };
@@ -355,10 +358,11 @@
 
             lit('/scan_server_users', { machine_id: machine }).then(function (d) {
                 var zone = document.querySelector('[data-rw="distants-scan-etat"]');
-                if (! d) {
-                    // Ni JSON, ni reseau : on ne sait meme pas ce qui a echoue.
-                    dit('[data-rw="distants-scan-etat"]', libelles.scan_echec);
-                    if (zone) { zone.className = 'rw-annonce rw-annonce--echec'; }
+                if (! d || d.incertain === true) {
+                    // Reponse perdue, ou delai de la passerelle depasse : le scan
+                    // se poursuit peut-etre, il n'a pas « echoue ».
+                    dit('[data-rw="distants-scan-etat"]', libelles.scan_incertain);
+                    if (zone) { zone.className = 'rw-annonce rw-annonce--attention'; }
                 } else if (d.success !== true && ! d.lectures) {
                     // PAS DE RELEVE DU TOUT — machine injoignable, cle refusee,
                     // refus du backend. Le dire « non concluant » avec une liste

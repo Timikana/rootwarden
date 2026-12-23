@@ -55,6 +55,9 @@ class PolitiquesController extends Controller
 
         $politique = ($machine && $compte) ? $this->politiques->politique($machine, $compte) : null;
 
+        $permissions = ($machine && $compte) ? $this->politiques->prereglagePermissions($machine, $compte) : 'none';
+        $enPlace = $politique && (int) $politique->enabled === 1;
+
         // Les libelles partent en UN bloc JSON, calcules ici : `@json` multiligne
         // casse le PHP compile par Blade, et une aide de prereglage ne se
         // recopie pas dans le JS — elle vient du catalogue, comme le reste.
@@ -87,6 +90,15 @@ class PolitiquesController extends Controller
             'compte'     => $compte,
             'politique'  => $politique,
             'prereglage' => $politique->preset ?? Politiques::PREREGLAGE_INITIAL,
+            // Ce que le prochain deploiement des cles fera de ce compte, quand les
+            // deux ecrans ne disent pas la meme chose.
+            'partage'    => match (true) {
+                $enPlace && ($politique->origine ?? 'politiques') === 'deploiement' => 'partage_deploiement',
+                $permissions === 'none' => null,
+                $enPlace => 'partage_politique',
+                default => 'partage_a_venir',
+            },
+            'permissions' => $permissions,
             'historique' => ($machine && $compte)
                 ? $this->politiques->historique($machine, $compte)
                 : [],

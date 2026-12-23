@@ -34,6 +34,7 @@ class PolitiqueNomReserveTest extends TestCase
                 $t->integer('server_user_id');
             });
         }
+        Schema::table('user_machine_access', fn (Blueprint $t) => $t->string('sudo_preset')->default('none'));
         Schema::create('policy_deployments', function (Blueprint $t) {
             $t->increments('id');
             $t->integer('machine_id');

@@ -359,19 +359,19 @@ En dernier recours, si personne ne peut approuver : `APPROVAL_ENABLED=false` dan
 Une rotation remplace la clé que RootWarden **emploie**. Elle ne retire pas l'ancienne des machines :
 c'est l'étape 5 qui ferme l'accès au voleur.
 
-1. Page **Clé de plateforme**, encadré « Machines dont la clé est le seul accès ». Pour chacune,
-   enregistrer un mot de passe SSH (« Ressaisir un mot de passe ») et le mot de passe root (page
-   **Serveurs**). La nouvelle clé se pose par mot de passe : le sshd de la machine doit aussi
-   l'accepter, au moins jusqu'à l'étape 4.
-2. « Faire tourner la clé de plateforme » (superadmin). Une demande part en approbation : **rien n'est
-   encore fait**.
-3. Le second administrateur l'approuve (page **Approbations**, sous 24 h). Revenir sur la page et
-   refaire le même geste : il s'exécute.
-4. « Déployer sur les N machines sans clé », puis « Tester la connexion » sur chacune.
+1. « Faire tourner la clé de plateforme » (superadmin, page **Clé de plateforme**). Une demande part en
+   approbation : **rien n'est encore fait**.
+2. Le second administrateur l'approuve (page **Approbations**, sous 24 h). Revenir sur la page et
+   refaire le même geste : il s'exécute. La nouvelle clé est posée et vérifiée sur chaque machine avant
+   que l'ancienne cesse de servir.
+3. Si la rotation est **refusée**, rien n'a changé : l'écran nomme les machines en cause. Pour chacune,
+   au choix : la rétablir, enregistrer ses mots de passe SSH et root, ou l'archiver. Puis reprendre à
+   l'étape 1 (une nouvelle approbation est demandée).
+4. Pour les machines annoncées « à redéployer » : « Déployer », puis « Tester la connexion ».
 5. Retirer l'ancienne clé, machine par machine. Page **Utilisateurs distants** : « Scanner la
    machine », ouvrir les clés du compte SSH, puis « Retirer » celle dont l'empreinte est l'ancienne.
    Faire de même pour `root` s'il la porte. Le compte `rootwarden` n'a plus que la nouvelle depuis
-   l'étape 4. L'empreinte à chercher, sur l'hôte :
+   la rotation, sauf si l'écran a signalé une ancienne clé restante. L'empreinte à chercher, sur l'hôte :
 
    ```bash
    docker exec -u rootwarden rootwarden_python sh -c 'cat /app/platform_ssh/archive/*.pub' | ssh-keygen -lf -

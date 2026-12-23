@@ -5,11 +5,12 @@ Compare l'etat DESIRE (gere par RootWarden) a l'etat REEL connu des serveurs,
 a partir des donnees deja presentes en base (aucun nouvel appel SSH -> rapide).
 
 Categories evaluees par machine :
-  - sudo     : ENSEMBLE des comptes a qui un sudo est destine
-               (users.name dont user_machine_access.sudo_preset != 'none') vs
-               ENSEMBLE des comptes dont la politique est deployee et active
-               (server_user_inventory.username des
-               server_user_sudo_policies.enabled = 1). Audit n°2, L2-27 : la
+  - sudo     : prereglages voulus dans Permissions (comptes actifs dont
+               user_machine_access.sudo_preset != 'none') vs politiques
+               constatees sur la machine (server_user_sudo_policies.enabled = 1,
+               que le deploiement des cles ecrit aussi). Une politique posee
+               depuis l'ecran Politiques l'emporte sur Permissions
+               (`magasin_sudo`) : ce n'est pas une derive. Audit n°2, L2-27 : la
                comparaison portait sur des NOMBRES, si bien que deux comptes
                differents en meme nombre donnaient « ok ».
   - sshd     : grade du dernier audit SSH (ssh_audit_results). C/D/F -> derive.
@@ -50,23 +51,33 @@ def _compute_machine_drift(cur, machine_id):
     # Des ENSEMBLES de comptes, pas des nombres (L2-27). Le compte distant porte
     # le nom du compte du portail (`configure_servers` deploie `users.name`).
     cur.execute(
-        "SELECT u.name AS compte FROM user_machine_access uma "
-        "JOIN users u ON u.id = uma.user_id "
-        "WHERE uma.machine_id = %s AND uma.sudo_preset <> 'none'", (machine_id,))
-    desired = {r['compte'] for r in cur.fetchall()}
+        "SELECT u.name AS compte, u.active AS actif, uma.sudo_preset AS preset "
+        "FROM user_machine_access uma JOIN users u ON u.id = uma.user_id "
+        "WHERE uma.machine_id = %s", (machine_id,))
+    acces = cur.fetchall()
+    # Un compte desactive perd son sudo au deploiement : rien n'est voulu pour lui.
+    desired = {r['compte']: r['preset'] for r in acces if r['actif'] and (r['preset'] or 'none') != 'none'}
+    inactifs = {r['compte'] for r in acces if not r['actif']}
     cur.execute(
-        "SELECT sui.username AS compte FROM server_user_sudo_policies p "
+        "SELECT sui.username AS compte, p.preset AS preset, p.origine AS origine "
+        "FROM server_user_sudo_policies p "
         "JOIN server_user_inventory sui ON sui.id = p.server_user_id "
         "WHERE p.machine_id = %s AND p.enabled = 1", (machine_id,))
-    actual = {r['compte'] for r in cur.fetchall()}
-    if desired == actual:
+    actual = {r['compte']: r for r in cur.fetchall()}
+    manquants = sorted(set(desired) - set(actual))
+    en_trop = sorted(c for c, r in actual.items()
+                     if c in inactifs or (r['origine'] == 'deploiement' and c not in desired))
+    changes = sorted(c for c, p in desired.items()
+                     if c in actual and actual[c]['origine'] == 'deploiement' and actual[c]['preset'] != p)
+    if not (manquants or en_trop or changes):
         out.append({'category': 'sudo', 'status': 'ok',
                     'detail': f"{len(actual)} politique(s) sudo deployee(s)"})
     else:
-        manquants, en_trop = sorted(desired - actual), sorted(actual - desired)
         parties = []
         if manquants:
             parties.append(f"non deployee(s) : {', '.join(manquants)}")
+        if changes:
+            parties.append(f"prereglage modifie depuis : {', '.join(changes)}")
         if en_trop:
             parties.append(f"non desiree(s) : {', '.join(en_trop)}")
         out.append({'category': 'sudo', 'status': 'drift',

@@ -121,6 +121,7 @@ class ClesSshController extends Controller
             'a_revoquer' => __('ssh.a_revoquer'),
             'noms_refuses' => __('ssh.noms_refuses'),
             'sans_cle' => __('ssh.sans_cle'),
+            'politiques_conservees' => __('ssh.politiques_conservees'),
             'inventaire' => __('ssh.inventaire', ['nombre' => '{nombre}']),
             'url_preflight' => url('/api/gateway/preflight_check'),
             /*

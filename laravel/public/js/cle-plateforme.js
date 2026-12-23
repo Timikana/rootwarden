@@ -287,8 +287,9 @@ window.RW_CLE_PLATEFORME = true;
         revoquer:       { route: '/revoke_service_account', liste: true,  motif: true },
         /* P4 — LA ROTATION N'A AUCUNE CIBLE, et c'est ce qui la rend la plus
          * large. Son corps est VIDE : pas de `machine_ids`, pas de `machine_id`.
-         * Le backend fait un `UPDATE machines SET platform_key_deployed = FALSE`
-         * sans clause de restriction, donc la portee EST la flotte.
+         * La portee EST la flotte : le backend pose la nouvelle cle partout avant
+         * de l'employer, et REFUSE (409, `rotation_refusee`) si une machine
+         * devait y perdre son acces.
          *
          * `sansCible: true` change deux choses : le corps envoye est `{}`, et le
          * panneau ne nomme pas une machine — il nomme le PARC et, separement,
@@ -582,6 +583,38 @@ window.RW_CLE_PLATEFORME = true;
         return false;
     }
 
+    /* Les deux verdicts de la rotation, machine par machine : une liste de noms
+     * sans la suite a donner ne se repare pas. Rend `false` pour tout autre
+     * corps, que l'appelant traite comme un geste ordinaire. */
+    function noteRotation(d) {
+        if (! d) { return false; }
+        var motifs = textes.rotation_motifs || {};
+        var ligne = function (cle, m) {
+            noteGeste(remplit(cle, {
+                machine: String((m && m.name) || ''),
+                motif: motifs[m && m.motif] || motifs.inconnu || '',
+            }), 'rw-non-resolu');
+        };
+        if (d.rotation_refusee === true) {
+            var bloquantes = d.machines || [];
+            noteGeste(remplit('rotation_refusee', { n: bloquantes.length }), 'rw-annonce--attention');
+            bloquantes.forEach(function (m) { ligne('rotation_bloquante', m); });
+
+            return true;
+        }
+        if (d.success !== true || ! Array.isArray(d.a_redeployer)) { return false; }
+        noteGeste(remplit('rotation_faite', { n: d.machines_pretes }), 'rw-annonce--ok');
+        d.a_redeployer.forEach(function (m) {
+            ligne(m && m.motif === 'archivee' ? 'rotation_archivee' : 'rotation_a_redeployer', m);
+        });
+        var restantes = d.ancienne_cle_restante || [];
+        if (restantes.length > 0) {
+            noteGeste(remplit('rotation_ancienne_restante', { noms: restantes.join(', ') }), 'rw-annonce--attention');
+        }
+
+        return true;
+    }
+
     /* L'EFFACEMENT DE PARC : N requetes, et la progression est ECRITE.
      * Une interruption laisse donc dans le journal le nombre exact de machines
      * traitees — le legacy ne rendait qu'un `ok/total` final, jamais atteint si
@@ -695,7 +728,7 @@ window.RW_CLE_PLATEFORME = true;
             // `machine_ids` donnerait a croire, a la lecture, qu'elle est bornee.
             travail = envoie(def.route, {}).then(function (rep) {
                 var d = rep.corps;
-                if (noteIssueDePorte(d)) { return; }
+                if (noteIssueDePorte(d) || noteRotation(d)) { return; }
                 if (! d || typeof d.success !== 'boolean') {
                     noteGeste(textes.geste_sans_verdict || '', 'rw-non-resolu');
 

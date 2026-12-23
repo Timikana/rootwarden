@@ -206,6 +206,7 @@
         // machine y perd ses cles — une revocation, donc au meme rang.
         listeNommee(bloc, L.sans_cle || '', r.comptes_sans_cle,
             'rw-preflight__liste rw-preflight__liste--danger');
+        listeNommee(bloc, L.politiques_conservees || '', r.politiques_conservees, 'rw-preflight__liste');
 
         return bloc;
     }

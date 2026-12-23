@@ -2989,6 +2989,29 @@ for (const [code, attendu] of [['nom_reserve', 'motif_nom_reserve'], ['construct
     });
 }
 
+scenario('P2-04', 'comptes distants : la passerelle a coupe — issue inconnue pour les gestes et pour le scan', async () => {
+    const coupure = () => reponse(504, { success: false, incertain: true, message: 'x' });
+    const p = pageDistants();
+    p.rw('distants-geste-compte').value = 'alice';
+    p.rw('distant-supprimer').click();
+    p.rw('distant-confirmer').click();
+    p.dernier('/delete_remote_user').repond(coupure());
+    await laisse();
+    verifie('la suppression n\'est pas dite echouee', p.rw('distant-geste-etat').textContent === 'alice — geste_incertain', p.rw('distant-geste-etat').textContent);
+
+    const scan = async (rep) => {
+        const q = page(`${ilot('distants-libelles', libellesDe('comptes-distants.js'))}
+            <button data-rw="distants-scanner" data-machine="3">scanner</button>
+            <p data-rw="distants-scan-etat"></p><div data-rw="distants-illisibles" hidden></div>`, 'comptes-distants.js');
+        q.rw('distants-scanner').click();
+        q.dernier('/scan_server_users').repond(rep);
+        await laisse();
+        return q.rw('distants-scan-etat').textContent;
+    };
+    verifie('le scan non plus', await scan(coupure()) === 'scan_incertain');
+    verifie('temoin : un scan refuse garde son motif', await scan(reponse(502, { success: false, message: 'injoignable' })) === 'scan_echec injoignable');
+});
+
 scenario('P2-03', 'comptes distants : un nom reserve garde les gestes qui retirent, pas celui qui pose', async () => {
     const LONG = 'x'.repeat(33);
     const p = page(`
@@ -3084,6 +3107,7 @@ scenario('LOT-C', 'cles distantes : le retrait d\'une cle n\'envoie jamais `forc
 for (const [cas, rep, attendu] of [
     ['une reponse illisible (502)', () => reponse(502, '<html>passerelle</html>'), 'incertain'],
     ['une requete perdue', null, 'incertain'],
+    ['un delai depasse par la passerelle (P2-04)', () => reponse(504, { success: false, incertain: true, message: 'x' }), 'incertain'],
     ['temoin : un refus motive', () => reponse(400, { success: false, message: 'cle plateforme' }), 'cle plateforme'],
 ]) {
     scenario('L6-23', `cles distantes : ${cas} — ${attendu === 'incertain' ? 'l\'issue est dite incertaine' : 'le motif est dit'}`, async () => {
@@ -4708,7 +4732,11 @@ function pageClePlateforme() {
             ressaisir: { titre: 'ressaisir', texte: '', effets: [], bouton: 'ressaisir' },
             deployer: { titre: 'deployer', texte: '', effets: [], bouton: 'deployer' },
             effacer: { titre: 'effacer', texte: '', effets: [], bouton: 'effacer' },
+            rotation: { titre: 'rotation', texte: '', effets: [], bouton: 'rotation' },
         },
+        ...Object.fromEntries(['rotation_refusee', 'rotation_bloquante', 'rotation_faite', 'rotation_a_redeployer',
+            'rotation_archivee', 'rotation_ancienne_restante'].map((c) => [c, traduit('plateforme.' + c)])),
+        rotation_motifs: { injoignable: 'ne répond pas', inconnu: 'n\'a pas reçu la clé' },
         bornes: {},
     });
     const portees = { deployer: { ids: [1, 2, 3], noms: ['srv-a', 'srv-b', 'srv-c'], sensibles: [] } };
@@ -4719,6 +4747,7 @@ function pageClePlateforme() {
         <button data-geste="ressaisir" data-machine="2" data-nom="srv-b">r</button>
         <button data-geste="effacer" data-machine="2" data-nom="srv-b">e</button>
         <button data-portee="parc" data-geste="deployer">d</button>
+        <button data-portee="flotte" data-geste="rotation" data-total="3">rot</button>
         <div data-rw="cle-panneau" hidden>
             <h3 data-rw="cle-panneau-titre"></h3><p data-rw="cle-panneau-texte"></p><ul data-rw="cle-panneau-effets"></ul>
             <p data-rw="cle-panneau-cibles"></p><p data-rw="cle-panneau-prod"></p><p data-rw="cle-panneau-borne"></p>
@@ -5038,6 +5067,60 @@ scenario('P5-16', 'RW.date : un autre fuseau, la forme anglaise, et ce qui n\'es
         avec(null).date('2026-07-01T10:00:00'));
 });
 
+
+/* ═══ P2-06 — la rotation dit quelles machines restent, et quoi en faire ═════ */
+
+const tourneCle = async (rep) => {
+    const p = pageClePlateforme();
+    p.q('[data-portee="flotte"]').click();
+    p.rw('cle-panneau-recopie-valeur').value = '3';
+    p.rw('cle-panneau-recopie-valeur').dispatchEvent(new p.fenetre.Event('input', { bubbles: true }));
+    p.rw('cle-panneau-confirmer').click();
+    p.dernier('/regenerate_platform_key').repond(rep);
+    await laisse();
+    return journalCle(p);
+};
+
+scenario('P2-06', 'rotation refusee : chaque machine est nommee, avec son motif et la suite', async () => {
+    const j = await tourneCle(reponse(409, { success: false, rotation_refusee: true, message: 'brut',
+        machines: [{ id: 1, name: 'srv-a', motif: 'injoignable' }, { id: 2, name: 'srv-b', motif: null }] }));
+    verifie('le refus est dit, avec le compte', /Rotation refusée[^]*2 machine/.test(j), j);
+    verifie('srv-a, son motif et la suite', /srv-a : ne répond pas\. [^]*relancez/.test(j), j);
+    verifie('un motif absent ne laisse pas de trou', /srv-b : n'a pas reçu la clé/.test(j), j);
+    verifie('rien n\'annonce une nouvelle cle', ! j.includes('Nouvelle clé'), j);
+});
+
+scenario('P2-06', 'rotation faite : ce qui reste a redeployer, et l\'ancienne cle encore posee', async () => {
+    const j = await tourneCle(reponse(200, { success: true, message: 'brut', machines_pretes: 1,
+        a_redeployer: [{ id: 2, name: 'srv-b', motif: 'injoignable' }, { id: 3, name: 'srv-c', motif: 'archivee' }],
+        ancienne_cle_restante: ['srv-a'] }));
+    verifie('la nouvelle cle est en service', /Nouvelle clé en service[^]*1 machine/.test(j), j);
+    verifie('srv-b est a redeployer', /srv-b : ne répond pas\. [^]*Déployer/.test(j), j);
+    verifie('srv-c est dite archivee', /srv-c est archivée/.test(j), j);
+    verifie('l\'ancienne cle de srv-a est dite', /srv-a : l'ancienne clé/.test(j), j);
+    const propre = await tourneCle(reponse(200, { success: true, machines_pretes: 3, a_redeployer: [], ancienne_cle_restante: [] }));
+    verifie('temoin : rien a dire quand tout est passe', ! /redéployez|ancienne clé|Déployer/.test(propre), propre);
+});
+
+/* ═══ P2-10 — la verification dit ce que le deploiement laissera en place ════ */
+
+scenario('P2-10', 'verification avant deploiement : les politiques sudo conservees sont nommees', async () => {
+    const rapport = async (r) => {
+        const p = page(`${ilot('ssh-libelles', libellesDe('cles-ssh.js', { url_preflight: '/api/gateway/preflight_check' }))}
+            <div class="machine-item"><input type="checkbox" name="selected_machines[]" value="1" checked><span data-rw="ssh-nom">srv-a</span></div>
+            <button id="verifier-btn">v</button><div id="preflight-rapport" hidden><p id="preflight-cles"></p><div id="preflight-machines"></div></div>`,
+        'cles-ssh.js');
+        p.q('#verifier-btn').click();
+        await laisse();
+        p.dernier('/preflight_check').repond(reponse(200, { success: true, users_with_keys: 1,
+            results: [{ machine_id: 1, name: 'srv-a', ssh_ok: true, errors: [], audit_inventaire: true, users_revoked: [], ...r }] }));
+        await laisse();
+        return p.q('#preflight-machines').textContent;
+    };
+    const avec = await rapport({ politiques_conservees: ['alice'] });
+    verifie('le compte est nomme sous son motif', /politiques_conservees[^]*alice/.test(avec), avec);
+    verifie('temoin : sans politique, rien n\'est annonce', ! (await rapport({ politiques_conservees: [] })).includes('politiques_conservees'));
+});
 
 /* ═══ L6-25 — toute classe posee par un script a sa regle CSS ════════════════ */
 

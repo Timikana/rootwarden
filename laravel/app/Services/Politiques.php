@@ -162,6 +162,23 @@ class Politiques
     }
 
     /**
+     * Le prereglage que l'ecran Permissions demande pour ce couple, `none` sinon.
+     *
+     * Les deux ecrans decrivent le meme fichier. La regle vit dans
+     * `backend/magasin_sudo.py` : une politique posee d'ici l'emporte.
+     */
+    public function prereglagePermissions(int $machine, int $compte): string
+    {
+        return (string) (DB::table('server_user_inventory as i')
+            ->join('users as u', 'u.name', '=', 'i.username')
+            ->join('user_machine_access as a', function ($j) {
+                $j->on('a.user_id', '=', 'u.id')->on('a.machine_id', '=', 'i.machine_id');
+            })
+            ->where('i.id', $compte)->where('i.machine_id', $machine)->where('u.active', 1)
+            ->value('a.sudo_preset') ?: 'none');
+    }
+
+    /**
      * L'historique des deploiements du couple, le plus recent d'abord.
      *
      * Lu en base et non sur la machine : `policy_deployments` est ecrit par le

@@ -289,12 +289,17 @@ Re-saisit un password SSH (rollback apres suppression).
 ---
 
 ### `POST /regenerate_platform_key`
-Regenere la keypair Ed25519. Tous les serveurs sont marques comme non-deployes.
+Fait tourner la clé de plateforme. La nouvelle clé est ajoutée à côté de l'ancienne sur chaque machine, puis
+vérifiée par une connexion. L'ancienne n'est retirée du service qu'ensuite.
 
-```json
-// Response 200
-{ "success": true, "message": "Keypair regeneree - re-deploiement requis", "public_key": "ssh-ed25519 AAAA..." }
-```
+- `200` - rotation faite. `machines_pretes` : la nouvelle clé y est vérifiée ; `a_redeployer` : machines à
+  reprendre par mot de passe ; `ancienne_cle_restante` : machines où l'ancienne clé n'a pas pu être retirée du
+  compte de service.
+- `202` `pending_approval` - un second administrateur doit valider, puis il faut refaire l'appel.
+- `409` `approbateur_manquant` - aucun autre compte ne peut approuver.
+- `409` `rotation_refusee` - une machine sans mot de passe enregistré n'accepte pas la nouvelle clé (`machines`
+  donne le nom et le motif). Rien n'a changé.
+- `409` - un autre geste sur la clé de plateforme est en cours.
 
 ---
 
