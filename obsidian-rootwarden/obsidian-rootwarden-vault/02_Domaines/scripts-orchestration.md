@@ -21,9 +21,9 @@ Encapsuler le cycle de vie du deploiement Docker dans 3 scripts cohesifs, pour e
 
 | Script | Quand l'utiliser | Pipeline |
 |--------|------------------|----------|
-| [[Code/start.sh]] | Demarrage / redemarrage | env-merge -> chmod 600 -> verif secrets defaut -> `docker compose up` |
+| [[Code/start.sh]] | Demarrage / redemarrage | env-merge -> chmod 600 -> refus des secrets qui empechent le backend de demarrer -> dump si la version de MySQL change -> `docker compose --env-file srv-docker.env up` |
 | [[Code/stop.sh]] | Arret | `docker compose down`, garde-fou interactif sur `-v` (volumes BDD), auto-detect profile preprod |
-| [[Code/maj.sh]] | Apres `git pull` ou release amont | `git pull` -> env-merge -> `docker build` -> migrations DB -> `docker compose up -d` |
+| [[Code/maj.sh]] | Mise a jour | version etiquetee par la CI -> controles -> images -> dump si besoin -> bascule du code -> env-merge -> migrations -> `up -d` -> attente que tout reponde |
 
 Tous detectent docker compose v1 vs v2 et activent le profile `preprod` automatiquement quand `DEBUG_MODE=true`.
 
@@ -44,7 +44,7 @@ Tous detectent docker compose v1 vs v2 et activent le profile `preprod` automati
 
 | Action | Ancien workflow | Nouveau workflow |
 |--------|----------------|------------------|
-| Premier deploiement | `cp env.example env && vim env && docker compose up -d` | idem (env-merge ne fait rien si tout est deja la) |
+| Premier deploiement | `cp env.example env && vim env && docker compose up -d` | `cp srv-docker.env.example srv-docker.env`, l'editer, puis `./start.sh -d` |
 | Restart apres modif env | `docker compose up -d` | `./start.sh -d` |
 | Mise a jour amont | `git pull && docker compose build && docker exec ... db_migrate.py && docker compose up -d` | `./maj.sh` |
 | Arret propre | `docker compose down` | `./stop.sh` |
@@ -54,7 +54,6 @@ Tous detectent docker compose v1 vs v2 et activent le profile `preprod` automati
 
 - `docker compose restart` ne recharge PAS `env_file` (Docker Desktop). Toujours utiliser `up -d` apres modification de `srv-docker.env`. Les scripts utilisent `up -d`.
 - Les backups `.bak.*` contiennent les secrets - bien gitignored (`*.bak.*` dans .gitignore depuis v1.18).
-- Sur la branche `wazuh` ou autres branches non-main, `maj.sh` fait un pull sur la branche courante (pas main). Voulu pour permettre la maj de feature branches.
 
 ## Voir aussi
 

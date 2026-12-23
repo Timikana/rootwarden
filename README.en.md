@@ -109,12 +109,13 @@ browser ──HTTPS 8443──▶ laravel (portal, Apache)
 git clone https://github.com/Timikana/rootwarden.git
 cd rootwarden
 cp srv-docker.env.example srv-docker.env
-# Edit srv-docker.env: generate unique keys (openssl rand -hex 32)
 chmod 600 srv-docker.env
+# Edit srv-docker.env: SERVER_NAME, and a unique value for each CHANGEZ_MOI (openssl rand -hex 32)
 ./start.sh -d
 ```
 
-The portal is then served at **https://localhost:8443**.
+The portal is then served at **https://localhost:8443**, or at `https://<SERVER_NAME>:8443` from another
+computer. To apply a change in `srv-docker.env`: `./start.sh -d`, always through this script.
 
 ### First account
 
@@ -150,8 +151,10 @@ meant to bootstrap an installation.
   cause and the log command. It waits 300 s for each; set `MAJ_ATTENTE_SANTE` to change that.
 - **MySQL version change** (9.2 → 9.7): the data conversion cannot be undone. A full dump is taken
   and verified first, in `backups-maj/` (owned by the account running the script, mode 700).
-  `start.sh` follows the same rule. The dump is not encrypted: move it off the server. Do not apply
-  this change with a bare `docker compose up -d`: it would convert the database without a dump.
+  `start.sh` follows the same rule. The dump is not encrypted: move it off the server. Running
+  `docker compose` directly would convert the database without a dump: always use `./maj.sh` or
+  `./start.sh -d`.
+- **Rolling back, restoring**: [`OPERATIONS.md`](OPERATIONS.md) §17 and §18 (in French).
 - **Refused secrets**: `SECRET_KEY` empty, left at its example value or shorter than 32 characters,
   `API_KEY` empty or left at its example value, `DB_PASSWORD` missing or default. The backend does
   not start with them. Fix `srv-docker.env` **without restarting the containers**, then run the
@@ -193,14 +196,21 @@ original installation (as long as the database has not been converted).
 WAZUH_ENABLED=false
 ```
 
-A disabled module disappears from the menu, and the backend no longer exposes its routes.
+Then `./start.sh -d`. A disabled module disappears from the menu, and the backend no longer exposes its routes.
 
 ### Pre-production environment (optional)
 
+Adds a Debian test server and a fake OpenCVE. In `srv-docker.env`:
+
 ```bash
-# Adds a Debian test server and a fake OpenCVE
-docker compose --profile preprod up -d
+COMPOSE_PROFILES=preprod
+TEST_SERVER_ROOT_PASSWORD=<openssl rand -base64 24>    # without them, the test server refuses to start
+TEST_SERVER_USER_PASSWORD=<openssl rand -base64 24>
+OPENCVE_URL=http://mock-opencve:9090
+OPENCVE_TOKEN=test
 ```
+
+Then `./start.sh -d`. To undo: `./stop.sh`, remove these lines, `./start.sh -d`.
 
 ### Main environment variables
 
@@ -208,7 +218,8 @@ docker compose --profile preprod up -d
 |----------|---------|
 | `SECRET_KEY` | Encryption key for secrets stored in the database (hex, 64 characters) |
 | `API_KEY` | Portal authentication to the backend |
-| `APP_URL` | Public address of the portal (links in emails) |
+| `SERVER_NAME` | Name or address of the portal, as other computers reach it |
+| `APP_URL` | Public address of the portal (links in emails); derived from `SERVER_NAME` |
 | `OPENCVE_URL` / `OPENCVE_TOKEN` | Vulnerability source (cloud or on-prem) |
 | `WEBHOOK_URL` | Slack, Teams, Discord or generic notifications |
 | `MAIL_*` | Email (SMTP) — **disabled by default**: set `MAIL_MAILER=smtp` to send |
@@ -253,8 +264,11 @@ docker exec rootwarden_python python /app/db_migrate.py
 5. **Certificate** — `SSL_MODE=custom` with your own certificate.
 6. **Host access** — restrict SSH access to the Docker host to administrators: root on the host
    gives access to everything.
-7. **Backups** — `BACKUP_ENABLED=true` with a suitable retention.
-8. **Alerts** — configure a webhook for critical CVEs and unreachable servers.
+7. **Backups** — `BACKUP_ENABLED=true` with a suitable retention. This only covers the database: also
+   copy the platform SSH keys and `srv-docker.env` ([`OPERATIONS.md`](OPERATIONS.md) §16).
+8. **Second approver** — two emergency actions require two administrators: appoint the second one before
+   you need them ([`OPERATIONS.md`](OPERATIONS.md) §8).
+9. **Alerts** — configure a webhook for critical CVEs and unreachable servers.
 
 To report a vulnerability: see [`CONTRIBUTING-SECURITY.md`](CONTRIBUTING-SECURITY.md).
 
@@ -288,7 +302,7 @@ docker logs --tail 100 rootwarden_python
 Check the server's **CVSS threshold**: a `9+` threshold hides every HIGH and MEDIUM CVE.
 Also check `OPENCVE_URL` and `OPENCVE_TOKEN`.
 
-### `docker compose down -v`: what happens?
+### `./stop.sh -v`: what happens?
 
 | | Database | Platform SSH keypair |
 |---|---|---|

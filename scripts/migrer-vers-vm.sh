@@ -130,7 +130,7 @@ fais "docker exec rootwarden_db sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" exec 
 if ! fais "docker cp rootwarden_python:/app/platform_ssh - > '$ATELIER/platform_ssh.tar'"; then
     rm -f -- "$ATELIER/platform_ssh.tar"
     echo "   ⚠ CLES DE LA PLATEFORME NON COPIEES : la VM en genererait d'autres, et ne joindrait plus les"
-    echo "     machines sans mot de passe enregistre. Copie a la main : OPERATIONS.md, « Volumes a sauvegarder »."
+    echo "     machines sans mot de passe enregistre. Copie a la main : OPERATIONS.md, §16."
 fi
 
 if [ -n "$MEMOIRE_LOCALE" ] && [ -d "$MEMOIRE_LOCALE" ]; then

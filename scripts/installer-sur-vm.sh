@@ -156,7 +156,7 @@ pose_cles_plateforme() {
     presente=$(lit_cle)
     if [ -n "$presente" ] && [ "$presente" != "$nouvelle" ]; then
         echo "   ⚠ la VM a DEJA une autre cle de plateforme : elle est gardee. La base restauree suppose celle du poste :"
-        echo "     redeployer la cle depuis la page « Cle de plateforme », ou remplacer le volume (OPERATIONS.md, §3)."
+        echo "     redeployer la cle depuis la page « Cle de plateforme », ou remettre celle du poste (OPERATIONS.md, §16)."
         return 0
     fi
     docker run --rm -i --network none -v "${volume}:/platform_ssh" --entrypoint tar "$image" -xpf - -C / < "$ATELIER/platform_ssh.tar"

@@ -2,22 +2,16 @@
 type: ops
 layer: transverse
 tags: [ops, ci]
-last_reviewed: 2026-04-21
+last_reviewed: 2026-12-23
 ---
 
 # Deploy prod
 
-## Règle durable (feedback_workflow)
+`./maj.sh --check`, puis `./maj.sh`. Pour appliquer un changement de `srv-docker.env` : `./start.sh -d`.
 
-**Rebuild Docker** sans cache après `git pull` qui touche les `COPY` dans Dockerfile :
+Jamais de `docker compose up -d` seul : sans `--env-file` il ignore les ports et le durcissement, et il convertit la base sans sauvegarde quand la version de MySQL change.
 
-```bash
-docker compose down
-docker compose build --no-cache
-docker compose up -d
-```
-
-Un simple `up -d` réutilise l'image cachée.
+Étapes, retour arrière, restauration : `OPERATIONS.md` §2, §17 et §18.
 
 ## Voir aussi
 
