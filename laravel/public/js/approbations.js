@@ -62,6 +62,15 @@
         return { ok: r.ok, statut: r.status, corps: corpsJson };
     }
 
+    const zoneAnnonce = document.querySelector('[data-rw="appr-annonce"]');
+
+    /** Ce qui vient de se passer, annonce sans remplacer le tableau. */
+    function annonce(texte, ton) {
+        if (!zoneAnnonce) return;
+        zoneAnnonce.className = 'rw-annonce' + (ton ? ' rw-annonce--' + ton : '');
+        zoneAnnonce.textContent = texte || '';
+    }
+
     function message(texte, aide) {
         corps.replaceChildren();
         const tr = document.createElement('tr');
@@ -226,6 +235,7 @@
 
         if (!res.ok || !res.corps || res.corps.success !== true) {
             message(libelles.err_load);
+            annonce(libelles.err_load, 'echec');
             return;
         }
         rend(res.corps.approvals || []);
@@ -255,10 +265,17 @@
             decisionsEnVol.delete(id);
             if (bouton) { bouton.disabled = false; }
         }
-        if (!res.ok || !res.corps || res.corps.success !== true) {
-            message((res.corps && res.corps.message) || libelles.err_decide);
-            return;
+        // La demande est partie et la reponse n'est pas revenue (reseau coupe, ou
+        // `incertain` rendu par la passerelle) : la decision est peut-etre prise.
+        if (res.statut === 0 || (res.corps && res.corps.incertain === true)) {
+            annonce(libelles.err_inconnue, 'attention');
+        } else if (!res.ok || !res.corps || res.corps.success !== true) {
+            annonce((res.corps && res.corps.message) || libelles.err_decide, 'echec');
+        } else {
+            annonce(libelles.done, 'ok');
         }
+        // Dans tous les cas la liste est relue : un refus « deja traitee » veut
+        // dire que la ligne affichee n'est plus a jour.
         charge();
     }
 
@@ -267,7 +284,9 @@
             statutCourant = onglet.dataset.status;
             for (const autre of document.querySelectorAll('.appr-tab')) {
                 autre.classList.toggle('rw-onglet--actif', autre === onglet);
+                autre.setAttribute('aria-selected', autre === onglet ? 'true' : 'false');
             }
+            annonce('');
             charge();
         });
     }

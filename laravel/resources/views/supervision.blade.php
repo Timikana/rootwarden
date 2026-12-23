@@ -318,18 +318,10 @@
                                     </tbody>
                                 </table>
                             </div>
-                            {{-- L'astuce ne vaut que s'il y a des valeurs dont
-                                 parler : sur une plateforme sans profil, elle
-                                 decrivait un contenu absent. --}}
-                            <p class="rw-aide rw-prose">{{ __('superv.profils_interpolation') }}</p>
-                            {{-- L'ASSIGNATION N'EST PAS PORTEE, et la colonne
-                                 « Machines » ci-dessus le rend visible : elle
-                                 compte des rattachements qu'on ne peut pas encore
-                                 faire d'ici. Le taire laisserait chercher. --}}
-                            {{-- Le tableau de deploiement EST porte : la
-                                 subordonnee « qui n'est pas encore porte » de
-                                 l'ancien libelle etait fausse. --}}
+                            {{-- Ces deux aides ne valent que la ou il y a des
+                                 profils, et ou un deploiement les lit. --}}
                             @if (in_array($plateforme, $plateformesAProfil, true))
+                                <p class="rw-aide rw-prose">{{ __('superv.profils_interpolation') }}</p>
                                 <p class="rw-aide rw-prose">{{ __('superv.profils_assignation_ailleurs') }}</p>
                             @endif
                         @endif

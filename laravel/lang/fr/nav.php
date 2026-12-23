@@ -77,6 +77,7 @@ return [
     'langue_en'              => 'anglais',
     'langue_basculer'        => 'Afficher le portail en :langue',
     'legende_ancien_portail' => "Les entrées marquées d'une flèche ouvrent l'ancien portail dans un nouvel onglet.",
+    'menu'            => 'Menu principal',
     'ouvrir_menu'     => 'Ouvrir le menu',
     'fermer_menu'     => 'Fermer le menu',
 ];

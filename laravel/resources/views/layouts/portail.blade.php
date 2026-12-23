@@ -20,10 +20,6 @@
 </head>
 <body>
 
-{{-- Le tiroir est pilote par une case a cocher masquee : pas une ligne de
-     JavaScript pour ouvrir un menu. Moins de code, rien a casser. --}}
-<input type="checkbox" id="rw-tiroir" class="rw-tiroir__bascule" hidden>
-
 <div class="rw-portail">
 
     <aside class="rw-laterale">
@@ -55,7 +51,12 @@
 
     <div class="rw-principal">
         <header class="rw-entete">
-            <label class="rw-entete__bascule" for="rw-tiroir" title="{{ __('nav.ouvrir_menu') }}">☰</label>
+            {{-- UN VRAI BOUTON. Un `<label>` lie a une case `hidden` ne recoit
+                 jamais le focus : sur petit ecran, le menu etait inatteignable au
+                 clavier. L'API Popover ouvre sans JavaScript, ferme a Echap et au
+                 clic exterieur, et rend le focus au bouton. --}}
+            <button type="button" class="rw-entete__bascule" popovertarget="rw-tiroir" data-rw="menu-ouvrir"
+                    aria-label="{{ __('nav.ouvrir_menu') }}" title="{{ __('nav.ouvrir_menu') }}">☰</button>
             <span class="rw-entete__titre">{{ $titre ?? config('app.name') }}</span>
 
             {{-- Compte et deconnexion DANS L'EN-TETE : c'est la qu'on les
@@ -179,34 +180,33 @@
     </div>
 
     {{-- Tiroir : MEME partiel que la barre laterale. --}}
-    <div class="rw-tiroir">
-        <label class="rw-tiroir__voile" for="rw-tiroir" aria-label="{{ __('nav.fermer_menu') }}"></label>
-        <nav class="rw-tiroir__panneau">
-            <div class="rw-tiroir__entete">
-                <span>{{ config('app.name') }}</span>
-                <label class="rw-tiroir__fermer" for="rw-tiroir" title="{{ __('nav.fermer_menu') }}">✕</label>
-            </div>
-            {{-- ⚠ CONDITIONNEE, ET NON SUPPRIMEE. Elle expliquait la fleche « ↗ »
-                 alors que le menu est passe a 32 entrees `route` et ZERO
-                 `legacy` : elle decrivait un marqueur qu'aucune entree ne
-                 porte plus. La supprimer serait correct aujourd'hui et faux
-                 des qu'une entree repasse en `legacy` — ce menu est passe de
-                 24 a 32 en une nuit. Le predicat la rend juste dans les deux
-                 regimes, et personne n'a a se souvenir de la remettre.
-            
-                 AUX DEUX ENDROITS : barre laterale ET tiroir mobile. Le
-                 second est celui qu'on oublie, et celui que personne ne
-                 regarde. --}}
-            @if (\App\Support\Navigation::porteDuLegacy($menu ?? []))
-            <p class="rw-laterale__legende">
-                <span class="rw-fleche">↗</span> {{ __('nav.legende_ancien_portail') }}
-            </p>
-            @endif
-            <div class="rw-menu">
-                @include('composants.entrees-menu', ['variante' => 'tiroir'])
-            </div>
-        </nav>
-    </div>
+    <nav class="rw-tiroir__panneau" id="rw-tiroir" popover="auto" aria-label="{{ __('nav.menu') }}">
+        <div class="rw-tiroir__entete">
+            <span>{{ config('app.name') }}</span>
+            {{-- `autofocus` : a l'ouverture, le focus entre dans le menu. --}}
+            <button type="button" class="rw-tiroir__fermer" popovertarget="rw-tiroir" popovertargetaction="hide"
+                    autofocus aria-label="{{ __('nav.fermer_menu') }}" title="{{ __('nav.fermer_menu') }}">✕</button>
+        </div>
+        {{-- ⚠ CONDITIONNEE, ET NON SUPPRIMEE. Elle expliquait la fleche « ↗ »
+             alors que le menu est passe a 32 entrees `route` et ZERO
+             `legacy` : elle decrivait un marqueur qu'aucune entree ne
+             porte plus. La supprimer serait correct aujourd'hui et faux
+             des qu'une entree repasse en `legacy` — ce menu est passe de
+             24 a 32 en une nuit. Le predicat la rend juste dans les deux
+             regimes, et personne n'a a se souvenir de la remettre.
+        
+             AUX DEUX ENDROITS : barre laterale ET tiroir mobile. Le
+             second est celui qu'on oublie, et celui que personne ne
+             regarde. --}}
+        @if (\App\Support\Navigation::porteDuLegacy($menu ?? []))
+        <p class="rw-laterale__legende">
+            <span class="rw-fleche">↗</span> {{ __('nav.legende_ancien_portail') }}
+        </p>
+        @endif
+        <div class="rw-menu">
+            @include('composants.entrees-menu', ['variante' => 'tiroir'])
+        </div>
+    </nav>
 
 </div>
 </body>

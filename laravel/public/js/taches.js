@@ -26,6 +26,7 @@
     const corps = document.getElementById('task-tbody');
     const resume = document.getElementById('task-stats');
     const annonce = document.getElementById('task-annonce');
+    const etatAnnonce = document.getElementById('task-etat');
     const filtre = document.getElementById('task-filter');
     const auto = document.getElementById('task-autorefresh');
     const libelles = JSON.parse(document.getElementById('task-libelles').textContent);
@@ -70,6 +71,23 @@
     function dit(texte, ton) {
         annonce.textContent = texte || '';
         annonce.className = 'rw-annonce' + (ton ? ' rw-annonce--' + ton : '');
+    }
+
+    /**
+     * Ce que le lecteur d'ecran entend : seulement un etat DIFFERENT du
+     * precedent. Reecrire le meme texte toutes les cinq secondes l'annoncerait
+     * a chaque fois.
+     */
+    function ditSiChange(texte) {
+        if (etatAnnonce && etatAnnonce.textContent !== texte) { etatAnnonce.textContent = texte; }
+    }
+
+    function etatListe(taches) {
+        const compte = (statut) => String(taches.filter((t) => t.status === statut).length);
+        return libelles.etat_liste
+            .replace(':total', function () { return String(taches.length); })
+            .replace(':en_cours', function () { return compte('running'); })
+            .replace(':echecs', function () { return compte('error'); });
     }
 
     function message(texte, aide) {
@@ -216,15 +234,18 @@
         if (liste.ok && liste.corps && liste.corps.success === true) {
             rendTableau(liste.corps.tasks || [], statut);
             dit(libelles.derniere_maj.replace(':heure', function () { return heure(); }));
+            ditSiChange(etatListe(liste.corps.tasks || []));
         } else if (statut) {
             // L'echec vient du FILTRE. Vider et le dire : garder les lignes
             // precedentes les ferait passer pour le resultat du filtre.
             const nom = ETAT[statut] || statut;
             message(libelles.err_filtre.replace(':statut', function () { return nom; }));
             dit(libelles.err_filtre.replace(':statut', function () { return nom; }), 'echec');
+            ditSiChange(annonce.textContent);
         } else {
             message(libelles.err_load);
             dit(libelles.err_load, 'echec');
+            ditSiChange(libelles.err_load);
         }
 
         if (stats.ok && stats.corps && stats.corps.success === true) {

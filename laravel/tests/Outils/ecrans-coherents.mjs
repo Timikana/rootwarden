@@ -2437,10 +2437,13 @@ const FIXTURES_JS9 = {
         </div>`,
     'approbations.js': () => `
         ${ilot('appr-libelles', libellesDe('approbations.js'))}
+        <button class="appr-tab rw-onglet rw-onglet--actif" data-status="pending" data-rw="onglet-pending" aria-selected="true">p</button>
+        <button class="appr-tab rw-onglet" data-status="approved" data-rw="onglet-approved" aria-selected="false">a</button>
+        <p data-rw="appr-annonce"></p>
         <table><tbody id="appr-tbody"></tbody></table>`,
     'taches.js': () => `
         ${ilot('task-libelles', libellesDe('taches.js'))}
-        <p id="task-annonce"></p><div id="task-stats"></div>
+        <p id="task-annonce"></p><p id="task-etat"></p><div id="task-stats"></div>
         <select id="task-filter"><option value="">tout</option></select><input type="checkbox" id="task-autorefresh">
         <table><tbody id="task-tbody"></tbody></table>`,
     'derive-config.js': () => `
@@ -3252,6 +3255,74 @@ scenario('L6-23', 'docker : un echec de lecture n\'affiche pas « aucun conteneu
 });
 
 /* ═══ JS-12 — un geste en vol ne part pas deux fois ════════════════════════ */
+
+/* ── P5-22 : ce qu'un lecteur d'ecran entend ── */
+
+const DEMANDE = { id: 5, status: 'pending', action_type: 'sudo_deploy', target: 'alice', machine_name: 'srv-a', requester: 'bob', is_own: false };
+
+async function pageApprobations() {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals?status=pending').repond(reponse(200, { success: true, approvals: [DEMANDE] }));
+    await laisse();
+    return p;
+}
+
+scenario('P5-22', 'approbations : l\'onglet choisi se declare selectionne, et lui seul', async () => {
+    const p = await pageApprobations();
+    p.rw('onglet-approved').click();
+    verifie('aria-selected suit le choix', p.rw('onglet-approved').getAttribute('aria-selected') === 'true'
+        && p.rw('onglet-pending').getAttribute('aria-selected') === 'false');
+});
+
+scenario('P5-22', 'approbations : une decision refusee ou sans reponse s\'annonce et ne remplace pas le tableau', async () => {
+    const cas = [
+        [(a) => a.repond(reponse(409, { success: false, message: 'Demande deja traitee' })), 'Demande deja traitee', '--echec'],
+        [(a) => a.repond(reponse(500, {})), 'err_decide', '--echec'],
+        [(a) => a.repond(reponse(504, { success: false, incertain: true, message: 'delai' })), 'err_inconnue', '--attention'],
+        [(a) => a.rejette(), 'err_inconnue', '--attention'],
+        [(a) => a.repond(reponse(200, { success: true })), 'done', '--ok'],
+    ];
+    for (const [repond, texte, classe] of cas) {
+        const p = await pageApprobations();
+        [...p.q('#appr-tbody').querySelectorAll('button')].find((b) => b.textContent === 'approve').click();
+        repond(p.dernier('/approvals/5/approve'));
+        await laisse();
+        const zone = p.rw('appr-annonce');
+        verifie('annonce : ' + texte, zone.textContent === texte && zone.className.includes(classe), zone.className + ' ' + zone.textContent);
+        verifie(texte + ' : la liste reste, et se relit', p.q('#appr-tbody').textContent.includes('sudo_deploy')
+            && p.enAttente('/approvals?status=pending').length === 1);
+    }
+});
+
+scenario('P5-22', 'approbations : un chargement en echec s\'annonce', async () => {
+    const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');
+    p.dernier('/approvals?status=pending').repond(reponse(500, {}));
+    await laisse();
+    verifie('annonce', p.rw('appr-annonce').textContent === 'err_load', p.rw('appr-annonce').textContent);
+});
+
+scenario('P5-22', 'taches : la zone annoncee ne change que si l\'etat change', async () => {
+    const p = page(FIXTURES_JS9['taches.js']().replace('"etat_liste":"etat_liste"', '"etat_liste":":total/:en_cours/:echecs"'), 'taches.js');
+    const etat = p.q('#task-etat');
+    let ecritures = 0;
+    const origine = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(etat), 'textContent')
+        || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Object.getPrototypeOf(etat)), 'textContent');
+    Object.defineProperty(etat, 'textContent', { get() { return origine.get.call(this); },
+        set(v) { ecritures += 1; origine.set.call(this, v); } });
+    const tour = async (taches) => {
+        p.dernier('/tasks/list').repond(taches ? reponse(200, { success: true, tasks: taches }) : reponse(500, {}));
+        p.dernier('/tasks/stats').repond(reponse(200, { success: true, last24h: {}, running: 0 }));
+        await laisse();
+        p.q('#task-filter').dispatchEvent(p.evenement('change'));      // le meme chargement que la minuterie
+        return [etat.textContent, ecritures];
+    };
+    const enCours = { status: 'running', task_type: 'cve_scan', label: 't' };
+    verifie('premier etat', String(await tour([enCours])) === '1/1/0,1', etat.textContent + ' ' + ecritures);
+    verifie('rien de neuf : aucune ecriture', String(await tour([enCours])) === '1/1/0,1', ecritures);
+    verifie('une tache echoue : annonce', String(await tour([{ ...enCours, status: 'error' }])) === '1/0/1,2', etat.textContent);
+    verifie('un chargement en echec : annonce une fois', String(await tour(null)) === 'err_load,3' && String(await tour(null)) === 'err_load,3', ecritures);
+    verifie('temoin : l\'heure reste affichee a chaque tour', p.q('#task-annonce').textContent !== '');
+});
 
 scenario('JS-12', 'approbations : un double clic sur « Approuver » n\'envoie qu\'une decision', async () => {
     const p = page(FIXTURES_JS9['approbations.js'](), 'approbations.js');

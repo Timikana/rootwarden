@@ -4,18 +4,18 @@
   "totaux": {
     "fichiers": 44,
     "appels": 77,
-    "verifie": 35,
+    "verifie": 36,
     "lache": 0,
     "delegue_lache": 0,
     "flux": 7,
-    "delegue": 31,
+    "delegue": 30,
     "delegue_sans_lecteur": 1,
     "ignore": 3,
     "illisible": 0
   },
   "empreintes": {
-    "acces-sftp.js": "0f860f7227cb985a",
-    "approbations.js": "b7956b8d1652c0ee",
+    "acces-sftp.js": "9ce61213caff7b77",
+    "approbations.js": "39dd7e8db3fdebba",
     "audit-ssh.js": "b2483dc7acb62afb",
     "bashrc.js": "26201b7c0eea6fb6",
     "chatops.js": "97d770e67322b3b0",
@@ -45,7 +45,7 @@
     "pare-feu.js": "4829c1108251ba05",
     "permissions.js": "17f6ef80686cc7d3",
     "planification-cve.js": "370c46bc5ff9e07d",
-    "politiques.js": "d21393af911c7046",
+    "politiques.js": "e7981a4828376cab",
     "recherche-menu.js": "0e3df004a94fbe74",
     "recherche.js": "0a4f4ba670122014",
     "sauvegardes.js": "fa56c67456ee505e",
@@ -54,10 +54,10 @@
     "services.js": "9b81649514bae647",
     "socle.js": "1985ae43149e3401",
     "step-up.js": "9e2b98f0b6189f1d",
-    "supervision.js": "5f166acd8d566ff2",
-    "taches.js": "214ff894de0a8df5",
+    "supervision.js": "21df1535695c0104",
+    "taches.js": "689e35299ac9ebd0",
     "tickets.js": "cfd63cb85836e2b1",
-    "wazuh.js": "12a3d230b3590efc"
+    "wazuh.js": "c49b937585a67623"
   },
   "a_examiner": [
     {

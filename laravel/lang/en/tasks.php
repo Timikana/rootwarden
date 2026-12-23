@@ -43,4 +43,6 @@ return [
     'err_filtre' => "The “:statut” filter failed on the server: the list is emptied rather than showing unfiltered tasks.",
     'err_stats'  => "The counters could not be loaded.",
     'derniere_maj' => "Last refreshed at :heure",
+    // Read out by a screen reader, and only when a number changes.
+    'etat_liste' => ":total task(s) shown, :en_cours running and :echecs failed.",
 ];
