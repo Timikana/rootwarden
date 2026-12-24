@@ -307,7 +307,8 @@ class RoutesBackend
 
     /**
      * Routes exigeant une re-authentification ponctuelle. Changer une politique
-     * sudoers ou un bloc Match User donne de fait root sur la machine cible.
+     * sudoers ou un bloc Match User donne de fait root sur la machine cible ;
+     * restaurer la base remplace tous les comptes et leurs seconds facteurs.
      *
      * Le step-up est porte depuis A5 : la passerelle exige une marque fraiche
      * puis transmet, au lieu de refuser en bloc. Voir `App\Services\StepUp`.
@@ -321,6 +322,7 @@ class RoutesBackend
     public const MOTIFS_STEP_UP = [
         '#^/policy/(sudo|sftp)/(deploy|remove)$#',
         '#^/policy/rollback$#',
+        '#^/admin/backups/restore$#',
     ];
 
     /**

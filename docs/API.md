@@ -667,7 +667,7 @@ Une seule sauvegarde ou restauration a la fois, pour tous les processus : la sec
 - `GET /admin/backups/etat` - Etat de la sauvegarde automatique.
 - `POST /admin/backups/verify` `{ "filename": "..." }` - Empreinte et lisibilite, sans rien rejouer.
 - `POST /admin/backups/restore` `{ "filename": "..." }` - Superadmin. Remplace la base, apres une sauvegarde de
-  securite. `409` avec `empreinte_absente: true` : le fichier n'a pas d'empreinte ; le restaurer quand meme
+  securite. Depuis le portail, demande un code recent du second facteur. `409` avec `empreinte_absente: true` : le fichier n'a pas d'empreinte ; le restaurer quand meme
   demande `sans_empreinte: true`.
 
 ---

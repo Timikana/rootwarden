@@ -637,7 +637,7 @@ class Comptes
                 return 'comptes.err_dernier_superadmin';
             }
             DB::table('users')->where('id', $id)->update(['active' => $actif ? 1 : 0]);
-            // AUTH-1 : SUSPENDRE ferme ce qui est ouvert. Reactiver n'ouvre rien.
+            // AUTH-1 : SUSPENDRE ferme ce qui est ouvert ; reactiver ne rouvre aucune session.
             if (! $actif) {
                 $this->purgeLesAcces($id);
             }

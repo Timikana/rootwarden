@@ -43,7 +43,8 @@ import html as _html
 import logging
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from datetime import datetime
+
+import horodatage
 from config import Config
 
 _log = logging.getLogger(__name__)
@@ -217,7 +218,7 @@ def send_cve_report(machine_name: str, ip: str, findings: list[dict],
         ip           (str) : Adresse IP du serveur.
         findings     (list): Liste de dicts CVE à inclure dans le rapport.
         min_cvss     (float): Seuil CVSS utilisé lors du scan (affiché dans le rapport).
-        scan_date    (str) : Date du scan (optionnel, défaut : datetime.now()).
+        scan_date    (str) : Date du scan (optionnel, défaut : maintenant, dans le fuseau d'affichage).
 
     Returns:
         True si l'email a été envoyé avec succès, False sinon.
@@ -231,7 +232,7 @@ def send_cve_report(machine_name: str, ip: str, findings: list[dict],
         _log.warning("Mail activé mais variables manquantes : %s", missing)
         return False
 
-    now_str = scan_date or datetime.now().strftime('%d/%m/%Y %H:%M')
+    now_str = scan_date or horodatage.maintenant()
     critical = sum(1 for f in findings if f.get('severity') == 'CRITICAL')
     high     = sum(1 for f in findings if f.get('severity') == 'HIGH')
 

@@ -339,6 +339,13 @@
             body: JSON.stringify(demande),
         });
 
+        // Refus faute de code recent : rien n'est parti. Le geste deja confirme
+        // repart tel quel une fois le code valide.
+        if (stepUp.intercepte(res, () => restaure(fichier, bouton, ligne, sansEmpreinte))) {
+            bouton.disabled = false;
+            dit(res.corps.message, 'attention');
+            return;
+        }
         if (issueInconnue(res)) {
             // Le bouton ne revient pas : la restauration tourne peut-etre encore.
             dit(libelles.issue_inconnue, 'attention');
@@ -356,6 +363,8 @@
         await charge();
     }
 
+    // Seul le superadministrateur restaure : la page ne rend la saisie que pour lui.
+    const stepUp = estSuperadmin ? window.rwStepUp.installePour('sauvegardes', dit) : null;
     const boutonCreer = document.getElementById('create-btn');
     if (boutonCreer) boutonCreer.addEventListener('click', () => cree(boutonCreer));
 

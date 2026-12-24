@@ -191,6 +191,9 @@ class StepUpPorteeDesMarquesTest extends TestCase
             'compte_role',
             'compte_sudo_global',
             'compte_second_facteur',
+            // AJOUTEE apres l'audit n°3 : reactiver un compte suspendu rend ses
+            // connexions et ses cles. Suspendre n'en demande pas.
+            'compte_reactiver',
             'acces_sudo',
             'cle_ssh_basculer',
             'profil_cle_ssh',
