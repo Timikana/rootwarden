@@ -93,7 +93,7 @@
 
     /**
      * Audit n°2 (L4-04, branchement du lot JS) : mot de passe, lien d'acces,
-     * second facteur, role et OCTROI du sudo global exigent un step-up. Le
+     * second facteur, role, reactivation et OCTROI du sudo global exigent un step-up. Le
      * refus `step_up_required` OUVRE la saisie du code, et le geste DEJA
      * CONFIRME repart tel quel une fois le code valide — memes valeurs, sans
      * reposer la question. Sans ce branchement, le 403 s'affichait comme un
@@ -228,9 +228,15 @@
     async function basculeActivite(bouton) {
         const actif = bouton.dataset.actif === '1';
         if (! confirmeSur(bouton.dataset.id, (bouton.textContent || '').trim())) return;
+        await envoieActivite(bouton, bouton.dataset.id, actif);
+    }
+
+    /** L'envoi seul : l'etat VOULU confirme repart tel quel apres un step-up. */
+    async function envoieActivite(bouton, id, actif) {
         bouton.disabled = true;
-        const r = await appelle(`/comptes/${bouton.dataset.id}/activite`, { actif });
+        const r = await appelle(`/comptes/${id}/activite`, { actif });
         bouton.disabled = false;
+        if (siStepUp(r, () => envoieActivite(bouton, id, actif))) return;
         if (! r.corps) {
             dis(garnis(L.err_reseau, { statut: r.statut }), 'echec');
 

@@ -501,6 +501,10 @@ class ComptesController extends Controller
             ], 422);
         }
         $actif = $requete->boolean('actif');
+        // REACTIVER rend un acces, et exige un code ; suspendre ferme.
+        if ($actif && ($refus = $this->exigeStepUp($auteur, 'compte_reactiver')) !== null) {
+            return $refus;
+        }
         $err = $this->comptes->definitActivite($id, $actif, $auteur);
         if ($err !== null) {
             // `err_inconnu` est un 404, les deux refus de garde sont des 422 :

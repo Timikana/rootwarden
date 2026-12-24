@@ -227,6 +227,39 @@ class StepUpGestesAdministrationTest extends TestCase
     }
 
     #[Test]
+    public function reactiver_un_compte_suspendu_demande_un_code(): void
+    {
+        DB::table('users')->where('id', self::CIBLE)->update(['active' => 0]);
+        $uri = '/comptes/' . self::CIBLE . '/activite';
+
+        // Toutes les marques SAUF la sienne.
+        $this->marques(array_values(array_diff(StepUp::ACTIONS_PORTAGE, ['compte_reactiver'])));
+        $this->connecte(3, ['can_admin_portal'])->postJson($uri, ['actif' => true])
+            ->assertStatus(403)
+            ->assertJson(['step_up_required' => true, 'action' => 'compte_reactiver']);
+        $this->assertSame(0, (int) DB::table('users')->where('id', self::CIBLE)->value('active'));
+    }
+
+    #[Test]
+    public function TEMOIN_avec_SA_marque_le_compte_est_reactive(): void
+    {
+        DB::table('users')->where('id', self::CIBLE)->update(['active' => 0]);
+        $this->marques(['compte_reactiver']);
+        $this->connecte(3, ['can_admin_portal'])
+            ->postJson('/comptes/' . self::CIBLE . '/activite', ['actif' => true])->assertOk();
+        $this->assertSame(1, (int) DB::table('users')->where('id', self::CIBLE)->value('active'));
+    }
+
+    #[Test]
+    public function suspendre_ferme_et_ne_demande_pas_de_code(): void
+    {
+        $this->marques([]);
+        $this->connecte(3, ['can_admin_portal'])
+            ->postJson('/comptes/' . self::CIBLE . '/activite', ['actif' => false])->assertOk();
+        $this->assertSame(0, (int) DB::table('users')->where('id', self::CIBLE)->value('active'));
+    }
+
+    #[Test]
     public function retirer_le_sudo_global_ferme_et_ne_demande_pas_de_code(): void
     {
         DB::table('users')->where('id', self::CIBLE)->update(['sudo' => 1]);

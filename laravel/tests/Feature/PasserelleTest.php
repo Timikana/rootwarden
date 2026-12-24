@@ -382,6 +382,33 @@ class PasserelleTest extends TestCase
         $this->assertCount(3, array_unique($noms), 'les trois actions doivent être distinctes');
     }
 
+    #[Test]
+    public function restaurer_la_base_demande_un_code_et_rien_ne_part_sans_lui(): void
+    {
+        // La restauration remplace les comptes et leurs seconds facteurs.
+        $this->stepUpAccordant(['policy_sudo_deploy']);
+        $this->connecte(3)->appelle('/admin/backups/restore', 'POST')
+            ->assertStatus(403)
+            ->assertJson(['step_up_required' => true, 'action' => 'admin_backups_restore']);
+        Http::assertNothingSent();
+
+        // Le nom est accepte par la saisie du code (liste fermee).
+        $this->assertSame('/admin/backups/restore', RoutesBackend::cheminStepUp('admin_backups_restore'));
+    }
+
+    /** TEMOINS : avec sa marque elle part ; creer et controler n'en demandent pas. */
+    #[Test]
+    public function restaurer_part_avec_sa_marque_et_les_autres_gestes_sans_code(): void
+    {
+        $this->stepUpAccordant(['admin_backups_restore']);
+        foreach (['/admin/backups/restore', '/admin/backups', '/admin/backups/verify'] as $chemin) {
+            $this->connecte(3)->appelle($chemin, 'POST')->assertOk();
+        }
+        Http::assertSentCount(3);
+        $this->assertNull(RoutesBackend::actionStepUp('/admin/backups', 'POST'));
+        $this->assertNull(RoutesBackend::actionStepUp('/admin/backups/verify', 'POST'));
+    }
+
     /** Installe un `StepUp` qui accorde exactement ces actions, et rien d'autre. */
     private function stepUpAccordant(array $actions): StepUpFictif
     {

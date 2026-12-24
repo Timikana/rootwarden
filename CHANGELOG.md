@@ -5,6 +5,21 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Restes de l'audit n°3 : second facteur sur deux gestes, heure du rapport CVE
+
+Chaque changement a un test qui échoue sans lui.
+
+**Au déploiement** : rien à faire. Si l'heure locale n'est pas celle de Paris, `DISPLAY_TIMEZONE` vaut désormais aussi
+pour le rapport CVE par courriel.
+
+- **Restaurer la base demande un code du second facteur.** Ce geste remplace tous les comptes et leurs seconds
+  facteurs ; une session de superadministrateur ouverte suffisait. Le code vaut quinze minutes, pour cette action seulement.
+  Créer et contrôler une sauvegarde n'en demandent pas.
+- **Réactiver un compte suspendu demande un code du second facteur.** Le compte se reconnecte et ses clés reviennent sur
+  ses machines au déploiement suivant. Suspendre n'en demande pas.
+- **Le rapport CVE par courriel donnait l'heure UTC sans le dire** : 14:00 pour un scan fait à 16:00 à Paris. Il donne
+  l'heure du fuseau d'affichage et le nomme.
+
 ## Audit n°3 du 2026-12-22, troisième partie : rotation de clé, politiques, exploitation, heures affichées
 
 Dernière partie des correctifs. Chaque correctif de comportement a un test qui échoue sans lui. La rotation de la clé

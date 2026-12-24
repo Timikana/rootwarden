@@ -2590,6 +2590,8 @@ const GESTES_STEP_UP_COMPTES = [
         '/comptes/7/second-facteur', 'compte_second_facteur', 0],
     ['sudo global (octroi)', (p) => p.rw('compte-sudo-7').click(), '/comptes/7/sudo', 'compte_sudo_global', 1],
     ['role', (p) => p.choisit(p.rw('compte-role-7'), '2'), '/comptes/7/role', 'compte_role', 1],
+    ['reactivation', (p) => { p.rw('compte-activite-7').dataset.actif = '1'; p.rw('compte-activite-7').click(); },
+        '/comptes/7/activite', 'compte_reactiver', 1],
 ];
 
 for (const [geste, joue, route, action, questions] of GESTES_STEP_UP_COMPTES) {
@@ -3298,7 +3300,10 @@ const FIXTURES_JS9 = {
         ${ilot('backup-superadmin', true)}
         <p id="backup-annonce"></p>
         <table><tbody id="backup-tbody"></tbody></table>
-        <button id="create-btn">creer</button>`,
+        <button id="create-btn">creer</button>
+        <div data-rw="sauvegardes-panneau-stepup" hidden><input data-rw="sauvegardes-stepup-code">
+            <button data-rw="sauvegardes-stepup-valider">valider</button>
+            <button data-rw="sauvegardes-stepup-annuler">annuler</button></div>`,
     'recherche.js': () => `
         ${ilot('search-libelles', libellesDe('recherche.js'))}
         ${ilot('search-liens', {})}
@@ -3317,7 +3322,8 @@ for (const [nomJs, fixture] of Object.entries(FIXTURES_JS9)) {
         const ecoute = (raison) => { echappees.push(String(raison && raison.message || raison)); };
         process.on('unhandledRejection', ecoute);
         try {
-            const scripts = nomJs === 'recherche.js' ? ['liens-legacy.js', nomJs] : [nomJs];
+            const avant = { 'recherche.js': 'liens-legacy.js', 'sauvegardes.js': 'step-up.js' }[nomJs];
+            const scripts = avant ? [avant, nomJs] : [nomJs];
             const p = page(fixture(), scripts, { fetchAuto: (a) => { a.rejette(); return null; } });
             await laisse(40);
             const boutons = p.fenetre.document.querySelectorAll('button');
@@ -3344,7 +3350,7 @@ const FICHIER = 'rootwarden_backup_20260101_020000.sql.gz';
 
 /** La page chargee, ses minuteries retenues (`p.minuteries`) au lieu d'attendre 10 s. */
 async function pageSauvegardes(enCours) {
-    const p = page(FIXTURES_JS9['sauvegardes.js'](), 'sauvegardes.js');
+    const p = page(FIXTURES_JS9['sauvegardes.js'](), ['step-up.js', 'sauvegardes.js']);
     p.minuteries = [];
     p.fenetre.setTimeout = (f) => { p.minuteries.push(f); };
     p.liste = async (en_cours) => {
@@ -3421,6 +3427,35 @@ scenario('P5-17', 'sauvegardes : sans empreinte, une seconde confirmation nommee
     const second = p.dernier('/admin/backups/restore');
     verifie('la demande explicite part pour ce fichier', second.corps.sans_empreinte === true && second.corps.filename === FICHIER,
         JSON.stringify(second.corps));
+});
+
+scenario('STEPUP', 'sauvegardes : sans droit de restaurer, la page se charge sans le module du code', async () => {
+    const html = FIXTURES_JS9['sauvegardes.js']().replace(/(id="backup-superadmin"[^>]*>)true/, '$1false');
+    const p = page(html, 'sauvegardes.js');
+    p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours: null,
+        backups: [{ filename: FICHIER, size_mb: 1, created_at: '2026-01-01T02:00:00+00:00' }] }));
+    await laisse();
+    verifie('la liste est affichee, sans bouton de restauration', !! p.rw('controler') && p.rw('restaurer') === null);
+});
+
+scenario('STEPUP', 'sauvegardes : la restauration ouvre la saisie du code, puis repart pour le MEME fichier', async () => {
+    const p = await pageSauvegardes();
+    const premier = await demandeRestauration(p);
+    premier.repond(reponse(403, { success: false, step_up_required: true, action: 'admin_backups_restore', message: 'code exige' }));
+    await laisse();
+    verifie('la saisie du code est ouverte', ! p.rw('sauvegardes-panneau-stepup').hidden);
+    verifie('le refus s\'annonce sans etre un echec', p.q('#backup-annonce').className.includes('attention'), p.q('#backup-annonce').className);
+    verifie('le bouton est rendu : annuler le code permet de recommencer', ! p.rw('restauration-confirmer').disabled);
+    p.rw('sauvegardes-stepup-code').value = '123456';
+    p.rw('sauvegardes-stepup-valider').click();
+    await laisse();
+    const defi = p.dernier('/profil/step-up');
+    verifie('le code part avec l\'action NOMMEE par le serveur', !! defi && defi.corps.action === 'admin_backups_restore', defi && JSON.stringify(defi.corps));
+    if (! defi) { return; }
+    defi.repond(reponse(200, { success: true }));
+    await laisse();
+    const envois = p.appels.filter((a) => a.url.includes('/admin/backups/restore'));
+    verifie('la restauration repart une fois, pour ce fichier', envois.length === 2 && envois[1].corps.filename === FICHIER, envois.length);
 });
 
 /* ═══ JS-10 — une reponse perimee n'ecrit pas, un changement de cible vide ══ */
@@ -4906,7 +4941,7 @@ const ECRANS_A_DATES = {
         return p.rw('f2b-historique-corps').textContent;
     },
     'sauvegardes': async (d) => {
-        const p = page(FIXTURES_JS9['sauvegardes.js'](), 'sauvegardes.js');
+        const p = page(FIXTURES_JS9['sauvegardes.js'](), ['step-up.js', 'sauvegardes.js']);
         p.dernier('/admin/backups').repond(reponse(200, { success: true, en_cours: null,
             backups: [{ filename: FICHIER, size_mb: 1, created_at: d }] }));
         await laisse();

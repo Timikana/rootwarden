@@ -35,11 +35,12 @@ namespace Tests\Support;
  *     ComptesController:193        compte_creer           (audit n°3, role >= 2)
  *     ComptesController:374      compte_mot_de_passe     (audit n°2, L4-04)
  *     ComptesController:429      compte_lien_acces       (audit n°2, L4-04)
- *     ComptesController:547      compte_role             (audit n°2, L4-04)
- *     ComptesController:583      compte_sudo_global      (audit n°2, a l'octroi)
- *     ComptesController:746      compte_supprimer
- *     ComptesController:773      compte_anonymiser
- *     ComptesController:804      compte_second_facteur   (audit n°2, L4-04)
+ *     ComptesController:505      compte_reactiver        (apres l'audit n°3)
+ *     ComptesController:551      compte_role             (audit n°2, L4-04)
+ *     ComptesController:587      compte_sudo_global      (audit n°2, a l'octroi)
+ *     ComptesController:750      compte_supprimer
+ *     ComptesController:777      compte_anonymiser
+ *     ComptesController:808      compte_second_facteur   (audit n°2, L4-04)
  *     PermissionsController:184  permission_definir
  *     PermissionsController:245  acces_sudo              (audit n°2, prereglage != none)
  *     PermissionsController:317  cle_ssh_basculer        (audit n°2, a la pose)
@@ -48,7 +49,7 @@ namespace Tests\Support;
  *     PortailController:314      profil_effacement      (E-449)
  *     PasserelleController:115   generique, action DERIVEE du chemin
  *
- * Dix-sept sites (six avant l'audit n°2), seize actions nommees du portage et
+ * Dix-huit sites (six avant l'audit n°2), dix-sept actions nommees du portage et
  * une garde generique de passerelle. Depuis l'audit n°2, ces gardes sont aussi
  * mesurees par COMPORTEMENT (`StepUpGestesAdministrationTest`), et plus
  * seulement par ce recensement. **Une route de cette table peut donc etre plus gardee qu'elle n'y

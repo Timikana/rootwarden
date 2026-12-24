@@ -161,6 +161,9 @@ class StepUp
         'compte_sudo_global',
         // Reinitialiser le second facteur d'un autre compte.
         'compte_second_facteur',
+        // REACTIVER un compte suspendu : il se reconnecte, et ses cles
+        // reviennent sur ses machines au deploiement suivant.
+        'compte_reactiver',
         // Accorder un prereglage sudo (autre que `none`) sur une machine.
         'acces_sudo',
         // POSER une cle existante d'un compte sur une machine de plus.
