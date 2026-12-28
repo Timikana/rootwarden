@@ -21,8 +21,10 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 - Dans le doute, rien ne change : Ubuntu, dépôts tiers, CVE inconnue de Debian ou données indisponibles gardent la
   comparaison avec NVD.
 - Le scan interroge moins NVD : il est plus court sans clé NVD.
-- **L'annonce de fin de scan disparaissait avant d'être lue** : la page se rechargeait aussitôt. Elle est redite après le
-  rechargement, avec le nombre de signalements écartés.
+- **L'annonce de fin de scan disparaissait avant d'être lue** : la page se rechargeait aussitôt. Elle est redite sur la
+  fiche du serveur après le rechargement, avec le nombre de signalements écartés. L'annonce d'un échec, en tête de page,
+  est amenée à l'écran.
+- **La note automatique d'une remédiation affichait « scan du %d/%m/%Y »** au lieu de la date.
 
 ## Restes de l'audit n°3 : second facteur sur deux gestes, heure du rapport CVE
 

@@ -1681,6 +1681,7 @@ for (const [sources, erreurs, attendu] of [
 
 scenario('P4-03', 'scan CVE : la duree maximale atteinte le dit', async () => {
     const { p, a } = await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }));
+    verifie('elle est amenee sous les yeux', a.vue === 1, a.vue);
     verifie('la cause est le delai', a.textContent === 'scan_incomplet scan_incomplet_delai', a.textContent);
     verifie('la page ne recharge pas', p.rechargements === 0, p.rechargements);
 });
@@ -1708,9 +1709,10 @@ for (const [champs, attendu] of [
 scenario('CVE-DEBIAN', 'scan CVE : l\'annonce survit au rechargement, et n\'est dite qu\'une fois', async () => {
     const session = new Map();
     await joueScan(finDeScan({ debian_fixed: 2 }), { session });
-    const apres = pageScanCve('', { session }).q('#cve-annonce');
+    // Sur la fiche du serveur scanne : en tete de page, elle est hors de vue.
+    const apres = pageScanCve('', { session }).q('#server-card-7 .rw-annonce--ok');
     verifie('elle est redite', apres?.textContent === 'scan_termine 2 signalements écartés : déjà corrigés par Debian.', apres?.textContent);
-    verifie('une seule fois', pageScanCve('', { session }).q('#cve-annonce') === null);
+    verifie('une seule fois', pageScanCve('', { session }).q('.rw-annonce') === null);
 });
 
 scenario('CVE-DEBIAN', 'scan CVE : un scan incomplet ne laisse rien a redire', async () => {

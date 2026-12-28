@@ -263,7 +263,7 @@ class Noeud {
     focus() { this.ownerDocument.activeElement = this; }
     blur() {}
     select() {}
-    scrollIntoView() {}
+    scrollIntoView() { this.vue = (this.vue || 0) + 1; }
     getBoundingClientRect() { return { top: 0, left: 0, width: 10, height: this.hidden ? 0 : 10 }; }
     getClientRects() { return this.offsetParent ? [this.getBoundingClientRect()] : []; }
 }

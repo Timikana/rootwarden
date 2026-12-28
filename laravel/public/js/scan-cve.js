@@ -513,9 +513,18 @@
     /** L'annonce de fin de scan, gardee le temps d'un rechargement, dite une fois. */
     const FIN_DE_SCAN = 'rw-cve-fin-de-scan';
     try {
-        const fin = window.sessionStorage.getItem(FIN_DE_SCAN);
+        const fin = JSON.parse(window.sessionStorage.getItem(FIN_DE_SCAN) || 'null');
         window.sessionStorage.removeItem(FIN_DE_SCAN);
-        if (fin) annonce(fin, true);
+        // Sur la fiche du serveur : le navigateur y revient apres le rechargement,
+        // et l'annonce en tete de page serait hors de vue.
+        const fiche = fin && document.getElementById('server-card-' + fin.mid);
+        if (fiche) {
+            const p = document.createElement('p');
+            p.className = 'rw-annonce rw-annonce--ok';
+            p.setAttribute('role', 'status');
+            p.textContent = String(fin.texte || '');
+            fiche.append(p);
+        }
     } catch { /* stockage refuse : rien a redire */ }
 
     /** « singulier|pluriel » : la forme qui convient au nombre. */
@@ -666,7 +675,7 @@
                 // poses en bloc apres coup, cote backend) et le tri vient du SQL :
                 // on recharge plutot que de recoudre un etat qui serait faux.
                 // Le rechargement effacait l'annonce avant qu'on puisse la lire.
-                try { window.sessionStorage.setItem(FIN_DE_SCAN, compte.fin || ''); } catch { /* stockage refuse */ }
+                try { window.sessionStorage.setItem(FIN_DE_SCAN, JSON.stringify({ mid, texte: compte.fin })); } catch { /* stockage refuse */ }
                 window.location.reload();
             }
         } catch (e) {
@@ -701,6 +710,8 @@
         }
         zone.className = ok ? 'rw-annonce rw-annonce--ok' : 'rw-annonce rw-annonce--echec';
         zone.textContent = texte;
+        // La zone est en tete de page ; la fiche d'un serveur peut etre loin dessous.
+        if (!ok && texte) zone.scrollIntoView({ block: 'center' });
     }
 
     /** Le rendu, unique point d'ecriture du tableau. */

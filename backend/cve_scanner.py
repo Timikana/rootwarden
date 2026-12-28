@@ -1519,7 +1519,7 @@ def _suit_remediations(machine_id: int, machine_name: str, detectees: set,
             for rid in a_rouvrir:
                 cur.execute(
                     "UPDATE cve_remediation SET status = 'open', resolved_at = NULL, "
-                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Rouverte : detectee de nouveau au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Rouverte : detectee de nouveau au scan du ', DATE_FORMAT(NOW(), '%d/%m/%Y'), ']') "
                     "WHERE id = %s", (rid,))
 
             absentes = [r for r in suivies
@@ -1542,7 +1542,7 @@ def _suit_remediations(machine_id: int, machine_name: str, detectees: set,
             for rid in a_resoudre:
                 cur.execute(
                     "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
-                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%d/%m/%Y'), ']') "
                     "WHERE id = %s", (rid,))
 
             if a_rouvrir or a_resoudre:
