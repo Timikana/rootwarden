@@ -510,12 +510,35 @@
         if (j) j.style.width = (pourcent === null ? 0 : Math.max(0, Math.min(100, pourcent))) + '%';
     }
 
+    /** L'annonce de fin de scan, gardee le temps d'un rechargement, dite une fois. */
+    const FIN_DE_SCAN = 'rw-cve-fin-de-scan';
+    try {
+        const fin = window.sessionStorage.getItem(FIN_DE_SCAN);
+        window.sessionStorage.removeItem(FIN_DE_SCAN);
+        if (fin) annonce(fin, true);
+    } catch { /* stockage refuse : rien a redire */ }
+
+    /** « singulier|pluriel » : la forme qui convient au nombre. */
+    function forme(modele, n) {
+        const f = String(modele || '').split('|');
+        return n > 1 && f[1] ? f[1] : f[0];
+    }
+
+    /** Ce que les correctifs de Debian ont change au compte ('' : rien a dire). */
+    function texteDebian(ev) {
+        const n = Number(ev.debian_fixed ?? 0);
+        return [
+            n > 0 ? forme(L.scan_debian_ecartes, n).replace('{nombre}', () => String(n)) : '',
+            ev.debian_status === 'indisponible' ? L.scan_debian_indisponible : '',
+            ev.debian_status === 'termine' ? L.scan_debian_termine : '',
+        ].filter(Boolean).map((t) => ' ' + t).join('');
+    }
+
     /** Ce qui a manque a un scan incomplet, et quoi faire. */
     function texteIncomplet(ev) {
         const sources = Array.isArray(ev.sources_failed) ? ev.sources_failed.filter(Boolean) : [];
         let cause = L.scan_incomplet_autre || '';
         if (sources.length > 0) {
-            const forme = (modele, n) => { const f = String(modele || '').split('|'); return n > 1 && f[1] ? f[1] : f[0]; };
             const noms = sources.length > 1
                 ? sources.slice(0, -1).join(', ') + (L.liaison_et || ', ') + sources[sources.length - 1]
                 : sources[0];
@@ -561,9 +584,10 @@
                     break;
                 }
                 compte.termine = true;
-                annonce((L.scan_termine || '')
+                compte.fin = (L.scan_termine || '')
                     .replace('{paquets}', () => String(ev.packages_scanned ?? 0))
-                    .replace('{cve}', () => String(ev.total_findings ?? compte.findings)), true);
+                    .replace('{cve}', () => String(ev.total_findings ?? compte.findings)) + texteDebian(ev);
+                annonce(compte.fin, true);
                 break;
             case 'error':
                 // MEME SANS `machine_id`, le message est dit. C'est tout l'ecart
@@ -641,6 +665,8 @@
                 // Les findings arrivent NON enrichis dans le flux (EPSS/KEV sont
                 // poses en bloc apres coup, cote backend) et le tri vient du SQL :
                 // on recharge plutot que de recoudre un etat qui serait faux.
+                // Le rechargement effacait l'annonce avant qu'on puisse la lire.
+                try { window.sessionStorage.setItem(FIN_DE_SCAN, compte.fin || ''); } catch { /* stockage refuse */ }
                 window.location.reload();
             }
         } catch (e) {

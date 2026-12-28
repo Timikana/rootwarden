@@ -1508,7 +1508,7 @@ scenario('L6-22', 'planification : l\'apercu d\'une expression effacee ne revien
  * (audit n°2, L6-02). La fixture suit desormais la vraie page : on deplie, on
  * repond a la lecture avec la forme que rend `FindingsCveController`.
  */
-function pageScanCve(extra) {
+function pageScanCve(extra, options) {
     return page(`${extra || ''}
         ${ilot('cve-libelles', libellesDe('scan-cve.js', { url_reprio: '/api/gateway/cve_reprioritize' }))}
         ${ilot('suivi-libelles', { url_ticket: '/api/gateway/tickets', url_suivi: '/scan-cve/suivi',
@@ -1525,7 +1525,7 @@ function pageScanCve(extra) {
             </div>
         </div>
         <button id="reprio-btn-7" data-machine="7">reprio</button>
-        <div id="reprio-panneau-7" hidden><button data-reprio-confirme="7">oui</button></div>`, 'scan-cve.js');
+        <div id="reprio-panneau-7" hidden><button data-reprio-confirme="7">oui</button></div>`, 'scan-cve.js', options);
 }
 
 /** Deplie la machine 7 et rend une ligne, telle que la sert `FindingsCveController`. */
@@ -1637,7 +1637,8 @@ scenario('JS-6', 'scan CVE : une re-priorisation ne recharge pas la page sur une
 function finDeScan(surcharges) {
     return JSON.stringify(Object.assign({ type: 'done', machine_id: 7, scan_id: 99, total_findings: 0,
         packages_scanned: 1500, packages_queried: 1500, packages_skipped: 0, vendor: 'debian', status: 'completed',
-        incomplete: false, source_errors: 0, sources_failed: [], timed_out: false }, surcharges)) + '\n';
+        incomplete: false, source_errors: 0, sources_failed: [], timed_out: false,
+        debian_fixed: 0, debian_status: 'ok' }, surcharges)) + '\n';
 }
 
 /** Les phrases du catalogue, avec les parametres que le controleur transmet. */
@@ -1645,13 +1646,14 @@ const COMPLEMENTS_CVE = {
     scan_incomplet_sources: traduit('cve.scan_incomplet_sources').replaceAll(':sources', '{sources}'),
     scan_incomplet_composants: traduit('cve.scan_incomplet_composants').replaceAll(':nombre', '{nombre}'),
     liaison_et: traduit('cve.liaison_et'),
+    scan_debian_ecartes: traduit('cve.scan_debian_ecartes').replaceAll(':nombre', '{nombre}'),
 };
 
-async function joueScan(flux) {
+async function joueScan(flux, options) {
     const p = pageScanCve(`<button data-rw="cve-scanner-7" data-machine="7" id="btn-7">scanner</button>
         <div id="scan-panneau-7" hidden><button data-scan-confirme="7">oui</button></div>
         ${ilot('cve-libelles', Object.assign(libellesDe('scan-cve.js'), { url_scan: '/api/gateway/cve_scan',
-        scan_incomplet: 'scan_incomplet {cause}', ...COMPLEMENTS_CVE }))}`);
+        scan_incomplet: 'scan_incomplet {cause}', ...COMPLEMENTS_CVE }))}`, options);
     p.q('[data-scan-confirme="7"]').click();
     p.dernier('/api/gateway/cve_scan').repond(typeof flux === 'string' ? reponse(200, flux) : flux);
     await laisse();
@@ -1687,6 +1689,34 @@ scenario('P4-03', 'scan CVE : temoin — un scan complet reste vert et recharge'
     const { p, a } = await joueScan(finDeScan({}));
     verifie('l\'annonce est une reussite', a.className.includes('rw-annonce--ok') && a.textContent === 'scan_termine', a.textContent);
     verifie('la page recharge', p.rechargements === 1, p.rechargements);
+});
+
+for (const [champs, attendu] of [
+    [{ debian_fixed: 1 }, 'scan_termine 1 signalement écarté : déjà corrigé par Debian.'],
+    [{ debian_fixed: 412 }, 'scan_termine 412 signalements écartés : déjà corrigés par Debian.'],
+    [{ debian_status: 'indisponible' }, 'scan_termine scan_debian_indisponible'],
+    [{ debian_fixed: 3, debian_status: 'termine' }, 'scan_termine 3 signalements écartés : déjà corrigés par Debian. scan_debian_termine'],
+    [{ debian_status: null }, 'scan_termine'],
+]) {
+    scenario('CVE-DEBIAN', `scan CVE : ${JSON.stringify(champs)} — l'annonce finale explique le compte`, async () => {
+        const { a } = await joueScan(finDeScan(champs));
+        verifie('la phrase', a.textContent === attendu, a.textContent);
+        verifie('elle reste une reussite', a.className.includes('rw-annonce--ok'), a.className);
+    });
+}
+
+scenario('CVE-DEBIAN', 'scan CVE : l\'annonce survit au rechargement, et n\'est dite qu\'une fois', async () => {
+    const session = new Map();
+    await joueScan(finDeScan({ debian_fixed: 2 }), { session });
+    const apres = pageScanCve('', { session }).q('#cve-annonce');
+    verifie('elle est redite', apres?.textContent === 'scan_termine 2 signalements écartés : déjà corrigés par Debian.', apres?.textContent);
+    verifie('une seule fois', pageScanCve('', { session }).q('#cve-annonce') === null);
+});
+
+scenario('CVE-DEBIAN', 'scan CVE : un scan incomplet ne laisse rien a redire', async () => {
+    const session = new Map();
+    await joueScan(finDeScan({ status: 'failed', incomplete: true, timed_out: true }), { session });
+    verifie('rien n\'est garde', session.size === 0, [...session]);
 });
 
 scenario('P4-03', 'scan CVE : une passerelle coupee sur delai dit « issue inconnue »', async () => {

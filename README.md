@@ -40,7 +40,8 @@ qui ont la permission correspondante.
 - **Graylog** — déploiement du Graylog Sidecar et de ses collecteurs.
 
 ### Sécurité
-- **Scan CVE** — via OpenCVE (cloud ou on-prem), priorisation **EPSS + CISA KEV**, suivi de
+- **Scan CVE** — via OpenCVE (cloud ou on-prem), sans les failles déjà corrigées par Debian,
+  priorisation **EPSS + CISA KEV**, suivi de
   remédiation, création de ticket ITSM (Jira, ServiceNow, GLPI, webhook), export CSV.
 - **Conformité** — rapport imprimable et CSV avec empreinte SHA-256.
 - **Dérive de config** — détection des écarts de configuration.

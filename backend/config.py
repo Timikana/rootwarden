@@ -259,6 +259,13 @@ class Config:
     NVD_API_KEY      = os.getenv('NVD_API_KEY', '')  # optionnel : 50 req/30s avec, 5 sans
     NVD_CACHE_TTL    = int(os.getenv('NVD_CACHE_TTL', '604800'))  # 7 jours par defaut
 
+    # Correctifs publies par Debian (suivi de securite, public, sans cle). Debian
+    # corrige sans changer la version amont : sans ces donnees, une machine a jour
+    # reste couverte de CVE deja corrigees. Injoignable : le scan se fait sans.
+    DEBIAN_TRACKER_ENABLED = os.getenv('DEBIAN_TRACKER_ENABLED', 'true').lower() == 'true'
+    DEBIAN_TRACKER_URL     = os.getenv('DEBIAN_TRACKER_URL', 'https://security-tracker.debian.org/tracker/data/json')
+    DEBIAN_TRACKER_TTL     = int(os.getenv('DEBIAN_TRACKER_TTL', '21600'))   # 6 h
+
     # Enrichissement EPSS (FIRST.org) + CISA KEV pour la priorisation des CVE.
     # EPSS = probabilite d'exploitation (0..1), KEV = exploitation in-the-wild
     # averee. Gratuit, sans cle. Best-effort : si l'API est injoignable, le scan

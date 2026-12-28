@@ -114,7 +114,11 @@ return [
     'scan_annuler' => 'Annuler',
     'scan_demarre' => 'Initialisation...',
     'scan_paquet' => ':paquet (:courant/:total)',
-    'scan_termine' => 'Scan terminé : :paquets paquets, :cve CVE',
+    'scan_termine' => 'Scan terminé : :paquets paquets, :cve CVE.',
+    // Deux formes separees par « | » : le script choisit selon le nombre.
+    'scan_debian_ecartes' => ':nombre signalement écarté : déjà corrigé par Debian.|:nombre signalements écartés : déjà corrigés par Debian.',
+    'scan_debian_indisponible' => 'Les correctifs publiés par Debian n’ont pas pu être lus : des CVE déjà corrigées peuvent être signalées.',
+    'scan_debian_termine' => 'Debian ne publie plus le suivi de cette version : des CVE déjà corrigées peuvent rester signalées.',
     'scan_incomplet' => 'Scan incomplet : :cause Ce résultat ne remplace pas le précédent et aucune vulnérabilité n’est considérée comme corrigée. Relancez le scan plus tard.',
     // Deux formes separees par « | » : le script choisit selon le nombre.
     'scan_incomplet_sources' => ':sources n’a pas répondu|:sources n’ont pas répondu',

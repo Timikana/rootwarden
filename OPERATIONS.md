@@ -507,6 +507,27 @@ GRAYLOG_PORT=12201
 
 Pour accélérer : récupérer une clé NVD gratuite sur https://nvd.nist.gov/developers/request-an-api-key et la mettre dans `NVD_API_KEY` (passe de 5 req/30s à 50 req/30s).
 
+### Correctifs publiés par Debian
+
+Debian corrige une faille sans changer la version amont du paquet : `curl 7.88.1-10+deb12u5` contient des correctifs que
+curl 7.88.1 n'a pas. NVD ne connaît que la version amont. Le scan lit donc, dans les trois modes, le
+[suivi de sécurité de Debian](https://security-tracker.debian.org/) :
+
+| Ce que dit Debian de la version installée | Effet |
+|---|---|
+| corrigée, ou jamais touchée | la CVE n'est pas signalée |
+| encore vulnérable | la CVE est signalée, même si NVD ne l'aurait pas retenue |
+| rien, ou jugée sans importance | comme avant : NVD décide |
+
+Seuls les paquets de Debian sont concernés. Ubuntu, les dérivés et les paquets d'un dépôt tiers (Docker, PostgreSQL,
+nginx.org, Zabbix…) gardent la comparaison avec NVD. Pour une version que Debian ne suit plus (Debian 11), seule une
+partie des CVE corrigées est reconnue ; le scan le dit.
+
+- Le backend télécharge 18 Mo, au plus une fois par `DEBIAN_TRACKER_TTL` (6 h), et en garde environ 1,3 Mo en base
+  (table `debian_securite`, reconstructible).
+- Site injoignable : les données déjà en base servent. S'il n'y en a pas, le scan se fait sans et l'annonce.
+- Serveur sans accès à Internet : poser `DEBIAN_TRACKER_URL` vers un miroir, ou `DEBIAN_TRACKER_ENABLED=false`.
+
 ---
 
 ## 12. Rate-limits
