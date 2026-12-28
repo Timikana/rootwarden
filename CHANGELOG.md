@@ -5,6 +5,16 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Bibliothèques PHP : quatorze avis de sécurité corrigés
+
+**Au déploiement** : rien à faire, `./maj.sh` reconstruit l'image du portail.
+
+Avis publiés du 26 au 28 décembre 2026, dont trois de gravité haute. Aucun changement de comportement attendu.
+
+- `egulias/email-validator` 4.0.7 : une adresse courriel piégée pouvait injecter des commandes SMTP.
+- `masterminds/html5` 2.15.1 (rapport de conformité en PDF) : lecture très lente d'un document piégé, balises mal échappées.
+- `nesbot/carbon` 3.17.0, `league/commonmark` 2.12.0, `nette/utils` 4.1.7 : lenteurs provoquées par une saisie très longue.
+
 ## Scan CVE : les failles déjà corrigées par Debian ne sont plus signalées
 
 **Au déploiement**
