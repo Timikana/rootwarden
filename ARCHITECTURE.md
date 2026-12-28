@@ -85,7 +85,7 @@ interpolé) + i18n FR/EN + entrée `menu.php` + whitelist `api_proxy.php` + doc.
 | 1.36 | Split Sudo/SFTP + aide | (pages séparées) | `/adm/server_user_sudo.php` + `_sftp.php` | — |
 | 1.37 | Veille conteneurs Docker | `docker_monitor.py`, `docker_registry.py`, `routes/docker.py` | `/docker/` | 061 `docker_inventory` |
 
-Sécurité transverse : SSRF via `cve_scanner._safe_get` (EPSS/KEV, registre Docker,
+Sécurité transverse : SSRF via `cve_scanner._safe_get` (EPSS/KEV, suivi Debian, registre Docker,
 ticketing), 4-eyes serveur (`approved_by != requested_by`, bypass superadmin),
 enforcement fenêtres de maintenance (HTTP 423), audit OWASP v1.37.1 (6 correctifs
 A01/A03/A10). Features opt-in OFF par défaut : `APPROVAL_ENABLED`, `CHATOPS_ENABLED`,
@@ -480,6 +480,9 @@ Gestion_SSH_KEY/
 │   │                              (dpkg-query sans root), detect_os_vendor(),
 │   │                              scan_server() (générateur JSON-lines streaming),
 │   │                              _save_scan(), get_last_scan_results(), get_scan_history()
+│   ├── 📄 debian_securite.py      Ce que Debian dit d'une CVE pour un paquet installé
+│   │                              (table debian_securite, migration 083). prepare() rend le
+│   │                              Juge d'une machine, None si ce n'est pas une Debian.
 │   ├── 📄 mail_utils.py           Rapport CVE HTML par email.
 │   │                              STARTTLS (port 587) ou SSL direct (port 465).
 │   │                              Sujet préfixé [CRITICAL] ou [HIGH] selon sévérité.

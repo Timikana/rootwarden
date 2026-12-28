@@ -114,7 +114,11 @@ return [
     'scan_annuler' => 'Cancel',
     'scan_demarre' => 'Initializing...',
     'scan_paquet' => ':paquet (:courant/:total)',
-    'scan_termine' => 'Scan finished: :paquets packages, :cve CVEs',
+    'scan_termine' => 'Scan finished: :paquets packages, :cve CVEs.',
+    // Deux formes separees par « | » : le script choisit selon le nombre.
+    'scan_debian_ecartes' => ':nombre report dropped: already fixed by Debian.|:nombre reports dropped: already fixed by Debian.',
+    'scan_debian_indisponible' => 'The fixes published by Debian could not be read: CVEs already fixed may be reported.',
+    'scan_debian_termine' => 'Debian no longer tracks this release: CVEs already fixed may still be reported.',
     'scan_incomplet' => 'Incomplete scan: :cause This result does not replace the previous one and no vulnerability is considered fixed. Run the scan again later.',
     // Two forms separated by "|": the script picks one from the count.
     'scan_incomplet_sources' => ':sources did not answer|:sources did not answer',

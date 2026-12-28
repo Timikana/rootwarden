@@ -5,6 +5,27 @@ Format : [Semantic Versioning](https://semver.org/lang/fr/) - `MAJEUR.MINEUR.PAT
 
 ---
 
+## Scan CVE : les failles déjà corrigées par Debian ne sont plus signalées
+
+**Au déploiement**
+1. Migration 083, jouée au démarrage du backend.
+2. `./maj.sh` annonce trois variables `DEBIAN_TRACKER_*`. Les valeurs par défaut conviennent si le backend joint
+   `https://security-tracker.debian.org`. Sinon, poser `DEBIAN_TRACKER_URL` vers un miroir (OPERATIONS.md §11).
+3. Au premier scan complet de chaque Debian, le nombre de CVE baisse et les remédiations des CVE déjà corrigées passent
+   à « Résolu », avec leur note automatique.
+
+- **Une machine Debian à jour restait couverte de CVE déjà corrigées.** Debian corrige sans changer la version amont du
+  paquet, la seule que NVD compare. Le scan lit maintenant le suivi de sécurité de Debian et n'affiche plus une CVE que
+  la version installée corrige. Cela vaut aussi pour le noyau en cours d'exécution, OpenSSH, OpenSSL, Apache et nginx.
+- **Une CVE que Debian donne pour ouverte reste signalée**, même si la comparaison de versions avec NVD l'aurait écartée.
+- Dans le doute, rien ne change : Ubuntu, dépôts tiers, CVE inconnue de Debian ou données indisponibles gardent la
+  comparaison avec NVD.
+- Le scan interroge moins NVD : il est plus court sans clé NVD.
+- **L'annonce de fin de scan disparaissait avant d'être lue** : la page se rechargeait aussitôt. Elle est redite sur la
+  fiche du serveur après le rechargement, avec le nombre de signalements écartés. L'annonce d'un échec, en tête de page,
+  est amenée à l'écran.
+- **La note automatique d'une remédiation affichait « scan du %d/%m/%Y »** au lieu de la date.
+
 ## Restes de l'audit n°3 : second facteur sur deux gestes, heure du rapport CVE
 
 Chaque changement a un test qui échoue sans lui.

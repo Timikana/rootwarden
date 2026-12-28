@@ -387,13 +387,18 @@ des que le flux s'ouvre : le verdict est dans la **derniere** ligne de chaque ma
 {"type": "progress", "machine_id": 1, "message": "Scanning packages..."}
 {"type": "finding", "machine_id": 1, "cve_id": "CVE-2024-1234", "cvss": 9.8, "severity": "CRITICAL"}
 {"type": "done", "machine_id": 1, "scan_id": 12, "total_findings": 42, "status": "completed",
- "incomplete": false, "sources_failed": [], "timed_out": false}
+ "incomplete": false, "sources_failed": [], "timed_out": false,
+ "debian_fixed": 412, "debian_status": "ok"}
 {"type": "error", "machine_id": 2, "message": "..."}
 ```
 
 `incomplete: true` (`status: "failed"`) : une source n'a pas repondu (`sources_failed`) ou le temps est
 depasse (`timed_out`). Le scan n'est pas pris comme resultat de la machine, et « 0 CVE » n'y veut rien
 dire. Un flux qui se termine sans `done` ni `error` pour une machine est un scan sans verdict.
+
+`debian_fixed` compte les signalements ecartes parce que la version installee est deja corrigee par Debian.
+`debian_status` vaut `ok`, `termine` (version que Debian ne suit plus), `indisponible` (donnees jamais lues), ou `null`
+(pas une Debian, ou `DEBIAN_TRACKER_ENABLED=false`).
 
 ---
 

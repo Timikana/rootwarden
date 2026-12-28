@@ -263,7 +263,7 @@ class Noeud {
     focus() { this.ownerDocument.activeElement = this; }
     blur() {}
     select() {}
-    scrollIntoView() {}
+    scrollIntoView() { this.vue = (this.vue || 0) + 1; }
     getBoundingClientRect() { return { top: 0, left: 0, width: 10, height: this.hidden ? 0 : 10 }; }
     getClientRects() { return this.offsetParent ? [this.getBoundingClientRect()] : []; }
 }
@@ -540,7 +540,9 @@ export function creePage(html, options) {
         location: { href: 'https://portail.test/', origin: 'https://portail.test', pathname: '/', search: '', hash: '',
             reload() { page.rechargements += 1; }, assign() {}, replace() {} },
         navigator: { clipboard: { writeText: () => Promise.resolve() }, userAgent: 'faux-dom' },
-        sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        // `options.session` (un Map) survit d'une page a l'autre, comme un rechargement.
+        sessionStorage: { getItem: (k) => o.session?.get(k) ?? null, setItem(k, v) { o.session?.set(k, String(v)); },
+            removeItem(k) { o.session?.delete(k); } },
         requestAnimationFrame: (f) => setTimeout(f, 0),
         // Le style calcule est FOURNI par le test (`options.styleCalcule`) : un
         // banc qui le lit dans la vraie feuille (rw.css) mesure l'accord entre

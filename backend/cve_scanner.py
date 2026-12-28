@@ -893,10 +893,14 @@ def cve_applies_to_version(cve_id: str, product: str, installed_version: str,
 def get_installed_packages(ssh_client) -> list[dict]:
     """
     Liste les packages installés via dpkg-query (ne nécessite pas root).
-    Retourne [{name, version, clean_version}] dédupliqués par nom.
+    Retourne [{name, version, clean_version, source, source_version, mainteneur}]
+    dédupliqués par nom. Les trois derniers servent à interroger Debian, qui suit
+    ses correctifs par paquet SOURCE (`libcurl4` vient de `curl`).
     """
+    from debian_securite import source_debian
     stdin, stdout, stderr = ssh_client.exec_command(
-        "dpkg-query -W -f='${Package}\\t${Version}\\t${db:Status-Status}\\n'",
+        "dpkg-query -W -f='${Package}\\t${Version}\\t${db:Status-Status}"
+        "\\t${source:Package}\\t${source:Version}\\t${Maintainer}\\n'",
         timeout=30,
     )
     output = stdout.read().decode('utf-8', errors='replace')
@@ -926,10 +930,14 @@ def get_installed_packages(ssh_client) -> list[dict]:
         clean_name = name.split(':')[0]  # retirer :amd64 etc.
         if clean_name in seen:
             continue  # Déjà vu - skip le doublon multiarch
+        source, source_version = source_debian(*(parts[3:5] + ['', ''])[:2])
         seen[clean_name] = {
             'name':          clean_name,
             'version':       version,
             'clean_version': version_amont(version),
+            'source':         source,
+            'source_version': source_version,
+            'mainteneur':     parts[5] if len(parts) > 5 else '',
         }
     return list(seen.values())
 
@@ -1156,6 +1164,27 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                'step': 'packages', 'message': 'Recuperation des paquets installes (dpkg-query)...'}
         packages = get_installed_packages(ssh_client)
 
+        # Ce que Debian dit de ses propres paquets : elle corrige une faille sans
+        # changer la version amont, la seule que NVD compare. Sans ces donnees
+        # (autre distribution, panne), le scan se fait comme avant.
+        juge_debian, suivi_debian = None, None
+        if Config.DEBIAN_TRACKER_ENABLED:
+            try:
+                import debian_securite
+                juge_debian = debian_securite.prepare(ssh_client, system_components, packages)
+                suivi_debian = juge_debian and ('ok' if juge_debian.suivie() else 'termine')
+                if suivi_debian == 'termine':
+                    yield {'type': 'progress', 'machine_id': machine_id, 'step': 'packages',
+                           'message': 'Debian ne publie plus le suivi de cette version : '
+                                      'des CVE déjà corrigées peuvent rester signalées'}
+            except Exception as deb_err:
+                suivi_debian = 'indisponible'
+                _log.warning("Scan CVE %s : correctifs Debian non pris en compte : %s",
+                             machine_name, deb_err)
+                yield {'type': 'progress', 'machine_id': machine_id, 'step': 'packages',
+                       'message': 'Correctifs Debian indisponibles : '
+                                  'des CVE déjà corrigées peuvent être signalées'}
+
         # Fusionner : composants systeme + paquets dpkg
         all_items = system_components + packages
         total = len(all_items)
@@ -1184,6 +1213,7 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
         queried = 0
         skipped = 0
         total_cve_found = 0
+        corrigees_debian = 0
         # BUG-PY-3 : un composant que la source n'a pas pu verifier est COMPTE.
         # Un scan qui en a un seul est INCOMPLET : il est enregistre 'failed'
         # (il ne devient pas « le dernier scan », cf. ScansCve::dernierScanComplet)
@@ -1264,11 +1294,19 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
 
                 cve_id = cve.get('id', '')
 
+                # Debian d'abord : elle connait SES paquets, et sa reponse epargne
+                # un appel a NVD (6 s sans cle).
+                verdict = juge_debian.verdict(pkg, cve_id) if juge_debian and cve_id else None
+                if verdict == 'corrigee':
+                    corrigees_debian += 1
+                    continue
+
                 # Filtrage par version installee via NVD (si active).
                 # Sans ca, OpenCVE renvoie TOUTES les CVE du produit, peu importe
                 # la version : faux positifs massifs. Le filtre garde la CVE en
-                # cas de doute (NVD indispo, CPE absent) -> failsafe.
-                if nvd is not None and cve_id:
+                # cas de doute (NVD indispo, CPE absent) -> failsafe. Une CVE que
+                # Debian donne pour OUVERTE sur ce paquet ne s'y soumet pas.
+                if nvd is not None and cve_id and verdict != 'vulnerable':
                     if not cve_applies_to_version(cve_id, pkg['name'],
                                                   pkg.get('clean_version', pkg['version']),
                                                   nvd=nvd):
@@ -1298,6 +1336,13 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
                        'current': i + 1, 'total': total, 'percent': pct,
                        'package': pkg['name'], 'cve_count': 0, 'step': 'scan',
                        'total_cve_found': total_cve_found}
+
+        if corrigees_debian:
+            _log.info("Scan CVE %s : %d signalement(s) ecarte(s), corriges par Debian",
+                      machine_name, corrigees_debian)
+            yield {'type': 'progress', 'machine_id': machine_id, 'step': 'scan',
+                   'message': f"{corrigees_debian} signalement(s) écarté(s) : "
+                              "déjà corrigés par Debian dans la version installée"}
 
         incomplet = bool(erreurs_source or abandon)
         if incomplet:
@@ -1415,6 +1460,10 @@ def scan_server(ssh_client, machine_id: int, machine_name: str,
             'source_errors':    erreurs_source,
             'sources_failed':   sorted(sources_ko),
             'timed_out':        delai_depasse,
+            'debian_fixed':     corrigees_debian,
+            # 'ok', 'termine' (version que Debian ne suit plus), 'indisponible',
+            # ou None (pas une Debian, ou suivi desactive).
+            'debian_status':    suivi_debian,
         }
 
     except Exception as e:
@@ -1470,7 +1519,7 @@ def _suit_remediations(machine_id: int, machine_name: str, detectees: set,
             for rid in a_rouvrir:
                 cur.execute(
                     "UPDATE cve_remediation SET status = 'open', resolved_at = NULL, "
-                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Rouverte : detectee de nouveau au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Rouverte : detectee de nouveau au scan du ', DATE_FORMAT(NOW(), '%d/%m/%Y'), ']') "
                     "WHERE id = %s", (rid,))
 
             absentes = [r for r in suivies
@@ -1493,7 +1542,7 @@ def _suit_remediations(machine_id: int, machine_name: str, detectees: set,
             for rid in a_resoudre:
                 cur.execute(
                     "UPDATE cve_remediation SET status = 'resolved', resolved_at = NOW(), "
-                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%%d/%%m/%%Y'), ']') "
+                    "resolution_note = CONCAT(IFNULL(resolution_note,''), ' [Auto-resolved: non detectee au scan du ', DATE_FORMAT(NOW(), '%d/%m/%Y'), ']') "
                     "WHERE id = %s", (rid,))
 
             if a_rouvrir or a_resoudre:

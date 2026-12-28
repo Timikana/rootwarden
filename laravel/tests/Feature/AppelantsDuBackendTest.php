@@ -207,9 +207,11 @@ class AppelantsDuBackendTest extends TestCase
              *
              * La comparaison, inchangee : 722 -> 775 sous l'ajout de #16, puis
              * 775 -> 778 (deux commentaires de JS-6 plus haut). Site RELU.
+             * 805 -> 842 : l'annonce de fin de scan et les correctifs Debian sont
+             * ajoutes plus haut. Site RELU : la comparaison est inchangee.
              */
             'scan-cve.js:90',             // route Laravel
-            'scan-cve.js:805',            // route Laravel
+            'scan-cve.js:842',            // route Laravel
         ];
 
         $reels = array_map(
